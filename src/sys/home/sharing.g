@@ -3,7 +3,7 @@
 -- a late preview or transfer status out of a subsequently opened dialog.
 type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
 
-type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3
+type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4
 
 global phase Phase = Closed
 global hasaccount bool
@@ -89,6 +89,14 @@ fn keep hash arr 32 byte = {
   submit ()
 }
 
+-- Install only the exact program whose status the person saw.
+-- No file grant or launch follows this request.
+fn pin hash arr 32 byte = {
+  start Pin
+  data.add (ref root) (fs.shared.hex hash)
+  submit ()
+}
+
 fn publish hash str, full str = {
   start Share
   data.add (ref root) hash
@@ -161,6 +169,11 @@ fn validate = {
 -- A file opener needs the launcher's scoped OpenFile argument. Resume
 -- the original Open instead of running the pin as a desktop client.
 fn build = {
+  if action == Pin then {
+    devices.refresh ()
+    close ()
+    return
+  }
   if action == Keep then {
     close ()
     files.dispatch files.Open
@@ -220,7 +233,7 @@ fn answer a real.Ask, result int, text str, err str = {
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
     if result != 0 then {
-      if action == Keep && real.starts err "source: assign peer=" then fail "No source publisher is connected. Connect and try again." else fail (if err.len > 0 then err else "Could not prepare this revision.")
+      if action == Pin then fail "Could not keep this program and its assets offline. The drawing is unchanged." else if action == Keep && real.starts err "source: assign peer=" then fail "No source publisher is connected. Connect and try again." else fail (if err.len > 0 then err else "Could not prepare this revision.")
     } else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
       if sign_in.needsupdate || hasaccount && sign_in.name.len == 0 then {
         account ()
@@ -291,7 +304,7 @@ fn view = {
   }
   ui.press 752 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
     ui.box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
-      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
+      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else if action == Pin then "Keep Offline" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
       if phase == Entry then {
         if wantkeys then {
           ui.grab ()

@@ -1,9 +1,17 @@
 $ check
 = 0
-25 definitions, 3 programs
+29 definitions, 3 programs
 $ cc deep.main
 = 0
 $ cc deep.quiet
 = 0
 $ cc deep.standalone
+= 0
+$ cc deep.send_program
+= 0
+$ cc deep.read_program
+= 0
+$ cc deep.no_input
+= 0
+$ cc deep.bytes
 = 0

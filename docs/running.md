@@ -106,6 +106,44 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `sys.quic.main` build to `_build/apps/gardenap.g.bin` and
 `_build/apps/quicprovider.g.bin`.
 
+The host build also writes a sibling `.g.deps` file. For a separate
+build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
+The first line gives the program and structural boot hashes. Each subsequent
+line names a direct requirement as `prog <code hash> <name>` or
+`binary <content hash> <name>`. These are build outputs for host preparation.
+The executable and its trailer stay unchanged.
+
+### Bare starts
+
+Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. On a line without
+roles, the launcher reads each root's checked requirements. Names in
+`_build/programs.mk.list` locate candidates. The program hash must match
+the edge, and the target's trailer must match its own program and boot
+hashes. A standalone leaf needs just its binary. A missing dependency is
+a refusal. No catalogue or running compiler serves the line.
+
+For test builds outside that list, run `python3 tools/selection.py 0 ROOT
+--bind name=PATH`. Use one binding per extra definition or exact binary
+pin. Pass the printed word as one argument to `run.sh`. The number is the
+root's zero-based position. A native fixture uses `--fixture PATH` for
+an explicit direct edge, including its own path for a self edge.
+`python3 -B tests/start/bare.py` runs two diamonds together and checks
+the distinct worker builds, malformed selections and installed-boot refusals.
+
+These selections use the kernel command line, which must fit in 2,048
+bytes with the runner's words and terminating NUL. Hosts send one
+`selectN=` word per non-leaf root. Each comma-separated row has a kind
+(`p` for a callable program, `b` for content), a hexadecimal direct mask,
+a colon and the exact SHA-256 of its binary. A child appends a colon and
+its guest path. Roots use the binary already named at position N.
+For selections without an edge back to their root, row zero supplies a
+scope only. Init can bind that root’s blobs as usual. A callable worker
+with blobs still needs managed preparation.
+Legacy init lines can use `progN=/garden/PATH` for their resource and
+service fixtures. Installed boots reject both forms of test input.
+
+### Starting a source revision
+
 With a running instance whose source graph contains the program,
 `_build/garden src build tests.hello.main` writes the checked binary to
 `_build/source/<sha256>.bin` and prints its absolute path. An installed
@@ -395,9 +433,48 @@ and a thread query during a 35-message namespace save.
 
 ## Keep a development Garden on this Mac
 
-For a disposable installation that boots the editable desktop, follow
-[Boot Home from a local G root](#boot-home-from-a-local-g-root).
-Keep existing development profiles on the binary boot.
+### Use an installed development desktop
+
+After `gmake`, run `./run.sh dev installed`. Start with `GARDEN_PROFILE`
+unset for a separate profile in `~/.garden-dev-installed`, or set it to a
+new directory outside the checkout. Keep existing profiles on their
+current boot. This command does not import a previous development disk.
+
+The first launch imports a copy of `src/`, starts `main` and `upstream`
+together, stages `sys.garden.main` and activates it. Setup waits for the
+desktop to confirm and the temporary VM to stop before publishing
+`disk.img`. Keep its private `build-cache.key` with it. The temporary
+installation reuses an existing key.
+
+Run the same command after a compatible rebuild. The installed system
+chooses what runs. Neither checkout changes nor edits to `main` or a
+draft select a new desktop. Use the [review and choice
+workflow](#boot-home-from-a-local-g-root) to change it. The shipped
+composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
+is a choice in the installed source. Both boots of this profile use 4096 MiB.
+
+```sh
+_build/garden roots -n dev-installed
+_build/garden halt -n dev-installed
+./run.sh dev installed checkout    # checkout binaries on the same disk
+_build/garden halt -n dev-installed
+./run.sh dev installed             # back to the selected system
+```
+
+Both commands accept `background=1`. Leave part of the window visible
+for Home to present its first frame, or use `offscreen=1` for tests.
+Wait for shutdown before restarting.
+An offline or fallback desktop can open without management access. If
+verification fails, check `_build/dev-installed.console`, halt any running
+instance, and restore the matching key and compatible build. The launcher
+never reinstalls over an existing disk. Only the link
+`_build/dev-installed.store.img` lives in the checkout.
+
+`python3 tests/dev-installed.py` exercises first launch, failure and
+retry, key reuse, unavailable compiler access and returning from the
+checkout. It uses a private copy of the runner and a disposable profile.
+
+### Use the checkout desktop
 
 After `gmake`, run `./run.sh dev`. Open Source in Home to edit a program.
 The first launch imports a copy of this checkout's `src/` before opening
@@ -935,9 +1012,9 @@ also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
 60 blobs of 512 KiB where the store keeps them, one of 16 blobs of
 16 MiB that spawns 8 cells, alive at once, each reading one, and one that
-reads all 16. It restarts the filesystem,
-boots cold, starts a named child and a filesystem client on a stored-root
-boot, starts a program with no source cell, and checks refusals before a
+reads all 16. It restarts the filesystem, starts a named child on a cold
+test boot and verifies a filesystem client on a separate stored-root boot.
+It also starts a program with no source cell and checks refusals before a
 global initializer without a filesystem and on a bare run.
 
 Run `python3 tests/resource-launch.py` to exercise launches
@@ -1221,6 +1298,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
+| Experimental native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Runtime measurements](measurements/native-runtime.md) · [App measurements and coverage](measurements/native-qualification.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
@@ -1256,7 +1334,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with queued messages that are read, dropped or forwarded. A reader inside a waiting message receives both queued values in order. A SEND-only grant used as a reader stays closed across forwarding. A duplex grant used only as a writer releases its early reverse attachment. Dropping another unopened Mailbox closes the nested attachment. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty byte and packet polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
 | Batched mailbox sends | Run `./run.sh _build/tests/mail_batch.g.bin`. The peer checks ordering. The sender checks each buffered, pending, full and closed result. [Test](../src/tests/mail_batch.g) |
 | Ordinary Channel cancellation | Run `./run.sh incognito=1 _build/tests/channel_private.g.bin` and `./run.sh incognito=1 _build/tests/channel_cancel.g.bin`. The [private root](../src/tests/channel_private.g) exercises direct withdrawal, acceptance and a self-referential message. The [cross-cell test](../src/tests/channel_cancel.g) polls immediately after drop, races buffer admission against withdrawal, checks shared readers and transferred handles and polls a waiting sender from another cell. Look for `channel_private: ok`, `channel_cancel: ok` and exit 0 in each run. |
-| Prefilled Channel at program spawn | Run `./run.sh incognito=1 prog=_build/tests/channel_home.g.bin _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
+| Prefilled Channel at program spawn | Run `./run.sh incognito=1 _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
 | Transfer-only Channel writer | Run `./run.sh incognito=1 _build/tests/channel_promotion.g.bin _build/tests/channel_promotion.bin`. The accepted message keeps a transfer-only writer when a parked send also offers it through a nested queue. The C peer receives 42. Both cells exit 0. [G test](../src/tests/channel_promotion.g) · [C peer](../tests/channel_promotion.c) |
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
@@ -1271,9 +1349,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Retained boot | `python3 -B tests/start/retained.py` after `gmake` exercises two worker choices, collection, offline return and refusal of altered edges on disposable disks. Add `--measure` for [device traffic and verification](measurements/retained-boot.md). |
-| Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. It checks refusals, shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
+| Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
-| G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin prog=_build/tests/prog_writer.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure and `home_services.g.bin` for Home after service loss. Each prints its name followed by `ok`. |
 | G scheduler with unread messages | Run `./run.sh incognito=1 _build/tests/queued_wait.g.bin`. The [test](../src/tests/queued_wait.g) fills all 16 completion slots, waits for a pending sender’s close, a report carrying a fresh reader, a deadline, a child start and end and two loan returns, then checks the Memory grants in order. Look for `queued_wait: ok` and cell 0 exiting 0. |
 | Channel admission | Run `./run.sh incognito=1 _build/tests/channel_admission.g.bin`. The [test](../src/tests/channel_admission.g) checks full-sized slots through wrap, terminal refusals before a competing ready case, present attachments, writer clones, self-reference and confined endpoints. Look for `channel_admission: ok` and exit 0. |
@@ -1296,6 +1374,47 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 ./run.sh incognito=1 compositor=0 gpu=3 input=tests/clicker-scale.input \
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
+
+### Native G compiler
+
+After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
+at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
+Run from the root on Apple silicon. The scripts share build artifacts.
+Run each after the previous one succeeds.
+
+```sh
+python3 -Bu tests/compiler/test.py
+python3 -Bu tests/compiler/runtime.py
+python3 -Bu tests/compiler/program.py
+python3 -Bu tests/compiler/linker.py
+python3 -Bu tests/compiler/source.py
+python3 -Bu tests/source-runtime.py
+```
+
+1. Exercise the SSA evaluator, both runtime revisions and both ISA
+   profiles. Check a native G entry and a C caller. Inspect the linked
+   objects in `_build/native/app/{main,checked}.map`.
+2. Execute the C and native runtime pages and check replacement,
+   rollback and offline restart.
+3. Compare G Hello and its observed ring counts, then the language
+   fixtures and source programs. Check `_build/native/suite/results.json`
+   for each diagnostic, checked input, link, run and resource refusal.
+   Any unsupported operation fails the suite. Only the test parent
+   gets the peer port. The compiler receives read-only Memory and
+   a reply Channel.
+4. Link the same inputs for Mac and web in G. Compare each image with
+   host LLD, check its header and run the Mac scenarios on disposable
+   stores. The [browser test](web.md#compiling-in-the-browser) exercises
+   the web compiler in Chromium.
+5. Exercise the isolated Source build protocol with the native compiler,
+   then compare the installed compiler on the same runtime edit.
+   Both tests use disposable profiles.
+
+Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
+verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
+compares Hello, Home startup and opening Sketch. Both scripts alternate
+the order and print ten pairs after warm-up. Use
+`python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 
 ### Sketch
 
@@ -1355,8 +1474,15 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. To use it
-yourself, choose a fresh instance name. Seed Source once from this
+for a keyboard and pointer walkthrough with screenshots. The ordinary
+offline guest has no font origin. **Keep Offline** must report the missing
+assets and leave the open drawing alone. To test successful installation
+through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
+with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
+to the same script. Both runs check that removing the program updates
+all drawings using that revision.
+
+To use it yourself, choose a fresh instance name. Seed Source once from this
 checkout and keep the same instance disk.
 
 ```sh
@@ -1398,7 +1524,7 @@ Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
 window root. **Up** (⌘↑) widens the root by one level. Click the title
 to choose any ancestor. Both keep the same selection. **Go** offers
-Back, Forward and shortcuts to My Garden, Drawings and Desktop.
+Back, Forward and shortcuts to My Garden, Drawings, Desktop and Devices.
 **View** can hide the sidebar or refresh the listing.
 
 Select a drawing and choose **Open in New Window** to inspect it in
@@ -1433,7 +1559,7 @@ memory until the session ends.
 
 ```sh
 ./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=1 \
-  prog=_build/tests/sketch_demo/viewer.g.bin \
+  prog0=/garden/_build/tests/sketch_demo/viewer.g.bin \
   _build/tests/sketch_demo.g.bin _build/apps/gpu.g.bin
 ```
 

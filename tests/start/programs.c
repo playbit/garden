@@ -3,7 +3,20 @@
 #include "apps/init.c"
 #undef cell_main
 
-enum { PLAYER, EXPORTER, GAIN, TONE, ALTERNATE, RECIPIENT, COUNT };
+enum {
+    PLAYER,
+    EXPORTER,
+    GAIN,
+    TONE,
+    ALTERNATE,
+    RECIPIENT,
+    TYPED,
+    EDITOR,
+    QUIET,
+    DATA,
+    MODEL,
+    COUNT
+};
 static struct sys_program_key keys[COUNT];
 static struct sys_image_id    ids[COUNT];
 static int64_t                backing[COUNT], images[COUNT];
@@ -294,6 +307,59 @@ static void transfer_player(void) {
     finish_player((struct play){ root, release });
 }
 
+/* Supply leaf Programs as ordinary optional startup grants. No code
+ * identities or compiler service are available to the G receiver. */
+static int64_t leaf(uint32_t index) {
+    struct sys_program_row row = { images[index], 0 };
+    int64_t                program = hcall(
+        SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)&row, 1, (uintptr_t)&keys[index], 0, 0);
+    cell_assert(program > 0);
+    return program;
+}
+
+static void typed_starts(void) {
+    int64_t output, report, gate, release, heap, store;
+    cell_assert(!pair_of(1, &output, &report));
+    cell_assert(!pair_of(1, &release, &gate));
+    cell_assert(
+        !cell_start_spaces(instance_, "typed", 5, SYS_SPACE_OPEN_DEFAULT_STORE, &heap, &store));
+    struct {
+        struct sys_cap_slot programs[6];
+        uint64_t            reached, proceed;
+    } input = { 0 };
+    const uint32_t        entries[] = { EDITOR, QUIET, DATA, DATA, DATA, MODEL };
+    struct sys_attachment caps[8];
+    for (uint32_t i = 0; i < 6; i++) {
+        input.programs[i].tag = 1;
+        caps[i] = (struct sys_attachment){ leaf(entries[i]), SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    }
+    caps[6] = (struct sys_attachment){ report, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE };
+    caps[7] = (struct sys_attachment){ gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE };
+    drop(images[DATA]);
+    images[DATA] = 0;
+    struct sys_cell_spawn a = {
+        .instance = instance_,
+        .slot = SYS_CELL_ANY,
+        .heap = heap,
+        .store = store,
+        .binary = binaries[TYPED].mem,
+        .size = binaries[TYPED].size,
+        .payload = (uintptr_t)&input,
+        .bytes = sizeof input,
+        .caps = (uintptr_t)caps,
+        .ncaps = 8
+    };
+    cell_assert(!cell_start_label(&a, "typed", 5));
+    int64_t root = spawn(&a);
+    cell_assert(root > 0);
+    cell_msg_recv(output, 1);
+    wait_for(output, SYS_EVENT_MESSAGE);
+    /* The completed, cancelled and abandoned handles to DATA are all gone. */
+    cell_assert(!probe(DATA) && inspect(backing[DATA]).holds == 1);
+    drop(output);
+    finish_player((struct play){ root, release });
+}
+
 /* Same shape as a surviving independent fork. Bedrock holds the image
  * but none of init's start records names it. Keep its collection root
  * when a managed launch borrows this exact frozen object. */
@@ -359,6 +425,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(select_player(EXPORTER, 0) == SYS_E_INVALID);
     cell_assert(select_player(PLAYER, 10) == SYS_E_INVALID);
     transfer_player();
+    typed_starts();
     int64_t a = select_player(EXPORTER, 10), b = select_player(ALTERNATE, 10);
     cell_assert(a > 0 && b > 0 && inspect(a).object != inspect(b).object);
     int64_t again = select_player(EXPORTER, 10);

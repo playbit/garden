@@ -1,3 +1,4 @@
+-- run: sketch_reconcile: ok
 fn append bytes str, stroke sketch.drawing.Stroke -> buffer byte = {
   var result = buffer byte
   for b in bytes { push result b }

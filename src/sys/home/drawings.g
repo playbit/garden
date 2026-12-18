@@ -392,6 +392,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
     let status = list s (i == 1)
     if status != std.fs.Ok then {
       files.catalog = files.rows
+      files.catalogvalid = false
       return status
     }
   }
@@ -403,6 +404,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
       row.combined = true
     }
   }
+  files.catalogvalid = true
   std.fs.Ok
 }
 

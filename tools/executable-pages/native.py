@@ -10,12 +10,7 @@ from pathlib import Path
 import struct
 
 
-def analyze(name):
-    prefix = 'src.' + name + '.main.'
-    obj = Path(prefix + 'o').read_bytes()
-    binary = Path(prefix + 'bin').read_bytes()
-    lines = Path(prefix + 'map').read_text().splitlines()
-    print(name, 'object', sha256(obj).hexdigest(), 'binary', sha256(binary).hexdigest())
+def read_functions(obj, binary, start):
     assert struct.unpack_from('<Q', obj, 40)[0] == 64
     assert obj[:6] == b'\x7fELF\x02\x01'
 
@@ -32,16 +27,6 @@ def analyze(name):
         pos = symbols[i][0]
         return strings[pos:strings.index(b'\0', pos)]
 
-    def address(label):
-        for line in lines:
-            if line.endswith(' ' + label):
-                return int(line.split()[0], 16)
-        raise ValueError(f'{prefix}map: missing {label}')
-
-    start = address('cell_main') - address('__binary_start = .')
-    shared = struct.unpack_from('<Q', binary, 56)[0]
-    assert 0 < start < shared <= len(binary)
-    groups = defaultdict(Counter)
     funcs = {}
     j = end = 0
     for i, (_, kind, _, sec, pos, size) in enumerate(symbols):
@@ -59,12 +44,62 @@ def analyze(name):
         final = binary[start + pos:start + end]
         if not edges:
             assert raw == final
-            groups['no relocations'][raw] += 1
         funcs[i] = raw, edges
-        groups['before fixups'][raw] += 1
-        groups['after link'][final] += 1
+    for _, edges in funcs.values():
+        for _, k, s, a in edges:
+            if k == 283:
+                assert a == 0 and (s in funcs or symbols[s][3] == 0)
     assert j == len(relocs) and end == symbols[2][4] and symbol(2) == b'$d'
     assert text[end:] == binary[start + end:start + len(text)]
+
+    return funcs, [symbol(i) for i in range(len(symbols))], text, end
+
+
+def diagnostic(raw, edges, names, text, end, p, k, s, a):
+    # Accept only the short app_failure sequence in arm64.g. Its
+    # ADRP/ADD loads a name into x0 and MOVZ puts its length in x1.
+    # Skip globals, function addresses and all other literal uses.
+    if s != 3:
+        return None
+    x = p if k == 275 else p - 4
+    if x < 0 or x + 24 > len(raw):
+        return None
+    ins = struct.unpack_from('<6I', raw, x)
+    if ins[:2] != (0x90000000, 0x91000000) or ins[2] & 0xffe0001f != 0xd2800001:
+        return None
+    if not any(q == x + 20 and kind == 283 and names[idx] == b'app_failure'
+               for q, kind, idx, _ in edges):
+        return None
+    n = (ins[2] >> 5) & 65535
+    assert 0 < n <= 255 and end <= a <= len(text) - n
+    return text[a:a + n]
+
+
+def analyze(name):
+    prefix = 'src.' + name + '.main.'
+    obj = Path(prefix + 'o').read_bytes()
+    binary = Path(prefix + 'bin').read_bytes()
+    lines = Path(prefix + 'map').read_text().splitlines()
+    print(name, 'object', sha256(obj).hexdigest(), 'binary', sha256(binary).hexdigest())
+
+    def address(label):
+        for line in lines:
+            if line.endswith(' ' + label):
+                return int(line.split()[0], 16)
+        raise ValueError(f'{prefix}map: missing {label}')
+
+    start = address('cell_main') - address('__binary_start = .')
+    shared = struct.unpack_from('<Q', binary, 56)[0]
+    assert 0 < start < shared <= len(binary)
+    groups = defaultdict(Counter)
+    funcs, names, text, end = read_functions(obj, binary, start)
+    pos = start
+    for raw, edges in funcs.values():
+        if not edges:
+            groups['no relocations'][raw] += 1
+        groups['before fixups'][raw] += 1
+        groups['after link'][binary[pos:pos + len(raw)]] += 1
+        pos += len(raw)
 
     @lru_cache(None)
     def signature(i, allow_names):
@@ -80,27 +115,13 @@ def analyze(name):
                     if target is None:
                         return None
                 else:
-                    assert symbols[s][3] == 0
-                    target = symbol(s)
+                    target = names[s]
                 calls.append((p, target))
                 continue
-            # Accept only the short app_failure sequence in arm64.g. Its
-            # ADRP/ADD loads a name into x0 and MOVZ puts its length in x1.
-            # Skip globals, function addresses and all other literal uses.
-            if not allow_names or s != 3:
+            literal = diagnostic(raw, edges, names, text, end, p, k, s, a) if allow_names else None
+            if literal is None:
                 return None
-            x = p if k == 275 else p - 4
-            if x < 0 or x + 24 > len(raw):
-                return None
-            ins = struct.unpack_from('<6I', raw, x)
-            if ins[:2] != (0x90000000, 0x91000000) or ins[2] & 0xffe0001f != 0xd2800001:
-                return None
-            if not any(q == x + 20 and kind == 283 and symbol(idx) == b'app_failure'
-                       for q, kind, idx, _ in edges):
-                return None
-            n = (ins[2] >> 5) & 65535
-            assert 0 < n <= 255 and end <= a <= len(text) - n
-            calls.append((p, k, text[a:a + n]))
+            calls.append((p, k, literal))
         return raw, tuple(calls)
 
     keys = {}
@@ -113,9 +134,9 @@ def analyze(name):
                 groups[label][key] += 1
     for p in range(0, shared - 4095, 4096):
         groups['RX pages'][binary[p:p + 4096]] += 1
-    print(len(funcs), 'functions,', end, 'instruction bytes,', len(relocs), 'relocations,',
+    print(len(funcs), 'functions,', end, 'instruction bytes,', sum(len(e) for _, e in funcs.values()), 'relocations,',
           shared // 4096, 'eligible pages')
-    return groups, (funcs, keys, [symbol(i) for i in range(len(symbols))], text)
+    return groups, (funcs, keys, names, text)
 
 
 def report(samples):

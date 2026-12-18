@@ -9,6 +9,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Quantity | Measured result | Entry |
 |---|---|---|
 | G4 offline selection, M5 Max | Staging two choices wrote 607 pages with either header. Confirmed v4 starts after collection read 657 and 713 pages and wrote none. | [Dec 17, retained boot](retained-boot.md) |
+| Native G builds, M5 Max | A verified local hit was faster in all 160 pairs. Latest median build and first hit took 597 and 203 ms for Hello, 695 and 211 ms for Sketch, 1,105 and 239 ms for Home. | [Dec 17, N6 and N7](native-qualification.md) · [Earlier runs](native-apps.md) |
 | Native UI Gallery, cold Text page, M5 Max | Median 74.06 s before, 11.08 s with wider receive windows and 8.89 s with HTTP/3 reuse as well. 19 GETs on one connection. | [Dec 17, public reads](quic-public-reads.md) |
 | Prepared Music Box, two installations | 337,836 bytes in five reads cold, 274,696 in four after a gain edit, 106,076 in two for another worker build of the same source. | [Dec 17, prepared program](shared-prepared.md) |
 | G4 background compilation, one AArch64 target | 974 eligible entries. On the replay, demand needed 25 jobs, selected preparation 29 and a sweep 2,036. | [Dec 17, preparation policies](background-compilation.md) |
@@ -17,6 +18,8 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Home drawings, M5 Max | Median warm first scene 16.51 ms with a persistent key, 18.14 ms with a transient key. Zero full walks or compiler jobs across 20 warm reopens. | [Dec 17, live Source pins](live-pin.md) |
 | Immutable RX pages, mixed desktop, M5 Max | Two Sketch starts use one 104-page prefix. No identical pages across 16 different programs. Aligning large constants exposes 40 redundant data pages. | [Dec 17, after code size change](g-executable-size.md#repeat-the-sharing-check) · [original census](executable-pages.md) |
 | Native G layout, static comparison | Sketch, Home and UI Gallery have zero matching linked pages. Placing 90 functions together yields 19 equal 4 KiB pages in a simulation. | [Dec 17, native code before relocation](native-shared-code.md) |
+| Independent native G builds, static estimate | Six Images choose the same 13 text pages. Modeled savings are 211.25 KiB on a mixed desktop. Forcing the group on World Text costs 28.125 KiB. | [Dec 17, independent code groups](independent-code-groups.md) |
+| Native literal ordering, static estimate | Four independent sets of string payloads end in 86,599 identical bytes when sorted by length and contents. | [Dec 17, literal ordering](literal-suffix.md) |
 | Source collection, 16 Sketch pins | Median guest round trips of 1.05–1.39 ms, down from 348–379 ms in two pairs. | [Dec 16, Source collection](source-collection.md) |
 | G session creator, M5 Max | Median directory build 48.57 ms with `sourceof`, 47.99 ms with a zero array. The executable grew by 32 bytes. | [Dec 16, bound source](sourceof.md) |
 | Named Sketch file, M5 Max, 65,296–65,408 segments | 652,994–654,114 body bytes per lift. Median synchronous save 12.54 ms, down from 21.16 ms in four pairs. | [Dec 16, local CLOSE](file-close-sync.md) · [Dec 16, session prefix](sketch-sessions.md) · [Dec 16, named Sketch files](sketch-files.md) |

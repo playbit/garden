@@ -94,6 +94,7 @@ enum type_kind {
     TY_OBJ,         /* a = payload, a persistent field owning a space by id */
     TY_OPEN,        /* a = payload, a live handle lending a reference to it */
     TY_INT_OPERAND, /* a = conversion target for integer literals and unbound results */
+    TY_PROGRAM,     /* cap prog T: a = startup argument type, TY_UNIT for cap prog0 */
     TY_KIND_COUNT
 };
 
@@ -340,6 +341,9 @@ struct checker {
  * namespace and a definition of one name. The checks after it count on. */
 uint32_t check_begin(struct checker* ck, struct unit* u);
 uint32_t program_arg(struct checker* ck, uint32_t f);
+/* Direct requirements of this executable, one definition per (kind,
+ * digest) in discovery order. Returns UINT32_MAX if out is too small. */
+uint32_t program_requirements(const struct checker* ck, uint32_t* out, uint32_t capacity);
 uint32_t start_arg(const struct checker* ck, uint32_t args);
 uint32_t check_program_types(struct checker* ck);
 /* Recheck one executable closure using the full graph's resolved names. */

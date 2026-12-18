@@ -1,4 +1,4 @@
-/* lang/num.c: a decimal text to the nearest double, a double to the text
+/* lang/num.c: a decimal text to binary32 or binary64, a double to the text
  * "%.17g" writes, and fmod, in exact integer arithmetic on fixed arrays
  * (lang/num.h). A read is the text's digits as a big integer D and a power
  * of ten: D * 5^E shifted by E bits, or D shifted left over 5^-E with the
@@ -268,17 +268,16 @@ static int big_div(struct big* u, const struct big* v, struct big* q) {
 
 /* ---- reading ----------------------------------------------------------- */
 
-/* The double nearest b * 2^b2, ties to even, with sticky set when the true
- * value is a little above b * 2^b2: a remainder or a digit not kept. b is
- * not zero. */
-static double round_big(const struct big* b, int32_t b2, int sticky) {
-    int32_t top = (int32_t)big_bitlen(b) - 1 + b2; /* the power of two of the top bit */
-    if (top > 1023) {
-        return from_bits(EXP_ALL);
-    }
-    /* The power of two of the last bit kept: the 53rd from the top, or the
-     * subnormals' 2^-1074. */
-    int32_t  lsb = top - 52 < -1074 ? -1074 : top - 52;
+/* Round b * 2^b2 once to the target format. A remainder or any
+ * discarded nonzero digit sets sticky. Rounding through binary64 for
+ * binary32 would lose this information near an exact halfway point. */
+static uint64_t round_big(const struct big* b, int32_t b2, int sticky, int single) {
+    int32_t fraction = single ? 23 : 52;
+    int32_t min_bit = single ? -149 : -1074;
+    int32_t top = (int32_t)big_bitlen(b) - 1 + b2;
+    if (top > (single ? 127 : 1023))
+        return single ? 0x7f800000u : EXP_ALL;
+    int32_t  lsb = top - fraction < min_bit ? min_bit : top - fraction;
     int32_t  shift = lsb - b2;
     uint64_t m;
     int      half = 0;
@@ -292,18 +291,16 @@ static double round_big(const struct big* b, int32_t b2, int sticky) {
     if (half && (sticky || (m & 1) != 0)) {
         m++;
     }
-    /* m holds the implicit bit, 2^52, unless the value is subnormal, so the
-     * exponent field less one plus m is the pattern: a subnormal that
-     * rounded up to 2^52 is the smallest normal, and a significand that
-     * rounded up to 2^53 carries into the exponent, at most to infinity's
-     * (top is at most 1023, so lsb + 1074 is at most 2045). */
-    return from_bits(((uint64_t)(lsb + 1074) << 52) + m);
+    /* The biased exponent less one plus m's implicit bit is the
+     * pattern. A carry can round a subnormal into the smallest normal,
+     * or the largest finite number into infinity. */
+    return ((uint64_t)(lsb - min_bit) << fraction) + m;
 }
 
 /* The value of the digits dig[0..kept) times 10^e10. dig[0] is not zero, the
  * value lies in [10^(x-1), 10^x) for x = kept + e10, and x is in -323..309,
  * so e10 is in -1124..308. */
-static double digits_value(const uint8_t* dig, uint32_t kept, int32_t e10) {
+static uint64_t digits_value(const uint8_t* dig, uint32_t kept, int32_t e10, int single) {
     struct big b;
     b.n = 0;
     /* Nine digits a limb: kept / 9 + 1 steps. */
@@ -317,7 +314,7 @@ static double digits_value(const uint8_t* dig, uint32_t kept, int32_t e10) {
     }
     if (e10 >= 0) {
         big_mul_pow5(&b, (uint32_t)e10); /* and the 2^e10 into the exponent */
-        return round_big(&b, e10, 0);
+        return round_big(&b, e10, 0, single);
     }
     /* D / 10^q is D * 2^k / 5^q * 2^(-k-q), with k making the quotient at
      * least 2^55: 53 bits, a round bit and more, the remainder a sticky bit. */
@@ -329,10 +326,10 @@ static double digits_value(const uint8_t* dig, uint32_t kept, int32_t e10) {
     k = k < 0 ? 0 : k;
     big_shl(&b, (uint32_t)k);
     int rest = big_div(&b, &den, &q);
-    return round_big(&q, e10 - k, rest);
+    return round_big(&q, e10 - k, rest, single);
 }
 
-double num_parse(const char* s, uint32_t len) {
+static uint64_t parse_bits(const char* s, uint32_t len, int single) {
     uint8_t  dig[NUM_DIGITS + 1];
     uint32_t kept = 0;
     int64_t  e10 = 0; /* the power of ten of the last digit kept */
@@ -368,20 +365,31 @@ double num_parse(const char* s, uint32_t len) {
         e10++;
     }
     if (kept == 0) {
-        return 0.0;
+        return 0;
     }
     /* The value is in [10^(x-1), 10^x). At 10^309 it is above the largest
      * double by more than half a unit; below 10^-324 it is below 2^-1075,
-     * half the smallest subnormal. Between, e10 fits what the arithmetic
-     * has room for (NUM_LIMBS). */
+     * half the smallest subnormal. For binary32 the corresponding bounds
+     * are 10^39 and 10^-46. Between them e10 fits NUM_LIMBS. */
     int64_t x = (int64_t)kept + e10;
-    if (x > 309) {
-        return from_bits(EXP_ALL);
+    if (x > (single ? 39 : 309)) {
+        return single ? 0x7f800000u : EXP_ALL;
     }
-    if (x < -323) {
-        return 0.0;
+    if (x < (single ? -45 : -323)) {
+        return 0;
     }
-    return digits_value(dig, kept, (int32_t)e10);
+    return digits_value(dig, kept, (int32_t)e10, single);
+}
+
+double num_parse(const char* s, uint32_t len) {
+    return from_bits(parse_bits(s, len, 0));
+}
+
+float num_parse32(const char* s, uint32_t len) {
+    uint32_t bits = (uint32_t)parse_bits(s, len, 1);
+    float    f;
+    memcpy(&f, &bits, sizeof f);
+    return f;
 }
 
 /* ---- writing ----------------------------------------------------------- */

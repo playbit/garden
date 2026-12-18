@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """After gmake, check program arguments at both sides of the cell boundary."""
 from pathlib import Path
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -21,13 +22,16 @@ def build(directory, source, tree="src"):
         shutil.copyfile(directory.parent / "target.h", directory / "target.h")
     else:
         with main.open("wb") as out:
-            subprocess.run(["_build/lang", "build", tree, source], stdout=out, check=True)
+            subprocess.run(["_build/lang", "build", tree, source, directory / "app.deps"], stdout=out, check=True)
     run("_build/app-backend", "--direct", "_build/app.env", main, directory)
     return directory / "app.bin"
 
 
-def guest(caller, programs, marker):
-    log = run("./run.sh", "incognito=1", *("prog=" + str(p) for p in programs), caller)
+def guest(caller, marker, *choices):
+    options = []
+    if choices:
+        options.append(run("python3", "tools/selection.py", "0", caller, *choices).strip())
+    log = run("./run.sh", "incognito=1", *options, caller)
     assert marker in log and "cell 0: exit 0:" in log, log[-3500:]
     print(marker)
     return log
@@ -35,7 +39,7 @@ def guest(caller, programs, marker):
 
 tests = Path("_build/tests")
 with tempfile.TemporaryDirectory(dir="_build") as scratch:
-    tmp = Path(scratch)
+    tmp = Path(scratch).resolve().relative_to(Path.cwd())
     invalid = tmp / "invalid"
     invalid.mkdir()
     for kind, code in [("ref int", "E008"), ("cap Any", "E025"), ("rchan task int", "E025")]:
@@ -118,16 +122,33 @@ fn main = {
 """)
     sender, *targets = [build(tmp / name, name + ".main", tree)
                         for name in ("sender", "empty", "number", "optional", "linked", "again")]
-    guest(sender, targets, "entry: empty payload and scalar passed")
+    bindings = [arg for target in targets for arg in ("--bind", f"{target.parent.name}.main={target}")]
+    guest(sender, "entry: empty payload and scalar passed", *bindings)
+
+    # This root needs both init's public blob and its own checked workers.
+    shutil.copyfile("src/std/text/inter.g", tree / "inter.g")
+    (tree / "assets.g").write_text(r"""fn main = {
+  assert inter.FONT.len == inter.SIZE && inter.FONT[0] == 0
+  sender.main ()
+  print "entry: root blob and workers passed\n"
+}
+""")
+    assets = build(tmp / "assets", "assets.main", tree)
+    guest(assets, "entry: root blob and workers passed", *bindings)
 
     worker = build(tmp / "worker", "tests.entry.worker")
     note = tests / "entry_note.g.bin"
-    guest(tests / "entry.g.bin", [worker, note, tests / "entry_empty.g.bin",
-                                   tests / "entry_bytes.g.bin"], "entry: three workers and empty entry passed")
-    guest(tests / "prog_spawn.g.bin", [tests / "prog_reader.g.bin", tests / "prog_writer.g.bin"],
-          "prog_spawn: boot type mismatch refused")
-    guest(tests / "channel_boot.g.bin", [tests / "channel_home.g.bin"], "channel_boot: ok")
-    guest(tests / "proggrant.bin", [tests / "proggrant.bin"], "proggrant: SEND alone")
+    guest(tests / "entry.g.bin", "entry: three workers and empty entry passed",
+          "--bind", f"tests.entry.worker={worker}")
+    guest(tests / "prog_spawn.g.bin", "prog_spawn: boot type mismatch refused")
+    guest(tests / "channel_boot.g.bin", "channel_boot: ok")
+    # Init supplies text's blobs. Its presence must not remove another
+    # root's checked worker.
+    mixed = run("./run.sh", "incognito=1", tests / "channel_boot.g.bin", tests / "text.g.bin")
+    assert "channel_boot: ok" in mixed and "cell 11: exit 0:" in mixed, mixed[-2500:]
+    print("entry: mixed asset and worker roots passed")
+    grant = tests / "proggrant.bin"
+    guest(grant, "proggrant: SEND alone", "--fixture", grant)
 
     (tree / "port.g").write_text("""fn finish port cap Mailbox = { drop port }
 fn main port cap Mailbox = {
@@ -147,12 +168,14 @@ fn main port cap Mailbox = {
     trailer = image[-140:]
     (tmp / "target.h").write_text(key("target", image) + key("port", port.read_bytes()))
     caller = build(tmp / "raw", Path("tests/fixtures/entry.c"))
-    log = guest(caller, [note, port], "entry: refusal retained, receiver fault released")
+    log = guest(caller, "entry: refusal retained, receiver fault released", "--fixture", note, "--fixture", port)
     assert "entry: attachment kind or direction mismatch" in log, log[-2400:]
 
     foreign = tmp / "foreign.bin"
     foreign.write_bytes(image[:-140] + b"GRNPRG1\0" + trailer[8:])
-    log = run("./run.sh", "incognito=1", "first=0", "prog=" + str(worker),
-              "prog=" + str(foreign), "_build/tests/hello.bin")
-    assert "invalid program interface" in log and "hello from cell" not in log, log[-2000:]
-    print("entry: incompatible catalog refused before start")
+    # Supply the correct byte digest even for the malformed interface.
+    root = hashlib.sha256(caller.read_bytes()).hexdigest()
+    digest = hashlib.sha256(foreign.read_bytes()).hexdigest()
+    log = run("./run.sh", "incognito=1", f"select0=b2:{root},p0:{digest}:/garden/{foreign}", caller)
+    assert "invalid program interface" in log and "entry: refusal retained" not in log, log[-2000:]
+    print("entry: incompatible selection refused before start")

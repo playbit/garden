@@ -1,6 +1,7 @@
 -- expect: ok
 -- run: slicelimit: malformed forms, counts and elements rejected
--- run: message larger than SYS_MSG_MAX
+-- run: main:24 message larger than SYS_MSG_MAX
+-- run: (a fault record)
 -- An oversized Channel offer returns false. Encoding still fails.
 type Bits = rec flags slice bool
 type Text = rec name str

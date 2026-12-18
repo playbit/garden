@@ -276,11 +276,12 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
                     ? "capinput"
                     : "cap");
             return;
-        case TY_WCHAN: sappend(buf, max, "wchan_"); break;
-        case TY_RCHAN: sappend(buf, max, "rchan_"); break;
-        case TY_TASK:  sappend(buf, max, "task_"); break;
-        case TY_PROG:  sappend(buf, max, "prog_"); break;
-        case TY_TUPLE: {
+        case TY_WCHAN:   sappend(buf, max, "wchan_"); break;
+        case TY_RCHAN:   sappend(buf, max, "rchan_"); break;
+        case TY_TASK:    sappend(buf, max, "task_"); break;
+        case TY_PROGRAM: sappend(buf, max, "capprog_"); break;
+        case TY_PROG:    sappend(buf, max, "prog_"); break;
+        case TY_TUPLE:   {
             char part[CX_MAX];
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
@@ -962,14 +963,15 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     buf[0] = 0;
     switch (x->kind) {
         case TY_UNIT:
-        case TY_NEVER: strcpy(buf, "void"); return buf;
+        case TY_NEVER:   strcpy(buf, "void"); return buf;
+        case TY_PROGRAM:
         case TY_CAP:
         case TY_WCHAN:
         case TY_RCHAN:
-        case TY_TASK:  strcpy(buf, "int64_t"); return buf;
-        case TY_OBJ:   strcpy(buf, "struct cell_obj_id"); return buf;
-        case TY_OPEN:  strcpy(buf, "int64_t"); return buf;
-        case TY_LINK:  strcpy(buf, "int32_t"); return buf;
+        case TY_TASK:    strcpy(buf, "int64_t"); return buf;
+        case TY_OBJ:     strcpy(buf, "struct cell_obj_id"); return buf;
+        case TY_OPEN:    strcpy(buf, "int64_t"); return buf;
+        case TY_LINK:    strcpy(buf, "int32_t"); return buf;
         case TY_PROG:
             /* a program's code hash, 32 bytes as an arr 32 byte's, one C type
              * whatever the program speaks, which no code depends on */
@@ -1435,6 +1437,15 @@ static void scrub_entry(struct emitter* em, uint32_t g, uint32_t mark, const cha
     }
 }
 
+bool build_function(struct emitter* em, uint32_t d) {
+    struct checker* ck = em->ck;
+    if (!(at(em, ck->defs[d].node)->flags & NF_RAW))
+        return true;
+    uint32_t tok = ck->defs[d].tok;
+    refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", (int)tok_len(ck, tok), tok_text(ck, tok));
+    return false;
+}
+
 /* One instance as a C function: its prototype into the declarations, its
  * body into the code. A generic instance has its types refreshed on the
  * nodes first, as the stacks pass does. An instance that suspends is never
@@ -1450,10 +1461,8 @@ static void emit_function(struct emitter* em, uint32_t g) {
     const char*         name = tok_text(ck, ck->defs[d].tok);
     ck->def = d;
     ck->stmt = 0;
-    if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
+    if (!build_function(em, d))
         return;
-    }
     if (em->co->suspends[g]) {
         check_error(
             ck, 8, "Type", "%.*s suspends and is emitted as a function", len, name); /* a bug */
@@ -1522,6 +1531,22 @@ static int empty_call(struct emitter* em, uint32_t n) {
     return s != 0 && sys_at(s)->special == SB_EMPTY;
 }
 
+bool build_global(struct emitter* em, const struct node* g) {
+    if (g->c != 0) {
+        refuse(
+            em,
+            E_RAW,
+            "Raw",
+            "%s on a global (A9)",
+            at(em, g->c)->kind == N_ALIGN ? "align" : "section");
+        return false;
+    }
+    if (type_refused(em, em->ck->defs[em->ck->def].type)) {
+        return false;
+    }
+    return true;
+}
+
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in definition order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant). A
@@ -1542,18 +1567,8 @@ static void emit_globals(struct emitter* em) {
         if (def->kind != D_GLOBAL) {
             continue;
         }
-        if (g->c != 0) {
-            refuse(
-                em,
-                E_RAW,
-                "Raw",
-                "%s on a global (A9)",
-                at(em, g->c)->kind == N_ALIGN ? "align" : "section");
+        if (!build_global(em, g))
             continue;
-        }
-        if (type_refused(em, def->type)) {
-            continue;
-        }
         def_cstr(em, d, name);
         if (def->needs_init) {
             ebuf_printf(&em->decls, "static uint8_t g_ready_%s;\n", name);
@@ -2041,6 +2056,26 @@ static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
         "    {\"memcpy\",(uintptr_t)rt_copy},{\"memset\",(uintptr_t)rt_set}}};\n");
 }
 
+bool build_entry(struct checker* ck) {
+    uint32_t d = ck->root;
+    if (d == 0) {
+        ck->def = 0;
+        check_unresolved(ck, true, "fn main");
+        return false;
+    }
+    if (ck->defs[d].kind != D_FN || program_arg(ck, d) == TY_ERR) {
+        ck->def = d;
+        ck->stmt = 0;
+        check_error(
+            ck,
+            8,
+            "Type",
+            "a program needs a body, no result and at most one transferable argument");
+        return false;
+    }
+    return true;
+}
+
 uint32_t emit(
     struct emitter* em,
     struct checker* ck,
@@ -2084,21 +2119,8 @@ uint32_t emit(
     if (runtime) {
         runtime_entries(em, runtime);
     } else {
-        if (d == 0) {
-            ck->def = 0;
-            check_unresolved(ck, true, "fn main");
+        if (!build_entry(ck))
             return ck->errors - errors;
-        }
-        if (ck->defs[d].kind != D_FN || program_arg(ck, d) == TY_ERR) {
-            ck->def = d;
-            ck->stmt = 0;
-            check_error(
-                ck,
-                8,
-                "Type",
-                "a program needs a body, no result and at most one transferable argument");
-            return ck->errors - errors;
-        }
         emit_prologue(em);
         roots_named(em);
         if (emit_main(em, d) == UINT32_MAX) {
@@ -2305,9 +2327,10 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
     }
     need_drop_protos(em);
     switch (x->kind) {
-        case TY_OPEN:  strcpy(buf, "cell_obj_drop"); return buf;
-        case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
-        case TY_CELL:  strcpy(buf, em->co->conc ? "g_cell_drop" : "g_cap_drop"); return buf;
+        case TY_OPEN:    strcpy(buf, "cell_obj_drop"); return buf;
+        case TY_WCHAN:   strcpy(buf, "g_wchan_drop"); return buf;
+        case TY_CELL:    strcpy(buf, em->co->conc ? "g_cell_drop" : "g_cap_drop"); return buf;
+        case TY_PROGRAM:
         case TY_CAP:
             if (em->co->loans && type_lendable(x)) {
                 strcpy(buf, "g_loan_drop");

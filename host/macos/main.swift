@@ -294,6 +294,7 @@ if let dashes = args[3].range(of: " -- ") {
 } else {
     ordinaryLine = args[3] + " " + guestOptions
 }
+guard ordinaryLine.utf8.count < 2048 else { fail("guest command line exceeds 2047 bytes") }
 let trustedLine = "buildworker=1 " + ordinaryLine
 let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
     && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"

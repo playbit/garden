@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**G4.** [Install the editable desktop](running.md#boot-home-from-a-local-g-root)
-on a disposable profile. [Next steps](#the-installed-development-garden)
+**G4.** [Install the editable desktop](running.md#use-an-installed-development-desktop)
+on a separate development profile. [Next steps](#the-installed-development-garden)
 [Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
@@ -187,14 +187,14 @@ entry bytes. [Managed boot](system.md#managed-boot-v4) retains the
 checked masks, opens Programs and projects a separate selection for each
 service. The G first cell still publishes the v3 list.
 
-**Remaining work.** The G interface, durable selection and host build
-can proceed independently. Use the same [selection](system.md#retaining-a-selection)
-for all three.
+The [G interface](lang_plan.md#starting-a-prepared-child) borrows an
+exact Program. The [guest test](../tests/start/typed.g) covers transfer,
+refusal, repeated starts, cancellation and a surviving child.
 
-1. **Expose the borrowed entry in G.** [Test](lang_plan.md#starting-a-prepared-child)
-   two starts, a refusal followed by success, transfer, an abandoned
-   reply and a surviving child after the caller drops the handle.
-2. **Move dynamic callers to explicit preparation.** Start with
+**Remaining work.** Use the same [selection](system.md#retaining-a-selection)
+for dynamic callers, durable storage and host builds.
+
+1. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
    from checked preparation instead of converting H to P and searching
    again. Keep the service out of the transfer of the file grant.
@@ -204,19 +204,19 @@ for all three.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-3. **Retain the checked graph.** [Measured v4](measurements/retained-boot.md)
+2. **Retain the checked graph.** [Measured v4](measurements/retained-boot.md)
    uses 16-bit direct masks in the existing 1,280-byte header and keeps
    the packed catalog outside the graph. Retain P beside B for the
    collector and privileged recipients. Preserve v2 and v3 with their
    original owners. Never infer edges for an old list.
-4. **Finish opening retained roots.** Move G bootstrap to the same
+3. **Finish opening retained roots.** Move G bootstrap to the same
    [opener](../cell/selection.h) as C init. Borrow a typed Program for
    an independently funded start. Check refusal, retry, late children
    and confirmation. Keep the installation's public catalog separate
    from the executable graph. Remove the last publication path when
    its callers are gone.
 
-5. **Prepare bare launches at build time.** Use the [same checked
+4. **Prepare bare launches at build time.** Use the [same checked
    requirements](lang_plan.md#where-to-compile) to produce a selection
    per host root. Keep a standalone leaf convenient. Scope explicit
    native fixture edges to one launch. Test a nested worker and two
@@ -229,7 +229,7 @@ for all three.
    catalog cache pins, indexed asset masks and retries, `PROGRAM_PUBLISH`,
    `PROGRAM_ASSETS` and the global program array and lookup with their
    last callers.
-6. **Delete privileged resolution with its last caller.** Remove
+5. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
    allocation and queue reservation, init's `target_request` handlers
    and the [compiler and runtime wait](lang_plan.md#starting-a-prepared-child)
@@ -308,13 +308,18 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 If I already prepared the reviewed root for RPi5-a, send its
 [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
 with the request. The Pi must be able to return to it offline after
-the builder and all its cache entries disappear. Verify the first
+the builder and all its cache entries disappear. Each B covers one
+complete flat executable. The Pi can hold it contiguously even if
+the builder [shared immutable ranges](shared-code.md) with other
+programs. Reopen with those unrelated programs absent. Verify the first
 [delayed start](system.md#retaining-a-selection) after collection
 and rollback. Check the worker's actual digest and refusal of a
 sibling outside the caller's reach.
 
-**Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
-boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
+**Today.** `./run.sh dev` boots checkout binaries and bypasses the slots.
+[`./run.sh dev installed`](running.md#use-an-installed-development-desktop)
+seeds a separate profile once and reopens its selected system.
+A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
 while applications run. Home can [request local review](running.md#boot-a-local-g-system)
 of a commit on main. Today the operator approves preparation and selection

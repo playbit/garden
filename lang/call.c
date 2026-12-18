@@ -162,14 +162,14 @@ static uint32_t type_from_word(struct checker* ck, uint32_t tok, uint32_t* c) {
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
         if (k == 0 || at(ck, k)->kind != N_NAME) {
-            check_error(
-                ck,
-                5,
-                "UnknownType",
-                "cap takes Memory, Channel, Any, Display, Input or Clipboard");
+            check_error(ck, 5, "UnknownType", "cap takes a capability kind, prog T or prog0");
             return TY_ERR;
         }
         *c = at(ck, k)->next;
+        if (!at(ck, k)->a && tok_is(ck, at(ck, k)->tok, "prog"))
+            return type_new(ck, TY_PROGRAM, type_from_exprs(ck, c), 0);
+        if (!at(ck, k)->a && tok_is(ck, at(ck, k)->tok, "prog0"))
+            return type_new(ck, TY_PROGRAM, TY_UNIT, 0);
         return resolve_cap_name(ck, at(ck, k)->tok);
     }
     return resolve_type_name(ck, tok);
@@ -1374,10 +1374,13 @@ uint32_t check_start(struct checker* ck, uint32_t n, int kind) {
             return TY_ERR;
         }
         uint32_t p = check_expr(ck, head, 0, 0, NULL);
-        if (ck->types[p].kind != TY_PROG) {
+        if (ck->types[p].kind != TY_PROG && ck->types[p].kind != TY_PROGRAM) {
             if (p != TY_ERR)
                 check_error(
-                    ck, 8, "Type", "spawn prog takes the main function of a program or a prog");
+                    ck,
+                    8,
+                    "Type",
+                    "spawn prog takes a main function, a prog or a program capability");
             return TY_ERR;
         }
         uint32_t arg = ck->types[p].a;

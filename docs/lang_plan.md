@@ -168,6 +168,9 @@ Each demonstration should leave the current system usable.
    Compare outputs, diagnostics and guest behavior across the language
    suite. Keep the [C backend](source-build.md) as a control while
    moving optimization and native code generation into the G compiler.
+   The [native compiler plan](native_compiler_plan.md) starts with
+   `sys.runtime`, then covers SSA optimization, ARM64 code generation,
+   linking and the two native rebuilds.
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,
@@ -245,23 +248,11 @@ automatic preparation.
 
 #### Starting a prepared child
 
-**G4 target.** Use [`cap prog T` and `cap prog0`](system.md#program-capabilities-in-g)
-for prepared entries. Keep `prog T` and `prog0` copyable. Accept either
-target with the existing `spawn prog p arg` or `spawn prog p ()` syntax,
-including names and bindings. Derive arity and argument checks from
-the target. Reject a wrong value, a moved target and a move of the
-borrowed target in the same start. Preserve ownership across argument
-evaluation, including expressions that suspend.
-
-Use one ordinary attachment. Exercise `rchan cap prog OpenFile` and
-`opt cap prog rchan Grant`. Reuse transfer, optional slots and scope
-cleanup. Reject encoding, persistence and fabrication from a digest.
-Keep the interface in the structural argument hash, including Channel
-direction and the difference between no argument and an empty array.
-An unused generic parameter disappears from [structural hashing](lang.md#the-two-hashes).
-An optional record containing a handle also falls outside today's
-[message rules](lang.md#messages-are-flat). Avoid requiring a record
-with both P and an untyped handle at every call.
+The checker and C backend support [typed program capabilities](system.md#program-capabilities-in-g).
+The [guest test](../tests/start/typed.g) borrows a received entry,
+moves fresh grants and checks cancellation and repeated starts.
+Use the same checked argument type, structural hash and single handle
+slot in the native backend.
 
 Prove a common preparation service can return a typed reply without
 knowing application declarations. Check the requested declaration at
@@ -270,7 +261,7 @@ Run C and native backend callers against each other's workers. Cover
 `prog0`, a moved Channel and [OpenFile](../src/std/open_file.g).
 Keep the service boundary open until the experiment works end to end.
 
-Lower `spawn prog` to one admission. Evaluate the argument once, pack
+Extend the single admission used by prepared starts to bare identities. Evaluate the argument once, pack
 and submit without a resolution wait. An absent P gives `None` and drops
 the moved argument once. Retain the wait for child startup. Delete the
 [generated resolution call](../lang/cco.c), `g_resolve_program`,
@@ -290,19 +281,15 @@ code into `std` need not put it in every cell. Preserve the selected
 [runtime and executable identities](source-build.md#where-a8g-and-g2-meet)
 when different revisions run together.
 
-First count resident immutable pages already shared by starts of one
-binary. Then count additional identical pages across different binaries
-in a running desktop. Separate padding and zeros. Measure the effects of
-addresses, layout and relocations, the cost of finding and mapping matches,
-and reclamation when one user exits. Require byte equality and compatible
-permissions. Keep sharing independent of source resolution, authority and
-lifetime. Defer a shared-library ABI until measurements justify one.
-
-The [desktop census](measurements/executable-pages.md) found no equal
-pages across 16 distinct programs. The [native layout experiment](measurements/native-shared-code.md)
-found a common range by choosing placement before relocation.
-[Sharing native code](shared-code.md) describes what to preserve during
-N7 and how to test independent builds and live memory use afterward.
+Keep each executable complete and statically linked. A G namespace
+organizes source. It requires no installed library or runtime binding.
+After [N7](native_compiler_plan.md#keep-placement-separate-from-relocation),
+compare independent function placement, immutable data layout and
+eliminating redundant code [in parallel](shared-code.md#plan-after-n7).
+Measure a desktop, concurrent revisions and a dedicated device.
+Try one extra frozen range only if the estimates justify a live test.
+Require a net resident saving, independent reclamation and offline
+starts with the same [prepared selection](system.md#retaining-a-selection).
 
 ## Other deferred work
 

@@ -20,14 +20,26 @@ type Record = rec
   more arr 160 byte,
   start u32,
   end u32
-type Boot = rec kind u32, input opt cap Input
+-- The Display and Input slots of sys_boot_message from init.
+type Boot = rec
+  kind u32,
+  header arr 252 byte,
+  display opt cap Display,
+  input opt cap Input,
+  unused arr 96 byte
 fn main boot rchan Boot = {
   let records = std.input.events Record
-  let m = try recv boot
+  let first = try recv boot
+  assert first.display
+  var m = try recv boot
   assert m.input
   for _ in 0..2 {
     let r = try recv records
     print r.kind " " r.code " " r.value " " r.x " " r.y "\n"
   }
+  if let input = m.input then {
+    assert std.input.caret input (u32 1) (u32 2) (f32 0.25) (f32 0.5) (f32 0.1) (f32 0.25)
+    assert !(std.input.caret input (u32 1) (u32 2) (f32 0) (f32 0) (f32 0.1) (f32 2))
+  } else panic "missing input"
   exit 0
 }

@@ -1,0 +1,74 @@
+-- The final argument is the view. Its creation can depend on effects of
+-- evaluating the offset and each stored operand, including buffer growth.
+fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let id = op.id
+  if id == input.BLIT then {
+    let src = take s
+    let len = s.extra[s.count]
+    let dst = take s
+    let n = s.extra[s.count]
+    guard f s (emit f s { op = EQ, ty = BOOL, a = n, b = len }) true id
+    put s dst
+    put s src
+    put s n
+    return invoke f s p.move 3 input.UNIT
+  }
+  if id >= input.SHA && id <= input.GHASH then {
+    let dst = aggregate.slot f s p.table.types[op.ty].size
+    put s dst
+    let aes = id == input.AES
+    if !invoke f s p.builtin[id] (op.imm + 1) (if aes then I32 else input.UNIT) then return false
+    if aes then {
+      let ok = take s
+      let zero = emit f s { op = CONST, ty = I32 }
+      guard f s (emit f s { op = NE, ty = BOOL, a = ok, b = zero }) true id
+    }
+    put s dst
+    return true
+  }
+  if id == input.FENCE then {
+    fence f s
+    return true
+  }
+  let base = take s
+  let len = s.extra[s.count]
+  let ty = if id == input.WRITE_BYTES || id == input.ATOMIC_STORE || id == input.ATOMIC_CAS then op.imm else op.ty
+  let size = p.table.types[ty].size
+  let next = if id == input.ATOMIC_CAS then take s else 0
+  let value = if id == input.READ_BYTES || id == input.ATOMIC_LOAD then 0 else take s
+  let off = take s
+  guard f s (emit f s { op = FITS, ty = BOOL, a = off, b = len, imm = size }) true id
+  let ptr = emit f s { op = BYTEADDR, ty = PTR, a = base, b = off, imm = size }
+  if id == input.READ_BYTES then {
+    put s (aggregate.read f s ptr ty)
+    return true
+  }
+  if id == input.WRITE_BYTES then {
+    fence f s
+    return aggregate.assign f s p ptr ty value 0
+  }
+  if size > 1 then guard f s (emit f s { op = ALIGNED, ty = BOOL, a = ptr, imm = size }) true (id + 16)
+  let result = emit f s { op = ALOAD + id - input.ATOMIC_LOAD, ty = (if op.ty == input.UNIT then MEM else op.ty), a = ptr, b = value, c = next, d = s.path.slots[0], imm = ty }
+  if op.ty == input.UNIT then s.path.slots[0] = result else {
+    s.path.slots[0] = emit f s { op = MEMRESULT, ty = MEM, a = result }
+    put s result
+  }
+  true
+}
+
+fn fence f ref Func, s ref Builder = {
+  s.path.slots[0] = emit f s { op = BARRIER, ty = MEM, d = s.path.slots[0] }
+}
+
+fn atomic op int -> bool = op >= ALOAD && op <= ACAS
+
+fn valid f ref Func, v Value -> bool = {
+  if f.entry != 0 || f.values[v.d].ty != MEM then return false
+  if v.op == BARRIER then return v.ty == MEM && v.a == 0 && v.b == 0 && v.c == 0
+  let ptr = f.values[v.a]
+  if ptr.op != BYTEADDR || !input.integer v.imm || ptr.imm != input.width v.imm / 8 then return false
+  if v.op == ALOAD then return v.ty == v.imm && v.b == 0 && v.c == 0
+  if f.values[v.b].ty != v.imm then return false
+  if v.op == ACAS then return v.ty == BOOL && f.values[v.c].ty == v.imm
+  v.c == 0 && v.ty == (if v.op == ASTORE then MEM else v.imm)
+}

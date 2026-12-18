@@ -1,8 +1,8 @@
 /* lang/test/num_test.c: lang/num.c against the host's C library, built with
  * the host clang under ASan and UBSan and run by the Makefile on every
- * build. num_parse must give the bits strtod gives the same text, num_g17
- * the bytes snprintf writes for "%.17g" and num_fmod the bits fmod gives,
- * NaNs included.
+ * build. num_parse and num_parse32 must match strtod and strtof bit for
+ * bit. num_g17 must match snprintf for "%.17g" and num_fmod must match
+ * fmod, NaNs included.
  *
  * The texts read are in the literal syntax lang reads (lang/lex.c),
  * digits, a point and digits, so a text of printf's with an exponent is
@@ -72,6 +72,13 @@ static int shown(void) {
 /* ---- the three checks ------------------------------------------------- */
 
 static void check_parse(const char* text) {
+    float want32 = strtof(text, NULL);
+    float got32 = num_parse32(text, (uint32_t)strlen(text));
+    if (memcmp(&got32, &want32, sizeof got32) != 0) {
+        if (shown())
+            printf("num_parse32(\"%s\") = %a, strtof %a\n", text, got32, want32);
+        fail();
+    }
     double want = strtod(text, NULL);
     double got = num_parse(text, (uint32_t)strlen(text));
     if (bits_of(got) != bits_of(want)) {
@@ -280,6 +287,16 @@ static void check_halfway(const struct dec* a, const struct dec* b) {
 static void halfways(void) {
     static struct dec a;
     static struct dec b;
+    /* Ties and their immediate decimal neighbours in binary32. */
+    dec_of(0.0, &a);
+    dec_of(0x1p-149, &b);
+    check_halfway(&a, &b);
+    dec_of(1, &a);
+    dec_of(1 + 0x1p-23, &b);
+    check_halfway(&a, &b);
+    dec_of(FLT_MAX, &a);
+    dec_of(0x1p128, &b);
+    check_halfway(&a, &b);
     /* Zero and the smallest subnormal; the largest double and 2^1024. */
     dec_of(0.0, &a);
     dec_of(of_bits(1), &b);

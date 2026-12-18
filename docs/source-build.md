@@ -332,14 +332,15 @@ later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 
-A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
-copies the binary into private Memory, validates its `GRNPRG4` trailer
-and refuses duplicate code hashes. For a bare target, `CELL_SPAWN` resolves
-the code hash in `struct sys_cell_spawn`, then checks the expected argument
-type, namespace bindings, name and requested attachment rights against the
-selected binary and the caller's capabilities.
-Publishing a target requires the boot operator's authority.
-[Lookup and admission](source.md#11-finding-programs)
+[Bare starts](running.md#bare-starts) carry a selection per root. Bedrock
+checks the digest of each loaded file, validates program trailers and uses
+the managed selection rules for direct masks, duplicate identities and
+reachability. A raw native caller without a trailer can hold a scope but
+cannot itself be called by program hash. For a line with init, restarting
+the exact same frozen boot Memory at the same length retains its selection.
+Each child starts with only its own reachable rows. The argument type,
+namespace bindings, name and requested attachment rights are still checked
+at [admission](source.md#11-finding-programs).
 
 **Managed spawn.** G evaluates the target and argument once and tries
 `CELL_SPAWN`. A selected caller can start only a reachable entry by P.
