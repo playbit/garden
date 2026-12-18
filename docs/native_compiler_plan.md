@@ -535,17 +535,20 @@ executable offline, with no new loader mode, provider table or ABI.
 
 #### Smaller native functions
 
-Qualify [one epilogue per function](measurements/native-returns.md)
-for app frames larger than 16 bytes. Keep each return's cleanup and
-result moves. Remember the first restore offset after those moves.
-Branch later returns there with the encoder's existing range check.
-Leave minimum frames, single exits, diagnostics and the runtime page
-alone. No new optimization pass or fixup list is needed.
+[Shared restores](measurements/native-epilogues.md) apply to app frames
+larger than 16 bytes. Each return keeps its cleanup and result moves.
+The first emits the restore and RET inline. Later returns branch to
+its first restore instruction with the ordinary checked branch encoder.
+Minimum frames, single exits, diagnostics and the runtime page keep
+their previous sequences.
 
-Time Sketch's first canvas directly in the guest. The observer's
-80 ms polling interval obscured the result. Require paired controls,
-the full native suite, the existing execution budget and unchanged
-results, fault locations and stack behavior before adoption.
+```mermaid
+flowchart LR
+    A[First exit] -->|Cleanup and result in x0 and x1| R[Restore saved registers, FP, LR and SP]
+    B[Later exit] -->|Own cleanup and result in x0 and x1| J[Local B]
+    J -->|Same frame| R
+    R -->|RET| C[Caller]
+```
 
 Separately measure factoring the padding and cursor update in
 [`std.wgpu.put` and `text`](../src/std/wgpu.g) into one ordinary

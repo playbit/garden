@@ -6,6 +6,3 @@ _build/size/compiler.bin: _build/size/src/sys/compiler/arm64.g $(APP_OBJS)
 	$(APP_CC) -c $@.c -o $@.o
 	$(APP_LD) $(APP_OBJS) $@.o -o $@.elf
 	$(OBJCOPY) -O binary $@.elf $@
-
-_build/size/n7-coro.o: _build/size/n7-coro.c
-	$(APP_CC) -c $< -o $@
