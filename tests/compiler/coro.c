@@ -2500,6 +2500,8 @@ static void retire_ends(struct channel* ch, const uint8_t* src) {
     for (int i = 0; i < n; ++i) {
         int64_t value;
         memcpy(&value, src + (ch->size ? fields[i] & ~7u : 0), 8);
+        if (ch->size && (fields[i] & 3) == 3 && value <= 0)
+            continue; /* A refused loan remains with its lender. */
         if (!app_cap_drop(value))
             fail("drop: invalid queued endpoint\n");
     }
@@ -2555,7 +2557,15 @@ static int64_t send_record(
             for (int i = 0; i < count; ++i) {
                 int64_t end;
                 memcpy(&end, src + (fields[i] & ~7u), 8);
-                cell_assert((fields[i] & 3) != 3 && end < 0);
+                /* A private queue can hold an owned handle as is.
+                 * Only Bedrock can admit a loan and arrange its return. */
+                if ((fields[i] & 3) == 3) {
+                    if (end > 0)
+                        continue;
+                    retire_ends(ch, src);
+                    return 0;
+                }
+                cell_assert(end < 0);
                 if (end == handle(RX, index_of(h), ch->generation)) {
                     retire_ends(ch, src);
                     return 0;

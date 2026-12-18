@@ -18,7 +18,29 @@ fn read_bytes input ref Input, rx rchan arr byte = {
   assert input.n == 19 && input.pending.len == 3 && input.pending[1] == 119
 }
 
+type Local = rec memory opt cap Memory, reply opt wchan int
+
+-- A private queue deeper than SYS_CHANNEL_DEPTH carries both an
+-- owned Memory and a local endpoint. Retire unread grants on close.
+fn private = {
+  let tx, rx = channel Local 17
+  let reply, answer = channel int 1
+  try send tx Local { memcreate 4096, Some (clone reply) }
+  try send tx Local { memcreate 8192, Some reply }
+  drop tx
+  {
+    var item = try recv rx
+    drop rx
+    let writer = if let w = item.reply then w else panic "missing writer"
+    let memory = if let m = item.memory then m else panic "missing Memory"
+    try send writer (memsize memory)
+  }
+  assert (try recv answer) == 4096
+  if recv answer then panic "retained writer"
+}
+
 fn main = {
+  private ()
   -- The second transferable queue needs more slots than remain
   -- in the private arena. Both queues must enforce the wire limit.
   let first, left = channel arr byte 16

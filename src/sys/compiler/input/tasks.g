@@ -223,7 +223,6 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
       if x.id != FIXED_CHANNEL || elem.kind != layout.RECORD then return false
       var slots = arr MESSAGE_FIELDS int
       if !fields t x slots then return false
-      for i in 0..slots.len { if slots[i] % 4 == 3 then return false }
     } else if x.id == PACKED_CHANNEL then {
       if !packed t x.imm then return false
     } else if x.id == SIZED_CHANNEL then {

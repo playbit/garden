@@ -2054,9 +2054,6 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 if (info->shape != SH_FIXED || info->size > SYS_MSG_MAX || info->has_slice
                     || info->has_ref || !record_roles(w, elem, &shape, &checked, false))
                     return false;
-                for (uint32_t roles = shape; roles; roles >>= 2)
-                    if ((roles & 3) == 3)
-                        return false;
                 return record(w, e, LITERAL, INT, 0, depth)
                     && record(
                            w,
