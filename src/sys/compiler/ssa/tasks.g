@@ -461,11 +461,6 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id >= input.MAIL_PREFETCH && op.id <= input.MAIL_SHARE then return invoke f s symbol op.imm op.ty
   if op.id == input.MAIL_VALID then return invoke f s symbol 1 BOOL
-  if op.id == input.MAIL_PADDED then {
-    let size = if op.imm == input.UNIT || layout.dynamic p.table op.imm then 0 else p.table.types[op.imm].size
-    put s (aggregate.literal f s size)
-    return invoke f s symbol 4 BOOL
-  }
   if op.id == input.RECV_PACKET then {
     let result = p.table.types[op.ty]
     let packet = aggregate.slot f s result.size

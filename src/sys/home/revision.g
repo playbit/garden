@@ -3,7 +3,7 @@
 -- stay alive until the ordered gateway reply finishes.
 const WINDOWS int = 3
 
-type Step = enum#u32 Idle#0 | Entry#1 | Listing#2 | Showing#3 | Creating#4 | Reading#5 | Saving#6
+type Step = enum#u32 Idle#0 | Entry#1 | Listing#2 | Showing#3 | Creating#4 | Reading#5 | Saving#6 | Testing#7
 
 type Page = rec
   id int,
@@ -158,6 +158,7 @@ fn sendone g ref std.gateway.Gateway, id int -> bool = {
     }
     Creating => gateway.sourceat g gateway.SourceOpen gateway.SOURCE_BASE p.session p.branch "" "" "" 0 p.pin
     Reading => gateway.source g gateway.SourceSessions 0 p.session "" "" "" ""
+    Testing => gateway.sourceat g gateway.SourceHash gateway.SOURCE_IF_SESSION p.session p.branch "sketch.window.main" "" "" 0 check
     Saving => gateway.sourceat g gateway.SourcePut (gateway.SOURCE_IF_SESSION | gateway.SOURCE_DEFINITION) p.session p.branch p.selected "" p.code[0..p.field.len] 0 check
     Idle => false
   }
@@ -186,6 +187,10 @@ fn answer id int, result int, text str, err str = {
       p.field.len = 0
     }
     if result == std.gateway.SOURCE_CHANGED then tell p "This draft changed elsewhere. Copy your edits before reloading." else if real.cut then tell p "This definition or listing is too large to display." else if err.len > 0 then tell p err else tell p "Source could not complete this request."
+    return
+  }
+  if step == Testing then {
+    if text.len < 65 || text[64] != 32 || !look.ishex text[0..64] then tell p "No Sketch entry in this draft." else trial.choose p (look.unhex text[0..64])
     return
   }
   if step == Creating || step == Saving then {
@@ -268,7 +273,7 @@ fn answer id int, result int, text str, err str = {
 
 fn canclose id int -> bool = {
   let p = page id
-  if p.step != Idle then return false
+  if p.step != Idle || trial.preparing () && data.same trial.branch p.branch then return false
   if p.editing then {
     tell p "Save or cancel this edit before closing."
     return false
@@ -514,7 +519,7 @@ fn view p ref Page, w int, h int = {
       ui.box { w = ui.FILL, row = true, h = 40, padx = 16, gap = 8, across = ui.Center } {
         ui.icon (if saved then ui.icons.Lock else ui.icons.Branch) false
         ui.cuttitle (if saved then "Saved program" else "Private branch") look.BLACK ui.Start
-        if p.step != Idle then ui.text (if p.step == Saving then "Saving..." else "Loading...") look.GREY else if saved && p.field.len > 0 then {
+        if p.step != Idle then ui.text (if p.step == Saving then "Saving..." else if p.step == Testing then "Checking draft..." else "Loading...") look.GREY else if saved && p.field.len > 0 then {
           if look.button 5 "Customize..." true then customize p
         } else if p.editing then {
           if look.button 6 "Cancel" false then {
@@ -524,11 +529,12 @@ fn view p ref Page, w int, h int = {
           }
           if look.button 7 "Save Draft" true && p.step == Idle then ask p Saving
         } else if !saved && p.field.len > 0 then {
-          if look.button 8 "Edit Definition" true then {
+          if !(trial.preparing () && data.same trial.branch p.branch) && look.button 8 "Edit Definition" false then {
             p.editing = true
             p.focus = true
             tell p ""
           }
+          if files.available () then trial.button p
         }
       }
       ui.box { w = ui.FILL, h = ui.FILL, clip = true, color = look.WHITE } {
@@ -588,16 +594,23 @@ fn view p ref Page, w int, h int = {
 }
 
 fn paste text str, overflow bool = {
-  if naming != 0 && clip.asked (ref namefield) then {
-    if overflow || !std.ui.paste (ref namefield) input text then {
+  use std.ui
+  if trial.phase == trial.Keep && clip.asked (ref trial.field) then {
+    if overflow || !ui.paste (ref trial.field) trial.input text then {
+      trim trial.message
+      data.addtext (ref trial.message) "Could not paste this name."
+      ui.again ()
+    }
+  } else if naming != 0 && clip.asked (ref namefield) then {
+    if overflow || !ui.paste (ref namefield) input text then {
       trim warning
       data.add128 (ref warning) (if overflow then "Paste is too long for this branch name." else "Could not paste this name.")
-      std.ui.again ()
+      ui.again ()
     }
   } else if frame.iscode (frame.front ()) then {
     let p = page (frame.front ())
     if p.editing && p.step == Idle && clip.asked (ref p.field) then {
-      if overflow then tell p "Paste is too large for this definition." else if !std.ui.paste (ref p.field) p.code text then tell p "Could not paste this text."
+      if overflow then tell p "Paste is too large for this definition." else if !ui.paste (ref p.field) p.code text then tell p "Could not paste this text."
     }
   }
 }

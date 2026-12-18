@@ -14,22 +14,6 @@ static struct g_chan* g_bedrock_record(uint64_t h, int recv) {
     return (struct g_chan*)0;
 }
 
-#if G_PADDED
-/* The input protocol is chosen once, before processing (including stashing)
- * any message. Ordinary receivers retain their original exact-size check. */
-G_RT int g_bedrock_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind) {
-    const struct g_msgt* m = &g_msgs[ch->tag];
-    if (!ch->bedrock || ch->bedrock_r == 0 || ch->closed_r || m->take || prefix < 4
-        || prefix >= m->size || m->size > SYS_MSG_MAX
-        || (ch->prefix != 0 && (ch->prefix != prefix || ch->full_kind != full_kind)))
-        return 0;
-    ch->prefix = (uint16_t)prefix;
-    ch->full_kind = full_kind;
-    return 1;
-}
-
-#endif
-
 /* Verify a message against its descriptor before importing any handles.
  * Return 2 for delivery into direct and 1 for a parked receiver, stash
  * or discard. Return 0 to leave an unsolicited message at the head if
@@ -50,22 +34,6 @@ static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void*
     int64_t              n = (int64_t)e->size;
     const uint8_t*       payload = e->payload;
     int                  ok = !(ch->strict && ch->malformed);
-#if G_PADDED
-    if (ch->prefix == 0) {
-        ch->prefix = UINT16_MAX;
-    } else if (ok && ch->prefix != UINT16_MAX) {
-        uint32_t kind = 0;
-        if (n >= 4)
-            memcpy(&kind, payload, sizeof kind);
-        ok = n == (kind == ch->full_kind ? m->size : ch->prefix);
-        if (ok && n == ch->prefix) {
-            memcpy(g_bounce, payload, (size_t)n);
-            memset(g_bounce + n, 0, (size_t)(m->size - n));
-            payload = g_bounce;
-            n = m->size;
-        }
-    }
-#endif
 #if G_CONTROL_TAG
     /* KVR predates tagged grants. Populate the optional slots locally
      * before ordinary channel validation and ownership transfer. */

@@ -8,7 +8,7 @@
 --
 -- The window and its loop:
 --
---     std.ui.window (ref grants) -> std.ui.Window      once: the ring, the tile's size, the icons sent
+--     std.ui.window (ref grants) -> std.ui.Window      once: the ring, the tile's size
 --     std.ui.windowon out wchan std.scene.Msg, inbox rchan std.scene.Msg -> std.ui.Window
 --                                    the same on a Channel to the compositor handed to
 --                                    the program, in place of the boot endpoint: a
@@ -163,7 +163,8 @@
 -- program that does something of its own then; shadow, the box's shape
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
 -- deviation in units. spread grows the shadow on each edge before
--- blurring. shadowx and shadowy move it right and down. The box's
+-- blurring. shadowx and shadowy move it right and down. With shadowpixels,
+-- spread and both offsets are whole device pixels. The box's
 -- own clip does not cut it; backdrop, glass: the box is filled with what the
 -- display shows under it, blurred by a Gaussian of that standard
 -- deviation in units, with the box's color over it.
@@ -352,6 +353,7 @@ type Box = rec
   shadowx f32,
   shadowy f32,
   spread f32,
+  shadowpixels bool,
   shadowcolor u64,
   square u32,
   fade f32,
@@ -449,8 +451,7 @@ type El = rec
   drags bool,
   lit bool,
   color u64,
-  icon icons.Icon,
-  white bool,
+  flipy int,
   resource arr 32 byte,
   srcx int,
   srcy int,
@@ -516,7 +517,11 @@ global winh int = 0
 -- a home's show must not name.
 global mycell int = -1
 
-global iconname arr 32 byte = arr 32 byte
+-- Assets acquired during description go to the scene before its nodes.
+-- Hold the Memory until the frame is acknowledged, the name for the window.
+global assets buffer 1 Asset
+
+global iconimage image.Image
 
 -- The key of the next element, mixed with its parent's in place of its
 -- place among its siblings: what keeps a row its nodes when rows come
@@ -1349,13 +1354,25 @@ fn wide s str -> int = latin.width s (latin.medium ())
 fn widetitle s str -> int = latin.width s (latin.semibold ())
 
 -- Icon i of std.ui.icons, black, or white when white is set.
-fn icon i icons.Icon, white bool = {
+fn icon i icons.Icon, white bool = sizedicon i white icons.SIZE
+
+fn sizedicon i icons.Icon, white bool, size int = {
   let e = add IconElement
   if e < 0 then return
-  els[e].icon = i
-  els[e].white = white
-  els[e].b.w = icons.SIZE
-  els[e].b.h = icons.SIZE
+  if iconimage.w == 0 then {
+    let a = icons.asset ()
+    iconimage = image.Image { a.desc.hash, int a.desc.w, int a.desc.h }
+    push assets a
+  }
+  let tile = int (u32 i)
+  els[e].resource = iconimage.name
+  els[e].srcx = icons.srcx tile
+  els[e].srcy = icons.srcy tile white
+  els[e].flipy = icons.srcy tile (!white)
+  els[e].srcw = icons.PX
+  els[e].srch = icons.PX
+  els[e].b.w = size
+  els[e].b.h = size
 }
 
 -- A box with no children that shows the picture of the client of cell c,
@@ -1685,7 +1702,7 @@ fn widths provisional bool = {
 
 fn hugw i int = {
   let kind = els[i].kind
-  if kind == TextElement then els[i].hw = latin.wide i else if kind == IconElement then els[i].hw = icons.SIZE else {
+  if kind == TextElement then els[i].hw = latin.wide i else {
     let inner = if els[i].b.row then els[i].cw + gaps i else els[i].cw
     els[i].hw = bound (base els[i].b.w (inner + 2 * padw i)) els[i].b.minw els[i].b.maxw
   }
@@ -1796,7 +1813,7 @@ fn bounded j int, share int, wide bool -> int = if wide then bound share els[j].
 
 fn hugh i int = {
   let kind = els[i].kind
-  if kind == TextElement then els[i].hh = latin.height i else if kind == IconElement then els[i].hh = icons.SIZE else {
+  if kind == TextElement then els[i].hh = latin.height i else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
     els[i].hh = bound (base els[i].b.h (inner + 2 * padh i)) els[i].b.minh els[i].b.maxh
   }
@@ -2095,7 +2112,7 @@ fn want i int = {
   o.pressed = els[i].b.pressed
   if els[i].kind == IconElement && (o.hover != 0 || o.pressed != 0) then {
     o.flip = true
-    o.flipy = f32 (icons.srcy (int (u32 els[i].icon)) (!els[i].white))
+    o.flipy = f32 els[i].flipy
   }
 }
 
@@ -2283,23 +2300,13 @@ fn emit i int = {
     let _ = queue (claim (mix me 1) me) n 0 0
     return
   }
-  if kind == ImageElement then {
+  if kind == ImageElement || kind == IconElement then {
     var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, resource = els[i].resource }
     n.source[0] = f32 els[i].srcx
     n.source[1] = f32 els[i].srcy
     n.source[2] = f32 els[i].srcw
     n.source[3] = f32 els[i].srch
-    let _ = queue (claim (mix me 1) me) n 0 0
-    return
-  }
-  if kind == IconElement then {
-    let icon = int (u32 els[i].icon)
-    var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 icons.SIZE, h = f32 icons.SIZE, resource = iconname }
-    n.source[0] = f32 (icons.srcx icon)
-    n.source[1] = f32 (icons.srcy icon els[i].white)
-    n.source[2] = f32 icons.PX
-    n.source[3] = f32 icons.PX
-    if queue (claim (mix me 1) me) n 0 0 then want i
+    if queue (claim (mix me 1) me) n 0 0 && kind == IconElement then want i
     return
   }
   let ww = max 0 els[i].w
@@ -2369,10 +2376,20 @@ fn emit i int = {
   }
   if shadowed then {
     let b = ref els[i].b
-    let d = b.spread
-    var edges = radii
-    for j in 0..4 { if edges[j] > 0 then edges[j] = edges[j] + d }
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = width + 2 * d, h = height + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = width, h = height, radii = radii, color = b.shadowcolor, blur = b.shadow }
+    if b.shadowpixels then {
+      n.flags = scene.NODE_PIXEL_SHADOW
+      n.source[0] = b.shadowx
+      n.source[1] = b.shadowy
+      n.source[2] = b.spread
+    } else {
+      let d = b.spread
+      n.x = ox + b.shadowx - d
+      n.y = oy + b.shadowy - d
+      n.w = width + 2 * d
+      n.h = height + 2 * d
+      for j in 0..4 { if radii[j] > 0 then n.radii[j] = radii[j] + d }
+    }
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
@@ -2668,7 +2685,7 @@ fn sweeps pass int, id int -> Swept = {
     if !lifted id then return NoRecord
     sent[id].n.parent = 0
     let was = sent[id].n
-    if was.paint == scene.ImagePaint && !scene.samename was.resource iconname then sent[id].n = scene.Node { id = was.id, kind = scene.Box, x = was.x, y = was.y, w = was.w, h = was.h, order = was.order }
+    if was.paint == scene.ImagePaint && !scene.samename was.resource iconimage.name then sent[id].n = scene.Node { id = was.id, kind = scene.Box, x = was.x, y = was.y, w = was.w, h = was.h, order = was.order }
     puts = puts + 1
     return PutRecord
   }
@@ -2823,8 +2840,12 @@ fn again = {
 -- a release with no click put after the inputs that wait, so that its
 -- button's up, which the compositor sends to the node it pressed, is no
 -- click even when the same press is back under that node's id.
+-- Even the first ring flush can present nodes that name this image.
 fn frame w ref Window, body (fn) = {
   describe { body () }
+  for i in 0..assets.len {
+    let _ = sendresource (clone w.out) assets[i].desc (clone assets[i].object)
+  }
   if let r = w.remote then {
     changes { remove id n bytes =>
       loop {
@@ -3150,7 +3171,7 @@ fn window grants ref std.start.Grants -> Window = {
 
 -- The window on a Channel to the compositor that the program was handed,
 -- out and inbox its two ends: the ring made and sent, the tile's size
--- asked, the icons sent. Ends the cell when there is no
+-- asked. Ends the cell when there is no
 -- compositor at the other end.
 fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   let ring = try memcreate scene.RING_SIZE
@@ -3160,15 +3181,16 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
-  start info (icons.send (clone out))
+  start info
   Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
 }
 
-fn start info scene.Info, icons arr 32 byte = {
+fn start info scene.Info = {
   winw = int info.w
   winh = int info.h
   mycell = int info.cell
-  iconname = icons
+  iconimage = image.Image { }
+  trim assets
   if sent.len == 0 then push sent Sent { n = scene.Node { kind = scene.Group } }
   freehead = 0
   freecount = NODES
@@ -3180,7 +3202,7 @@ fn start info scene.Info, icons arr 32 byte = {
 fn flush w ref Window = {
   try send w.out (encode scene.Up { kind = scene.MsgPresent })
   inflight = true
-  while inflight { handle (try recv w.inbox) }
+  while inflight { message (try recv w.inbox) }
 }
 
 -- ---- Input ----
@@ -3289,6 +3311,14 @@ fn keyed -> bool = focus != 0 && focus == fieldbefore
 -- a canvas's list the scene had no room for, which the log says
 -- (listfull); any other is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
+  let presented = inflight
+  message m
+  if presented && !inflight then trim assets
+}
+
+-- A flush handles input and waits for a partial frame inside changes.
+-- Only the final acknowledgement retires the description's assets.
+fn message m scene.Msg = {
   if let kind = scene.kind m then {
     match kind {
       scene.MsgFrame => {
@@ -3402,8 +3432,9 @@ fn pointer p scene.Pointer = {
 
 type Asset = rec desc scene.Resource, object cap Memory
 
-fn sendasset ch wchan scene.Msg, a Asset -> arr 32 byte = {
-  let r = a.desc
-  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some (clone a.object))
+fn sendasset ch wchan scene.Msg, a Asset -> arr 32 byte = sendresource ch a.desc (clone a.object)
+
+fn sendresource ch wchan scene.Msg, r scene.Resource, object cap Memory -> arr 32 byte = {
+  try sendraw ch (encode scene.Up { kind = scene.MsgResource, resource = r, tag = 1 }) (Some object)
   r.hash
 }

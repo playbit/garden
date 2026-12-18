@@ -13,7 +13,7 @@ type Boot = rec
   tx opt wchan arr byte,
   rx opt cap Mailbox,
   port opt cap Mailbox,
-  pad arr 32 byte,
+  pad arr 24 byte,
   fullinc u64
 
 const RECORD_MAX int = 0x100000
@@ -310,9 +310,7 @@ fn sourceport state ref State, device cap Mailbox = {
 }
 
 -- Init grants the services before the operator port starts the event loop.
-fn main initial rchan Boot = {
-  var boots = initial
-  assert std.mailbox.padded boots 384 (u32 BootExited)
+fn main boots rchan Boot = {
   var state = State { sourceCell = -1, boots = clone boots }
   for msg in boots {
     var b = msg

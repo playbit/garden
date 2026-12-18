@@ -198,17 +198,19 @@ void bedrock_flush_due(void);
 /* A listed record lost its last holder. Wake the walk even on a clean store. */
 void bedrock_walk_due(void);
 /* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
- * a flush's begin and its end, and around every print. bedrock_locked is for
- * assertions. */
+ * a flush's begin and its end. Console records have their own lock.
+ * bedrock_locked is for assertions. */
 void bedrock_lock(void);
 void bedrock_unlock(void);
-/* Give a registered contender a turn between bounded batches. Called
+/* Allow one slow win per contender at the start of a handoff. Called
  * with the lock, returns with it. End cell lending first if serving a
  * doorbell. Revalidate anything that could change across the unlock. */
 void bedrock_batch_break(void);
 /* The mappings this hold of the lock let go of so far, unmapped now, in
  * the hold: for the machine's room, where it would refuse (bedrock/room.c). */
 void bedrock_unmap_now(void);
+/* Under the lock, can another thread still be releasing extents? */
+bool bedrock_unmapping(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
  * for a cell's thread, BEDROCK_THREAD_FLUSH for the flush thread (TPIDR_EL0,
  * set at clone). The flush thread's is no cell's however many cells there

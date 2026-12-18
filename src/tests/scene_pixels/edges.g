@@ -114,6 +114,29 @@ fn clips g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
   if way == 3 then for i in 0..2 { paint.release g textures[i] }
 }
 
+-- Each shadow moves a distant edge back to pixel 5. Four quarter-black
+-- Plus Darker draws subtract all of white without taking a group target.
+fn shadows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target = {
+  use std.scene std.paint
+  scene.store.clearnodes 0
+  put { id = 1, kind = scene.Box, w = 8, h = 8, color = WHITE } ""
+  for i in 0..4 {
+    let id = u32 (2 + i * 2)
+    put { id = id, kind = scene.Group, order = 1, blend = scene.PlusDarker } ""
+    var n = scene.Node { id = id + 1, parent = id, kind = scene.Box, flags = scene.NODE_PIXEL_SHADOW, x = 5592407, w = 1, h = 8, color = 0x3400000000000000 }
+    n.source[0] = -16777216
+    put n ""
+  }
+  place 59 3
+  assert frame.scopen == 4 && frame.targetbytes == 0
+  scene.store.draw g fonts frame paint.Screen { f32 W, f32 H, 3 } target.view
+  paint.part g target.view
+  assert paint.sdr.capture g target actual[0..BYTES]
+  for x in 4..9 {
+    assert load u64 actual ((W + x) * 8) == (if x >= 5 && x < 8 then BLACK else WHITE)
+  }
+}
+
 fn main startup cap Mailbox = {
   use std.wgpu
   wgpu.run startup { g =>
@@ -134,6 +157,7 @@ fn main startup cap Mailbox = {
       }
       for way in 0..4 { clips g fonts target axis way }
     }
+    shadows g fonts target
     print "scene_pixels: wide edges, borders and clips matched on both axes\n"
   }
 }

@@ -138,9 +138,10 @@ closure.
 
 ### Cell completion and observation
 
-**Design target, 2026-12-14.** The result of a cell belongs to its
-Cell capability. A change in resource availability belongs to the
-resource. A slow observer must never delay reclamation or slot reuse.
+**Design target.** Completion is a private result on the owning Cell.
+A change in resource availability belongs to the resource. A manager
+can observe the live collection without receiving the results of its
+members. A slow observer must never delay teardown or slot reuse.
 [Today's global reporting](m6.md#5-cells-at-run-time) still holds ended
 slots when init falls behind. [Transition plan](cells_plan.md#23-retire-global-exit-reporting)
 
@@ -179,7 +180,10 @@ finishes, even if the owner has a full completion queue. Keep the
 result on the [Cell object](mailbox.md#6-cell_fork-and-the-cell-object)
 until taken or abandoned. Dropping the last owning handle requests a
 stop and gives up observation. A supervisor that needs the result keeps
-the handle while requesting shutdown.
+the handle while requesting shutdown. An accepted stop request alone
+proves neither completion nor return of a loan. Retire a connection
+on closure or explicit revocation according to its contract. Closing
+a sending endpoint alone cannot revoke grants held by a live client.
 
 ## 2) What a cell is, so that it can move
 
