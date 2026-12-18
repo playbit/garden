@@ -83,7 +83,12 @@ fn load bytes str, off int -> T
 }
 """)
         yield "declaration", "probe.main", freeze(tree, "probe.main")
+        (tree / "lib.g").write_text("fn get n int -> int = n\n")
         for label, source in (
+                ("field_call", """fn helper x int = channel (lib.get x)
+fn main = { let _ = sourceof helper }"""),
+                ("type_call", """fn helper = channel (load cap Memory)
+fn main = { let _ = sourceof helper }"""),
                 ("signature", """type Box T = rec v T
 fn helper = { let _, _ = channel (Box (cap prog cap Memory)) 1 }
 fn main = helper ()"""),
@@ -108,6 +113,14 @@ fn main = { let _ = load.y () + helper (Local { 1 }) }
 """)
         yield "field", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+        word = "w" * 590
+        (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
+        yield "long_local", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""fn helper = arr 1 print
+fn shadow print int = arr 1 print
+fn main = { let _ = sourceof helper; let _ = sourceof shadow }
+""")
+        yield "printer_word", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
     for name in ("tests.hello.main", "tests.compiler.rebuild.main", "sys.home.main"):
@@ -299,6 +312,8 @@ def bad_bindings(peer):
     args = b"\x01fn main = @f" + b" { }" * 8000 + b"\n"
     entry = group(member(b"main", args, (b"f", digest(callee))))
     reject("too many visible bindings", entry, args, callee, params)
+    long_word = b"\x01fn main = channel " + b"x" * 585 + b"\n"
+    reject("unresolved source name", group(member(b"main", long_word)), long_word)
     shadow = b"\x01fn nop = nop ()\n"
     reject("expected an absolute source reference", group(member(b"nop", shadow)), shadow)
     decl = b"\x01fn nop -> int\n"

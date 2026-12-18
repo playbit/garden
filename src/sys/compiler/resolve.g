@@ -69,6 +69,7 @@ fn intrinsic word str -> bool = {
 -- stored form would then have an @ and an edge. A lower-case constant
 -- is a unit, visible only after a number.
 fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str, field bool -> u32 = {
+  if word.len > 64 then return 0
   let ns = s.spaces[s.definitions[int r.current - 1].ns]
   var name = arr 584 byte
   var end = ns.end - ns.start
@@ -169,7 +170,7 @@ fn type_run r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref par
       id = n.next
       continue
     }
-    if n.kind == parse.Call then {
+    if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Name then {
       push_task r TypeArg id
       return n.next
     }
@@ -280,8 +281,8 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- Use a work stack so prefix chains and long statement lists have
 -- no effect on the host or guest call stack. A restore task closes
 -- exactly the bindings introduced inside one lexical scope.
--- The local hid the global during reach. A type word
--- clears the local binding without adding an edge.
+-- A local in type position hides a declaration during reach. The
+-- type word clears that local binding without adding a global edge.
 fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   while r.top != 0 {
     r.top = r.top - 1
@@ -307,13 +308,9 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
       }
       TypeWord => {
         let word = parse.spelling input (int n.token)
-        if n.kind != parse.Name || n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full || input.tokens[int n.token].kind != lex.Lower then push_task r Visit id else {
-          let hidden = visible r b s p input word false
-          if hidden != 0 then {
-            if local r p input word == 0 then return "expected an absolute source reference"
-            r.refs[int n.token] = hidden
-          } else if !intrinsic word && local r p input word == 0 then return "unresolved source name"
-        }
+        if n.kind == parse.Name && n.a == 0 && (n.token == 0 || input.tokens[int n.token - 1].kind != lex.Full) && input.tokens[int n.token].kind == lex.Lower && local r p input word != 0 then {
+          r.refs[int n.token] = visible r b s p input word false
+        } else push_task r Visit id
         continue
       }
       TypeArgs => {
@@ -322,10 +319,10 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
         continue
       }
       TypeArg => {
-        if n.kind == parse.Call then {
+        if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Name then {
           let head = p.nodes[int n.a]
           push_task r TypeWord n.a
-          if head.kind == parse.Name && head.a == 0 && (head.token == 0 || input.tokens[int head.token - 1].kind != lex.Full) && parse.constructor (parse.spelling input (int head.token)) && visible r b s p input (parse.spelling input (int head.token)) false == 0 then {
+          if head.kind == parse.Name && head.a == 0 && (head.token == 0 || input.tokens[int head.token - 1].kind != lex.Full) && input.tokens[int head.token].kind == lex.Lower && visible r b s p input (parse.spelling input (int head.token)) false == 0 then {
             let word = parse.spelling input (int head.token)
             if lex.same word "cap" && n.b != 0 && p.nodes[int n.b].kind == parse.Name then {
               push_task r Kind n.b
