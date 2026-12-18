@@ -1406,6 +1406,34 @@ header-only file. The current contents of `main` cannot change that choice.
 The same open path applies to creations and copies. An existing session selects its
 own opening hash.
 
+**Programs → Sketch** lists the launcher's default and installed Sketch
+revisions. Each drawing shows its saved hash and, while open, the hash
+used by its view. **Show Source** in the inspector follows the saved hash
+through an alias. The Drawing menu follows the open view instead. Neither
+reads the current definition with the same name on `main`.
+
+```mermaid
+flowchart LR
+  File[Cypress Cove] -->|Saved hash| Pin[Read-only program]
+  View[Drawing menu] -->|Open view hash| Pin
+  Pin -->|List or show| Code[Verified definitions]
+  Pin -->|Customize| Copy[Pen width]
+  Copy -->|Save Draft with expected session state| Draft[Local Source session]
+  Programs -->|Open or raise| Copy
+```
+
+**Customize** starts a private draft from the exact program closure,
+including its dependencies. The copy has no project history. It lives
+in a local Source session on a new branch with no commits. The session
+stays local, though its immutable objects can replicate with the
+[Source store](source.md#5-history-sync-and-merge). Up to three
+source windows keep their selection and edits independently. **Save Draft**
+replaces one definition and checks the session's base and working tree.
+If the draft changed elsewhere, the text stays available to copy before
+cancelling the edit and reloading. Programs and Sources both reopen saved
+drafts. Saving a draft leaves the default, existing drawings and their
+open views alone.
+
 If the pin is missing on explicit Open, Home offers **Get and Keep**.
 It shows the file, exact source hash and access the program will get.
 Confirmation uses [Add](sharing.md#follow-one-hash) with that hash.

@@ -299,8 +299,10 @@ const NAMESPACE_MAX int = 1047200
 type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplaceAll#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29 | SourceBuild#30 | SourceOnDemand#33
 
 const SOURCE_AFTER u32 = 1
+const SOURCE_BASE u32 = 2
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
+const SOURCE_DEFINITION u32 = 65536
 const SOURCE_TREE u32 = 16384
 const SOURCE_REFS u32 = 8192
 const SOURCE_HEAD u32 = 32768

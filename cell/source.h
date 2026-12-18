@@ -102,17 +102,24 @@ enum source_ap_op {
 /* A request's flags. */
 #define SOURCE_AFTER \
     0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
-#define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
+/* IMPORT: base holds the exported commit. SHOW/LIST/OPEN: base is a pinned
+ * function source hash. Read its closure without a ref, or seed a fresh
+ * session on an unborn ref. SHOW with empty name prefixes the entry's
+ * definition with its qualified name and a newline. */
+#define SOURCE_BASE    0x2
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
 /* SHOW: return the namespace's own editable G text, including comments.
  * Empty name selects the root. Child namespaces have their own text. */
 #define SOURCE_NAMESPACE 0x80
-#define SOURCE_TREE      0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
-#define SOURCE_HEAD      0x8000 /* LOG: only the first commit hash, empty if none */
-#define SOURCE_REFS      0x2000 /* FIND: include places that refer to each match */
-#define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
+/* SHOW: only the editable definition. PUT with IF_SESSION: replace just
+ * the existing definition identified by its full name. */
+#define SOURCE_DEFINITION 0x10000
+#define SOURCE_TREE       0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
+#define SOURCE_HEAD       0x8000 /* LOG: only the first commit hash, empty if none */
+#define SOURCE_REFS       0x2000 /* FIND: include places that refer to each match */
+#define SOURCE_RESUME     0x1000 /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT, BUILD with LINK: require an ordinary
  * draft on ref where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an
  * unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
