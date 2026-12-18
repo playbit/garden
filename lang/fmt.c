@@ -65,7 +65,8 @@
 #define COLUMNS 100u
 #define INDENT  2u
 
-#define F_WRAP 1u /* blocks, matches and selects break, one item per line */
+#define F_LOOP 32u /* keep the comma distinguishing { x = 1, } from an assignment block */
+#define F_WRAP 1u  /* blocks, matches and selects break, one item per line */
 #define F_NB                                                    \
     2u /* a "{" would end the expression: a for, while or match \
           header; a construction or a block gets parentheses */
@@ -722,6 +723,8 @@ static int upper_name(const struct fmt* f, uint32_t n) {
 static void fmt_cons_fields(
     struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent, int broken) {
     uint32_t inner = broken ? indent + 1 : indent;
+    int      single = (flags & F_LOOP) && at(f, at(f, n)->a)->next == 0;
+    flags &= ~F_LOOP;
     for (uint32_t a = at(f, n)->a; a != 0; a = at(f, a)->next) {
         if (broken) {
             newline(f, inner);
@@ -735,7 +738,7 @@ static void fmt_cons_fields(
         } else {
             fmt_expr(f, a, P_OR, flags, inner);
         }
-        if (at(f, a)->next != 0 || broken) {
+        if (at(f, a)->next != 0 || broken || single) {
             put_s(f, ",");
         }
     }
@@ -912,7 +915,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             }
             break;
         }
-        case N_CONS:  fmt_cons(f, n, wrap, indent); break;
+        case N_CONS:  fmt_cons(f, n, flags & (F_WRAP | F_LOOP), indent); break;
         case N_BLOCK: fmt_block(f, n, wrap, indent); break;
         case N_UNARY: {
             /* "--" begins a comment (lang.md 2, "Lexical"), so a minus
@@ -988,13 +991,13 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             break;
         case N_LOOP:
             put_s(f, "loop ");
-            fmt_block(f, e->a, wrap, indent);
+            fmt_expr(f, e->a, P_STMT, wrap | F_LOOP, indent);
             break;
         case N_WHILE:
             put_s(f, "while ");
             fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
-            fmt_block(f, e->b, wrap, indent);
+            fmt_expr(f, e->b, P_STMT, wrap | F_LOOP, indent);
             break;
         case N_FOR:
             put_s(f, e->flags & NF_FOR_VAR ? "for var " : "for ");
@@ -1002,7 +1005,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_s(f, " in ");
             fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
-            fmt_block(f, e->b, wrap, indent);
+            fmt_expr(f, e->b, P_STMT, wrap | F_LOOP, indent);
             break;
         case N_LET:
             put_tok(f, e->tok);
