@@ -23,6 +23,10 @@ type Definition = rec
   first int,
   node u32,
   count int,
+  hash arr 32 byte,
+  edge u32,
+  reverse u32,
+  seen bool,
   ns int,
   token int,
   sibling int
