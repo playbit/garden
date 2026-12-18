@@ -820,6 +820,16 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # A constant can mention a record before any other demand for it.
+    text = b"\x01type Doc = rec x int, x int\n"
+    record = group(member(b"Doc", text))
+    decl = b"\x01const FIRST @Doc = @Doc { 1, 2 }\n"
+    first = group(member(b"FIRST", decl, (b"Doc", digest(record))))
+    main = b"\x01fn main = { let _ = @FIRST }\n"
+    root = group(member(b"main", main, (b"FIRST", digest(first))))
+    pack = lex.unit(root, main, first, decl, record, text)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
+
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
     main = b"\x01fn main = { let _ = @probe.doc }\n"
@@ -1068,6 +1078,7 @@ def bad_bindings(peer):
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
             (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
+            (b"x opt opt ref T = { }", b" x int = @take x", "incompatible argument"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         helper = b"\x01fn take " + signature + b"\n"
@@ -1078,7 +1089,8 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
-    for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"), (b"T", b"b.old[0..2]")):
+    for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"),
+                       (b"opt opt view T", b"b.old"), (b"T", b"b.old[0..2]")):
         helper = b"\x01fn fill v " + param + b" = { }\n"
         callee = group(member(b"fill", helper))
         source = b"\x01fn main b @Bag = @fill " + arg + b"\n"
@@ -1167,6 +1179,11 @@ def bad_bindings(peer):
     omitted(b"state @State", [(b"State", group(member(b"State", state)), state)], "duplicate enum tag")
     state = b"\x01type State = enum Good | Bad x packed int\n"
     omitted(b"s @State", [(b"State", group(member(b"State", state)), state)], "packed needs an enum")
+    alias = b"\x01type Maybe A = opt A\n"
+    omitted(b"x @Maybe byte", [(b"Maybe", group(member(b"Maybe", alias)), alias)], "takes no parameters")
+    for span in (b"int", b"cap Memory"):
+        alias = b"\x01type Bad = point " + span + b"\n"
+        omitted(b"x opt @Bad", [(b"Bad", group(member(b"Bad", alias)), alias)], "named numeric span")
     omitted(b"x int in missing", [], "in needs a view")
     record = b"\x01type Box = rec x ref int\n"
     box = group(member(b"Box", record))

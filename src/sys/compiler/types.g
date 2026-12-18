@@ -554,10 +554,6 @@ fn normalize t ref Table, s ref Source, start int = {
     let x = t.items[i]
     if x.kind == Alias then {
       let body = s.nodes[int x.a].a
-      if s.nodes[int body].kind == parse.NamedType then {
-        fail t "a named type is no second name"
-        return
-      }
       let value = read t s body x.b
       t.items[i].first = value
     }
