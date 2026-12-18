@@ -722,12 +722,14 @@ static int upper_name(const struct fmt* f, uint32_t n) {
 static uint32_t prefix_operand(const struct fmt* f, const struct node* e) {
     if ((e->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG) {
         const struct node* app = at(f, e->a);
-        if (app->kind == N_CALL && app->tok == e->tok + 1) {
+        if (app->kind == N_CALL) {
             /* Resolution removes the prog wrapper for a value target. */
             const struct node* head = at(f, app->a);
             uint32_t           target =
                 head->kind == N_CALL && (head->flags & NF_PROG_TARGET) ? head->b : app->a;
-            if (prec(f, target) == P_PREFIX)
+            /* A written call starts at its head or at a following ().
+             * Only the inserted call starts before the target. */
+            if (app->tok < at(f, target)->tok && prec(f, target) == P_PREFIX)
                 return target;
         }
     }
@@ -761,6 +763,7 @@ static int ends_in_await(const struct fmt* f, uint32_t n) {
  * before the next field or the closing brace. */
 static void fmt_cons_fields(
     struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent, int broken) {
+    uint32_t tail = f->tail;
     uint32_t inner = broken ? indent + 1 : indent;
     int      single = (at(f, n)->flags & NF_CONS_BARE) && at(f, at(f, n)->a)->next == 0
                    && (f->form == FMT_WRITTEN || !f->u->ref_ns || !f->u->ref_ns[n]);
@@ -771,8 +774,11 @@ static void fmt_cons_fields(
             put_s(f, " ");
         }
         uint32_t value = at(f, a)->kind == N_NAMED ? at(f, a)->a : a;
-        if (broken && !single && !at(f, a)->next && ends_in_await(f, value))
-            broken = 0;
+        if (broken) {
+            if (!single && !at(f, a)->next && ends_in_await(f, value))
+                broken = 0;
+            f->tail = broken ? 1 : tail + 2; /* "," or " }" and what follows */
+        }
         int      comma = at(f, a)->next != 0 || broken || single;
         uint32_t value_flags = flags | (comma ? F_COMMA : 0);
         if (at(f, a)->kind == N_NAMED) {
@@ -784,6 +790,7 @@ static void fmt_cons_fields(
             put_s(f, ",");
         }
     }
+    f->tail = tail;
     if (broken) {
         newline(f, indent);
         put_s(f, "}");
@@ -862,9 +869,7 @@ static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
         broken = passes(f, p);
         back(f, p);
     }
-    uint32_t tail = tail_set(f, broken ? 1 : f->tail); /* a broken field's "," */
     fmt_cons_fields(f, n, flags, indent, broken);
-    f->tail = tail;
 }
 
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
