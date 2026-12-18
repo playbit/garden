@@ -2862,13 +2862,15 @@ static void serve_range(struct cell* c, uint32_t n) {
         s.e = slot->e;
         s.f = slot->f;
         s.result = 0;
-        /* Run console output and executable verification on the owner's
-         * thread. Leave this slot pending and publish only the
-         * prefix already served. The owner's next step continues the same
+        /* Console output, executable verification and memory reclamation
+         * can keep a lender past its deadline. Leave the slot and the
+         * rest to the owner. Its next step continues the same
          * count even if a preceding op wrote into the ring header. */
         if (c->borrower != NULL
             && (s.op == SYS_OP_WRITE || s.op == SYS_OP_EXIT || s.op == SYS_OP_PANIC
-                || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_PUBLISH))
+                || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_PUBLISH
+                || s.op == SYS_OP_MEM_CREATE || s.op == SYS_OP_CELL_FORK
+                || s.op == SYS_OP_CELL_SPAWN))
         {
             c->owner_slots = n - i;
             lend_end(c->borrower);

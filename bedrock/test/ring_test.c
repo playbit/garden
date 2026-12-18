@@ -3695,7 +3695,7 @@ static void mail_ring(uint32_t slot, uint32_t thread, const struct sys_slot* ops
  * with A resumed by a third cell, C, on its own thread: the resume kicks
  * A's thread out of B's task for the deadline (cell_pause, lend_kick). A
  * waits again, for B's answer. */
-static uint32_t lends[6]; /* untimed; timed; paused and resumed by B or C; output; fault call */
+static uint32_t lends[7]; /* untimed, timed, two pause cases, output, fault call, admission */
 
 /* A capability to the Instance with WRITE, for CELL_PAUSE and ASSETS_BIND:
  * one c holds, or a new one where c holds none that handle finds (cell 1's,
@@ -3796,8 +3796,8 @@ static void wait_deadline_handoff(void) {
     CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &left, &right));
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 6 }) == 6);
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 6 }) == 6);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 7 }) == 7);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 7 }) == 7);
     struct sys_slot send_wait[] = {
         { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait, { .op = SYS_OP_CLOCK }
     };
@@ -3805,7 +3805,7 @@ static void wait_deadline_handoff(void) {
     struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
     struct sys_slot resume = pause;
     resume.c = SYS_RESUME;
-    for (uint32_t how = 0; how < 6; how++) {
+    for (uint32_t how = 0; how < 7; how++) {
         uint32_t timed = how != 0;
         if (how == 3) /* booted by the mailbox trace, its doorbells mail_op's alone */
             CHECK(
@@ -3825,6 +3825,24 @@ static void wait_deadline_handoff(void) {
         if (a->lent == NULL) { /* where a seed's world refuses the lend */
             CHECK(b->borrower == NULL);
             CHECK(!mail_step(1) && b->state == CELL_RUNNABLE); /* B's own thread: its WAIT, 1 */
+        } else if (how == 6) {
+            /* A's deadline can expire before B starts reclaiming. */
+            lends[how]++;
+            CHECK(!mail_step(0) && b->state == CELL_RUNNABLE);
+            uint32_t        pos = b->ring_tail;
+            struct sys_slot create = { .op = SYS_OP_MEM_CREATE, .a = SYS_BLOCK_SIZE };
+            host_pressure = true;
+            mail_ring(1, 0, &create, 1);
+            CHECK(!a->lent && !b->borrower && b->ring_tail == pos && host_pressure);
+            if (m.clock < until)
+                m.clock = until;
+            CHECK(!mail_step(0) && a->state == CELL_RUNNABLE && host_pressure);
+            CHECK(!mail_step(1) && !host_pressure);
+            int64_t h = b->ring->slots[pos].result;
+            CHECK(
+                h > 0
+                && mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }) == 0);
+            mail_ring(0, 0, &wait, 1);
         } else if (how == 5) {
             lends[how]++;
             CHECK(!mail_step(0) && b->state == CELL_RUNNABLE);
@@ -7910,7 +7928,7 @@ int main(int argc, char** argv) {
      * Display, its first byte's bit 2 clear (here seeds 1 to 15 and 32) */
     CHECK(
         lends[0] != 0 && lends[1] != 0 && lends[2] != 0 && lends[3] != 0 && lends[4] != 0
-        && lends[5] != 0);
+        && lends[5] != 0 && lends[6] != 0);
     printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
     return 0;
 }

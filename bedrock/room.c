@@ -361,7 +361,7 @@ static uint64_t cached_owed(void) {
 }
 
 /* No outstanding allocation, slot choice or transfer spans a break.
- * Only use cached upper bounds here. The final admission recounts if
+ * Prefer cached upper bounds. The final admission recounts if
  * necessary. Limit each request to one pool's worth of batches even if
  * another thread keeps filling the pool. */
 void room_recover(struct cell* c, uint64_t bytes) {
@@ -375,6 +375,13 @@ void room_recover(struct cell* c, uint64_t bytes) {
             break;
         uint64_t owe = cached_owed();
         uint64_t have = available();
+        /* The cached estimate can make even a whole pool look too
+         * small. Check actual promises and CPU lists before ruling it
+         * out, just as at final admission. */
+        if (!holds(have + capacity, owe, bytes)) {
+            owe = owed_recount();
+            have = available_with_cpu_pages(available());
+        }
         if (holds(have, owe, bytes))
             break;
         uint64_t need = owe + ROOM_KEPT + bytes - have;
