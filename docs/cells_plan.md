@@ -167,7 +167,7 @@ the stream. Keep the reporting code for each remaining caller.
 
 | Work | What replaces the report | What goes away |
 |---|---|---|
-| [G4 supervision](source_plan.md#supervise-each-launch-once) | Collect owned launches by Cell. Retire each attachment before reuse. | Slot-based start chains and duplicate display supervision |
+| [G4 supervision](source_plan.md#supervise-each-launch-once) | Implemented. Init consumes ENDED by handle. The G root supervises Home. | Slot-based start chains and duplicate display supervision |
 | [Watched launches](m6.md#targeted-completion-and-live-inspection) | Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
 | [Live inspection](m6.md#observing-the-live-cell-list) | Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
 | [Raw replication](kvr.md#progress-without-cell-exits) | Observe the collection, owner and allocator. | Exit-triggered rounds and init's name test |

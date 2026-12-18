@@ -844,13 +844,13 @@ sequenceDiagram
 
 ### One display attempt
 
-**G4 target.** [Init](../apps/init.c) currently hands Home's Cell to
-[the desktop root](../src/sys/desktop/root.g) but also starts recovery
-on a global exit. Give the root the whole decision. Its request for a
-fresh attempt can arrive before old attachments retire. Supply the
-next grants once retirement permits it, without a second report of
-Home's death. A packaged supervisor still holding its own Cell can
-[collect it directly](source_plan.md#supervise-each-launch-once).
+[Init](../apps/init.c) hands Home's Cell to
+[the desktop root](../src/sys/desktop/root.g). The root alone decides
+whether to request another attempt. Init retains the launch identity
+for checking the Display borrower and retiring the old attachments.
+The [handoff](source.md#desktop-services-and-authority) waits for
+returned grants and client completion. On packaged boots init keeps
+the display owner's Cell and [collects it directly](source_plan.md#supervise-each-launch-once).
 
 Retire each scene or GPU attachment by its own identity. A Channel
 that wholly owns a connection can signal its end by closing. Keep
