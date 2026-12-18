@@ -21,14 +21,16 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can we maintain Garden locally? | N8 rebuilds the system in G and recovers from a failed trial on hardware. |
 
-**Implemented through N5, with parts of N6 and N7 under test.**
+**Implemented through N7 in a test image.** The installed compiler
+still uses C and LLVM. N8 starts with the front end.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app
 functions. App code goes from verified SSA to instruction selection and
 register allocation. The [program suite](../tests/compiler/program.py)
 compares Hello, layout, data stack, arithmetic, atomic and persistence cases
-against separate controls. Its report lists unsupported programs explicitly.
+against separate controls. It also runs Home, Sketch and system services.
+Any unsupported operation fails the suite.
 The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
 pinned cell objects. Host LLD supplies the byte comparison.
 
@@ -39,10 +41,11 @@ request and a reply channel. The Linux worker still performs its startup
 handshake. The image omits the LLVM tools. The test uses the installed
 admission checks with a separate manifest for the test binaries. Production
 Source continues to send jobs to the existing worker. See the
-[run recipes](running.md#tests-by-subsystem) and
-[runtime measurements](measurements/native-runtime.md). The
-[app measurements](measurements/native-apps.md) compare local builds
-with verified hits for small programs, Sketch, Home and four services.
+[run recipes](running.md#native-g-compiler),
+[runtime measurements](measurements/native-runtime.md) and
+[N6 and N7 results](measurements/native-qualification.md) for coverage,
+remaining objects, code quality and the cost of a local build versus a
+verified hit.
 
 ## First program
 
@@ -417,20 +420,30 @@ flowchart LR
   Check the bytes against B separately. A matching interface alone cannot
   identify which build the person selected.
 
-The [native spawn helper](../tests/compiler/coro.c) issues one admission
-and follows the ordinary startup wait. Leave compilation, lookup,
-discovery and retries out of generated starts. Keep `prog T` and `prog0`
-as copyable 32-byte identities. Once the [shared front end and admission
-contract](lang_plan.md#starting-a-prepared-child) support `cap prog T`
-and `cap prog0`, borrow one Program handle through the same start,
-without a redundant P. Keep the target usable on refusal and success.
-Move the argument exactly once and give the child its own hold.
+The [native spawn helper](../tests/compiler/coro.c) issues one
+`SYS_OP_CELL_SPAWN` and follows the ordinary startup wait on success.
+A bare miss (`SYS_E_NO_PROGRAM`) retires the outgoing attachments and
+returns an empty result. The helper never asks for resolution, runs a
+compiler, looks in a cache or retries. The transitional C runtime can
+still request preparation on that miss.
 
-Test each caller against each backend's worker with no argument, a
-Channel and [OpenFile](../src/std/open_file.g). Require matching hashes,
-attachment order and direction, names, storage bindings and cleanup
-on refusal. Distinguish no argument from an empty array. Start twice
-with separate grants, drop the opener and exercise both children.
+Keep `prog T` and `prog0` as copyable 32-byte identities. Today
+[Bedrock](../bedrock/program.c) accepts a Program handle in
+`sys_cell_spawn.binary` and still checks P and the argument hash.
+When the [shared front end](lang_plan.md#starting-a-prepared-child)
+supports `cap prog T` and `cap prog0`, borrow one handle through the
+same start. Omit P only once the admission ABI allows it. Keep the
+target usable on refusal and success. Move the argument exactly once
+and give the child its own hold.
+
+The [mixed starts](../tests/compiler/catalog.py) cross C and native
+callers and workers in all four combinations using ordinary identities.
+They cover no argument, byte arrays, Channels, names, storage bindings,
+refusal cleanup and two [OpenFile](../src/tests/compiler/open_file.g)
+launches with separate grants. Sketch rejects the stale file revision
+and accepts the current one. Repeat with a borrowed Program when the
+language supports it. Distinguish no argument from an empty array and
+drop the opener while both children run.
 
 ### N7. Link flat binaries and qualify a guest build
 
@@ -445,6 +458,52 @@ sequence or reject them explicitly. Check entry, fault branch, flags,
 ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 [the binary contract](../cell/sys.h). Reproduce the separate
 [standalone runtime checks](../linux/compiler/guest.ld.S).
+
+#### Keep placement separate from relocation
+
+Keep one statically bound flat binary for N7. To measure whether
+independent builds of Sketch and Home could share immutable code, a
+later experiment must be able to change function placement **before**
+relocation. For example, moving a callee changes the displacement in
+Sketch's direct call even if both function bodies are otherwise identical.
+
+```mermaid
+flowchart LR
+    I[Checked concrete instance] -->|Job-local ID| F[Function body]
+    F -->|Offset, size and instruction templates| L[Flat layout]
+    F -->|Symbolic references| R[Resolve each site and target]
+    L -->|Section placements| R
+    R -->|Site PC, kind and target address| E[Encode relocation]
+    E -->|Patch private copy| B[Validate flat image]
+```
+
+- The [exporter](../tests/compiler/export.c) maps body ID `i` to the
+  definition and concrete graph instance at `entry[i-1]` and `graph[i-1]`.
+  Keep the stack plan and relative stack base with that association.
+  [G emission](../src/sys/compiler/program.g) uses the same ID for
+  the checked function and its body symbol. `cell_main`, `g2`, `g3`
+  and so on identify bodies only within this job. When a compiler-side
+  census needs stable identities, report the namespace and instance code
+  hash alongside each body in test output. Keep them out of the image.
+- Keep the [unrelocated object](../src/sys/compiler/arm64/object.g)
+  intact through layout. A single text section suffices. Preserve
+  each body's offset and size, instruction templates, reference sites,
+  targets and addends. A call names a symbol. Taking a function's
+  address names a function ID. Literal and global addresses name
+  offsets into different regions.
+- In the [linker](../src/sys/compiler/linker.g), `mark` selects live
+  sections and `layout` places them. Only the linker assumes that G
+  bodies move together. `relocation` derives the site offset and target
+  value from those placements. `fix` uses the resulting PC and target
+  to encode a branch or address pair in the private output buffer.
+  Validate templates, targets, alignment and range before publication.
+  Retain the byte comparison with host LLD for all four reference kinds.
+
+Any later sharing experiment must preserve static binding and offline
+starts. Keep selection by hash in preparation. N7 adds no loader mode,
+address reservations, shared-library ABI or second executable format.
+
+#### Qualification
 
 First compare the two layouts with the same native functions and
 runtime inputs. Then exercise the [Source build protocol](source-build.md)
