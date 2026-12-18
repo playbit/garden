@@ -105,7 +105,10 @@ def verify(image, table, target, page, expected_flags=0):
 
 def compare(peer, target, path, objects, page, abi=False, *, web=False):
     source = path.read_bytes()
-    writer = any(source[i] == 71 and source[i+2:i+4] == b"\3\0" for i in range(8, len(source), 16))
+    # A persistent root or a private record primitive writes the default
+    # store. The adjacent mailbox offer intrinsic (140) needs no store.
+    writer = any((op == 71 and site == 3) or (op == 37 and 125 <= ident <= 139)
+                 for op, site, ident in struct.iter_unpack("<HHH10x", source[8:]))
     spaces = next((i for i in range(8, len(source), 16) if source[i] == 88), 0)
     image = link(peer, target, source, bundle(objects), page, abi=abi, writer=writer and not spaces)
     obj = test.request(peer, target, source, mode=7 if abi else 9)

@@ -215,7 +215,8 @@ def identities(runtime, build, profile):
             # Exercise both value boot and a one-way channel with a
             # bound namespace. Compare their exact program and boot keys
             # against an independent traversal of the checked source.
-            for name, named, direction in (("tests.entry_bytes.main", 0, 1), ("tests.prog_writer.main", 1, 4)):
+            for name, named, direction in (("tests.entry_bytes.main", 0, 1), ("tests.prog_writer.main", 1, 4),
+                                           ("tests.fs_namespace.main", 1, 4)):
                 root, = dependencies.closure(name, tree)
                 key = re.findall(runtime["HASH"], garden("src", "hash", "main", name))[1]
                 assert root.digest.hex() == key
@@ -228,7 +229,9 @@ def identities(runtime, build, profile):
                 dependencies.verify(root, artifact)
                 assert struct.unpack_from("<HH", artifact, -68) == (named, direction)
                 flags, = struct.unpack_from("<I", artifact, 4)
-                if named:
+                if name == "tests.fs_namespace.main":
+                    assert flags == 1  # Private records require the default writer.
+                elif named:
                     # Two namespaces, one entry. Read both and write
                     # only the default one. The binding name is shared.
                     offset = flags - 0x40000000

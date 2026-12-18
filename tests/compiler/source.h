@@ -37,12 +37,9 @@ static int native_checked(
     /* The checked program carries its own boot type, program key,
      * access rows and asset list. The G driver checks and links them.
      * A raw store has a separate writer grant from persistent roots. */
-    if (ck->raw_store) {
-        out_put(g->err, "unsupported native raw store\n");
-        return 1;
-    }
     r->kind = 1;
     if (ck->storage_count == 1) {
+        r->writer = ck->raw_store != 0;
         for (uint32_t i = 0; i < ck->prog_count; i++)
             if (ck->defs[ck->prog[i]].kind == D_PERSIST)
                 r->writer = 1;

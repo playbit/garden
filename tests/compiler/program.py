@@ -50,6 +50,15 @@ def floats(compile):
 
 def roots(compile):
     path = BUILD / "roots.in"
+    # Roots and private records cannot own the same default store.
+    conflict = BUILD / "conflict.g"
+    conflict.write_text("persist count int\nfn main = {\n  count = recordretry 1\n  commit count\n}\n")
+    reason = "private records and persistent roots need separate stores"
+    result = subprocess.run(["_build/lang", "build", conflict], capture_output=True, text=True)
+    assert (result.returncode, result.stderr) == (2, f"E030 ?:0 Persistent {reason}\n")
+    subprocess.run([BUILD / "export", "--program", conflict, path], check=True)
+    compile(path.read_bytes(), reason)
+
     subprocess.run([BUILD / "export", "--program", "src", "tests.settings.main", path], check=True)
     data = path.read_bytes()
     # A scalar schema must match its destination. A commit of two roots

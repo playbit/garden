@@ -586,7 +586,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       p.builtin[id] = -1
     } else if id >= RECORD_MOUNT then {
       if !record.valid s p.table x then return false
-      p.records = true
+      if id == MAIL_OFFER then p.builtin[id] = -1 else p.records = true
     } else if id <= FENCE then {
       if !bytes.valid s p.table x then return false
     } else if !memory.valid s p.table x then return false

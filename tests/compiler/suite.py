@@ -10,6 +10,7 @@ from itertools import chain
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 
@@ -232,11 +233,37 @@ def layouts():
             yield Case("layout.limit64", (path,), lines)
 
 
+def access(elf):
+    data = subprocess.check_output([hello.LLVM / "llvm-objcopy", "-O", "binary", elf, "-"])
+    flags, = struct.unpack_from("<I", data, 4)
+    if flags < 4:
+        return flags
+    # Child tags are local to the compiler. Compare the main entry,
+    # every nonempty child grant and the namespace slots they address.
+    offset = (flags & ~3) - 0x40000000
+    assert 64 <= offset < len(data)
+    slots, entries = struct.unpack_from("<II", data, offset)
+    assert 2 <= slots <= 32 and entries > 0
+    start = offset + 8 + entries * 8
+    end = start + (slots - 1) * 65
+    assert end <= len(data)
+    root, *children = struct.iter_unpack("<II", data[offset + 8:start])
+    # C also emits the main coroutine as tag 1. Native tag 1 is
+    # reserved. Neither may hold authority beyond the main entry.
+    if children:
+        assert children[0] in ((0, 0), root)
+    grants = sorted(row for row in children[1:] if row != (0, 0))
+    return flags & 3, root, grants, data[start:end]
+
+
 def control(case):
     obj = OUT / (case.name + ".control.o")
     with obj.with_suffix(".c").open("wb") as f:
         subprocess.run(["_build/lang", "build", *case.args], stdout=f, check=True)
     elf = hello.link(obj, control=True)
+    expected = access(elf)
+    actual = access(OUT / (case.name + ".elf"))
+    assert actual == expected, (case.name, actual, expected)
     if Path(case.args[0]).is_dir():
         trailers = []
         for source in (obj, OUT / (case.name + ".o")):

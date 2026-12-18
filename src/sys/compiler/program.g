@@ -94,8 +94,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
     p.builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
     p.builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
     p.builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
-    p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   }
+  if p.builtin[input.MAIL_OFFER] != 0 then p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   p.builtin[input.RANDOM] = object.symbol obj "app_random"
@@ -272,6 +272,7 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
 }
 
 -- A scrub body also enters the C and assembly scrub wrappers.
+-- Private records own the default store even when there are no roots.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   use arm64.object
   var p = input.Program { }
@@ -330,10 +331,12 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       p.release_snapshot = object.symbol obj "app_snapshot_end"
     }
   }
+  obj.writer = p.records && obj.spaces == 0
   for i in 1..p.ng + 1 {
     let g = ref p.globals[i]
     if g.name == 0 then continue
     if g.schema != 0 && p.rootread == 0 then {
+      if p.records then return "private records and persistent roots need separate stores"
       p.rootread = object.symbol obj "app_root_read"
       p.commit = object.symbol obj (if p.children then "app_owner_commit" else "app_commit")
       obj.writer = obj.spaces == 0
