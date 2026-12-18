@@ -34,3 +34,26 @@ fn encode b str -> buffer 64 byte = {
 }
 
 const ALPHABET str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+-- Decode a hash or Blob ID. Each leading zero byte needs its own '1'.
+fn decode32 text str -> opt arr 32 byte = {
+  if text.len < 32 || text.len > 44 then return None
+  var zeros = 0
+  while zeros < text.len && text[zeros] == ALPHABET[0] { zeros = zeros + 1 }
+  if zeros > 32 then return None
+  var bytes = arr 32 byte
+  for c in text[zeros..text.len] {
+    var carry = 0
+    while carry < ALPHABET.len && ALPHABET[carry] != c { carry = carry + 1 }
+    if carry == ALPHABET.len then return None
+    for i in 0..32 - zeros {
+      let k = 31 - i
+      let v = int bytes[k] * 58 + carry
+      bytes[k] = byte (v % 256)
+      carry = v / 256
+    }
+    if carry != 0 then return None
+  }
+  if zeros < 32 && bytes[zeros] == 0 then return None
+  Some bytes
+}

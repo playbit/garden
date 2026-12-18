@@ -1,5 +1,6 @@
 """N8.1. Compare syntax before either compiler resolves names."""
 from pathlib import Path
+import re
 import struct
 import subprocess
 
@@ -19,8 +20,25 @@ def compare(control, result):
             continue
         assert i and j and j not in seen and a[i][:2] == b[j][:2], (i, j, a[i], b[j])
         seen.add(j)
-        work.extend(zip(a[i][2:], b[j][2:]))
+        # A storage namespace or field root is a token. An implicit
+        # enum tag is the ordinal. Everything else here is a node.
+        kind = a[i][0] & 255
+        for column in range(2, 7):
+            if (column == 3 and kind in (5, 11)) or (column == 5 and kind == 10):
+                assert a[i][column] == b[j][column], (a[i], b[j])
+            else:
+                work.append((a[i][column], b[j][column]))
     return len(seen)
+
+
+def declarations():
+    # Exercise the declarations in real source, independently of function bodies.
+    for directory in ("src/sys", "src/std", "src/sketch"):
+        rows = []
+        for path in sorted(Path(directory).rglob("*.g")):
+            rows.extend(re.findall(r"^(?:type|global|persist|const) .*(?:\n +.*)*",
+                                   path.read_text(), re.MULTILINE))
+        yield f"{directory} ({len(rows)} declarations)", "\n".join(rows)
 
 
 def check(peer):
@@ -40,6 +58,16 @@ def check(peer):
                        ("else", "fn f = if x then y -- comment\nelse z"),
                        ("ranges", "fn f = (a..b)..c == d..e"),
                        ("header assignment", "fn f = for i in if test then x = y { }"),
+                       ("function types", "fn call f (fn @ns.A, (fn) -> int, str), g (fn -> byte)"),
+                       ("nested", "type X = arr @sys.LIMIT (a.b.Pair (view byte) (arr 2 B))"),
+                       ("modifiers", "raw fn f\nscrub fn g = 0\npersist root T in user"),
+                       ("attributes", 'global buf arr 4 byte align 16 section "data"'),
+                       ("fields", "type T = rec a int deprecated, b view byte in a"),
+                       ("tags", "type X = enum#u64 A#0 | B#18446744073709551615 | C#0xff"),
+                       ("blob", 'const B str = blob "' + "1" * 32 + '"'),
+                       ("blob bytes", 'const B str = blob "' + "1" * 31 + '2"'),
+                       ("qualified", "fn f = @lib.sub.Pair { 1, lib.N }"),
+                       *declarations(),
                        ("last definition", "fn f = x\n" * 4096)):
         path.write_text(text)
         control = subprocess.check_output([test.BUILD / "syntax", path])
@@ -53,6 +81,13 @@ def check(peer):
         "fn f x arr 4byte = 0", "fn f = for i in x {}.x", "fn f = loop {}[1]",
         "fn f = x[a..b..c]", "fn main = { for i in 0..x..y { } }",
         "fn f = a == b..c..d", "fn f = if test Pair { x; fn h = 3 } then y",
+        'const B str = blob "' + "1" * 33 + '"',
+        'const B str = blob "' + "z" * 44 + '"',
+        "type X = enum#byte A#256", "type X = enum#u64 A#18446744073709551616",
+        "type X = enum#u16 A#0x10000", "type X = enum#i32 A#1", "type X = enum#byte A",
+        "type X = Pair opt int", "type X = @int", "type X = (fn int -> )",
+        "type X = rec value int in Y", "type X = arr lib.N @lib.", "scrub fn f",
+        "global g int align x", "persist g byte in A", "const B str = blob \"abc\"",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
