@@ -26,6 +26,11 @@ IDs and rebuild the public catalog. The build runs neither generator.
   The tool refuses
   when an icon has ink in the eight units around its cell.
 
+For the [outline experiment](../../docs/scene.md#outline-collections),
+keep this generator as the visual baseline. Track artwork by name and
+design box. Check holes, margins and thin strokes at several scales.
+Report missing or unsupported art before replacing the current set.
+
 ## Inter Variable
 
 `inter.py` embeds an unhinted variable TrueType subset of the upright
