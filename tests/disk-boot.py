@@ -47,8 +47,17 @@ def digest(file):
 def select(tmp, store, revision, visit):
     """Change a stopped store only through Garden's ordinary CLI."""
     name = "disk" + uuid.uuid4().hex[:8]
+    assert not any(BUILD.glob(name + ".*")), name
+    pid = BUILD / (name + ".pid")
     env = dict(os.environ, GARDEN_PROFILE=str(tmp))
     env.pop("GARDEN_BUILD_PORT", None)
+
+    def running():
+        try:
+            os.kill(int(pid.read_text()), 0)
+            return True
+        except (FileNotFoundError, ProcessLookupError):
+            return False
 
     def garden(op, *args, stdin=None):
         p = subprocess.run(
@@ -111,13 +120,8 @@ fn main boot Startup = {
         try:
             receipt = garden("activate", root)
             assert f"committed {root} to current" in receipt, receipt
-            pid = BUILD / (name + ".pid")
             deadline = time.monotonic() + 60
-            while pid.exists():
-                try:
-                    os.kill(int(pid.read_text()), 0)
-                except (FileNotFoundError, ProcessLookupError):
-                    break
+            while running():
                 assert time.monotonic() < deadline, "activation timeout"
                 time.sleep(0.05)
             log = (BUILD / (name + ".console")).read_text(errors="replace")
@@ -125,11 +129,17 @@ fn main boot Startup = {
                 -2300:
             ]
         except BaseException:
-            garden("halt")
+            if running():
+                garden("halt")
             raise
     finally:
         if link.is_symlink() and link.readlink() == store:
             link.unlink()
+        # Repository VMs keep their endpoints in _build even with a private
+        # profile. Activation powers off without the CLI removing its PID.
+        if not running():
+            for suffix in (".pid", ".pid.lock", ".sock", ".peer.sock", ".vault", ".console"):
+                (BUILD / (name + suffix)).unlink(missing_ok=True)
     assert store.stat().st_size == STORE
     return Selection(bedrock, init, root, code, binary)
 
