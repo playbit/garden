@@ -114,7 +114,7 @@ global status std.fs.Status
 global source arr 32 byte
 
 -- Only the live desktop services the gateway and file replies.
-fn available -> bool = if requests then data.live else false
+fn available -> bool = if requests then data.live else opening && data.live
 
 fn retained result int, text str = {
   if result != 0 || !real.starts text "ready locally" then return done (Some std.fs.Unavailable)
@@ -260,7 +260,7 @@ fn done result opt std.fs.Status = {
     let prior = findfile catalog[i].id
     catalog[i].interrupted = prior >= 0 && rows[prior].interrupted
   }
-  rows = catalog
+  if !opening || catalogvalid then rows = catalog
   listed = catalogvalid
   devices.refresh ()
   measure ()
