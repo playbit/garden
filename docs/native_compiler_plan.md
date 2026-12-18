@@ -23,9 +23,11 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
-**Implemented through N7 in a test image.** The installed compiler
-still uses C and LLVM. N8 starts by running a natively built compiler
-before changing how it reads and checks source.
+**Implemented through N8.0 in a test image.** The [standalone backend
+test](../tests/compiler/bootstrap.py) reproduced the complete compiler
+executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
+The C frontend still reads and checks source. The installed compiler
+still uses C and LLVM.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app
