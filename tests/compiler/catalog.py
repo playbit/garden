@@ -11,6 +11,7 @@ from pathlib import Path
 import dependencies
 import desktop_case
 import hello
+import models
 import vault
 
 ROOT = "tests.prog_spawn.main"
@@ -65,6 +66,7 @@ MEASURED = ("co_cache", "co_share", "lend_bench", "map_tile", "record_append", "
 CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
 CASES.update(vault.CASES)
+CASES.update((models.ASK, *models.SERVICES))
 CASES.update(desktop_case.CASES)
 DIRECT_LINK = "src.tests.direct_link.main"
 CASES.add(DIRECT_LINK)
@@ -78,6 +80,7 @@ def run(directory, control=False):
     devices(directory, versions)
     measured(directory, versions)
     vault.run(directory, versions)
+    models.unavailable(directory, versions)
     backpressure(directory, versions)
     desktop_case.run(directory, versions)
     framebuffer(directory, versions)

@@ -11,7 +11,8 @@ GATEWAY = "src.sys.gateway.main"
 SERVICE = "src.sys.vault.main"
 ENDING = "src.tests.vault_end.main"
 CLIENT = "src.tests.vault_client."
-CASES = {GATEWAY, SERVICE, ENDING, *(CLIENT + name + ".main" for name in ("first", "other", "reader"))}
+SPOIL = "src.tests.spoil.main"
+CASES = {GATEWAY, SERVICE, ENDING, SPOIL, *(CLIENT + name + ".main" for name in ("first", "other", "reader"))}
 
 
 def run(directory, versions):
@@ -19,17 +20,21 @@ def run(directory, versions):
     # The role data label and the client's ordinary persistent row survive.
     for variant, opposite in zip(versions, reversed(versions)):
         with tempfile.TemporaryDirectory(dir=directory) as tmp:
-            disk = Path(tmp).resolve().relative_to(Path.cwd()) / "store"
-            with disk.open("xb") as f:
-                f.truncate(2 << 30)
+            def store(name):
+                path = Path(tmp).resolve().relative_to(Path.cwd()) / name
+                with path.open("xb") as f:
+                    f.truncate(2 << 30)
+                return path
+
+            disk = store("store")
             boot(directory, disk, SERVICE, variant, opposite, True)
             boot(directory, disk, SERVICE, opposite, variant, False)
             # The external-stop fixture reaches sys.vault.kept by its
             # qualified name. It has its own disk, as in test-vault.py.
-            disk = disk.with_name("ending")
-            with disk.open("xb") as f:
-                f.truncate(2 << 30)
-            boot(directory, disk, ENDING, opposite, variant, True)
+            boot(directory, store("ending"), ENDING, opposite, variant, True)
+            # Only the local fixture gets the AP's grants. Give the invalid
+            # identity its own disk, with neither network nor real credentials.
+            boot(directory, store("spoil"), SPOIL, variant, opposite, True)
 
 
 def boot(directory, disk, role, service, client, fresh):
@@ -37,14 +42,20 @@ def boot(directory, disk, role, service, client, fresh):
     port = disk.parent / "unlock"
     endpoint = Path("_build", name + ".sock")
     console = directory / f"{role}{service}.{client}.{fresh}.log"
-    image = directory / f"{role}{service}.bin"
+    image = directory / f"{SERVICE if role == SPOIL else role}{service}.bin"
     (disk.parent / "vault.bin").write_bytes(image.read_bytes())
     gateway = directory / f"{GATEWAY}{service}.bin"
-    reader = directory / f"{CLIENT}reader.main{service}.bin"
-    words = ("console=hvc0 driver_async_probe=virtio-pci share=garden "
-             f"gateway=0 vault=1 first=2 prog0=/garden/{reader} -- "
-             f"/garden/{gateway} /garden/{disk.parent}/vault.bin /garden/_build/apps/init.bin")
-    print("vault", image, client, flush=True)
+    if role == SPOIL:
+        words = ("console=hvc0 driver_async_probe=virtio-pci share=garden "
+                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 dhcp=1 first=5 -- "
+                 f"/garden/{gateway} /garden/_build/apps/source.bin /garden/_build/apps/quicprovider.g.bin "
+                 f"/garden/{directory}/{SPOIL}{client}.bin /garden/{disk.parent}/vault.bin /garden/_build/apps/init.bin")
+    else:
+        reader = directory / f"{CLIENT}reader.main{service}.bin"
+        words = ("console=hvc0 driver_async_probe=virtio-pci share=garden "
+                 f"gateway=0 vault=1 first=2 prog0=/garden/{reader} -- "
+                 f"/garden/{gateway} /garden/{disk.parent}/vault.bin /garden/_build/apps/init.bin")
+    print("vault", role, image, client, flush=True)
 
     def cli(op, *args):
         return subprocess.check_output(["_build/garden", op, "-n", name, *args], timeout=30, text=True)
@@ -72,19 +83,23 @@ def boot(directory, disk, role, service, client, fresh):
                 sock.connect(str(port))
                 sock.sendall(b"\x00\x25\x01test" + bytes(range(32)))
                 assert sock.recv(8, socket.MSG_WAITALL) == b"\x00\x06\x01\x00test"
-                other = directory / f"{CLIENT}other.main{client}.bin"
-                cli("load", other)
-                wait("vault fixture has no grant")
-                wait("vault fixture raw reader kept its channel")
-                path = directory / f"{CLIENT}first.main{client}.bin"
-                digest = re.search(r"\b[0-9a-f]{64}\b", cli("push", path))[0]
-                cli("start", digest, "vault-test", "vault")
-                text = wait("vault fixture build 1 reads owner 1")
-                assert ("vault fixture quotas passed" in text) == fresh, text[-1500:]
-                if role == ENDING:
-                    sock.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
-                    wait("vault_end: ended on its unlock source's word")
-                    wait("was the vault: its items stay sealed until the next boot")
+                if role == SPOIL:
+                    wait("spoil: the identity does not read")
+                    wait("bedrock: cell 3: exit 0:")
+                else:
+                    other = directory / f"{CLIENT}other.main{client}.bin"
+                    cli("load", other)
+                    wait("vault fixture has no grant")
+                    wait("vault fixture raw reader kept its channel")
+                    path = directory / f"{CLIENT}first.main{client}.bin"
+                    digest = re.search(r"\b[0-9a-f]{64}\b", cli("push", path))[0]
+                    cli("start", digest, "vault-test", "vault")
+                    text = wait("vault fixture build 1 reads owner 1")
+                    assert ("vault fixture quotas passed" in text) == fresh, text[-1500:]
+                    if role == ENDING:
+                        sock.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
+                        wait("vault_end: ended on its unlock source's word")
+                        wait("was the vault: its items stay sealed until the next boot")
             cli("halt")
             assert vm.wait(timeout=15) == 0
             text = console.read_text(errors="replace")

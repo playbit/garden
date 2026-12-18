@@ -68,6 +68,36 @@ def prepare(directory, out):
 
 
 MAINS = ("tests.llm_gguf.main", "tests.llm_tok.main")
+ASK = "src.tests.llm_ask.main"
+SERVICES = ("src.tests.llm_engine.main", "src.sys.llm.main")
+
+
+def unavailable(directory, versions):
+    # Neither service can start without the pinned model. The real Home
+    # client must see no LLM channel on both the initial and recovery boots.
+    for version in versions:
+        for service in SERVICES:
+            client = f"/garden/{directory}/{ASK}{version}.bin"
+            words = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
+                     "home=0 gateway=1 gpu=2 fs=3 llm=4 first=5 -- "
+                     f"{client} /garden/{directory}/src.sys.gateway.main{version}.bin "
+                     "/garden/_build/apps/gpu.g.bin /garden/_build/apps/fs.g.bin "
+                     f"/garden/{directory}/{service}{version}.bin /garden/_build/apps/init.bin")
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                disk = Path(tmp).resolve().relative_to(Path.cwd()) / "store"
+                with disk.open("xb") as f:
+                    f.truncate(2 << 30)
+                log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
+                                               words, "2048", "4", "gpu=1", "wgpu=null",
+                                               f"agent={disk.parent}/guest.sock", f"share={Path.cwd()}",
+                                               f"disk={disk}"],
+                                              stderr=subprocess.STDOUT, text=True, timeout=60)
+            assert ": fault:" not in log and "cc-service:" not in log and "bedrock: cell 4:" not in log, log
+            assert log.count("init: cell 4 is not started: required resources unavailable") == 1, log
+            assert log.count(f"bedrock: cell 0: {client},") == 2, log
+            assert log.count("llm_ask: FAILED: no Channel to the llm cell: llm= on the line\n") == 2, log
+            assert log.count("bedrock: cell 0: exit 1:") == 2 and "bedrock: cell 11: exit 1:" in log, log
+            print("missing model", service, client, flush=True)
 
 
 def run(name, binary, out):

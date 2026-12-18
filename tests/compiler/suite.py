@@ -637,7 +637,12 @@ def run(compile):
     if all(rows[name]["status"] == "linked" for name in catalog.CASES):
         catalog.run(OUT, control=True)
         for name in catalog.CASES:
-            rows[name].update(status="ran", scenario="programs")
+            if name in models.SERVICES:
+                rows[name].update(runnable=False, admission="refused without model")
+            elif name == models.ASK:
+                rows[name].update(status="ran", scenario="missing model channel")
+            else:
+                rows[name].update(status="ran", scenario="programs")
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
     for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale"):
