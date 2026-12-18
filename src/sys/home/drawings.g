@@ -348,8 +348,9 @@ fn matches a std.session.Record, b std.session.Record -> bool = a.target.file ==
 -- Only a packaged boot without preparation uses its preloaded opener.
 -- Preparation is complete. An edited opener might never answer
 -- either half of the handshake. Do not strand the file worker.
+-- The picker can move to a different branch while this sheet is open.
 fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, id int, control wchan std.scene.host.Boot, selected std.session.Record, requested files.Action -> std.fs.Status = {
-  use std.fs std.open_file std.ap
+  use std.fs std.ap std.open_file
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
   let existing = files.attached selected.target.file
   let i = if existing >= 0 then existing else files.vacant ()
@@ -419,6 +420,7 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     active.service = Some child
     active.revision = selected.revision
     sheet.entry = selected.entry
+    sheet.sketch = tested || requested == files.KeepTrial || ap.equal selected.entry files.source
     sheet.original = selected.target.file
     return fs.Ok
   }

@@ -62,6 +62,7 @@ type Sheet = rec
   original int,
   scene u32,
   entry arr 32 byte,
+  sketch bool,
   unsaved bool
 
 global sheets arr VIEWS Sheet
