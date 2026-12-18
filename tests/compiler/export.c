@@ -237,7 +237,10 @@ enum intrinsic {
     MAIL_PREFETCH,
     MAIL_SUBMIT,
     MAIL_MANY,
-    MAIL_SHARE
+    MAIL_SHARE,
+    INPUT_WRITE,
+    INSTANCE_INSPECT,
+    INSTANCE_IDENTITY
 };
 enum kind {
     UNIT,
@@ -1836,6 +1839,19 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         bool frames = sys_at(b)->special == SB_FRAMES;
         return info->size == (frames ? 3 * sizeof(uint64_t) : sizeof(struct sys_input))
             && record(w, e, BUILTIN, type, frames ? DISPLAY_FRAMES : INPUT_EVENTS, wire_type(w, t));
+    }
+    if (!strcmp(name, "std.input.write"))
+        return read_base(w, e->b)
+            && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
+            && record(w, e, BUILTIN, type, INPUT_WRITE, 2);
+    if (!strcmp(name, "std.instance.identity"))
+        return record(w, e, BUILTIN, type, INSTANCE_IDENTITY, 0);
+    if (!strcmp(name, "std.instance.inspect")) {
+        uint32_t op = nodes[e->b].next, which = nodes[op].next;
+        uint32_t offset = nodes[which].next, dst = nodes[offset].next;
+        return read_base(w, e->b) && expression(w, op) && expression(w, which)
+            && expression(w, offset) && value(w, dst, type_new(ck, TY_VIEW, TY_BYTE, 0), false)
+            && record(w, e, BUILTIN, type, INSTANCE_INSPECT, 5);
     }
     if (!strcmp(name, "std.input.caret")) {
         for (uint32_t p = e->b; p; p = nodes[p].next)

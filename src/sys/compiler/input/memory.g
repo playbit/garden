@@ -27,6 +27,15 @@ fn valid s ref Check, table ref layout.Table, op Op -> bool = {
 -- Trust the device payload only as a plain value of its ABI size.
 fn device s ref Check, table ref layout.Table, op Op -> bool = {
   if !layout.valid table op.ty then return false
+  if op.id == INPUT_WRITE then return op.ty == INT && op.imm == 2 && pop s STR && pop s CAP
+  if op.id == INSTANCE_IDENTITY then {
+    let data = table.types[op.ty]
+    return op.imm == 0 && data.kind == layout.ARRAY && data.size == 16 && layout.element table op.ty == BYTE
+  }
+  if op.id == INSTANCE_INSPECT then {
+    if op.ty != INT || op.imm != 5 || !bytes.writable s table then return false
+    return pop s U64 && pop s U64 && pop s U32 && pop s CAP
+  }
   if op.id == INPUT_CARET then {
     if op.ty != BOOL || op.imm != 7 then return false
     for _ in 0..4 { if !pop s F32 then return false }

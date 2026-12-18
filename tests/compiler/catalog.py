@@ -36,9 +36,10 @@ SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "moti
           "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
+FIRST = "src.tests.compiler.device.main"
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {COMPOSITOR, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -111,6 +112,15 @@ def starts(directory, versions):
 
 
 def devices(directory, versions):
+    # The first cell gets the Instance and both Input directions.
+    for variant in versions:
+        binary = directory / f"{FIRST}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", "first=0", binary],
+                                      text=True, stderr=subprocess.STDOUT, timeout=60)
+        assert ": fault:" not in log and "bedrock: cell 11: exit 0:" in log, log[-1600:]
+        assert log.splitlines().count("device: inspected cell and input rights") == 1, log[-1600:]
+        print("device", binary, flush=True)
+
     script = directory / "button.input"
     script.write_text("300 move 100 80\n500 down left\n")
     for name in DEVICES:

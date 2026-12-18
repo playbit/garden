@@ -297,6 +297,22 @@ bool app_display_present(int64_t h, int64_t k, int64_t* out) {
     return true;
 }
 
+int64_t app_input_write(int64_t h, const uint8_t* data, uint64_t size) {
+    if (size % sizeof(struct sys_input))
+        return SYS_E_INVALID;
+    return hcall(SYS_OP_INPUT_WRITE, h, (uintptr_t)data, size / sizeof(struct sys_input), 0, 0, 0);
+}
+
+void app_identity(uint8_t* dst) {
+    const struct sys_boot_info* boot = (const struct sys_boot_info*)SYS_BOOT_INFO_IPA;
+    memcpy(dst, boot->identity, sizeof boot->identity);
+}
+
+int64_t app_inspect(
+    int64_t h, uint32_t op, uint64_t which, uint64_t offset, uint8_t* page, uint64_t size) {
+    return hcall(SYS_OP_INSTANCE_INSPECT, h, (uintptr_t)page, size, op, which, offset);
+}
+
 /* G passes f32 values as bits in general registers. */
 bool app_input_caret(
     int64_t h, uint32_t gen, uint32_t field, uint32_t x, uint32_t y, uint32_t w, uint32_t height) {

@@ -579,6 +579,14 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   if id >= input.MAIL_PADDED && id <= input.MAIL_SHARE then return tasks.lower f s p op
+  if id == input.INSTANCE_IDENTITY then {
+    let dst = aggregate.slot f s 16
+    put s dst
+    if !invoke f s p.builtin[id] 1 input.UNIT then return false
+    put s dst
+    return true
+  }
+  if id == input.INPUT_WRITE || id == input.INSTANCE_INSPECT then return invoke f s p.builtin[id] op.imm INT
   if id >= input.RECORD_MOUNT && id <= input.MAIL_OFFER then return record.lower f s p op
   if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p op
   if id == input.GET_BLOB then {

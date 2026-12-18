@@ -39,6 +39,9 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.DISPLAY_MAP] != 0 then p.builtin[input.DISPLAY_MAP] = object.symbol obj "app_display_map"
   if p.builtin[input.DISPLAY_PRESENT] != 0 then p.builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
   if p.builtin[input.DISPLAY_FRAMES] != 0 then p.builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
+  if p.builtin[input.INPUT_WRITE] != 0 then p.builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
+  if p.builtin[input.INSTANCE_INSPECT] != 0 then p.builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
+  if p.builtin[input.INSTANCE_IDENTITY] != 0 then p.builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
   if p.builtin[input.INPUT_CARET] != 0 then p.builtin[input.INPUT_CARET] = object.symbol obj "app_input_caret"
   if p.builtin[input.INPUT_EVENTS] != 0 then p.builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
   if p.replica then {
