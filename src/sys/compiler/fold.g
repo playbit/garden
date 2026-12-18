@@ -330,6 +330,7 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             types.fail t "definitions nest deeper than 64"
             return
           }
+          if nominal then types.validate t s body
           t.values[types.member s.definitions n.token].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }

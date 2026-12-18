@@ -33,6 +33,31 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
   u32 q.functions.len
 }
 
+fn unnamed t ref types.Table, ty u32 -> u32 = {
+  let x = t.items[int ty]
+  if x.kind != types.Alias then return ty
+  if t.items[int x.first].kind == types.Alias then x.plain else x.first
+}
+
+fn outer t ref types.Table, ty u32 -> types.Type = t.items[int (unnamed t ty)]
+
+fn through t ref types.Table, ty u32 -> types.Type = {
+  let x = outer t ty
+  if x.kind == types.Ref then outer t x.a else x
+}
+
+fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
+
+-- Across a single outer name, the two types have the same
+-- representation. Only a quantity can supply an unnamed number.
+fn across t ref types.Table, src u32, dst u32, wanted bool -> bool = {
+  let a = unnamed t src
+  let b = unnamed t dst
+  if a != b || a == src == (b == dst) then return false
+  let k = t.items[int a].kind
+  wanted && src != a || fold.maximum k == 0 && k != types.Float && k != types.F32
+}
+
 type Pair = rec pattern u32, actual u32
 
 -- A value can be wrapped in an option. Under a type constructor
@@ -43,32 +68,41 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   work[0] = Pair { pattern, actual }
   var top = 1
   var whole = true
+  var tags = 0
   while top != 0 {
     top = top - 1
     let pair = work[top]
     if pair.pattern == pair.actual then continue
     if pair.pattern == 0 || pair.actual == 0 then return false
     let x = t.items[int pair.pattern]
-    let y = t.items[int pair.actual]
+    let y = if whole then outer t pair.actual else t.items[int pair.actual]
     if x.kind == types.Variable then {
       let old = f.bindings[int x.a]
-      if old == 0 then f.bindings[int x.a] = pair.actual else if old != pair.actual then return false
+      if old == 0 then f.bindings[int x.a] = pair.actual else if old != pair.actual && (!whole || !across t pair.actual old true) then return false
       continue
     }
-    if whole && x.kind == types.Optional && y.kind != types.Optional then {
-      work[top] = Pair { x.a, pair.actual }
+    if whole && x.kind == types.Optional then {
+      work[top] = Pair { x.a, (if y.kind == types.Optional then y.a else pair.actual) }
       top = top + 1
+      if y.kind == types.Optional then tags = tags + 1 else if tags != 0 then return false
       continue
     }
-    if whole && x.kind == types.Packed && y.kind == types.Named then {
+    if whole && tags <= 1 && x.kind == types.Link && y.kind == types.Ref then {
+      work[top] = Pair { x.a, y.a }
+      top = top + 1
+      whole = false
+      continue
+    }
+    if whole && tags == 0 && x.kind == types.Packed && y.kind == types.Named then {
       work[top] = Pair { x.a, pair.actual }
       top = top + 1
       whole = false
       continue
     }
-    if whole && (x.kind == types.Slice || x.kind == types.View) then {
-      if y.kind != types.Fixed && y.kind != types.Bound && y.kind != types.Array && y.kind != types.Buffer && y.kind != types.View && (x.kind != types.Slice || y.kind != types.Slice) then return false
-      work[top] = Pair { x.a, y.a }
+    if whole && tags == 0 && (x.kind == types.Slice || x.kind == types.View) then {
+      let base = through t pair.actual
+      if !sized base.kind || x.kind == types.View && base.kind == types.Slice then return false
+      work[top] = Pair { x.a, base.a }
       top = top + 1
       whole = false
       continue
@@ -90,6 +124,64 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
     top = top + 1
   }
   true
+}
+
+-- A quantity can supply its number. A number does not acquire
+-- the unit of the place being written. Under an existing option tag,
+-- keep the payload bytes. A capability can widen to Any, but a channel
+-- end cannot become a capability under the tag.
+fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
+  if t.items[int value].kind == types.Never then return true
+  var src = value
+  var dst = target
+  var tags = 0
+  while src != dst {
+    let a = unnamed t src
+    let b = unnamed t dst
+    if src != a && dst != b then return false
+    let x = t.items[int a]
+    let y = t.items[int b]
+    if a == b then return across t src dst wanted
+    if y.kind != types.Optional then {
+      if y.kind == types.Cap && tags <= 1 then {
+        let any = y.a == types.capability "Any"
+        if x.kind == types.Cap then return any
+        return tags == 0 && (x.kind == types.Send || x.kind == types.Receive) && (any || y.a == types.capability "Channel")
+      }
+      if y.kind == types.Link && x.kind == types.Ref && tags <= 1 then return y.a == x.a
+      if tags != 0 then return false
+      var f = Function { }
+      return unify t f b a
+    }
+    if x.kind == types.Optional then {
+      tags = tags + 1
+      src = x.a
+    } else if tags != 0 then return false
+    dst = y.a
+  }
+  true
+}
+
+type Access = rec writable bool, deprecated bool
+
+-- Only a writable place can supply an implicit reference. Its type
+-- must match the referent exactly, even for a generic parameter.
+fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
+  var target = pattern
+  let value = outer t actual
+  if (outer t target).kind == types.Optional && value.kind != types.Optional then target = (outer t target).a
+  let formal = outer t target
+  if target != actual && t.items[int target].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
+  if access.deprecated && (formal.kind == types.Ref && value.kind != types.Ref || formal.kind == types.View && (through t actual).kind != types.View) then {
+    types.fail t "deprecated field"
+    return false
+  }
+  if formal.kind == types.Ref && value.kind != types.Ref then {
+    if !access.writable then return false
+    let borrowed = types.intern t types.Ref actual 0
+    return unify t f (unnamed t target) borrowed
+  }
+  if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
 }
 
 fn save stack ref buffer T, top int, item T -> int = {
@@ -138,6 +230,7 @@ type Frame = rec
   node u32,
   arg u32,
   param u32,
+  expected u32,
   mark int,
   fields u32,
   given arr 4 u64,
@@ -154,7 +247,9 @@ fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u
 
 -- Each completed type is visited once even when several fields
 -- share the same nested record. Only the zero variant contributes.
-type Zero = rec ty u32, field u32
+-- A cached subtree has to fit at its new depth. A leaf has height
+-- one, leaving zero for an uncached type.
+type Zero = rec ty u32, field u32, height int
 
 fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
   var stack = arr 65 Zero
@@ -163,11 +258,13 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
   while t.error.len == 0 {
     if depth == stack.len then return false
     let x = t.items[int id]
-    if !x.zero then {
+    var height = int x.zero_height
+    if height == 0 then {
+      height = 1
       match x.kind {
         types.Int | types.Byte | types.Float | types.Bool | types.I8 | types.I16 | types.I32 | types.U16 | types.U32 | types.U64 | types.F32 | types.Optional | types.Array | types.Bound | types.Buffer | types.Slice | types.Object | types.Prog => { }
         types.Fixed | types.Packed => {
-          stack[depth] = Zero { id, 0 }
+          stack[depth] = Zero { id, 0, 1 }
           depth = depth + 1
           id = x.a
           continue
@@ -192,22 +289,30 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
             if head == 0 then return false
             head = tree.nodes[int head].a
           }
-          stack[depth] = Zero { id, head }
-          depth = depth + 1
+          if head != 0 then {
+            let field = tree.nodes[int head]
+            stack[depth] = Zero { id, field.next, 1 }
+            depth = depth + 1
+            id = field_type t tree field x.b
+            continue
+          }
         }
         _ => return false
       }
     }
+    if depth + height > stack.len then return false
     loop {
       if depth == 0 then return true
       let frame = stack[depth - 1]
+      if height + 1 > frame.height then stack[depth - 1].height = height + 1
       if frame.field != 0 then {
         let f = tree.nodes[int frame.field]
         stack[depth - 1].field = f.next
         id = field_type t tree f t.items[int frame.ty].b
         break
       }
-      t.items[int frame.ty].zero = true
+      height = stack[depth - 1].height
+      t.items[int frame.ty].zero_height = byte height
       depth = depth - 1
     }
   }
@@ -222,13 +327,15 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     types.fail t "expected a constructor"
     return
   }
-  let def = tree.definitions[types.member tree.definitions (token - 1)].node
+  let owner = types.member tree.definitions (token - 1)
+  let def = tree.definitions[owner].node
   let decl = tree.nodes[int def]
   let body = tree.nodes[int decl.a]
   if decl.kind != parse.Type then {
     types.fail t "expected a type"
     return
   }
+  if t.values[owner].state != fold.VISITED then fold.require t tree def 0
   var fields = body.a
   if body.kind == parse.Enumeration then {
     while fields != 0 && tree.nodes[int fields].token != token - 1 {
@@ -316,8 +423,8 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
   ty
 }
 
-fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
-  let x = t.items[int base]
+fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32 = {
+  let x = through t base
   if x.kind != types.Named then {
     types.fail t "expected a record"
     return 0
@@ -327,7 +434,10 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
     var id = body.a
     while id != 0 {
       let n = tree.nodes[int id]
-      if lex.same (types.spelling tree n) name then return field_type t tree n x.b
+      if lex.same (types.spelling tree n) name then {
+        if n.flags & 2 != 0 then access.deprecated = true
+        return field_type t tree n x.b
+      }
       id = n.next
     }
   }
@@ -349,9 +459,8 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32 
     return 0
   }
   var target = expected
-  if t.items[int target].kind == types.Optional then target = t.items[int target].a
-  var kind = t.items[int target].kind
-  if kind == types.Alias then kind = t.items[int t.items[int target].plain].kind
+  if (outer t target).kind == types.Optional then target = (outer t target).a
+  let kind = (outer t target).kind
   var limit = fold.maximum kind
   if kind == types.Float || kind == types.F32 then limit = 0xffffffffffffffff else if limit == 0 then {
     target = types.intern t types.Int 0 0
@@ -370,6 +479,8 @@ fn discard t ref types.Table, value u32 = {
 
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var locals = arr 4096 u32
+  var mutable = arr 4096 bool
+  var access = Access { }
   var count = 0
   var param = t.items[int fnc.signature].a
   while param != 0 {
@@ -386,6 +497,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var context = result t fnc.signature
   while t.error.len == 0 {
     if id != 0 then {
+      access = Access { }
       let n = tree.nodes[int id]
       var frame = Frame { node = id }
       id = 0
@@ -398,7 +510,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           } else if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
             types.fail t "expected a local"
             return
-          } else value = locals[int (slot - 0x80000001)]
+          } else {
+            let at_slot = int (slot - 0x80000001)
+            value = locals[at_slot]
+            access.writable = mutable[at_slot]
+          }
         }
         parse.Field => {
           depth = save stack depth frame
@@ -426,6 +542,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             types.fail t "expected a function body"
             return
           }
+          frame.expected = context
           frame.call.member = u32 i
           frame.call.signature = types.declared t tree callee
           frame.arg = n.b
@@ -462,15 +579,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     if t.error.len != 0 then return
     if depth == 0 then {
       let expected = result t fnc.signature
-      var check_result = Function { }
-      if t.items[int expected].kind == types.Unit then discard t value else if !unify t check_result expected value then types.fail t "wrong function result"
+      if t.items[int expected].kind == types.Unit then discard t value else if !fits t expected value true then types.fail t "wrong function result"
       return
     }
     depth = depth - 1
     var frame = stack[depth]
     let n = tree.nodes[int frame.node]
+    if n.kind != parse.Field && n.kind != parse.Call then access = Access { }
     match n.kind {
-      parse.Field => value = field t tree value (types.spelling tree n)
+      parse.Field => {
+        if (outer t value).kind == types.Ref then access.writable = true
+        value = field t tree value (types.spelling tree n) access
+      }
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
@@ -487,13 +607,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           types.fail t "binding has no value"
           return
         }
+        mutable[count] = tree.input.tokens[int n.token].kind == lex.Var
         locals[count] = value
         count = count + 1
         value = types.intern t types.Unit 0 0
       }
       parse.Construct => {
         if value != 0 then {
-          if t.items[int value].kind == types.Unit || !unify t frame.call frame.param value then {
+          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value { } then {
             types.fail t "incompatible field"
             return
           }
@@ -509,7 +630,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
       parse.Call => {
         if value != 0 then {
           let item = t.items[int frame.param]
-          if t.items[int value].kind == types.Unit || !unify t frame.call item.a value then {
+          if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
             types.fail t "incompatible argument"
             return
           }
@@ -530,6 +651,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           id = frame.arg
           depth = save stack depth frame
         } else {
+          if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
+            let output = result t frame.call.signature
+            let known = subst t frame.call output
+            if t.items[int known].variable then { let _ = unify t frame.call output frame.expected }
+          }
           let sig = subst t frame.call frame.call.signature
           if t.items[int sig].variable then {
             types.fail t "unbound type variable"
@@ -537,6 +663,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           }
           frame.call.signature = sig
           let _ = require q t frame.call
+          access = Access { }
           value = result t sig
         }
       }

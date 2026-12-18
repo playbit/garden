@@ -12,7 +12,7 @@ type Source = rec
 type Type = rec
   kind Kind,
   variable bool,
-  zero bool,
+  zero_height byte,
   a u32,
   b u32,
   next u32,
@@ -292,6 +292,8 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
+    } else if f.kind == Packed && t.items[int result].kind == Named then {
+      result = packed_type t s result
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -302,6 +304,58 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
 -- The root occupies slot zero and is not an edge.
 fn append_field t ref Table, values ref buffer u32, limit int, ty u32 = {
   if values.len > limit then fail t "too many field references" else push values ty
+}
+
+-- Check names and tags once on first demand, including declarations
+-- reached only through a constructor or an omitted field.
+fn field_names t ref Table, s ref Source, head u32 = {
+  var id = head
+  while id != 0 && t.error.len == 0 {
+    let name = spelling s s.nodes[int id]
+    var other = head
+    while other != id {
+      let field = s.nodes[int other]
+      if lex.same (spelling s field) name then {
+        fail t "duplicate field name"
+        return
+      }
+      other = field.next
+    }
+    id = s.nodes[int id].next
+  }
+}
+
+fn validate t ref Table, s ref Source, body parse.Node = {
+  if body.kind == parse.Record then {
+    field_names t s body.a
+    return
+  }
+  var v = body.a
+  var tags = arr 256 u64
+  var variants = 0
+  while v != 0 && t.error.len == 0 {
+    if variants == 256 then {
+      fail t "more than 256 variants"
+      return
+    }
+    if body.b != 0 then {
+      let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+      if !valid then {
+        fail t "invalid enum tag"
+        return
+      }
+      for i in 0..variants {
+        if tags[i] == tag then {
+          fail t "duplicate enum tag"
+          return
+        }
+      }
+      tags[variants] = tag
+    }
+    variants = variants + 1
+    field_names t s s.nodes[int v].a
+    v = s.nodes[int v].next
+  }
 }
 
 fn fields t ref Table, s ref Source, values ref buffer u32, limit int, head u32, bindings u32 = {
@@ -350,28 +404,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
         let body = s.nodes[int s.nodes[int x.a].a]
         if body.kind == parse.Record then fields t s values limit body.a x.b else {
           var v = body.a
-          var tags = arr 256 u64
-          var variants = 0
           while v != 0 && t.error.len == 0 {
-            if variants == 256 then {
-              fail t "more than 256 variants"
-              return
-            }
-            if body.b != 0 then {
-              let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
-              if !valid then {
-                fail t "invalid enum tag"
-                return
-              }
-              for i in 0..variants {
-                if tags[i] == tag then {
-                  fail t "duplicate enum tag"
-                  return
-                }
-              }
-              tags[variants] = tag
-            }
-            variants = variants + 1
             fields t s values limit s.nodes[int v].a x.b
             v = s.nodes[int v].next
           }
