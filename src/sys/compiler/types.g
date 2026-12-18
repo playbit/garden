@@ -157,7 +157,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  fold.require t s index
+  if t.values[index].state != fold.VISITED_TYPE then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -435,5 +435,7 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
     return 0
   }
   if d.a == 0 then return intern t Unit 0 0
-  read t s s.nodes[int d.a].a 0
+  let ty = s.nodes[int d.a].a
+  fold.require t s ty 1
+  read t s ty 0
 }

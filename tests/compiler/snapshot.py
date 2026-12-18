@@ -487,6 +487,20 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, target, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
+    # A point has a numeric representation but cannot be a scale.
+    span = b"\x01type Span = int\n"
+    span_group = group(member(b"probe.Span", span))
+    point = b"\x01type Pos = point @probe.Span\n"
+    point_group = group(member(b"probe.Pos", point, (b"probe.Span", digest(span_group))))
+    unit = b"\x01const p @probe.Pos = 2\n"
+    unit_group = group(member(b"probe.p", unit, (b"probe.Pos", digest(point_group))))
+    decl = b"\x01const N @probe.Pos = 3@probe.p\n"
+    target = group(member(b"probe.N", decl, (b"probe.Pos", digest(point_group)),
+                          (b"probe.p", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, point_group, point, unit_group, unit, span_group, span)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "a point is not a unit")
+
     for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
                                   (63, b"Size", "definitions nest deeper than 64"),
                                   (63, b"int", "definitions nest deeper than 64"),
@@ -521,6 +535,19 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (key, digest(dep))))
         pack = lex.unit(root, main, *objects)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+        if count == 63 and scalar == b"int":
+            # Queue defers Box, but the second type argument checks
+            # it directly under main at the original depth.
+            queue = b"\x01type Queue = wchan @probe.Box\n"
+            queue_group = group(member(b"probe.Queue", queue, (key, digest(dep))))
+            pair = b"\x01type Pair A B = rec a A, b B\n"
+            pair_group = group(member(b"probe.Pair", pair))
+            main = b"\x01fn main x @probe.Pair @probe.Queue @probe.Box = { }\n"
+            root = group(member(b"probe.main", main, (key, digest(dep)), (b"probe.Pair", digest(pair_group)),
+                                (b"probe.Queue", digest(queue_group))))
+            pack = lex.unit(root, main, queue_group, queue, pair_group, pair, *objects)
+            test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     for op, name, target, reason in (
             (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
