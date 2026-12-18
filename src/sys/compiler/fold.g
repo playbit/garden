@@ -6,6 +6,7 @@ const NEW u32 = 0
 const EVALUATING u32 = 1
 const FOLDED u32 = 2
 const VISITED_TYPE u32 = 3
+const DEFERRED_TYPE u32 = 4
 
 type Entry = rec magnitude u64, negative u32, state u32
 
@@ -84,19 +85,67 @@ fn declaration s ref types.Source, n parse.Node -> int = {
 }
 
 -- An integer point has the scalar representation of its named span.
-fn scalar s ref types.Source, ty u32 -> types.Kind = {
+fn scalar t ref types.Table, s ref types.Source, ty u32, active int -> types.Kind = {
   var n = s.nodes[int ty]
-  for _ in 0..2 {
+  for level in 0..2 {
     if n.kind != parse.NamedType then break
     let index = declaration s n
     if index < 0 then return types.Invalid
     let d = s.nodes[int s.definitions[index].node]
     if d.kind != parse.Type then return types.Invalid
+    if t.values[index].state == NEW then {
+      if active + level >= 64 then {
+        types.fail t "definitions nest deeper than 64"
+        return types.Invalid
+      }
+      t.values[index].state = VISITED_TYPE
+    }
     n = s.nodes[int d.a]
     if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then n = s.nodes[int n.a]
   }
   if n.kind != parse.Primitive then return types.Invalid
   types.scalar (types.spelling s n)
+}
+
+-- Cancel each decimal place before multiplying. An exact integer
+-- result may fit even if the unreduced product would overflow.
+fn scale t ref types.Table, text str, unit Integer -> Integer = {
+  var end = text.len
+  for i in 0..text.len {
+    if text[i] == 46 then {
+      while end > i + 1 && text[end - 1] == 48 { end = end - 1 }
+      break
+    }
+  }
+  var digits = u64 0
+  var places = 0
+  for i in 0..end {
+    if text[i] == 46 then {
+      places = end - i - 1
+      continue
+    }
+    let d = u64 (text[i] - 48)
+    if digits > (0xffffffffffffffff - d) / 10 || places > 18 then {
+      types.fail t "too many digits in unit literal"
+      return Integer { }
+    }
+    digits = digits * 10 + d
+  }
+  var factor = unit.magnitude
+  for _ in 0..places {
+    for i in 0..2 {
+      let divisor = if i == 0 then u64 2 else u64 5
+      if factor % divisor == 0 then factor = factor / divisor else if digits % divisor == 0 then digits = digits / divisor else {
+        types.fail t "unit literal is not whole"
+        return Integer { }
+      }
+    }
+  }
+  if factor != 0 && digits > 0xffffffffffffffff / factor then {
+    types.fail t "integer constant overflow"
+    return Integer { }
+  }
+  number (digits * factor) unit.negative
 }
 
 type Frame = rec
@@ -127,7 +176,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       var frame = Frame { id = id, kind = kind }
       id = 0
       match n.kind {
-        parse.Integer | parse.Unary => {
+        parse.Integer | parse.Decimal | parse.Unary => {
           var inner = frame.id
           var literal = n
           var minus = u32 0
@@ -143,7 +192,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner
-          } else types.fail t "expected an integer constant"
+          } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
         parse.Name => {
           let index = declaration s n
@@ -154,7 +203,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           let item = t.values[index]
           if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Integer { item.magnitude, item.negative } else {
             let decl = s.nodes[int s.definitions[index].node]
-            kind = scalar s decl.a
+            kind = scalar t s decl.a (active + 1)
             if decl.kind != parse.Constant || maximum kind == 0 then {
               types.fail t "expected an integer constant"
               return 0
@@ -197,6 +246,11 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       kind = frame.kind
       continue
     }
+    if n.kind == parse.Integer || n.kind == parse.Decimal then {
+      result = scale t (types.spelling s n) result
+      if !valid result kind then types.fail t "integer constant overflow"
+      continue
+    }
     if n.kind == parse.Unary then {
       let negated = number result.magnitude (1 - result.negative)
       if !valid negated kind then types.fail t "integer constant overflow"
@@ -232,9 +286,10 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
 }
 
 fn require t ref types.Table, s ref types.Source, index int = {
-  if t.values[index].state != NEW then return
+  if t.values[index].state == VISITED_TYPE then return
   var stack = buffer Visit
-  push stack Visit { s.definitions[index].node, 1, false, false }
+  let depth = if t.values[index].state == DEFERRED_TYPE then 0 else 1
+  push stack Visit { s.definitions[index].node, depth, false, false }
   var top = 1
   while top != 0 && t.error.len == 0 {
     top = top - 1
@@ -243,8 +298,9 @@ fn require t ref types.Table, s ref types.Source, index int = {
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner then {
       let target = declaration s n
-      if target < 0 || t.values[target].state != NEW then continue
+      if target < 0 || t.values[target].state == VISITED_TYPE then continue
       next.node = s.definitions[target].node
+      if s.nodes[int next.node].kind != parse.Type then continue
     } else {
       if n.next != 0 && n.kind != parse.Type then {
         top = enqueue stack top Visit { n.next, v.depth, v.alias, false }
@@ -253,7 +309,10 @@ fn require t ref types.Table, s ref types.Source, index int = {
         parse.Type => {
           let body = s.nodes[int n.a]
           let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
-          if v.alias && nominal then continue
+          if v.alias && nominal then {
+            t.values[types.member s n.token].state = DEFERRED_TYPE
+            continue
+          }
           if v.depth == 64 then {
             types.fail t "definitions nest deeper than 64"
             return
