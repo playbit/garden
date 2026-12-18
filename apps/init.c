@@ -1977,6 +1977,7 @@ static void start_display(void) {
  * where the replicator's notice arrives (docs/kvr.md 5). */
 static int64_t        build_jobs;
 static int64_t        home_prepare; /* loaned to each direct Home incarnation */
+static bool           home_prepare_away;
 static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
@@ -2413,6 +2414,7 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
             || cell_msg_send_attached(mine, &grant, sizeof grant, caps, home_prepare ? 3 : 2, 0)
                    < 0)
             fail("Home display control grant");
+        home_prepare_away = home_prepare != 0;
     } else {
         tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
     }
@@ -6526,6 +6528,9 @@ static void restore_desktop(void) {
                 if ((r->launch.flags & INIT_START_VAULT) && vault_ending)
                     return;
                 if (r->home) {
+                    /* A retry already has the next loan queued in restarting.boot. */
+                    if (home_prepare_away)
+                        return;
                     k = vault_control();
                     if (k == SYS_E_FULL) {
                         restarting.retry_at = cell_ticks() + cell_ticks_per_second() / 100;
@@ -6594,7 +6599,8 @@ static void exited(const struct sys_boot_message* m) {
             fail("desktop: display owner ended");
     }
     if (to_gateway != 0 && !(ours && k == gateway) && (!system_root.ready || system_root.managed)) {
-        struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
+        struct sys_boot_message end = *m;
+        end.exited.incarnation = ours ? c->incarnation : 0;
         if (cell_msg_send(to_gateway, &end, sizeof end, NULL, 0, 0) < 0)
             SAY("init: a message to the gateway dropped\n");
     }
@@ -7470,6 +7476,10 @@ static void lifecycle(const struct sys_event* e) {
         SAY("\n");
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
         tree_away = 0;
+    } else if (
+        e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)home_prepare && home_prepare_away)
+    {
+        home_prepare_away = false;
     } else if (e->kind == SYS_EVENT_MESSAGE) {
         /* Only the current standalone display owner can claim this incarnation's
          * session. Readers that only consume DISPLAY and INPUT keep the usual boot. */

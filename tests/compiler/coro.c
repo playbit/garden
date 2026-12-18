@@ -81,7 +81,6 @@ struct channel {
     uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    uint32_t       prefix, full_kind;
     bool           strict, malformed, sole, foreign, replica;
     uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
@@ -2927,18 +2926,6 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
     return app_send_packed(h, src, size, lo, hi, NULL, 0);
 }
 
-/* A counted receiver chooses either its complete record or exactly
- * the fixed prefix, before the first message has been processed. */
-int64_t app_mail_padded(int64_t h, int64_t prefix, uint32_t kind, uint64_t size) {
-    struct channel* ch = channel_of(h, RX);
-    if (!ch || !ch->rx || ch->closed || prefix < 4 || (uint64_t)prefix >= size || size > SYS_MSG_MAX
-        || (ch->prefix && (ch->prefix != prefix || ch->full_kind != kind)))
-        return 0;
-    ch->prefix = (uint32_t)prefix;
-    ch->full_kind = kind;
-    return 1;
-}
-
 int64_t app_mail_valid(int64_t h) {
     struct channel* ch = channel_of(h, RX);
     cell_assert(ch != NULL);
@@ -3075,20 +3062,6 @@ static int64_t recv_wire(
     while (receive(h, &e)) {
         if (ch->replica)
             replica_message(&e, size);
-        if (!ch->prefix)
-            ch->prefix = UINT32_MAX;
-        if (ch->prefix != UINT32_MAX) {
-            uint32_t kind = 0;
-            if (e.size >= sizeof kind)
-                memcpy(&kind, e.payload, sizeof kind);
-            if (kind != ch->full_kind) {
-                if (e.size == ch->prefix && e.size < size) {
-                    memset(e.payload + e.size, 0, size - e.size);
-                    e.size = size;
-                } else
-                    e.size = 0;
-            }
-        }
         bool valid = table ? e.size >= size : e.size == size;
         int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)

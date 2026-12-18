@@ -232,8 +232,7 @@ enum intrinsic {
     REPLICA_PUBLISH,
     REPLICA_USAGE,
     REPLICA_ROOT,
-    MAIL_PADDED,
-    MAIL_VALID,
+    MAIL_VALID = 160,
     RECV_PACKET,
     MAIL_PREFETCH,
     MAIL_SUBMIT,
@@ -2238,14 +2237,6 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return expression(w, next)
             && value(w, nodes[next].next, type_new(ck, TY_VIEW, TY_INT, 0), false)
             && record(w, e, BUILTIN, type, MAIL_MANY, 4);
-    }
-    if (!strcmp(name, "std.mailbox.padded")) {
-        uint32_t  reader = type_through(ck, ck->ntype[e->b]);
-        uint32_t  elem = ck->types[reader].a;
-        uint32_t  prefix = nodes[e->b].next;
-        enum kind payload = ck->types[elem].kind == TY_REC ? wire_type(w, elem) : UNIT;
-        return read_base(w, e->b) && expression(w, prefix) && expression(w, nodes[prefix].next)
-            && record(w, e, BUILTIN, type, MAIL_PADDED, payload);
     }
     if (!strcmp(name, "std.mailbox.valid"))
         return read_base(w, e->b) && record(w, e, BUILTIN, type, MAIL_VALID, 1);

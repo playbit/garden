@@ -418,8 +418,9 @@ an unrelated running cell. The compositor sends malformed readiness messages
 with a Memory attachment. The replicator holds the graphical client's heap
 during the restart to exercise a busy start and admission of other work.
 The test repeats the recovery with Home as the display owner on an offscreen
-Display. The restored Home must list the client whose heap was busy and
-route input to it. Both instances halt at the end.
+Display. It also holds Home’s own store busy so init must retry the
+prepared boot with its writer loan intact. The restored Home must list
+the client and route input to it. Each instance halts at the end.
 
 For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,
@@ -1330,7 +1331,6 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
 | Pooled mailbox storage | `./run.sh incognito=1 _build/tests/io_pool.bin` fills two depth-eight Channels before reading either, then times 16-byte and 4,000-byte messages with one active queue and all 256 buffers plus 128 pending slots occupied. Finally fills every position at depth 16. [Method](measurements/pooled-io.md) |
-| Short and full mailbox records | Build with `tools/build-app.sh tests.mail_prefix.main` and run `./run.sh incognito=1 _build/tests/mail_prefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mail_prefix.g) |
 | Prefetched mailbox bytes | Run `./run.sh _build/tests/mail_prefetch.g.bin`. A full 16-message reservation and a queued 4 KiB reply carrying Memory coexist in either acquisition order. The final reader releases its window even if a writer survives. [Test](../src/tests/mail_prefetch.g) |
 | Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with queued messages that are read, dropped or forwarded. A reader inside a waiting message receives both queued values in order. A SEND-only grant used as a reader stays closed across forwarding. A duplex grant used only as a writer releases its early reverse attachment. Dropping another unopened Mailbox closes the nested attachment. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty byte and packet polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
 | Batched mailbox sends | Run `./run.sh _build/tests/mail_batch.g.bin`. The peer checks ordering. The sender checks each buffered, pending, full and closed result. [Test](../src/tests/mail_batch.g) |
