@@ -9,6 +9,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Quantity | Measured result | Entry |
 |---|---|---|
 | G4 offline selection, M5 Max | Staging two choices wrote 607 pages with either header. Confirmed v4 starts after collection read 657 and 713 pages and wrote none. | [Dec 17, retained boot](retained-boot.md) |
+| Native G program size, M5 Max | Sharing restores in frames larger than 16 bytes saved 26,432 B in QUIC, 14,544 in Sketch and 63,664 in Home. No change in RAM blocks. | [Dec 18, native returns](native-returns.md) |
 | Native G builds, M5 Max | A verified local hit was faster in all 160 pairs. Latest median build and first hit took 597 and 203 ms for Hello, 695 and 211 ms for Sketch, 1,105 and 239 ms for Home. | [Dec 17, N6 and N7](native-qualification.md) · [Earlier runs](native-apps.md) |
 | Native UI Gallery, cold Text page, M5 Max | Median 74.06 s before, 11.08 s with wider receive windows and 8.89 s with HTTP/3 reuse as well. 19 GETs on one connection. | [Dec 17, public reads](quic-public-reads.md) |
 | Explicit G preparation, M5 Max | Warm reopen took 146–169 µs with zero walks and zero jobs. Persistent restart needed zero jobs before collection. | [Dec 17, two editors](explicit-preparation.md) |
