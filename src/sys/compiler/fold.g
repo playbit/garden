@@ -5,8 +5,8 @@ type Integer = rec magnitude u64, negative u32
 const NEW u32 = 0
 const EVALUATING u32 = 1
 const FOLDED u32 = 2
-const VISITED_TYPE u32 = 3
-const DEFERRED_TYPE u32 = 4
+const VISITED u32 = 3
+const SIGNATURE u32 = 4
 
 type Entry = rec magnitude u64, negative u32, state u32
 
@@ -98,7 +98,7 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
         types.fail t "definitions nest deeper than 64"
         return types.Invalid
       }
-      t.values[index].state = VISITED_TYPE
+      t.values[index].state = VISITED
     }
     n = s.nodes[int d.a]
     if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then {
@@ -300,50 +300,21 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
   top + 1
 }
 
--- The entry body runs through the checker before definitions that
--- a named constructor deferred. Its integer constants are then cached.
-fn body_constants t ref types.Table, s ref types.Source, node u32 = {
-  let index = types.member s.definitions s.nodes[int node].token
-  let def = s.definitions[index]
-  if s.nodes[int def.node].kind != parse.Function then return
-  let end = if index + 1 < s.definitions.len then s.definitions[index + 1].token else s.refs.len
-  for i in def.token..end {
-    let ref_token = s.refs[i]
-    if ref_token == 0 || ref_token >= 0x80000000 then continue
-    let j = types.member s.definitions (ref_token - 1)
-    let d = s.definitions[j]
-    if d.roles & resolve.LIVE == 0 || t.values[j].state != NEW then continue
-    if s.nodes[int d.node].kind == parse.Constant then {
-      let _ = count t s d.node 0
-      if t.error.len != 0 then return
-    }
-  }
-}
-
--- Resolution reaches the constructor before its arguments,
--- even though checking needs the arguments first.
+-- A record behind a named constructor waits for its own turn in
+-- program order. Ordinary type arguments are needed immediately.
 fn require t ref types.Table, s ref types.Source, node u32, depth int = {
+  if node == 0 then return
   var stack = buffer Visit
   push stack Visit { node, depth, false, false }
   var top = 1
-  var deferred = false
-  var cursor = 0
-  while t.error.len == 0 {
-    if top == 0 then {
-      if !deferred || cursor == s.program.len then break
-      if cursor == 0 then body_constants t s node
-      let index = int s.program[cursor]
-      cursor = cursor + 1
-      if t.values[index].state != DEFERRED_TYPE then continue
-      top = enqueue stack top { node = s.definitions[index].node }
-    }
+  while top != 0 && t.error.len == 0 {
     top = top - 1
     let v = stack[top]
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner then {
       let target = declaration s n
-      if target < 0 || t.values[target].state == VISITED_TYPE then continue
+      if target < 0 || t.values[target].state == VISITED then continue
       next.node = s.definitions[target].node
       if s.nodes[int next.node].kind != parse.Type then continue
     } else {
@@ -354,16 +325,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
         parse.Type => {
           let body = s.nodes[int n.a]
           let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
-          if v.alias && nominal then {
-            t.values[types.member s.definitions n.token].state = DEFERRED_TYPE
-            deferred = true
-            continue
-          }
+          if v.alias && nominal then continue
           if v.depth == 64 then {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          t.values[types.member s.definitions n.token].state = VISITED_TYPE
+          t.values[types.member s.definitions n.token].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
@@ -380,5 +347,82 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
       }
     }
     top = enqueue stack top next
+  }
+}
+
+-- Check a declaration at its first use. Calls queue bodies, whereas
+-- a global initializer needs its operands before the next use.
+type Demand = rec member u32, depth int, call bool
+
+fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
+  var bodies = buffer u32
+  var cursor = 0
+  var work = buffer Demand
+  var top = 0
+  for member in s.program {
+    if t.values[int member].state != NEW then continue
+    let first = Demand { member, 0, false }
+    if work.len == 0 then push work first else work[0] = first
+    top = 1
+    while top != 0 || cursor < bodies.len {
+      if t.error.len != 0 then return
+      var depth = 0
+      var index = 0
+      if top != 0 then {
+        top = top - 1
+        let job = work[top]
+        index = int job.member
+        let state = t.values[index].state
+        if state != NEW && !(state == SIGNATURE && job.call) then continue
+        let d = s.definitions[index]
+        let n = s.nodes[int d.node]
+        depth = if n.kind == parse.Function && job.call then job.depth else job.depth + 1
+        if depth > 64 then {
+          types.fail t "definitions nest deeper than 64"
+          return
+        }
+        match n.kind {
+          parse.Type => {
+            require t s d.node job.depth
+            continue
+          }
+          parse.Constant => {
+            let _ = count t s d.node job.depth
+            continue
+          }
+          parse.Function => {
+            if state == NEW then {
+              require t s n.a depth
+              require t s n.b depth
+            }
+            if d.deferred && !job.call then t.values[index].state = SIGNATURE else {
+              t.values[index].state = VISITED
+              if n.c != 0 then push bodies job.member
+            }
+            continue
+          }
+          parse.Global | parse.Persist => {
+            t.values[index].state = VISITED
+            require t s n.a depth
+            if n.kind == parse.Persist || n.b == 0 then continue
+          }
+          _ => continue
+        }
+      } else {
+        index = int bodies[cursor]
+        cursor = cursor + 1
+      }
+      let parent = s.definitions[index]
+      var i = parent.count
+      while i > 0 {
+        i = i - 1
+        let offset = edges[int parent.edge + i].written
+        let edge = edges[int parent.edge + int offset]
+        if edge.roles & resolve.LIVE == 0 then continue
+        let job = Demand { edge.target, depth, edge.roles & resolve.CALLED != 0 }
+        if top == work.len then push work job else work[top] = job
+        top = top + 1
+      }
+    }
   }
 }

@@ -209,6 +209,19 @@ persist a arr N63 byte
 fn main = {{ let _ = z; let _ = a }}
 """)
         yield "stored_order", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}persist a arr N63 byte
+fn main = {{ let _ = N0; let _ = a }}
+""")
+        yield "stored_direct", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Large = rec data arr N63 byte
+type Saved = prog Large
+persist saved Saved
+persist small arr N0 byte
+fn main = {{ let _ = saved; let _ = small }}
+""")
+        yield "stored_deferred", "probe.main", freeze(tree, "probe.main")
         # Renaming a declaration leaves the stored shape unchanged.
         # A field name is stored and therefore changes the schema.
         hashes = []
@@ -265,6 +278,26 @@ type Queue = wchan Job
 fn main x Queue = {{ let _ = N0 }}
 """)
         yield "deferred_body", "probe.main", freeze(tree, "probe.main")
+        for label, defs, body in (
+                ("helper", "fn warm = { let _ = N0 }", "warm ()"),
+                ("transitive", "fn warm = { let _ = N0 }\nfn later = warm ()", "later ()"),
+                ("generic", "fn warm x T = { let _ = N0 }", "warm true"),
+                ("global", "global key int = N0", "let _ = key"),
+                ("record", "type Warm = rec a arr N0 byte", "let _ = Warm { }")):
+            (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+{defs}
+fn main x Queue = {{ {body} }}
+""")
+            yield "deferred_body_" + label, "probe.main", freeze(tree, "probe.main")
+        # A call needs the signature directly, after main's own
+        # declaration has unwound. All 64 constants fit.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}fn take x arr N63 byte -> byte = x[0]
+fn main = {{ let _ = take (arr 1 byte) }}
+""")
+        yield "called_signature", "probe.main", freeze(tree, "probe.main")
         # SQueue is a sibling of Inner. Breadth-first resolution reaches
         # its payload before the payload of Inner's field.
         (tree / "probe.g").write_text(f"""const N0 int = 1
@@ -652,6 +685,21 @@ def bad_bindings(peer):
             decl = b"\x01const " + key[6:] + b" " + expr + b"\n"
             dep = group(member(key, decl, *edges))
             objects.extend((dep, decl))
+        if count == 64:
+            # A source-only or named child cannot precompute N0 for
+            # the executable, even when its body references N0.
+            job = b"\x01type Job = rec data arr @probe.N63 byte\n"
+            job_group = group(member(b"probe.Job", job, (key, digest(dep))))
+            queue = b"\x01type Queue = wchan @probe.Job\n"
+            queue_group = group(member(b"probe.Queue", queue, (b"probe.Job", digest(job_group))))
+            warm = b"\x01fn warm = { let _ = @probe.N0 }\n"
+            warm_group = group(member(b"probe.warm", warm, (b"probe.N0", digest(objects[0]))))
+            for op in (b"sourceof", b"prog"):
+                main = b"\x01fn main x @probe.Queue = { let _ = " + op + b" @probe.warm }\n"
+                root = group(member(b"probe.main", main, (b"probe.Queue", digest(queue_group)),
+                                    (b"probe.warm", digest(warm_group))))
+                pack = lex.unit(root, main, queue_group, queue, warm_group, warm, job_group, job, *objects)
+                test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
         if count == 63 and scalar == b"int":
             decl = b"\x01type Box = rec data arr @" + key + b" byte\n"
             dep = group(member(b"probe.Box", decl, (key, digest(dep))))
