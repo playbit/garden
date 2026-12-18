@@ -81,9 +81,9 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var manifest = reach.Manifest { }
   var roots = buffer compiler.shape.Root
   if program then {
-    reach.mark s bindings parser
+    let order = reach.mark s bindings parser
     var types = compiler.types.create s.definitions.len
-    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len] }
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
     let error = reach.read manifest tree
     if error.len != 0 then {
       sendbytes (clone tx) error

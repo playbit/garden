@@ -202,6 +202,13 @@ persist saved prog arr N byte
 fn main = { let _ = saved }
 """)
         yield "stored_scaled", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}persist z arr N0 byte
+persist a arr N63 byte
+fn main = {{ let _ = z; let _ = a }}
+""")
+        yield "stored_order", "probe.main", freeze(tree, "probe.main")
         # Renaming a declaration leaves the stored shape unchanged.
         # A field name is stored and therefore changes the schema.
         hashes = []
@@ -245,6 +252,31 @@ type Queue = wchan Job
 fn main x Queue = {{ }}
 """)
         yield "deferred_counts", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Batch T = rec small arr N1 byte, item T
+type Payload = rec data arr N63 byte
+type Queue = wchan Batch Payload
+fn main x Queue = {{ }}
+""")
+        yield "deferred_arguments", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn main x Queue = {{ let _ = N0 }}
+""")
+        yield "deferred_body", "probe.main", freeze(tree, "probe.main")
+        # SQueue is a sibling of Inner. Breadth-first resolution reaches
+        # its payload before the payload of Inner's field.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Small = rec data arr N0 byte
+type Large = rec data arr N63 byte
+type SQueue = wchan Small
+type LQueue = wchan Large
+type Inner = rec q LQueue
+type Job = rec nested Inner, first SQueue
+fn main x Job = {{ }}
+""")
+        yield "deferred_siblings", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -294,24 +326,35 @@ type Many = rec {many}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
+fn printint x int = { }
+fn printflush = { }
 """)
         (tree / "probe.g").write_text("""fn main = { print "hi" }
 fn call = { print "hi"; later () }
 fn later = printbool true
+fn literal = { print true }
+fn local = { let b = true; print b }
+fn compare = { print (1 < 2) }
+fn other = { print 5 }
+type Flag = bool
+global enabled Flag
+fn flag = { print enabled }
 """)
-        for entry in ("main", "call"):
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
-        (tree / "prelude.g").write_text("""const PIN int = 3
-fn printbool x T = { let _ = prog PIN }
-""")
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
-        for entry in ("main", "named"):
-            name = "probe." + entry
-            yield "deferred_" + entry, name, freeze(tree, name)
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)")):
+            (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn draft = {{ }}
+fn printbool x T = {{ let _ = {expr} }}
+""")
+            for entry in ("main", "named"):
+                name = "probe." + entry
+                yield f"deferred_{i}_{entry}", name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -563,6 +606,28 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, target, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
+    unit = b"\x01const scale byte = 255\n"
+    unit_group = group(member(b"probe.scale", unit))
+    decl = b"\x01const N int = 2@probe.scale\n"
+    target = group(member(b"probe.N", decl, (b"probe.scale", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, unit_group, unit)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "integer constant overflow")
+
+    # A point has a numeric representation but cannot be a scale.
+    span = b"\x01type Span = int\n"
+    span_group = group(member(b"probe.Span", span))
+    point = b"\x01type Pos = point @probe.Span\n"
+    point_group = group(member(b"probe.Pos", point, (b"probe.Span", digest(span_group))))
+    unit = b"\x01const p @probe.Pos = 2\n"
+    unit_group = group(member(b"probe.p", unit, (b"probe.Pos", digest(point_group))))
+    decl = b"\x01const N @probe.Pos = 3@probe.p\n"
+    target = group(member(b"probe.N", decl, (b"probe.Pos", digest(point_group)),
+                          (b"probe.p", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, point_group, point, unit_group, unit, span_group, span)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "a point is not a unit")
+
     for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
                                   (63, b"Size", "definitions nest deeper than 64"),
                                   (63, b"int", "definitions nest deeper than 64"),
@@ -597,6 +662,19 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (key, digest(dep))))
         pack = lex.unit(root, main, *objects)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+        if count == 63 and scalar == b"int":
+            # Queue defers Box, but the second type argument checks
+            # it directly under main at the original depth.
+            queue = b"\x01type Queue = wchan @probe.Box\n"
+            queue_group = group(member(b"probe.Queue", queue, (key, digest(dep))))
+            pair = b"\x01type Pair A B = rec a A, b B\n"
+            pair_group = group(member(b"probe.Pair", pair))
+            main = b"\x01fn main x @probe.Pair @probe.Queue @probe.Box = { }\n"
+            root = group(member(b"probe.main", main, (key, digest(dep)), (b"probe.Pair", digest(pair_group)),
+                                (b"probe.Queue", digest(queue_group))))
+            pack = lex.unit(root, main, queue_group, queue, pair_group, pair, *objects)
+            test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     for op, name, target, reason in (
             (b"binary", b"child", b"fn child = { }", "binary needs a constant"),

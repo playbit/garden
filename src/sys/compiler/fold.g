@@ -81,11 +81,11 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
 fn declaration s ref types.Source, n parse.Node -> int = {
   let ref_token = s.refs[int n.token]
   if ref_token == 0 || ref_token >= 0x80000000 then return -1
-  types.member s (ref_token - 1)
+  types.member s.definitions (ref_token - 1)
 }
 
 -- An integer point has the scalar representation of its named span.
-fn scalar t ref types.Table, s ref types.Source, ty u32, active int -> types.Kind = {
+fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -> types.Kind = {
   var n = s.nodes[int ty]
   for level in 0..2 {
     if n.kind != parse.NamedType then break
@@ -101,7 +101,13 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int -> types.Kin
       t.values[index].state = VISITED_TYPE
     }
     n = s.nodes[int d.a]
-    if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then n = s.nodes[int n.a]
+    if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then {
+      if unit then {
+        types.fail t "a point is not a unit"
+        return types.Invalid
+      }
+      n = s.nodes[int n.a]
+    }
   }
   if n.kind != parse.Primitive then return types.Invalid
   types.scalar (types.spelling s n)
@@ -194,8 +200,8 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
             id = inner
           } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
-        parse.Name => {
-          let index = declaration s n
+        parse.Name | parse.Constant => {
+          let index = if n.kind == parse.Constant then types.member s.definitions n.token else declaration s n
           if index < 0 then {
             types.fail t "expected an integer constant"
             return 0
@@ -203,7 +209,8 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           let item = t.values[index]
           if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Integer { item.magnitude, item.negative } else {
             let decl = s.nodes[int s.definitions[index].node]
-            kind = scalar t s decl.a (active + 1)
+            kind = scalar t s decl.a (active + 1) false
+            if n.kind == parse.Constant && maximum kind == 0 then return 0
             if decl.kind != parse.Constant || maximum kind == 0 then {
               types.fail t "expected an integer constant"
               return 0
@@ -229,6 +236,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
     }
     if t.error.len != 0 then return 0
     if depth == 0 then {
+      if s.nodes[int start].kind == parse.Constant then return 0
       if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
       types.fail t "expected a positive count"
       return 0
@@ -236,7 +244,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
     depth = depth - 1
     let frame = stack[depth]
     let n = s.nodes[int frame.id]
-    if n.kind == parse.Name then {
+    if n.kind == parse.Name || n.kind == parse.Constant then {
       if !valid result kind then {
         types.fail t "integer constant overflow"
         return 0
@@ -247,8 +255,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       continue
     }
     if n.kind == parse.Integer || n.kind == parse.Decimal then {
+      let index = declaration s s.nodes[int n.a]
+      if index < 0 then {
+        types.fail t "expected a unit constant"
+        return 0
+      }
+      let unit = scalar t s s.nodes[int s.definitions[index].node].a active true
+      if t.error.len != 0 then return 0
       result = scale t (types.spelling s n) result
-      if !valid result kind then types.fail t "integer constant overflow"
+      if !valid result unit || !valid result kind then types.fail t "integer constant overflow"
       continue
     }
     if n.kind == parse.Unary then {
@@ -285,13 +300,43 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
   top + 1
 }
 
-fn require t ref types.Table, s ref types.Source, index int = {
-  if t.values[index].state == VISITED_TYPE then return
+-- The entry body runs through the checker before definitions that
+-- a named constructor deferred. Its integer constants are then cached.
+fn body_constants t ref types.Table, s ref types.Source, node u32 = {
+  let index = types.member s.definitions s.nodes[int node].token
+  let def = s.definitions[index]
+  if s.nodes[int def.node].kind != parse.Function then return
+  let end = if index + 1 < s.definitions.len then s.definitions[index + 1].token else s.refs.len
+  for i in def.token..end {
+    let ref_token = s.refs[i]
+    if ref_token == 0 || ref_token >= 0x80000000 then continue
+    let j = types.member s.definitions (ref_token - 1)
+    let d = s.definitions[j]
+    if d.roles & resolve.LIVE == 0 || t.values[j].state != NEW then continue
+    if s.nodes[int d.node].kind == parse.Constant then {
+      let _ = count t s d.node 0
+      if t.error.len != 0 then return
+    }
+  }
+}
+
+-- Resolution reaches the constructor before its arguments,
+-- even though checking needs the arguments first.
+fn require t ref types.Table, s ref types.Source, node u32, depth int = {
   var stack = buffer Visit
-  let depth = if t.values[index].state == DEFERRED_TYPE then 0 else 1
-  push stack Visit { s.definitions[index].node, depth, false, false }
+  push stack Visit { node, depth, false, false }
   var top = 1
-  while top != 0 && t.error.len == 0 {
+  var deferred = false
+  var cursor = 0
+  while t.error.len == 0 {
+    if top == 0 then {
+      if !deferred || cursor == s.program.len then break
+      if cursor == 0 then body_constants t s node
+      let index = int s.program[cursor]
+      cursor = cursor + 1
+      if t.values[index].state != DEFERRED_TYPE then continue
+      top = enqueue stack top { node = s.definitions[index].node }
+    }
     top = top - 1
     let v = stack[top]
     let n = s.nodes[int v.node]
@@ -310,14 +355,15 @@ fn require t ref types.Table, s ref types.Source, index int = {
           let body = s.nodes[int n.a]
           let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
           if v.alias && nominal then {
-            t.values[types.member s n.token].state = DEFERRED_TYPE
+            t.values[types.member s.definitions n.token].state = DEFERRED_TYPE
+            deferred = true
             continue
           }
           if v.depth == 64 then {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          t.values[types.member s n.token].state = VISITED_TYPE
+          t.values[types.member s.definitions n.token].state = VISITED_TYPE
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {

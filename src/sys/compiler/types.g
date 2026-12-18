@@ -6,7 +6,8 @@ type Source = rec
   input parse.Input,
   nodes slice parse.Node,
   definitions slice snapshot.Definition,
-  refs slice u32
+  refs slice u32,
+  program slice u32
 
 type Type = rec
   kind Kind,
@@ -102,12 +103,12 @@ fn capability word str -> u32 = {
 
 -- Tokens are allocated in member order, even when namespaces are
 -- parsed in a different order. A variant belongs to its enum's member.
-fn member s ref Source, token u32 -> int = {
+fn member definitions slice snapshot.Definition, token u32 -> int = {
   var lo = 0
-  var hi = s.definitions.len
+  var hi = definitions.len
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    if s.definitions[mid].token <= int token then lo = mid else hi = mid
+    if definitions[mid].token <= int token then lo = mid else hi = mid
   }
   lo
 }
@@ -140,7 +141,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "unbound type"
     return 0
   }
-  let index = member s (target - 1)
+  let index = member s.definitions (target - 1)
   let def = s.definitions[index].node
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
@@ -157,7 +158,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  fold.require t s index
+  if t.values[index].state != fold.VISITED_TYPE then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -445,5 +446,7 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
     return 0
   }
   if d.a == 0 then return intern t Unit 0 0
-  read t s s.nodes[int d.a].a 0
+  let ty = s.nodes[int d.a].a
+  fold.require t s ty 1
+  read t s ty 0
 }

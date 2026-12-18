@@ -153,11 +153,13 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
 type Root = rec member u32, digest arr 32 byte
 
 fn collect t ref types.Table, s ref types.Source, fields ref buffer u32, roots ref buffer Root = {
-  for i in 0..s.definitions.len {
+  for member in s.program {
+    let i = int member
     let d = s.definitions[i]
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let before = t.items.len
+    fold.require t s n.a 1
     let ty = types.read t s n.a 0
     types.expand t s fields ty before types.Stored
     if t.error.len != 0 then return
