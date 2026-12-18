@@ -49,10 +49,17 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     if (vm_alloc_host(SYS_BLOCK_SIZE, &block) < 0) {
         bedrock_die("map one pool unit");
     }
+    uint8_t* extent;
+    uint8_t* mapping;
+    uint64_t size = 6 * SYS_BLOCK_SIZE;
+    if (vm_extent_alloc(size, &extent, &mapping) < 0 || room_extent_absent(extent, size) != size)
+        bedrock_die("reserve an untouched Memory extent");
     int64_t pid = linux_call6(LINUX_NR_clone, 17 /* SIGCHLD, a separate mm */, 0, 0, 0, 0, 0);
     if (pid == 0) {
         block[0] = 42;
         block[SYS_BLOCK_SIZE - 1] = 71;
+        extent[2 * SYS_BLOCK_SIZE + page] = 18;
+        extent[size - 1] = 19;
         linux_exit_group(0);
     }
     int status = -1;
@@ -61,6 +68,13 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     {
         bedrock_die("child writer");
     }
+    /* A seek can find data inside the final block or past the end
+     * of the range being counted. Both holes stay fully charged. */
+    if (room_extent_absent(extent, size) != size - 2 * page
+        || room_extent_absent(extent, 2 * SYS_BLOCK_SIZE) != 2 * SYS_BLOCK_SIZE
+        || task_discard(extent, size) < 0 || room_extent_absent(extent, size) != size)
+        bedrock_die("count child pages across holes and after discard");
+    vm_extent_free(mapping, size);
     uint64_t present[SYS_BLOCK_SIZE / SYS_PAGE_SIZE / 64];
     room_present(block, SYS_BLOCK_SIZE, present);
     uint64_t count = SYS_BLOCK_SIZE / page;

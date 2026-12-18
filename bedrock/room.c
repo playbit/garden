@@ -8,6 +8,7 @@
 #include "bedrock/print.h"
 #include "bedrock/bedrock.h"
 #include "bedrock/space.h"
+#include "bedrock/vm.h"
 
 /* What Bedrock keeps free, 32 MiB: room_has says no to what would leave less
  * than this available beside the owed. It is for what no sum here holds,
@@ -183,6 +184,38 @@ uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
                 absent += page;
         at += count * page;
         size -= count * page;
+    }
+    return absent;
+}
+
+/* After an empty block, skip whole holes in the cell pages file
+ * (Linux UAPI linux/fs.h, SEEK_DATA and lseek(2), ENXIO). A page
+ * touched meanwhile is still charged as missing, which is safe.
+ * Only mincore can retire a promise, even in a reported data range. */
+uint64_t room_extent_absent(const uint8_t* at, uint64_t size) {
+    if (!size || size % SYS_BLOCK_SIZE)
+        bedrock_die("invalid Memory extent size");
+    uint64_t absent = 0;
+    while (size) { /* Bound: at least one block per turn. */
+        uint64_t missing = room_shared_absent(at, SYS_BLOCK_SIZE);
+        absent += missing;
+        at += SYS_BLOCK_SIZE;
+        size -= SYS_BLOCK_SIZE;
+        if (!size || missing != SYS_BLOCK_SIZE)
+            continue;
+        int64_t offset = (int64_t)(uintptr_t)at;
+        int64_t data = linux_lseek(task_memory_fd(), offset, LINUX_SEEK_DATA);
+        if (data == -LINUX_ENXIO)
+            return absent + size;
+        if (data < offset)
+            bedrock_die("seek to data in a Memory extent");
+        uint64_t hole = (uint64_t)(data - offset);
+        if (hole >= size)
+            return absent + size;
+        hole -= hole % SYS_BLOCK_SIZE;
+        absent += hole;
+        at += hole;
+        size -= hole;
     }
     return absent;
 }
