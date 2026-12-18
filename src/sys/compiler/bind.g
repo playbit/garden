@@ -12,20 +12,20 @@ type Edge = rec
   written u16
 
 -- One site per completed call, in evaluation order. A generic
--- printer takes its target from the indicated parameter instead.
+-- printer takes its target from the projected expression instead.
 type Call = rec
   target u32,
   after u32,
   first u32,
   end u32,
-  parameter u32
+  expression u32
 
 -- A variant has its own declaration token, but references reach
 -- its owning type when computing source identity.
 type Symbol = rec owner u32, token u32
 
 -- A printer selected by a generic parameter depends on the caller.
-type Argument = rec function u32, parameter u32, printer u32
+type Argument = rec printer u32, expression u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 

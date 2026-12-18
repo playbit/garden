@@ -411,6 +411,13 @@ fn pass x T = { helper x }
 fn forwarded = { pass true }
 type Wrap T = rec on T
 fn projected x Wrap bool = { print x.on }
+fn via x Wrap bool = projected x
+fn length x T = { print x.len }
+fn generic_size = length "hi"
+fn inspect x T = { print x.on }
+fn generic_field x Box = inspect x
+fn element x T = { print x[0] x.len }
+fn generic_index x arr 2 bool = element x
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -428,6 +435,7 @@ fn contextual = { print (same 1) }
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
                       "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "via", "generic_size", "generic_field", "generic_index",
                       "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry

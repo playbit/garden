@@ -441,9 +441,9 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
           end = end - 1
           let call = sites[end]
           var target = call.target
-          if call.parameter != 0 then {
+          if call.expression != 0 then {
             var arg = int caller.first
-            while arg < int caller.end && args[arg].parameter != call.parameter { arg = arg + 1 }
+            while arg < int caller.end && args[arg].expression != call.expression { arg = arg + 1 }
             if arg == int caller.end then continue
             target = args[arg].printer
           } else if again then continue

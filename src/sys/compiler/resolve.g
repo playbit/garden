@@ -5,11 +5,13 @@ type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restor
 
 type Task = rec op Op, id u32
 
-type Forward = rec
-  caller u32,
-  source u32,
+type Actual = rec
   callee u32,
-  parameter u32
+  parameter u32,
+  value u32,
+  source u32
+
+type Use = rec parameter u32, expression u32, previous u32
 
 type Scope = rec
   memory cap Memory,
@@ -129,8 +131,9 @@ fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inpu
 
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
-fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32 -> types.Kind = {
+fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, argument u32 -> types.Kind = {
   r.parameter = 0
+  var substitute = argument
   var params = u32 0
   var actual = u32 0
   var id = start
@@ -196,20 +199,25 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Name | parse.NamedType => {
         let target = r.refs[token]
-        if target >= 0x80000000 then {
-          id = r.refs[input.tokens.len + token]
-          let origin = p.nodes[int id]
-          if origin.kind == parse.Parameter && (origin.a == 0 || variable input p.nodes[int origin.a]) then {
-            if target <= 0x80000020 then r.parameter = u32 1 << target - 0x80000001
-            return types.Invalid
-          }
-        } else if params != 0 && variable input n then {
+        if params != 0 && variable input n then {
           while params != 0 && actual != 0 && !lex.same word (parse.spelling input (int p.nodes[int params].token)) {
             params = p.nodes[int params].next
             actual = p.nodes[int actual].next
           }
           id = actual
           params = 0
+        } else if target >= 0x80000000 then {
+          id = r.refs[input.tokens.len + token]
+          let origin = p.nodes[int id]
+          if origin.kind == parse.Parameter && (origin.a == 0 || variable input p.nodes[int origin.a]) then {
+            if substitute != 0 then {
+              id = substitute
+              substitute = 0
+              continue
+            }
+            if target <= 0x80000020 then r.parameter = target - 0x80000000
+            return types.Invalid
+          }
         } else {
           let member = declaration b s p input n
           if member == 0 then return types.scalar word
@@ -265,17 +273,17 @@ fn printer kind types.Kind -> str = match kind {
 }
 
 -- Later literals take their context from the first binding of T.
-fn actuals r ref Scope, forwarded ref buffer Forward, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node = {
+fn actuals r ref Scope, b ref bind.Bindings, actual ref buffer Actual, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node = {
   let member = declaration b s p input p.nodes[int call.a]
   if member == 0 then return
   let f = p.nodes[int s.definitions[int member - 1].node]
   if f.kind != parse.Function then return
-  let first = u32 args.len
+  let first = u32 actual.len
   var param = f.a
   var arg = call.b
   var bound = arr 26 u32
-  var bit = u32 1
-  while param != 0 && arg != 0 && bit != 0 {
+  var position = u32 1
+  while param != 0 && arg != 0 && position <= 32 {
     let ty = p.nodes[int p.nodes[int param].a]
     if ty.kind == parse.Missing || variable input ty then {
       var value = arg
@@ -284,20 +292,17 @@ fn actuals r ref Scope, forwarded ref buffer Forward, b ref bind.Bindings, args 
         if bound[index] == 0 then bound[index] = arg
         value = bound[index]
       }
-      let name = printer (value_kind r b s p input value)
-      if name.len != 0 then {
-        let target = (bind.lookup b s input name).owner
-        if target != 0 then push args bind.Argument { member - 1, bit, target - 1 }
-      } else if r.parameter != 0 then push forwarded Forward { r.current - 1, r.parameter, member - 1, bit }
+      let _ = value_kind r b s p input value 0
+      push actual Actual { member - 1, position, value, r.parameter }
     }
-    bit = bit << 1
+    position = position + 1
     param = p.nodes[int param].next
     arg = p.nodes[int arg].next
   }
-  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0 }
+  push sites bind.Call { member - 1, u32 r.used, first, u32 actual.len, 0 }
 }
 
-fn select_printers r ref Scope, b ref bind.Bindings, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 = {
+fn select_printers r ref Scope, uses ref buffer Use, b ref bind.Bindings, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 = {
   var id = first
   while id != 0 {
     let n = p.nodes[int id]
@@ -312,15 +317,16 @@ fn select_printers r ref Scope, b ref bind.Bindings, sites ref buffer bind.Call,
   if first != 0 && id == 0 then return
   id = first
   while id != 0 {
-    let name = printer (value_kind r b s p input id)
+    let name = printer (value_kind r b s p input id 0)
     if name.len != 0 then {
       let target = (bind.lookup b s input name).owner
       reach r s target Head
       if target != 0 && r.operand == Visit then push sites bind.Call { target = target - 1, after = u32 r.used }
     } else if r.operand == Visit && r.parameter != 0 then {
       let owner = int r.current - 1
-      if r.used > 0 then push sites bind.Call { parameter = r.parameter, after = u32 r.used }
-      s.definitions[owner].printed = s.definitions[owner].printed | r.parameter
+      if r.used > 0 then push sites bind.Call { expression = id, after = u32 r.used }
+      push uses Use { r.parameter, id, s.definitions[owner].printed }
+      s.definitions[owner].printed = u32 uses.len
     }
     id = p.nodes[int id].next
   }
@@ -579,9 +585,7 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- exactly the bindings introduced inside one lexical scope.
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
--- Only user functions check block parameters after values.
--- A block passed to a builtin is a value in argument order.
-fn walk r ref Scope, forwarded ref buffer Forward, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+fn walk r ref Scope, uses ref buffer Use, b ref bind.Bindings, actual ref buffer Actual, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   while r.top != 0 {
     r.top = r.top - 1
     let task = r.work[r.top]
@@ -664,11 +668,11 @@ fn walk r ref Scope, forwarded ref buffer Forward, b ref bind.Bindings, args ref
         continue
       }
       Actuals => {
-        actuals r forwarded b args sites s p input n
+        actuals r b actual sites s p input n
         continue
       }
       Print => {
-        select_printers r b sites s p input n.b
+        select_printers r uses b sites s p input n.b
         continue
       }
       BindValue => {
@@ -837,9 +841,11 @@ fn walk r ref Scope, forwarded ref buffer Forward, b ref bind.Bindings, args ref
 }
 
 -- Propagate printer demand across forwarded generic arguments.
--- Each edge can add its bit once, including in a recursive group.
+-- Retain the expression so field and index projections apply to the
+-- actual argument. Each parameter gets a given use at most once.
 fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
-  var forwarded = buffer Forward
+  var actual = buffer Actual
+  var uses = buffer Use
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     r.count = 0
@@ -847,12 +853,12 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
     r.reached = 0
     r.used = 0
     s.definitions[i].first_call = u32 sites.len
-    s.definitions[i].first_arg = u32 args.len
+    s.definitions[i].first_arg = u32 actual.len
     push_task r Visit d.node
-    let issue = walk r forwarded b args sites s p input
+    let issue = walk r uses b actual sites s p input
     if issue.len != 0 then return issue
     s.definitions[i].end_call = u32 sites.len
-    s.definitions[i].end_arg = u32 args.len
+    s.definitions[i].end_arg = u32 actual.len
     if r.reached != d.count then return "wrong source edge count"
     for j in 0..d.count {
       let target = int b.edges[int d.edge + j].target
@@ -863,17 +869,59 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }
-  var changed = true
+  var changed = uses.len != 0
   while changed {
     changed = false
-    for edge in forwarded {
-      if s.definitions[int edge.callee].printed & edge.parameter == 0 then continue
-      let caller = int edge.caller
-      let old = s.definitions[caller].printed
-      if old & edge.source != 0 then continue
-      s.definitions[caller].printed = old | edge.source
-      changed = true
+    for i in 0..s.definitions.len {
+      let d = s.definitions[i]
+      for j in int d.first_arg..int d.end_arg {
+        let a = actual[j]
+        if a.source == 0 then continue
+        var u = s.definitions[int a.callee].printed
+        while u != 0 {
+          let item = uses[int u - 1]
+          u = item.previous
+          if item.parameter != a.parameter then continue
+          var old = s.definitions[i].printed
+          while old != 0 {
+            let prev = uses[int old - 1]
+            if prev.expression == item.expression && prev.parameter == a.source then break
+            old = prev.previous
+          }
+          if old != 0 then continue
+          if uses.len == lex.MAX then return "too many generic printer uses"
+          push uses Use { a.source, item.expression, s.definitions[i].printed }
+          s.definitions[i].printed = u32 uses.len
+          changed = true
+        }
+      }
     }
+  }
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    s.definitions[i].first_arg = u32 args.len
+    for k in int d.first_call..int d.end_call {
+      let call = sites[k]
+      sites[k].first = u32 args.len
+      for j in int call.first..int call.end {
+        let a = actual[j]
+        if a.source != 0 then continue
+        var u = s.definitions[int a.callee].printed
+        while u != 0 {
+          let item = uses[int u - 1]
+          u = item.previous
+          if item.parameter != a.parameter then continue
+          let name = printer (value_kind r b s p input item.expression a.value)
+          if name.len == 0 then continue
+          let target = (bind.lookup b s input name).owner
+          if target == 0 then continue
+          if args.len == lex.MAX then return "too many generic printer arguments"
+          push args bind.Argument { target - 1, item.expression }
+        }
+      }
+      sites[k].end = u32 args.len
+    }
+    s.definitions[i].end_arg = u32 args.len
   }
   ""
 }
