@@ -1,9 +1,13 @@
 -- Both the internal channel and the peer port have bounded packets.
 -- Announce a successful result only once all bytes have been generated.
 fn publish reply wchan arr byte, bytes str = {
+  try send reply (copy "")
+  sendbytes reply bytes
+}
+
+fn sendbytes reply wchan arr byte, bytes str = {
   var size = arr 4 byte
   store size 0 (u32 bytes.len)
-  try send reply (copy "")
   try send reply (copy size[0..4])
   var pos = 0
   while pos < bytes.len {
@@ -25,7 +29,7 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     try send reply (copy "bad compiler test")
     return
   }
-  let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
+  let target = guest.descriptor bytes
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
     return

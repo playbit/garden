@@ -170,8 +170,7 @@ def grow_text(files, extra):
     return bundle(out)
 
 
-def invalid(peer, target, files, page):
-    source = (BUILD / "hello.in").read_bytes()
+def invalid(peer, target, files, page, source, link=link):
     # Test the checked catalog first. Remove it for the synthetic
     # metadata below, which supplies its own programs and grants.
     pos = next(i for i in range(8, len(source), 16) if source[i] == 87)
@@ -386,7 +385,7 @@ def check(peer):
     assert "\nnative calls passed\n" in log and "bedrock: cell 0: exit 0:" in log and log.count(": fault:") == 4
 
     files = sdk + [p.read_bytes() for p in support]
-    invalid(peer, target, files, page)
+    invalid(peer, target, files, page, (BUILD / "hello.in").read_bytes())
     image, _ = compare(peer, target, BUILD / "hello.in", files, page)
     assert image == link(peer, target, (BUILD / "hello.in").read_bytes(), bundle(files), page)
     log = run("hello", image)

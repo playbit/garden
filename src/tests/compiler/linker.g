@@ -32,45 +32,37 @@ fn stress obj ref sys.compiler.arm64.object.File = {
 
 -- Lengths of the checked stream, selected runtime, namespaces, assets
 -- and program interface. The remaining bytes are the object list.
-fn compile b str, target sys.compiler.input.Target, mode int, reply wchan arr byte = {
-  use sys.compiler.linker sys.compiler.arm64.object
-  if b.len < 25 then {
-    try send reply (copy "short linker request")
-    return
-  }
+fn build b str, target sys.compiler.input.Target, mode int, dst view byte, obj ref sys.compiler.arm64.object.File -> int, str = {
+  use sys.compiler.linker
+  if b.len < 25 then return 0, "short linker request"
   let limit = int (load u32 b 0)
   let a = 25 + int (load u32 b 4)
   let c = a + int (load u32 b 8)
   let d = c + int (load u32 b 12)
   let e = d + int (load u32 b 16)
   let f = e + int (load u32 b 20)
-  if f > b.len || limit > linker.PROGRAM_MAX || b[24] > 1 then {
-    try send reply (copy "bad linker request")
-    return
-  }
-  var obj = object.create (mode == 13)
+  if f > b.len || limit > linker.PROGRAM_MAX || b[24] > 1 then { return 0, "bad linker request" }
   var pool = sys.compiler.ssa.Pool { }
   let err = if mode != 11 then app.encode b[25..a] obj pool else sys.compiler.program.encode obj pool b[25..a]
-  if err.len > 0 then {
-    try send reply (copy err)
-    return
-  }
+  if err.len > 0 then return 0, err
   if mode >= 12 then stress obj
   if mode == 13 then {
-    assert object.finish obj pool.bytes[0..pool.n]
-    publish (clone reply) obj.bytes[0..obj.size]
-    return
+    assert sys.compiler.arm64.object.finish obj pool.bytes[0..pool.n]
+    return obj.size, ""
   }
   var l = linker.Link { }
-  let mem = try memcreate linker.PROGRAM_MAX
-  let dst = try map mem
   let meta = linker.Metadata { b[24] == 1, b[c..d], b[d..e], b[e..f] }
   let why = linker.flat l dst[0..limit] b[f..b.len] obj pool.bytes[0..pool.n] target b[a..c] meta
-  if why.len == 0 then {
-    assert l.size > 0
-    publish (clone reply) dst[0..l.size]
-  } else {
-    assert l.size == 0
-    try send reply (copy why)
-  }
+  assert why.len == 0 == (l.size > 0)
+  return l.size, why
+}
+
+fn compile b str, target sys.compiler.input.Target, mode int, reply wchan arr byte = {
+  var obj = sys.compiler.arm64.object.create (mode == 13)
+  let mem = try memcreate sys.compiler.linker.PROGRAM_MAX
+  let dst = try map mem
+  let n, why = build b target mode dst obj
+  if why.len > 0 then try send reply (copy why) else if mode == 13 then {
+    publish reply obj.bytes[0..n]
+  } else publish reply dst[0..n]
 }
