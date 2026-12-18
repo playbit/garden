@@ -8,7 +8,7 @@ from pathlib import Path
 from edr import png
 
 
-def exercise(private):
+def exercise(private, base=""):
     build = Path("_build")
     disk = private / "store.img"
     with disk.open("xb") as f:
@@ -19,9 +19,9 @@ def exercise(private):
     # Like tests/funded, name the GPU port directly. run.sh adds C init
     # for a role line. This line boots a G first cell and a private disk.
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci first=3 gpu=0 frames=32 "
-            "prog0=/apps/gpu.g.bin prog1=/tests/reopen/clip.g.bin "
-            "-- /tests/reopen/owner.g.bin /tests/reopen/worker.g.bin "
-            "/tests/reopen/pad.g.bin /tests/reopen.g.bin")
+            f"prog0={base}/apps/gpu.g.bin prog1={base}/tests/reopen/clip.g.bin "
+            f"-- {base}/tests/reopen/owner.g.bin {base}/tests/reopen/worker.g.bin "
+            f"{base}/tests/reopen/pad.g.bin {base}/tests/reopen.g.bin")
     run = subprocess.run([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                           line, "2048", "4", f"share={share}", f"disk={disk}", "gpu=1", "timeout=60"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)

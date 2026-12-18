@@ -11,13 +11,41 @@ BUILD = ROOT / "_build"
 sys.path.insert(0, str(ROOT / "tests"))
 from desktop.recovery import wait
 from edr import png
+import sketch
+import reopen
 
 HOME = "src.sys.home.main"
 SKETCH = "src.sketch.main"
 GPU = "src.sys.gpu.main"
 GATEWAY = "src.sys.gateway.main"
 GALLERY = "src.sys.ui_gallery.main"
-CASES = {HOME, SKETCH, GPU, GATEWAY, GALLERY}
+DEMO = "src.tests.sketch_demo.main"
+VIEWER = "src.tests.sketch_demo.viewer.main"
+REFUSAL = "src.tests.sketch_refusal.main"
+REOPEN = {"tests/reopen": "src.tests.reopen.main", "apps/gpu": GPU}
+for name in ("clip", "owner", "worker", "pad"):
+    REOPEN[f"tests/reopen/{name}"] = f"src.tests.reopen.{name}.main"
+CASES = {HOME, SKETCH, GPU, GATEWAY, GALLERY, DEMO, VIEWER, REFUSAL, *REOPEN.values()}
+
+
+def recovery(binary):
+    # Preserve the names checked by tests/sketch.py as clients leave
+    # and rejoin. The only binaries admitted are from this backend.
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        base = Path(tmp).relative_to(ROOT)
+        (base / "apps").mkdir()
+        (base / "tests/sketch_demo").mkdir(parents=True)
+        for name, target in [(DEMO, "tests/sketch_demo"), (VIEWER, "tests/sketch_demo/viewer"),
+                             (REFUSAL, "tests/sketch_refusal"), (GPU, "apps/gpu"), (GATEWAY, "apps/gateway")]:
+            (base / f"{target}.g.bin").hardlink_to(binary(name))
+        sketch.demo("sketch_demo", sketch.outage, None, base=base)
+        sketch.demo("sketch_refusal", sketch.refused, None, base=base)
+        share = Path(tmp) / "share"
+        (share / "apps").mkdir(parents=True)
+        (share / "tests/reopen").mkdir(parents=True)
+        for target, name in REOPEN.items():
+            (share / f"{target}.g.bin").hardlink_to(binary(name))
+        reopen.exercise(Path(tmp), base="/garden")
 
 
 def run(directory, versions):
@@ -27,6 +55,7 @@ def run(directory, versions):
         def binary(name):
             return directory / f"{name}{version}.bin"
 
+        recovery(binary)
         with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
             profile = Path(tmp)
             with instance(profile, BUILD) as (_, console, garden):
