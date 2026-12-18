@@ -17,8 +17,7 @@ def compile_entry(directory, tree, entry, name):
     shutil.copyfile(out / "app.bin", directory / (name + ".bin"))
 
 
-with tempfile.TemporaryDirectory() as scratch:
-    directory = Path(scratch)
+def prepare(directory):
     tree = directory / "music"
     shutil.copytree(ROOT / "tools/share-study/music", tree)
     shutil.copyfile(ROOT / "src/prelude.g", tree / "prelude.g")
@@ -70,10 +69,20 @@ fn main q exporter.Request = {
             shutil.copyfile(ROOT / "tests/start" / path.name, path)
         compile_entry(directory, tree, name, name)
     build(directory, "programs")
-    disk = directory / "test.img"
+    return tree
+
+
+def run(directory, disk):
     fresh(disk)
     boot(directory, disk, "first=11 -- /garden/player.bin /garden/exporter.bin "
          "/garden/gain.bin /garden/tone.bin /garden/alternate.bin /garden/recipient.bin "
          "/garden/typed.bin /garden/editor.bin /garden/quiet.bin /garden/data.bin /garden/model.bin "
          "/garden/programs.bin", "programs: typed starts and cancellation verified",
          "programs: both workers and survivor verified")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        prepare(directory)
+        run(directory, directory / "test.img")

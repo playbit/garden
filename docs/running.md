@@ -1404,7 +1404,9 @@ python3 -Bu tests/source-runtime.py
    a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
    host LLD, check its header and run the Mac scenarios on disposable
-   stores. The [browser test](web.md#compiling-in-the-browser) exercises
+   stores. This includes all four C/native caller and worker pairings
+   for both ordinary identities and borrowed Program handles.
+   The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
 5. Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.

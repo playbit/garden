@@ -169,6 +169,7 @@ const SPAWN_CELL int = 96
 const CHILD_NAMED int = 0x1000000000
 const ROOT_START int = 97
 const SPAWN_PROG int = 98
+const SPAWN_PREPARED int = 104
 const INLINE int = 99
 const LEAVE int = 100
 const ENDINLINE int = 101
@@ -822,7 +823,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let root = ref p.functions[1]
     if root.n == 0 then {
       if x.imm != 0 then return false
-    } else if root.params[0] == CAP then {
+    } else if root.params[0] == CAP && root.arg_shape == 0 then {
       if x.imm < 1 || x.imm > 3 then return false
     } else {
       var slots = arr MESSAGE_FIELDS int
@@ -832,7 +833,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     p.direction = x.imm
     s.started = true
     return true
-  } else if p.general && (op == SPAWN_CELL || op == SPAWN_PROG) then {
+  } else if p.general && (op == SPAWN_CELL || op == SPAWN_PROG || op == SPAWN_PREPARED) then {
     if !tasks.child s p x then return false
   } else if op == CALL || p.general && op == SPAWN then {
     if x.id < 1 || x.id > p.count || p.general && x.id == 1 then return false
@@ -1142,11 +1143,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == SPAWN_PROG || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH || op == TRIM)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == SPAWN_PROG || op == SPAWN_PREPARED || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH || op == TRIM)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FN || op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op == TUPLE_COPY || op == STACK_IDLE || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FN || op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == SPAWN_PREPARED || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op == TUPLE_COPY || op == STACK_IDLE || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }
