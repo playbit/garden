@@ -125,7 +125,7 @@ def syntax_error(peer, root, data, namespace, source):
 
 
 def namespace_limits(peer):
-    for size in (4096, 4097, 1021, 1022):
+    for size in (4096, 4097, 4098, 1021, 1022):
         # The last case has one intermediate directory and 1022 leaves.
         names = [f"old.f{i:04}".encode() if size > 1022 else f"old.n{i:04}.f".encode()
                  for i in range(size)]
@@ -140,10 +140,16 @@ def namespace_limits(peer):
         data = lex.unit(selector, group, *texts)
         if size in (4096, 1021):
             compare(peer, digest(selector), data, names[0].decode())
-        elif size == 4097:
+        elif size > 4096:
             syntax_error(peer, digest(selector), data, "old", b"\n".join(t[1:] for t in texts))
         else:
             test.exchange(peer, b"\xff" * 4 + digest(selector) + data, 0, "more than 1024 namespaces")
+    # The root is first on the wire. The other file is parsed first.
+    a, z = b"\x01fn bad = {\n", b"\x01fn bad = 0x\n"
+    child = b"\x04" + struct.pack("<I", 1) + b"a.bad\0" + digest(a) + bytes(4)
+    root = (b"\x04" + struct.pack("<I", 1) + b"z.bad\0" + digest(z)
+            + struct.pack("<I", 1) + b"a.bad\0" + digest(child))
+    syntax_error(peer, digest(root), lex.unit(root, z, child, a), "a", a[1:])
     for namespace in ("old", "new"):
         for source in (b"fn bad = {\n", b"fn bad = \xff\n", b"fn bad = 0x" + b"g" * 5000 + b"\n"):
             text = b"\x01" + source
