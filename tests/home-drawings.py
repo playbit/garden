@@ -540,12 +540,6 @@ def run(out, tree, origin):
     assert log.count("cc-service: build ") == 2  # Only the private opener and view.
     # The installed launcher now has a different default opener. The
     # existing drawing still selects its saved program on the same volume.
-    entry = tree / "sys/garden.g"
-    original = entry.read_text()
-    assert original.count("prog home.session, root.Home") == 1
-    entry.write_text(original.replace("prog home.session, root.Home",
-                                      "prog home.drawings.session, root.Drawings"))
-    garden("src", "import", tree)
     root = garden("src", "hash", "main", "sys.garden.main").split()[0]
     assert root in garden("stage", root)
     garden("activate", root)

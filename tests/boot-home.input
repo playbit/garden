@@ -1,4 +1,10 @@
 300 move 1100 640
+1450 move 22 12
+1500 down left
+1550 up left
+1650 move 44 40
+1700 down left
+1750 up left
 2000 move 60 115
 2150 down left
 2250 up left

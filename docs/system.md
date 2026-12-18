@@ -322,11 +322,12 @@ start prints the same name. Preserve the original start and grants across
 [replacement](source.md#replacing-an-app), recovery and rollback.
 
 For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
-The [installed desktop](source.md#desktop-services-and-authority) selects
-a different entry into the same application. Init supplies the original
-independent start's heap, default store and descendant key. The drawings
-launcher has its own label. Its two entries also keep the same namespace
-so the persisted `disk` key and the named child `files` both reopen.
+An [installed desktop](source.md#desktop-services-and-authority) that
+selects the Home workspace reuses that independent start's heap, default
+store and descendant key. Fresh development installations select the
+Drawings workspace. Its packaged and installed entries share the label
+`/garden/_build/programs/sys/home/drawings.g.bin`. Both reopen the
+persisted `disk` key and the named child `files`.
 The program selects an executable in the installed build. A workspace
 request names a grant on this installation. Moving a source ref changes
 neither choice. A copy of the build carries no access to either store.
@@ -336,7 +337,7 @@ flowchart LR
   C[Checkout] -->|Original label| I[Independent start]
   G[Installed desktop] -->|Selected program and data grant| I
   I -->|Home store| H[Conversations]
-  I -->|Drawings launcher store| D[Drawing mount]
+  I -->|Drawings workspace| D[Conversations and drawing mount]
   D -->|files child| F[Drawing contents]
 ```
 

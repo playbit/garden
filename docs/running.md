@@ -435,21 +435,32 @@ and a thread query during a 35-message namespace save.
 
 ### Use an installed development desktop
 
-After `gmake`, run `./run.sh dev installed`. Start with `GARDEN_PROFILE`
-unset for a separate profile in `~/.garden-dev-installed`, or set it to a
-new directory outside the checkout. Keep existing profiles on their
-current boot. This command does not import a previous development disk.
+```sh
+gmake
+./run.sh dev installed
+```
+
+Repeat the second command to reopen the same Garden. By default the
+profile is `~/.garden-dev-installed`, separate from `./run.sh dev`.
+For another fresh Garden, use a checkout without a `dev-installed`
+instance link and set `GARDEN_PROFILE` to a new directory outside it.
+Use the same directory on every launch. Keep existing profiles on their
+current boot.
 
 The first launch imports a copy of `src/`, starts `main` and `upstream`
-together, stages `sys.garden.main` and activates it. Setup waits for the
-desktop to confirm and the temporary VM to stop before publishing
-`disk.img`. Keep its private `build-cache.key` with it. The temporary
-installation reuses an existing key.
+together, stages `sys.garden.main` and activates it. The shipped root selects
+Home with [Drawings](#drawings-in-home). My Garden opens first. Choose
+**Show Home** in the top-left menu for the source browser and conversations.
+Setup waits for the desktop to confirm and the temporary VM to stop
+before publishing `disk.img`. Keep its private `build-cache.key` with it.
+The temporary installation reuses an existing key.
 
-Run the same command after a compatible rebuild. The installed system
-chooses what runs. Neither checkout changes nor edits to `main` or a
-draft select a new desktop. Use the [review and choice
-workflow](#boot-home-from-a-local-g-root) to change it. The shipped
+Run the same command after a compatible rebuild. Existing installations
+keep their selected desktop, including earlier versions with plain Home.
+Plain Home and Drawings have separate conversations and named children.
+They share the installation’s source graph and public filesystem.
+Editing the checkout, `main` or a draft leaves the selection alone.
+Use the [review and choice workflow](#boot-home-from-a-local-g-root) to change it. The shipped
 composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
 is a choice in the installed source. Both boots of this profile use 4096 MiB.
 
@@ -473,6 +484,7 @@ never reinstalls over an existing disk. Only the link
 `python3 tests/dev-installed.py` exercises first launch, failure and
 retry, key reuse, unavailable compiler access and returning from the
 checkout. It uses a private copy of the runner and a disposable profile.
+See [installation and Personal timings](measurements/installed-drawings.md).
 
 ### Use the checkout desktop
 
@@ -764,7 +776,7 @@ The test rebuilds the image and runner manifest. Another VM starting
 during that rebuild can lose access to the compiler.
 It populates a disposable profile on the checkout boot before staging the
 desktop. A trial slot runs without the personal display or filesystem
-grants. Activation opens the original data. The test then selects an edited
+grants. Activation opens the selected workspace. The test then selects an edited
 entry, moves `main` again, saves a draft and checks two installed boots
 and a return to the checkout. The same selection runs first without
 the optional model's blob, then with it through Home recovery.
@@ -774,11 +786,11 @@ compiler grant and profile key throughout this exercise.
 
 | What you open | What the test checks |
 |---|---|
-| Conversations | Write in Home on each boot and read both threads back on the checkout. |
+| Conversations | Keep checkout and Drawings conversations separate. Reopen each in its own workspace. |
 | Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
 | Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
 | Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
-| [Drawings](#drawings-in-home) | A separate test selects `prog home.drawings.session` in the same root and compares the canvas pixels in both directions. |
+| [Drawings](#drawings-in-home) | Open the same drawings using the packaged entry and the installed root. Compare the canvas pixels in both directions. |
 
 The installed desktop starts the vault and lets Home request disposable
 previews and suggest a commit. The verified operator retains named starts.
@@ -838,7 +850,7 @@ else
 fi
 ```
 
-In Home, open Source and select `sys.garden.main`. Inspect `#gateway`
+Choose **Show Home**, open Source and select `sys.garden.main`. Inspect `#gateway`
 under This instance to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
@@ -1492,47 +1504,42 @@ It runs the private pen beside the open drawing, draws in the trial,
 discards it and compares the original pixels. Use a normal boot with
 the build port for trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
-The ordinary offline guest has no font origin. **Keep Offline** must report the missing
-assets and leave the open drawing alone. To test successful installation
-through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
+The disconnected test guest has no font origin. **Keep Offline** must
+report the missing assets and leave the open drawing alone. To test
+successful installation through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
 with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
 to the same script. Both runs check that removing the program updates
 all drawings using that revision.
 
-To use it yourself, choose a fresh instance name. Seed Source once from this
-checkout and keep the same instance disk.
+**Try a private pen**
 
-```sh
-drawings() { op=$1; shift; _build/garden "$op" -n mydrawings "$@"; }
-tree=$(mktemp -d)
-cp -R src/prelude.g src/std.g src/std src/sys.g src/sys src/sketch.g src/sketch "$tree/"
-drawings boot offscreen=1 network=0 service=0 gateway=0 source=1 \
-  _build/apps/gateway.g.bin _build/apps/source.bin
-drawings src import "$tree"
-drawings halt
-```
+Use the [installed desktop](#use-an-installed-development-desktop).
+On a fresh profile, wait for **Your first drawing** in My Garden.
+Open **Personal** in the sidebar. Home starts its private filesystem as
+the named child `files`. The installed selection includes that program
+and its assets.
 
-Start Home with the following command each time. Leave out all `progN=`
-words so the [Mac runner](../host/macos/compilerboot.swift) can supply the
-guest compiler.
+1. Choose **File → New Drawing...**, enter a name and press Return. Draw a line.
+2. Choose **Drawing → Show Source**. Open `sketch.client.radius`, click
+   **Customize...** and name the branch **Pen width**.
+3. Choose **Edit Definition**. Change `then 3 else drawing.THICK` to
+   `then 5 else drawing.THICK` and choose **Save Draft**.
+4. Choose **Try Privately...** and select your drawing. Draw another line
+   with the new pen. Choose **Keep as Copy...** and confirm the name.
+5. Close both views, halt with `_build/garden halt -n dev-installed`
+   and run `./run.sh dev installed` again. Open both files from Drawings.
+   The original uses radius 3. The copy uses radius 5 and has the second line.
 
-```sh
-drawings boot background=1 network=0 service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
-  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin \
-  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
-```
+You can do all five steps without a network connection. The desktop
+and Personal can start without the compiler. Opening an on-demand drawing
+and trying an edit need local preparation, even when a cache hit avoids
+compilation. **Keep as Copy** saves the new drawing and its program
+choice. **Keep Offline** also needs access to all the program's assets,
+including the fonts.
 
-Wait for the browser to show **Your first drawing** or your saved work.
-Home starts its private filesystem as the named child `files`. The first
-drawing starts Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
-offline. This named development disk gets a fresh build key on each
-boot, so it rebuilds both programs after restart. The automated test
-uses a temporary profile that keeps its key across boots.
-
-Choose **New Drawing...**, enter a name and press Return. The File menu
-also has this command. Select a name in the outline to see its program
-revision and view state. Click **Open**, press Return or double-click
-the name to open a drawing. Open a second one to draw side by side.
+Select a name in the outline to see its program revision and view state.
+Click **Open**, press Return or double-click the name to open a drawing.
+Open a second one to draw side by side.
 Opening the same drawing through its name or an alias raises its window.
 Each drawing keeps its own pen, position and zoom. Use **Drawing →
 Inspect** to select the original file in the browser.
@@ -1566,7 +1573,7 @@ Drag the title to move or the lower right corner to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
 Use **Window** to switch between Home, browsers and open drawings,
-including when one covers the others. Use `drawings halt` to shut down.
+including when one covers the others.
 
 ### Sketch with two local views
 

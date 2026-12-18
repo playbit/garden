@@ -10,7 +10,7 @@ import tempfile
 import time
 import uuid
 
-from desktop.recovery import cell_records, wait as eventually
+from desktop.recovery import cell_records, show_home, wait as eventually
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -185,7 +185,7 @@ fn helper tx wchan int = {
         after = cell_records(name)
         assert loans(after) == lent
         for label, identity in before.items():
-            if label in ("#display", "notes"):
+            if label in ("#display", "#display.files", "notes"):
                 assert after[label] != identity, (label, before, after)
             else:
                 assert after[label] == identity, (label, before, after)
@@ -216,6 +216,7 @@ fn helper tx wchan int = {
             eventually(check, f"Home composer showing {text!r}")
 
         def focus():
+            show_home(garden)
             shown("Let's make something")
             # Click inside the field. Typing can focus it implicitly, pasting cannot.
             garden("input", "move 1096 744", "down left", "up left")
