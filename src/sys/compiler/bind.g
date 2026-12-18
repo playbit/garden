@@ -1,18 +1,26 @@
 -- A definition is a nominal identity. Two records with the same fields
 -- can have different names, or the same name in two different snapshots.
 -- Within each member, target follows the stored name order.
--- written maps first-reference order back to those offsets. Both
+-- written maps first executable use back to those offsets. References
+-- made only by sourceof follow the executable ones. Both
 -- orders have at most one edge per definition (at most 65535).
+-- Calls completing after a given edge form a stack of one-based
+-- written offsets. Two nested calls may end at the same edge.
 type Edge = rec
   source u32,
   target u32,
   previous u32,
   roles byte,
-  written u16
+  written u16,
+  calls u16,
+  previous_call u16
 
 -- A variant has its own declaration token, but references reach
 -- its owning type when computing source identity.
 type Symbol = rec owner u32, token u32
+
+-- A printer selected by a generic parameter depends on the caller.
+type Argument = rec function u32, parameter u32, printer u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 
@@ -108,7 +116,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str =
         previous = target.reverse
         s.definitions[j].reverse = u32 (b.edges.len + 1)
       } else if !lex.same hash target.hash then return "wrong source revision"
-      push b.edges Edge { u32 i, u32 j, previous, 0, 0 }
+      push b.edges Edge { u32 i, u32 j, previous, 0, 0, 0, 0 }
       pos = pos + 33
     }
   }

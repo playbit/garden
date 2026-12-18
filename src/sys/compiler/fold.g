@@ -352,8 +352,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
 
 -- Check a declaration at its first use. Calls queue bodies, whereas
 -- a global initializer needs its operands before the next use.
-type Demand = rec member u32, depth int, call bool
+type Action = enum#byte Check#0 | Signature#1 | Body#2
 
+type Demand = rec member u32, depth int, action Action
+
+-- A call needs the signature before its arguments.
+-- Its body joins the queue after the argument calls.
 fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
   var bodies = buffer u32
   var cursor = 0
@@ -361,7 +365,7 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
   var top = 0
   for member in s.program {
     if t.values[int member].state != NEW then continue
-    let first = Demand { member, 0, false }
+    let first = Demand { member = member }
     if work.len == 0 then push work first else work[0] = first
     top = 1
     while top != 0 || cursor < bodies.len {
@@ -373,10 +377,10 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
         let job = work[top]
         index = int job.member
         let state = t.values[index].state
-        if state != NEW && !(state == SIGNATURE && job.call) then continue
+        if state == VISITED || state == FOLDED || state == SIGNATURE && job.action != Body then continue
         let d = s.definitions[index]
         let n = s.nodes[int d.node]
-        depth = if n.kind == parse.Function && job.call then job.depth else job.depth + 1
+        depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
           types.fail t "definitions nest deeper than 64"
           return
@@ -388,14 +392,15 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
           }
           parse.Constant => {
             let _ = count t s d.node job.depth
-            continue
+            if t.values[index].state == FOLDED then continue
+            t.values[index].state = VISITED
           }
           parse.Function => {
             if state == NEW then {
               require t s n.a depth
               require t s n.b depth
             }
-            if d.deferred && !job.call then t.values[index].state = SIGNATURE else {
+            if job.action == Signature || job.action == Check && d.deferred then t.values[index].state = SIGNATURE else {
               t.values[index].state = VISITED
               if n.c != 0 then push bodies job.member
             }
@@ -416,10 +421,20 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
       var i = parent.count
       while i > 0 {
         i = i - 1
-        let offset = edges[int parent.edge + i].written
-        let edge = edges[int parent.edge + int offset]
-        if edge.roles & resolve.LIVE == 0 then continue
-        let job = Demand { edge.target, depth, edge.roles & resolve.CALLED != 0 }
+        let slot = edges[int parent.edge + i]
+        var calls = slot.calls
+        while calls != 0 {
+          let head = edges[int parent.edge + int calls - 1]
+          let job = Demand { edges[int parent.edge + int head.written].target, 0, Body }
+          if top == work.len then push work job else work[top] = job
+          top = top + 1
+          calls = head.previous_call
+        }
+        let edge = edges[int parent.edge + int slot.written]
+        if edge.roles & (resolve.LIVE | resolve.PROGRAM) == 0 then continue
+        let kind = s.nodes[int s.definitions[int edge.target].node].kind
+        if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
+        let job = Demand { edge.target, depth, (if kind == parse.Function then Signature else Check) }
         if top == work.len then push work job else work[top] = job
         top = top + 1
       }

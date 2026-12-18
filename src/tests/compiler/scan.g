@@ -62,7 +62,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, program bool, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.snapshot sys.compiler.reach
+  use sys.compiler sys.compiler.parse sys.compiler.snapshot sys.compiler.bind sys.compiler.reach
   var s = snapshot.create ()
   let data = input[32..input.len]
   var why = snapshot.read s data input[0..32]
@@ -87,10 +87,11 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     return
   }
   var source = parse.Input { data, u.tokens[0..u.tokens.len] }
-  var bindings = compiler.bind.create count
-  var issue = compiler.bind.read bindings s source parser
+  var bindings = bind.create count
+  var issue = bind.read bindings s source parser
+  var args = buffer bind.Argument
   var scope = compiler.resolve.create u.tokens.len
-  if issue.len == 0 then issue = compiler.resolve.check scope bindings s parser source
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings args s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
     return
@@ -100,7 +101,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var roots = buffer compiler.shape.Root
   var declared = buffer byte
   if program then {
-    let order = reach.mark s bindings parser
+    let order = reach.mark s bindings parser args[0..args.len]
     var types = compiler.types.create s.definitions.len
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
     let error = reach.read manifest tree
