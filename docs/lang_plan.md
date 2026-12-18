@@ -232,11 +232,30 @@ automatic preparation.
 
 #### Starting a prepared child
 
-Keep `prog T` as copyable identity bytes. For an [explicitly prepared
-entry](system.md#preparing-and-starting-software), try an ordinary capability
-and a typed G wrapper first. Prove argument checking, transfer, release
-and exact selection with a real caller before adding syntax or a builtin
-type. A live reference cannot be reconstructed by decoding P.
+**G4 target.** Use [`cap prog T` and `cap prog0`](system.md#program-capabilities-in-g)
+for prepared entries. Keep `prog T` and `prog0` copyable. Accept either
+target with the existing `spawn prog p arg` or `spawn prog p ()` syntax,
+including names and bindings. Derive arity and argument checks from
+the target. Reject a wrong value, a moved target and a move of the
+borrowed target in the same start. Preserve ownership across argument
+evaluation, including expressions that suspend.
+
+Use one ordinary attachment. Exercise `rchan cap prog OpenFile` and
+`opt cap prog rchan Grant`. Reuse transfer, optional slots and scope
+cleanup. Reject encoding, persistence and fabrication from a digest.
+Keep the interface in the structural argument hash, including Channel
+direction and the difference between no argument and an empty array.
+An unused generic parameter disappears from [structural hashing](lang.md#the-two-hashes).
+An optional record containing a handle also falls outside today's
+[message rules](lang.md#messages-are-flat). Avoid requiring a record
+with both P and an untyped handle at every call.
+
+Prove a common preparation service can return a typed reply without
+knowing application declarations. Check the requested declaration at
+preparation and the executable's structural interface at admission.
+Run C and native backend callers against each other's workers. Cover
+`prog0`, a moved Channel and [OpenFile](../src/std/open_file.g).
+Keep the service boundary open until the experiment works end to end.
 
 Lower `spawn prog` to one admission. Evaluate the argument once, pack
 and submit without a resolution wait. An absent P gives `None` and drops

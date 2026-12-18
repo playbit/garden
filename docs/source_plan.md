@@ -110,8 +110,8 @@ source through typed spawn. Retain the same result to boot or reopen offline.
 flowchart LR
     H["Entry H and expected declaration"] --> S["Check selected source or reuse verified evidence"]
     S -->|"Code P and toolchain T"| K["Reuse or build from this snapshot"]
-    K -->|"Exact bindings and dependencies"| A["Hold prepared program"]
-    A -->|"For an opener"| F["Recheck file, revision and opening hash"]
+    K -->|"Exact bindings and dependencies"| A["Verified selection"]
+    A -->|"cap prog OpenFile"| F["Recheck file, revision and opening hash"]
     F -->|"Fresh scoped OpenFile"| M["Start Music Box"]
     A -->|"For a root"| B["Retain for boot on this instance"]
 ```
@@ -123,12 +123,13 @@ reuses the declaration and P checked for H on the live pin. On a later
 [Source](../apps/source.c), which can search pins, main, drafts and
 old commits to rediscover the function Home just chose.
 
-**Carry the selection through a miss.** [Build the pinned snapshot](source-build.md#selecting-a-runtime)
-when the caller has already selected H.
-Check pin validity, authority, expected declaration and target even on
-a hit. An admitted reference for the matching selection can serve
-repeated launches. Keep it out of Home. A source pin alone need not
-keep executable RAM resident. Obtain fresh file grants for each open.
+**Return the chosen entry.** [Build the pinned snapshot](source-build.md#selecting-a-runtime)
+on a miss. Check pin validity, authority, expected declaration and
+target even on a hit. Bind H and the approved result to the same
+reply. Home borrows the [program capability](system.md#program-capabilities-in-g)
+for each start with fresh grants and can drop it immediately afterwards.
+Keep reusable preparations with the service. A source pin alone need
+not keep executable RAM resident.
 
 Both the [live pin measurements](measurements/live-pin.md) and the
 [checked launch study](measurements/checked-launch.md) show zero full
@@ -174,8 +175,9 @@ for ordinary launches and [installed roots](#separating-the-root-from-the-founda
 Capacity should depend on live resources and the size of a selection,
 independent of how many programs have run since boot.
 
-1. **Prepare one selection.** Resolve authenticated [direct edges](../apps/source.c)
-   once into the [flat table](system.md#prepared-programs). Validate
+1. **Prepare one selection.** [Staging](https://github.com/playbit/garden/pull/425)
+   resolves authenticated [direct edges](../apps/source.c) once into
+   the [flat table](system.md#prepared-programs). Validate
    index bounds, kinds, exact content, runtime, asset bindings and one
    B per P within this selection. Reject incomplete choices and conflicts.
    For eager loading recover P from verified G trailers and keep the
@@ -194,23 +196,31 @@ independent of how many programs have run since boot.
    Replace [init's publication copy](../apps/init.c) and the second
    global lookup with admission from the reference.
 3. **Start a child in one operation.** In [child admission](../bedrock/cell.c)
-   use the caller's reachable selection for bare P or the exact entry
-   supplied by reference. Absence is a final refusal. No lookup in
-   other selections, implicit service, compilation or retry. Preserve
-   the [argument and startup rules](lang_plan.md#starting-a-prepared-child).
+   look up bare P only within the caller's reachable entries. For
+   `cap prog T` or `cap prog0`, borrow the exact entry directly. Remove
+   the redundant P and scan on that path. Check the structural argument
+   hash in both cases. Absence is final. [Test](lang_plan.md#starting-a-prepared-child)
+   two starts, a refusal followed by success, transfer, an abandoned
+   reply and a surviving child after the caller drops the handle.
 4. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
    from checked preparation instead of converting H to P and searching
    again. Keep the service out of the transfer of the file grant.
    Open two unfamiliar editors, cancel during preparation and exercise
-   a changed file. For the optional desktop model, supply its separately
-   prepared entry to the supervisor. A configured hash alone cannot
-   start a worker outside the supervisor's selection. Test with and
-   without a model. Stop preparation before starting a declared child.
+   a changed file. Supply the desktop supervisor with
+   `opt cap prog rchan llm.Grant` in place of the configured model hash.
+   Keep the weights outside the desktop closure. Test both configurations
+   and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-5. **Move boot and bare tests.** Have [G bootstrap](../src/sys/bootstrap.g)
-   and managed startup open the same selection and start the root once.
-   Drop the starter's temporary hold. No child should need a serving
+5. **Move boot and bare tests.** First admit an independently funded G
+   root from the same borrowed entry. Derive image, size and assets from
+   it. Reject overrides. Preserve Instance WRITE, budget, label, Spaces
+   and [retained arguments on refusal](system.md#two-ways-to-start-a-program).
+   Move ordinary G starters off raw image parameters as callers convert.
+   Account separately for native leaves and bootstrap requirements.
+   Have [G bootstrap](../src/sys/bootstrap.g) and managed startup open
+   the same selection and start the root once. Drop the starter's
+   temporary hold. No child should need a serving
    first cell, network or compiler to start a prepared dependency.
    Replace boot-line enrollment and asset setup by catalog index.
    Delete the global program array, lookup, masks, retries,

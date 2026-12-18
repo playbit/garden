@@ -74,9 +74,10 @@ flowchart LR
 | Kept apart by | nothing | the language | Bedrock and the Linux kernel |
 | Suspends the caller | no | until the child has started | until the child has started |
 
-Everything else stays as [the specification](lang.md#cells) has it: the
-optional name word, `in shared` bindings, the naming rules, what `None`
-means, and that dropping a `cell` stops it.
+**G4 target.** [Program capabilities](system.md#program-capabilities-in-g)
+use the same `spawn prog` operation. Dropping a prepared target releases
+its hold. Dropping a returned `cell` stops that execution. Preserve the
+[existing rules](lang.md#cells) for names, `in shared` bindings and refusal.
 
 ### 2.1 What `spawn cell` promises
 
