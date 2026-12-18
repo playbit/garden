@@ -209,7 +209,7 @@ varied substantially during the run, so repeat it in full.
 | Stock | 7.41 (6.01–15.22) | — | 5.31 (5.13–6.66) | — |
 | Closed | 6.94 (5.73–16.18) | −5.0% | 5.51 (5.00–6.86) | +2.8% |
 | Direct | 8.38 (5.66–18.34) | −6.3% | 5.46 (4.97–7.08) | +1.4% |
-| Packed | 9.46 (5.93–20.93) | −1.5% | 5.48 (5.14–7.24) | +4.1% |
+| Packed | 9.46 (5.93–20.93) | −1.4% | 5.48 (5.14–7.24) | +4.1% |
 | Padded | 8.41 (6.35–16.15) | +4.3% | 5.63 (5.28–6.73) | +4.4% |
 
 Paired change is the median of the ten within-round percentage changes.
@@ -277,7 +277,8 @@ program-start changes.
 Mac17,7 M5 Max, macOS 27.2, 16 KiB host pages, Homebrew Clang and
 LLD 23.1.5, Python 3.14.7. Garden Linux 7.3.3, four vCPUs, 2 GiB,
 4 KiB guest pages, EL0 without nesting. Use an Apple silicon Mac
-with the [Garden dependencies](../running.md#build-dependencies).
+with the [Garden dependencies](../running.md#build-dependencies)
+and Python 3.10 or later on PATH.
 From a checkout with this probe, put the pinned sources and probe
 under a short path for the Mac runner's Unix sockets. Run the
 scripts serially. They share the compiler suite's temporary controls.

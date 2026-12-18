@@ -93,7 +93,8 @@ def population(label, jobs):
         files = sum(len(i.data) for i in images)
         pages = sum(rounded(len(i.data)) for i in images)
         charge = sum(reserved(len(i.data)) for i in images)
-        tails = sum(len(i.data) - i.rx() for i in images)
+        # The file is retained once, but each start gets its own tail.
+        tails = sum(len(job[mode].data) - job[mode].rx() for job in jobs)
         # Two private pieces around one matching middle. Only split on
         # a hit. Compare keeping both private pieces in one allocation.
         separate = together = sum(reserved(len(k)) for k, n in candidates.items() if n > 1)
