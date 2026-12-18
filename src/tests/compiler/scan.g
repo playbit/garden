@@ -44,7 +44,7 @@ fn check data str, tx wchan arr byte = {
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, program bool, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.snapshot sys.compiler.bind sys.compiler.reach
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
   var s = snapshot.create ()
   let data = input[32..input.len]
   var why = snapshot.read s data input[0..32]
@@ -72,8 +72,9 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var bindings = bind.create count
   var issue = bind.read bindings s source parser
   var args = buffer bind.Argument
+  var sites = buffer bind.Call
   var scope = compiler.resolve.create u.tokens.len
-  if issue.len == 0 then issue = compiler.resolve.check scope bindings args s parser source
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
     return
@@ -90,7 +91,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
-    compiler.fold.check types tree bindings.edges[0..bindings.edges.len] args[0..args.len]
+    compiler.fold.check types tree bindings.edges[0..bindings.edges.len] args[0..args.len] sites[0..sites.len]
     var fields = buffer u32
     if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
     if types.error.len == 0 then compiler.shape.collect types tree fields roots

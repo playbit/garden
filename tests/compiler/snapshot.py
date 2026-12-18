@@ -338,6 +338,16 @@ fn helper x T = {{ print x }}
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printers, calls in (
+                ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
+                 "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
+                ("between", "fn printbool x bool = { }\nfn printint x int = { let _ = probe.key }",
+                 "fn warm = { let _ = N0 }\nfn helper x T = { print x }\nfn main = { helper true; warm (); helper 1 }"),
+                ("helper", "fn printbool x bool = { let _ = probe.key }",
+                 "fn warm = { let _ = N0 }\nfn helper x T = { warm (); print x }\nfn main = { helper true }")):
+            (tree / "prelude.g").write_text(printers + "\nfn printflush = { }\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}global key int = N63\n{calls}\n")
+            yield "printer_order_" + label, "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         # SQueue is a sibling of Inner. Breadth-first resolution reaches
         # its payload before the payload of Inner's field.
