@@ -9,6 +9,7 @@ fn first n int, visit (fn int) = {
   }
 }
 
+fn echo n int, callback (fn) -> int = { callback (); n }
 fn enter body (fn) = { body () }
 fn escape tx wchan int -> int = {
   enter {
@@ -20,6 +21,9 @@ fn escape tx wchan int -> int = {
 }
 
 fn main = {
+  var ignored = 0
+  enter { echo 19 { ignored = ignored + 1 } }
+  assert ignored == 1
   let tx, rx = channel int
   assert (escape (clone tx)) == 1
   enter {

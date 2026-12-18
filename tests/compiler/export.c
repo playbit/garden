@@ -1252,7 +1252,9 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
     }
     if (ck->types[t].kind == TY_PACKED && ck->ntype[n] == ck->types[t].a)
         return expression(w, n) && record(w, e, INIT_FIELD, wire_type(w, ck->ntype[n]), id, parent);
-    if (e->kind == N_CONS && (ck->types[t].kind == TY_REC || ck->types[t].kind == TY_ENUM))
+    if ((e->kind == N_CONS && (ck->types[t].kind == TY_REC || ck->types[t].kind == TY_ENUM))
+        || (ck->types[t].kind == TY_ENUM && e->kind == N_NAME && !ck->u->tok_local[e->tok]
+            && ck->defs[names_lookup(ck, e->tok)].kind == D_VARIANT))
         return stack_record(w, n, 0, id, false);
     uint32_t b = e->kind == N_CALL ? builtin_of(ck, n) : 0;
     if (b && sys_at(b)->special == SB_EMPTY)
@@ -2622,7 +2624,8 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
-    if (w->inline_depth && result == TY_UNIT)
+    bool               discard = w->inline_depth && result == TY_UNIT;
+    if (discard)
         result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
         i++;
@@ -2672,7 +2675,10 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
                     return false;
             } else if (!branch_value(w, s, result))
                 return false;
-        } else if (!body(w, s, nodes[s].next != 0) || (!nodes[s].next && !transfer(w, s))) {
+        } else if (
+            !body(w, s, discard || nodes[s].next != 0)
+            || (!discard && !nodes[s].next && !transfer(w, s)))
+        {
             return false;
         }
     }
