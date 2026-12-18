@@ -69,17 +69,8 @@ fn read m ref Manifest, s ref types.Source -> str = {
       if !asset m digest then return "more than 60 assets"
     }
     if d.roles & resolve.BINARY != 0 then {
-      var value = expr
-      for _ in 0..s.definitions.len {
-        if value.kind != parse.Name then break
-        let token = s.refs[int value.token]
-        if token == 0 || token >= 0x80000000 then break
-        let target = s.nodes[int (types.owner s (token - 1))]
-        if target.kind != parse.Constant then break
-        value = s.nodes[int target.b]
-      }
-      if value.kind != parse.String then return "expected a binary digest"
-      if let digest = pin (types.spelling s value) then push m.pins digest else return "invalid binary digest"
+      if expr.kind != parse.String then return "expected a binary digest"
+      if let digest = pin (types.spelling s expr) then push m.pins digest else return "invalid binary digest"
     }
   }
   ""
