@@ -145,6 +145,12 @@ type Check = rec x Pair byte u32, y Pair u32 byte
 fn main rx rchan Check = { }"""),
                 ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
+                ("packed_alias", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x packed Bit = { }"""),
+                ("packed_program", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x prog packed Bit = { }"""),
                 ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
                 ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
                 ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
@@ -161,6 +167,15 @@ fn main x arr N u16 = { }"""),
                 ("low", """const LOW int = -9223372036854775808
 const N int = LOW / -4611686018427387904
 fn main x arr N int = { }"""),
+                ("scaled", """const pair int = 2
+const N int = 3pair
+fn main x arr N byte = { }"""),
+                ("fraction", """const scale int = 1000
+const N int = 2.50scale
+fn main x arr N byte = { }"""),
+                ("unit_wide", """const scale u64 = 1000000000000000000
+const N u64 = 0.000000000000000003scale
+fn main x arr N byte = { }"""),
                 ("point_count", """type Span = i16
 type Position = point Span
 const N Position = 3
@@ -177,6 +192,25 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""type Flag = enum#u32 Off#0 | On#1
+type Bit = packed Flag
+persist saved packed Bit
+fn main = { let _ = saved }
+""")
+        yield "stored_packed", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""const scale int = 2
+const N int = 3scale
+persist saved prog arr N byte
+fn main = { let _ = saved }
+""")
+        yield "stored_scaled", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}persist z arr N0 byte
+persist a arr N63 byte
+fn main = {{ let _ = z; let _ = a }}
+""")
+        yield "stored_order", "probe.main", freeze(tree, "probe.main")
         # Renaming a declaration leaves the stored shape unchanged.
         # A field name is stored and therefore changes the schema.
         hashes = []
@@ -201,9 +235,50 @@ fn main = { let _ = first; let _ = second }
         yield "schema", "probe.main", freeze(tree, "probe.main")
         # Each constant uses its predecessor twice. Visiting the same
         # declaration again must reuse the result of its first fold.
-        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 50))
-        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N49 int = {{ }}\n")
+        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 63))
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N62 int = {{ }}\n")
         yield "shared_counts", "probe.main", freeze(tree, "probe.main")
+        # Inner completes N2 before Job needs the rest of the chain.
+        chain = "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Inner = rec data arr N2 byte
+type Job = rec inner Inner, outer arr N63 byte
+fn main x Job = {{ }}
+""")
+        yield "ordered_counts", "probe.main", freeze(tree, "probe.main")
+        # A nominal type encountered in the body of an alias waits
+        # until its own top-level check.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N62 byte
+type Queue = wchan Job
+fn main x Queue = {{ }}
+""")
+        yield "deferred_counts", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Batch T = rec small arr N1 byte, item T
+type Payload = rec data arr N63 byte
+type Queue = wchan Batch Payload
+fn main x Queue = {{ }}
+""")
+        yield "deferred_arguments", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn main x Queue = {{ let _ = N0 }}
+""")
+        yield "deferred_body", "probe.main", freeze(tree, "probe.main")
+        # SQueue is a sibling of Inner. Breadth-first resolution reaches
+        # its payload before the payload of Inner's field.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Small = rec data arr N0 byte
+type Large = rec data arr N63 byte
+type SQueue = wchan Small
+type LQueue = wchan Large
+type Inner = rec q LQueue
+type Job = rec nested Inner, first SQueue
+fn main x Job = {{ }}
+""")
+        yield "deferred_siblings", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -226,6 +301,9 @@ fn unchecked = { let _ = sourceof invalid }
         for entry in ("main", "both", "draft", "received", "indirect", "direct", "unchecked"):
             name = "probe." + entry
             yield "reach_" + entry, name, freeze(tree, name)
+        variants = " | ".join(f"V{i}" for i in range(256))
+        (tree / "probe.g").write_text(f"type Choice = enum {variants}\nfn main x Choice = {{ }}\n")
+        yield "variants", "probe.main", freeze(tree, "probe.main")
         # The unused argument would expand to more than 524288 field
         # edges. Handle's boot graph has just the edge to its u32.
         batch = ", ".join(f"f{i} int" for i in range(1, 257))
@@ -248,6 +326,37 @@ type Many = rec {many}
         back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
         (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
         yield "large", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn printbool x T = { let _ = binary PIN }
+fn printint x int = { }
+fn printflush = { }
+""")
+        (tree / "probe.g").write_text("""fn main = { print "hi" }
+fn call = { print "hi"; later () }
+fn later = printbool true
+fn literal = { print true }
+fn local = { let b = true; print b }
+fn compare = { print (1 < 2) }
+fn other = { print 5 }
+type Flag = bool
+global enabled Flag
+fn flag = { print enabled }
+""")
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
+            name = "probe." + entry
+            yield "printer_" + entry, name, freeze(tree, name)
+        (tree / "probe.g").write_text("""fn child = { }
+fn main = { print "hi" }
+fn named = { print "hi"; let _ = prog child }
+""")
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)")):
+            (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn draft = {{ }}
+fn printbool x T = {{ let _ = {expr} }}
+""")
+            for entry in ("main", "named"):
+                name = "probe." + entry
+                yield f"deferred_{i}_{entry}", name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -271,6 +380,12 @@ fn main = {
         args = " ".join("(arr 3 byte)" for _ in range(32))
         (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
         yield "long_signature", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""const pair int = 2
+const N int = 3pair
+fn take x arr N byte -> byte = x[0]
+fn main = { let _ = take (arr 6 byte) }
+""")
+        yield "scaled_helper", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
     for name in ("tests.hello.main", "tests.compiler.rebuild.main", "sys.home.main"):
@@ -491,6 +606,22 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, target, doc, record, text)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
+    # An earlier link in the path cannot license an inline back edge.
+    name = b"probe.Doc"
+    child = b"probe.Item"
+    inline = b"\x01type Doc = rec child @probe.Doc\n"
+    record = group(member(name, inline, (name, bytes(32))))
+    linked = b"\x01type Doc = rec next opt link @probe.Item\n"
+    back = b"\x01type Item = rec parent @probe.Doc\n"
+    pair = group(member(name, linked, (child, bytes(32))), member(child, back, (name, bytes(32))))
+    selector = b"\x05" + digest(pair) + bytes(4)
+    for entry, objects in ((record, (inline,)), (selector, (pair, linked, back))):
+        target = group(member(b"probe.doc", doc, (name, digest(entry))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        pack = lex.unit(root, main, target, doc, entry, *objects)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0,
+                      "persistent back reference needs a link")
+
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
     for expr, reason in (
@@ -510,6 +641,99 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
         pack = lex.unit(root, main, target, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    unit = b"\x01const scale byte = 255\n"
+    unit_group = group(member(b"probe.scale", unit))
+    decl = b"\x01const N int = 2@probe.scale\n"
+    target = group(member(b"probe.N", decl, (b"probe.scale", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, unit_group, unit)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "integer constant overflow")
+
+    # A point has a numeric representation but cannot be a scale.
+    span = b"\x01type Span = int\n"
+    span_group = group(member(b"probe.Span", span))
+    point = b"\x01type Pos = point @probe.Span\n"
+    point_group = group(member(b"probe.Pos", point, (b"probe.Span", digest(span_group))))
+    unit = b"\x01const p @probe.Pos = 2\n"
+    unit_group = group(member(b"probe.p", unit, (b"probe.Pos", digest(point_group))))
+    decl = b"\x01const N @probe.Pos = 3@probe.p\n"
+    target = group(member(b"probe.N", decl, (b"probe.Pos", digest(point_group)),
+                          (b"probe.p", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, point_group, point, unit_group, unit, span_group, span)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "a point is not a unit")
+
+    for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
+                                  (63, b"Size", "definitions nest deeper than 64"),
+                                  (63, b"int", "definitions nest deeper than 64"),
+                                  (64, b"int", "definitions nest deeper than 64")):
+        objects = []
+        for i in range(count):
+            key = f"probe.N{i}".encode()
+            if i == 0 and scalar == b"Size":
+                text = b"\x01type Size = int\n"
+                size = group(member(b"probe.Size", text))
+                objects.extend((size, text))
+                expr = b"@probe.Size = 1"
+                edges = [(b"probe.Size", digest(size))]
+            elif i == 0:
+                expr = b"u16 = 256" if scalar == b"byte" else b"int = 1"
+                edges = []
+            else:
+                prev = f"probe.N{i - 1}".encode()
+                expr = (b"int" if scalar == b"Size" else scalar) + b" = @" + prev
+                edges = [(prev, digest(dep))]
+            decl = b"\x01const " + key[6:] + b" " + expr + b"\n"
+            dep = group(member(key, decl, *edges))
+            objects.extend((dep, decl))
+        if count == 63 and scalar == b"int":
+            decl = b"\x01type Box = rec data arr @" + key + b" byte\n"
+            dep = group(member(b"probe.Box", decl, (key, digest(dep))))
+            key = b"probe.Box"
+            objects.extend((dep, decl))
+            main = b"\x01fn main x @probe.Box = { }\n"
+        else:
+            main = b"\x01fn main x arr @" + key + b" byte = { }\n"
+        root = group(member(b"probe.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, *objects)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+        if count == 63 and scalar == b"int":
+            # Queue defers Box, but the second type argument checks
+            # it directly under main at the original depth.
+            queue = b"\x01type Queue = wchan @probe.Box\n"
+            queue_group = group(member(b"probe.Queue", queue, (key, digest(dep))))
+            pair = b"\x01type Pair A B = rec a A, b B\n"
+            pair_group = group(member(b"probe.Pair", pair))
+            main = b"\x01fn main x @probe.Pair @probe.Queue @probe.Box = { }\n"
+            root = group(member(b"probe.main", main, (key, digest(dep)), (b"probe.Pair", digest(pair_group)),
+                                (b"probe.Queue", digest(queue_group))))
+            pack = lex.unit(root, main, queue_group, queue, pair_group, pair, *objects)
+            test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    for op, name, target, reason in (
+            (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
+            (b"prog", b"PIN", b"const PIN int = 1", "prog needs a function")):
+        key = b"app." + name
+        decl = b"\x01" + target + b"\n"
+        dep = group(member(key, decl))
+        main = b"\x01fn main = { let _ = " + op + b" @" + key + b" }\n"
+        root = group(member(b"app.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, dep, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    main = b"\x01fn main x = { }\n"
+    root = group(member(b"main", main))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
+                  0, "at most one transferable argument")
+    main = b"\x01fn main x @Choice = { }\n"
+    variants = b" | ".join(f"V{i}".encode() for i in range(257))
+    text = b"\x01type Choice = enum " + variants + b"\n"
+    choice = group(member(b"Choice", text))
+    root = group(member(b"main", main, (b"Choice", digest(choice))))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main, choice, text),
+                  0, "more than 256 variants")
 
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
     first, second = group(member(b"a", a)), group(member(b"b", b))

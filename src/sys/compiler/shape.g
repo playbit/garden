@@ -56,7 +56,8 @@ type Frame = rec
   variant u32,
   field u32,
   pos int,
-  tagged bool
+  tagged bool,
+  link_parent bool
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
@@ -80,7 +81,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
         put w tag
         if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
         if ty.kind != types.Prog && ty.a != 0 then {
-          stack[depth] = Frame { }
+          stack[depth] = Frame { link_parent = ty.kind == types.Link }
           depth = depth + 1
           id = ty.a
           continue
@@ -92,6 +93,10 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
+            if !stack[depth - 1].link_parent then {
+              types.fail t "persistent back reference needs a link"
+              return
+            }
             put w 26
             short w distance
             id = 0
@@ -148,11 +153,13 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
 type Root = rec member u32, digest arr 32 byte
 
 fn collect t ref types.Table, s ref types.Source, fields ref buffer u32, roots ref buffer Root = {
-  for i in 0..s.definitions.len {
+  for member in s.program {
+    let i = int member
     let d = s.definitions[i]
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let before = t.items.len
+    fold.require t s n.a 1
     let ty = types.read t s n.a 0
     types.expand t s fields ty before types.Stored
     if t.error.len != 0 then return

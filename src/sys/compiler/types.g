@@ -6,7 +6,8 @@ type Source = rec
   input parse.Input,
   nodes slice parse.Node,
   definitions slice snapshot.Definition,
-  refs slice u32
+  refs slice u32,
+  program slice u32
 
 type Type = rec
   kind Kind,
@@ -104,17 +105,16 @@ fn capability word str -> u32 = {
 
 -- Tokens are allocated in member order, even when namespaces are
 -- parsed in a different order. A variant belongs to its enum's member.
-fn member s ref Source, token u32 -> int = {
+fn member definitions slice snapshot.Definition, token u32 -> int = {
   var lo = 0
-  var hi = s.definitions.len
+  var hi = definitions.len
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    if s.definitions[mid].token <= int token then lo = mid else hi = mid
+    if definitions[mid].token <= int token then lo = mid else hi = mid
   }
   lo
 }
 
-fn owner s ref Source, token u32 -> u32 = s.definitions[member s token].node
 fn spelling s ref Source, n parse.Node -> str = parse.spelling s.input (int n.token)
 
 type Frame = rec
@@ -143,7 +143,8 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "unbound type"
     return 0
   }
-  let def = owner s (target - 1)
+  let index = member s.definitions (target - 1)
+  let def = s.definitions[index].node
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
     fail t "expected a type"
@@ -159,6 +160,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
+  if t.values[index].state != fold.VISITED_TYPE then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -235,7 +237,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          f.size = fold.count t s n.a
+          f.size = fold.count t s n.a 1
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -283,7 +285,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
-    } else if f.kind == Packed then result = packed_type t s result else if f.kind != Invalid then result = intern t f.kind result f.size
+    } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
 }
@@ -291,25 +293,25 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
 -- Field storage follows the syntax node budget, including concrete
 -- type instances. Only the boot hash counts all fields as hash edges.
 -- The root occupies slot zero and is not an edge.
-fn append_field t ref Table, values ref buffer u32, ty u32 = {
-  if values.len > lex.MAX then fail t "too many field references" else push values ty
+fn append_field t ref Table, values ref buffer u32, limit int, ty u32 = {
+  if values.len > limit then fail t "too many field references" else push values ty
 }
 
-fn fields t ref Table, s ref Source, values ref buffer u32, head u32, bindings u32 = {
+fn fields t ref Table, s ref Source, values ref buffer u32, limit int, head u32, bindings u32 = {
   var id = head
   while id != 0 && t.error.len == 0 {
     let p = s.nodes[int id]
     let ty = read t s p.a bindings
-    append_field t values ty
+    append_field t values limit ty
     id = p.next
   }
 }
 
-fn signature t ref Table, values ref buffer u32, head u32 = {
+fn signature t ref Table, values ref buffer u32, limit int, head u32 = {
   var list = head
   while list != 0 && t.error.len == 0 {
     let x = t.items[int list]
-    append_field t values x.a
+    append_field t values limit x.a
     list = x.b
   }
 }
@@ -326,6 +328,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
   if t.error.len != 0 then return
   if values.len == 0 then push values 0
   values[0] = t.items[int root].plain
+  let limit = if purpose == Boot then 524288 else lex.MAX
   let fresh = values.len
   var cursor = 0
   while cursor < values.len && t.error.len == 0 {
@@ -338,10 +341,16 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
       Named => {
         let before = t.items.len
         let body = s.nodes[int s.nodes[int x.a].a]
-        if body.kind == parse.Record then fields t s values body.a x.b else {
+        if body.kind == parse.Record then fields t s values limit body.a x.b else {
           var v = body.a
+          var variants = 0
           while v != 0 && t.error.len == 0 {
-            fields t s values s.nodes[int v].a x.b
+            if variants == 256 then {
+              fail t "more than 256 variants"
+              return
+            }
+            variants = variants + 1
+            fields t s values limit s.nodes[int v].a x.b
             v = s.nodes[int v].next
           }
         }
@@ -350,12 +359,12 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
         for j in first..values.len { values[j] = t.items[int values[j]].plain }
       }
       Function => {
-        signature t values x.a
-        signature t values x.b
+        signature t values limit x.a
+        signature t values limit x.b
       }
       Cap => { }
-      Prog => { if purpose == Boot then append_field t values x.a }
-      _ => { if x.a != 0 then append_field t values x.a }
+      Prog => { if purpose == Boot then append_field t values limit x.a }
+      _ => { if x.a != 0 then append_field t values limit x.a }
     }
     t.items[id].first = u32 first
     t.items[id].count = u32 (values.len - first)
@@ -385,7 +394,12 @@ fn normalize t ref Table, s ref Source, start int = {
   while i < t.items.len && t.error.len == 0 {
     let x = t.items[i]
     if x.kind == Alias then {
-      let value = read t s s.nodes[int x.a].a x.b
+      let body = s.nodes[int x.a].a
+      if s.nodes[int body].kind == parse.NamedType then {
+        fail t "a named type is no second name"
+        return
+      }
+      let value = read t s body x.b
       t.items[i].first = value
     }
     i = i + 1
@@ -414,7 +428,9 @@ fn normalize t ref Table, s ref Source, start int = {
         continue
       }
       var plain = id
-      if x.kind == Alias then plain = a else if a != left || b != right then {
+      if x.kind == Alias then plain = a else if x.kind == Packed then {
+        plain = packed_type t s a
+      } else if a != left || b != right then {
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
       }
       if t.error.len != 0 then return
@@ -429,12 +445,14 @@ fn normalize t ref Table, s ref Source, start int = {
 
 fn argument t ref Table, s ref Source, root u32 -> u32 = {
   let d = s.nodes[int root]
-  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 then {
+  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 || d.a != 0 && s.nodes[int d.a].a == 0 then {
     fail t "a program needs a body, no result and at most one transferable argument"
     return 0
   }
   if d.a == 0 then return intern t Unit 0 0
-  read t s s.nodes[int d.a].a 0
+  let ty = s.nodes[int d.a].a
+  fold.require t s ty 1
+  read t s ty 0
 }
 
 -- Variables are numbered by their first occurrence in the signature.

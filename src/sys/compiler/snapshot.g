@@ -28,7 +28,9 @@ type Definition = rec
   reverse u32,
   seen bool,
   mark u32,
+  position u16,
   roles byte,
+  deferred bool,
   ns int,
   token int,
   sibling int

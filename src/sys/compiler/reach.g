@@ -1,22 +1,58 @@
 -- One executable from the already verified source closure. A target
 -- named by prog contributes a requirement. Its own edges matter here
 -- only when an ordinary call reaches it too.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings = {
+-- A generic or block-taking function can be reached implicitly
+-- without a checked body. Its names are live, but calls and binary
+-- pins in it take effect only when an instance is needed.
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool, queue ref buffer u32 -> bool = {
+  var named = false
+  var ordinary = false
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
-  var queue = buffer u32
   s.definitions[s.root].roles = resolve.LIVE
   push queue (u32 s.root)
   var next = 0
   while next < queue.len {
     let d = s.definitions[int queue[next]]
     next = next + 1
+    let active = !d.deferred || d.roles & resolve.CALLED != 0
     for i in 0..d.count {
-      let e = b.edges[int d.edge + i]
+      let offset = b.edges[int d.edge + i].written
+      let e = b.edges[int d.edge + int offset]
       let old = s.definitions[int e.target].roles
-      if old & resolve.LIVE == 0 && e.roles & resolve.LIVE != 0 then push queue e.target
-      s.definitions[int e.target].roles = old | e.roles
+      var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      if e.roles & resolve.CONDITIONAL != 0 then {
+        ordinary = true
+        if !separate then roles = roles | resolve.LIVE
+      }
+      if roles & resolve.PROGRAM != 0 then {
+        let target = p.nodes[int s.definitions[int e.target].node]
+        if target.kind == parse.Function then named = true else if !active then {
+          ordinary = true
+          roles = if separate then roles & resolve.LIVE else resolve.LIVE
+        }
+      }
+      let added = (old | roles) ^ old
+      if added & resolve.LIVE != 0 || added & resolve.CALLED != 0 && s.definitions[int e.target].deferred then push queue e.target
+      s.definitions[int e.target].roles = old | roles
     }
   }
+  return named && ordinary
+}
+
+-- An unchecked prog operand that is not a function has only an
+-- ordinary source edge. When a named child requires a separate
+-- executable walk, prog never contributes an ordinary edge.
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser -> buffer u32 = {
+  var queue = buffer u32
+  if walk s b p false queue then {
+    var executable = buffer u32
+    let _ = walk s b p true executable
+    queue = executable
+  }
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
+  }
+  queue
 }
 
 type Manifest = rec assets buffer 60 arr 32 byte, pins buffer arr 32 byte
@@ -59,8 +95,10 @@ fn pin text str -> opt arr 32 byte = {
 -- Keep one binary pin per named constant until code hashes are known.
 fn read m ref Manifest, s ref types.Source -> str = {
   for d in s.definitions {
-    if d.roles & resolve.LIVE == 0 then continue
+    if d.roles == 0 then continue
     let decl = s.nodes[int d.node]
+    if d.roles & resolve.PROGRAM != 0 && (decl.kind != parse.Function || decl.c == 0) then return "prog needs a function"
+    if d.roles & resolve.BINARY != 0 && decl.kind != parse.Constant then return "binary needs a constant"
     if decl.kind != parse.Constant then continue
     let expr = s.nodes[int decl.b]
     if expr.kind == parse.Blob then {
