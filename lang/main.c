@@ -569,7 +569,11 @@ static int requirements(struct checker* ck, const char* path) {
     graph_hex(ck->program_hash[ck->root], hash);
     graph_hex(boot, type);
     fprintf(f, "%s %s\n", hash, type);
-    for (uint32_t d = 0; (d = program_requirement(ck, d));) {
+    _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
+    uint32_t* targets = (void*)(ck + 1);
+    uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t d = targets[i];
         graph_hex(ck->program_hash[d], hash);
         fprintf(
             f, "%s %s %s\n", ck->defs[d].binary ? "binary" : "prog", hash, def_str(ck, d, name));

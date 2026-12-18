@@ -534,9 +534,7 @@ $(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(B)/lang.ok
 	@mkdir -p $(@D)
 	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) $@.tmp > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
-	@mkdir -p $(dir $(B)/$*.g.deps)
-	@mv $@.tmp $(B)/$*.g.deps
-	@touch $@
+	@mv $@.tmp $@
 
 $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 
@@ -594,6 +592,13 @@ $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 $(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
 $(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
+
+# The stamp contains the checked requirements. Publish only after a
+# successful link. Repair a missing sibling without relinking unchanged C.
+$(G_APPS:%=$(B)/%.bin): $(B)/%.bin: | $(B)/%.deps
+$(G_APPS:%=$(B)/%.deps): $(B)/%.deps: $(B)/obj/%.c.stamp $(B)/elf_app/%.elf
+	@mkdir -p $(@D)
+	@cp $< $@.tmp && mv $@.tmp $@
 
 $(APP_BINS): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"

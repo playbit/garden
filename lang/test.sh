@@ -899,6 +899,21 @@ same "prog: one direct requirement per definition" \
   "prog $(code_of hash_prog_a app.worker) app.worker
 prog $(code_of hash_prog_a app.main) app.main" "$(tail -n +2 "$OUT/starter.deps")"
 
+mkdir -p "$OUT/requirements"
+cp lang/test/hash_prog_a/*.g "$OUT/requirements/"
+cat >> "$OUT/requirements/app.g" <<'EOF'
+
+fn helper = { let _ = prog worker }
+fn dynamic target prog int = {
+  helper ()
+  let _ = prog lib.worker
+  let _ = spawn prog target 17
+}
+EOF
+"$lang" build "$OUT/requirements" app.dynamic "$OUT/dynamic.deps" > /dev/null
+same "prog: helper and alias share one edge, dynamic opener adds none" \
+  "prog $(code_of hash_prog_a app.worker) app.worker" "$(tail -n +2 "$OUT/dynamic.deps")"
+
 differ "prog: named mains in distinct namespaces" \
   "$(code_of hash_program_interface alpha.main)" "$(code_of hash_program_interface beta.main)"
 differ "prog: named through a spawn in a block argument" \
