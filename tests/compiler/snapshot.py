@@ -112,6 +112,18 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        # The unused argument would expand to more than 524288 field
+        # edges. Handle's boot graph has just the edge to its u32.
+        batch = ", ".join(f"f{i} int" for i in range(1, 257))
+        huge = ", ".join(f"x{i} Batch (arr {i} T)" for i in range(1, 257))
+        many = ", ".join(f"y{i} Huge (arr {i} byte)" for i in range(1, 9))
+        (tree / "probe.g").write_text(f"""type Handle K = rec id u32
+type Batch T = rec {batch}
+type Huge T = rec {huge}
+type Many = rec {many}
+fn main h Handle Many = {{ }}
+""")
+        yield "unused", "probe.main", freeze(tree, "probe.main")
         # 128 records and 128 program signatures form a single boot
         # component with two pairs of structurally equivalent classes.
         fields = ", ".join(f"x{i} prog R{i}" for i in range(127))

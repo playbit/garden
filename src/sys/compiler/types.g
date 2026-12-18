@@ -292,41 +292,68 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
   0
 }
 
+-- The root occupies slot zero and is not an edge.
+fn append_field t ref Table, values ref buffer u32, ty u32 = {
+  if values.len > 524288 then fail t "too many field references" else push values ty
+}
+
 fn fields t ref Table, s ref Source, values ref buffer u32, head u32, bindings u32 = {
   var id = head
   while id != 0 && t.error.len == 0 {
     let p = s.nodes[int id]
     let ty = read t s p.a bindings
-    if values.len == 524288 then {
-      fail t "too many field references"
-      return
-    }
-    push values ty
+    append_field t values ty
     id = p.next
   }
 }
 
-fn expand t ref Table, s ref Source, values ref buffer u32 = {
-  var i = 1
-  while i < t.items.len && t.error.len == 0 {
-    let x = t.items[i]
-    if x.kind == Alias then {
-      let value = read t s s.nodes[int x.a].a x.b
-      t.items[i].first = value
-    } else if x.kind == Named then {
-      let body = s.nodes[int s.nodes[int x.a].a]
-      let first = values.len
-      if body.kind == parse.Record then fields t s values body.a x.b else {
-        var v = body.a
-        while v != 0 {
-          fields t s values s.nodes[int v].a x.b
-          v = s.nodes[int v].next
+fn signature t ref Table, values ref buffer u32, head u32 = {
+  var list = head
+  while list != 0 && t.error.len == 0 {
+    let x = t.items[int list]
+    append_field t values x.a
+    list = x.b
+  }
+}
+
+-- A type argument participates in nominal identity, but only its use
+-- in a field contributes to the boot graph. Use the edges themselves
+-- as a queue. A nonzero first offset marks an expanded type.
+fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
+  normalize t s 1
+  if t.error.len != 0 then return
+  push values t.items[int root].plain
+  var cursor = 0
+  while cursor < values.len && t.error.len == 0 {
+    let id = int values[cursor]
+    cursor = cursor + 1
+    let x = t.items[id]
+    if x.first != 0 then continue
+    let first = values.len
+    match x.kind {
+      Named => {
+        let before = t.items.len
+        let body = s.nodes[int s.nodes[int x.a].a]
+        if body.kind == parse.Record then fields t s values body.a x.b else {
+          var v = body.a
+          while v != 0 && t.error.len == 0 {
+            fields t s values s.nodes[int v].a x.b
+            v = s.nodes[int v].next
+          }
         }
+        normalize t s before
+        if t.error.len != 0 then return
+        for j in first..values.len { values[j] = t.items[int values[j]].plain }
       }
-      t.items[i].first = u32 first
-      t.items[i].count = u32 (values.len - first)
+      Function => {
+        signature t values x.a
+        signature t values x.b
+      }
+      Cap => { }
+      _ => { if x.a != 0 then append_field t values x.a }
     }
-    i = i + 1
+    t.items[id].first = u32 first
+    t.items[id].count = u32 (values.len - first)
   }
 }
 
@@ -348,9 +375,18 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- Normalize through constructors and type arguments before following
 -- field edges. A nominal declaration ends the search, so a recursive
 -- field can refer back to the same instance through an alias.
-fn normalize t ref Table, s ref Source = {
+fn normalize t ref Table, s ref Source, start int = {
+  var i = start
+  while i < t.items.len && t.error.len == 0 {
+    let x = t.items[i]
+    if x.kind == Alias then {
+      let value = read t s s.nodes[int x.a].a x.b
+      t.items[i].first = value
+    }
+    i = i + 1
+  }
   var stack = buffer u32
-  for root in 1..t.items.len {
+  for root in start..t.items.len {
     if t.error.len != 0 then return
     if t.items[root].plain != 0 then continue
     var id = u32 root
@@ -374,12 +410,7 @@ fn normalize t ref Table, s ref Source = {
       }
       var plain = id
       if x.kind == Alias then plain = a else if a != left || b != right then {
-        let before = t.items.len
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
-        if int plain == before then {
-          t.items[before].first = x.first
-          t.items[before].count = x.count
-        }
       }
       if t.error.len != 0 then return
       t.items[int plain].plain = plain

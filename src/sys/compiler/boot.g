@@ -15,7 +15,7 @@ fn named g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Type,
   if body.kind == parse.Record then {
     hash.put g 1
     hash.word g ty.count
-    for i in 0..int ty.count { hash.edge g t.items[int fields[int ty.first + i]].plain }
+    for i in 0..int ty.count { hash.edge g fields[int ty.first + i] }
     return
   }
   let tags = body.b != 0 && ty.count == 0
@@ -31,7 +31,7 @@ fn named g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Type,
       let n = count s item.a
       hash.word g n
       for _ in 0..int n {
-        hash.edge g t.items[int fields[pos]].plain
+        hash.edge g fields[pos]
         pos = pos + 1
       }
     }
@@ -58,10 +58,9 @@ fn digest t ref types.Table, s ref types.Source, root u32 -> arr 32 byte = {
   push t.items types.Type { }
   let argument = types.argument t s root
   var fields = buffer u32
-  types.expand t s fields
-  types.normalize t s
+  types.expand t s fields argument
   if t.error.len != 0 then return arr 32 byte
-  let id = t.items[int argument].plain
+  let id = fields[0]
   match t.items[int id].kind {
     types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => {
       types.fail t "a program needs a body, no result and at most one transferable argument"
@@ -69,12 +68,10 @@ fn digest t ref types.Table, s ref types.Source, root u32 -> arr 32 byte = {
     }
     _ => { }
   }
-  var edges = fields.len + t.items.len
-  for ty in t.items { if ty.kind == types.Function then edges = edges + 64 }
-  var g = hash.create t.items.len (if edges > 524288 then 524288 else edges)
+  var g = hash.create t.items.len (fields.len - 1)
   for i in 1..t.items.len {
     let ty = t.items[i]
-    if ty.plain != u32 i || ty.kind == types.List then continue
+    if ty.first == 0 || ty.kind == types.Alias then continue
     hash.begin g (u32 i)
     hash.put g (byte ty.kind)
     match ty.kind {
