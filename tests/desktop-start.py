@@ -398,7 +398,10 @@ fn helper tx wchan int = {
         # The same G interface with different executable bytes has only
         # inspection, Source and halt, even with a verified compiler.
         gateway = tree / "sys/gateway.g"
-        gateway.write_text(gateway.read_text().replace("fn main initial rchan Boot = {", 'fn main initial rchan Boot = {\n  print "alternate gateway\\n"'))
+        text = gateway.read_text()
+        hook = "fn main boots rchan Boot = {"
+        assert text.count(hook) == 1
+        gateway.write_text(text.replace(hook, hook + '\n  print "alternate gateway\\n"'))
         other = stage()
         assert other != desktop
         boot(other)

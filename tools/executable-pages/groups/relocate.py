@@ -159,7 +159,8 @@ def verify(job, layout, data, table):
     base = table[b'__binary_start'][0]
     start = table[b'cell_main'][0] - base
     assert base == job.table[b'__binary_start'][0] and start == job.table[b'cell_main'][0] - base
-    assert (start + layout.begin) % PAGE == 0
+    if layout.selected:
+        assert (start + layout.begin) % PAGE == 0
     assert start + layout.stop <= table[b'__binary_shared'][0]
     assert data[start + len(layout.code):start + len(layout.code) + len(job.text) - job.end] == job.text[job.end:]
     shift = table[b'__bss_end'][0] - job.table[b'__bss_end'][0]
