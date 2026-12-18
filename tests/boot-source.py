@@ -316,22 +316,34 @@ fn app = {
         assert "exited with 0" in garden("start", "-w", "100", app, "system")
         assert "G4 app retained 41" in console.read_text()
 
-        # The ordinary build cache can hold this child, but PROGRAM_PUBLISH
-        # cannot. Keep the prior trial when any reached executable is too big.
-        slots = garden("roots")
+        # Each definition fits one graph object. The child needs a second
+        # block, then a third. Keep the working trial on the second stage.
         root.write_text(root_text)
-        calls = []
-        for i, ch in enumerate("abcdefghijklmnopqrstuvwxyz0123456789"):
-            # Distinct literals survive suffix merging. Each definition fits
-            # one graph object. Together the bytes alone exceed 2 MiB.
-            data = ch * (60 << 10)
-            (tree / f"part{i}.g").write_text(f'fn emit = write "{data}"\n')
-            calls.append(f"  part{i}.emit ()\n")
-        child.write_text(child_text.replace("  try send report", "".join(calls) + "  try send report"))
+
+        def large_child(blocks):
+            calls = []
+            for i in range(34 * blocks):
+                # A tab emits as one decimal digit in C. Keep the generated
+                # functions below the G emitter’s separate 13 MiB code limit.
+                data = f"{i:02}" + "\t" * ((2 << 20) // 34)
+                (tree / f"part{i}.g").write_text(f'fn emit = write "{data}"\n')
+                calls.append(f"    part{i}.emit ()\n")
+            body = "  if cpuTicks () == 0 then {\n" + "".join(calls) + "  }\n"
+            child.write_text(child_text.replace("  try send report", body + "  try send report"))
+
+        large_child(1)
+        big = stage()
+        garden("halt")
+        log = select(big, "trial", "second", trial=False)
+        report(log)
+        assert any(2 << 20 < int(n) <= 4 << 20 for n in re.findall(r", (\d+) bytes at ", log)), log
+        manage()
+        slots = garden("roots")
+        large_child(2)
         garden("src", "import", tree)
         large = re.findall(HEX, garden("src", "hash", "main", "system.main"))[0]
         refused = garden("stage", large, ok=False)
-        assert "2 MiB" in refused, refused
+        assert "4 MiB" in refused, refused
         assert garden("roots") == slots
 
         # An old packaged current cannot promote a replacement it hasn't booted.
@@ -444,7 +456,7 @@ fn finish = {
         # Match Home to the size of the actual cell from the cold boot.
         home_size = int(re.search(r"#display, (\d+) bytes", cold)[1])
         homes = [h for h, size in images if int(size) == home_size]
-        assert len(homes) == 1 and home_size <= 2 << 20, listing
+        assert len(homes) == 1 and home_size <= 4 << 20, listing
         assert source in listing, listing
         print("Home after collection", homes[0], home_size, flush=True)
         garden("halt")
