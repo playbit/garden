@@ -9,9 +9,9 @@ import test
 
 def compare(control, result):
     # Allocation order differs. Visit the same child and sibling links.
-    a = list(struct.iter_unpack("<7I", control[4:]))
-    b = list(struct.iter_unpack("<7I", result[4:]))
-    work = [(struct.unpack_from("<I", control)[0], struct.unpack_from("<I", result)[0])]
+    a = list(struct.iter_unpack("<7I", control[8:]))
+    b = list(struct.iter_unpack("<7I", result[8:]))
+    work = list(zip(struct.unpack_from("<II", control), struct.unpack_from("<II", result)))
     seen = set()
     while work:
         i, j = work.pop()
@@ -31,6 +31,13 @@ def check(peer):
                        ("precedence", "fn f = a || b && c == d..e | f ^ g & h << i + j * -k"),
                        ("comments", "-- before\nfn f = 4; -- beside\n-- after\nfn g = f ()"),
                        ("nesting", "fn f = " + "(" * 31 + "x" + ")" * 31),
+                       ("tail", "fn f = x\n-- tail\n"),
+                       ("construction depth", "fn f = " + "T { " * 63 + "0" + " }" * 63),
+                       ("argument depth", "fn f x " + "view " * 62 + "Pair int = 0"),
+                       ("condition", "fn f = if test Pair { 1 } then 2 else 3"),
+                       ("block argument", "fn f = if test { 1 } then 2 else 3"),
+                       ("return", "fn f = if x then return else return 1"),
+                       ("else", "fn f = if x then y -- comment\nelse z"),
                        ("last definition", "fn f = x\n" * 4096)):
         path.write_text(text)
         control = subprocess.check_output([test.BUILD / "syntax", path])
@@ -39,6 +46,11 @@ def check(peer):
 
     failures = [
         test.EDITED.replace("src[i]", "src[i"),
+        "fn f = " + "T { " * 64 + "0" + " }" * 64,
+        "fn f x " + "view " * 63 + "Pair int = 0", "type Pair AA B = rec x AA, y B",
+        "fn f x arr 4byte = 0", "fn f = for i in x {}.x", "fn f = loop {}[1]",
+        "fn f = x[a..b..c]", "fn main = { for i in 0..x..y { } }",
+        "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
         "fn Main = 1", "hello", 'fn main = "open', "fn main = 0x", "fn main = ?",

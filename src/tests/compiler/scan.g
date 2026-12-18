@@ -97,7 +97,7 @@ fn syntax data str, tx wchan arr byte = {
   var p = parse.Parser { }
   var input = parse.Input { data, u.tokens[0..u.tokens.len] }
   parse.file p input
-  if p.error.len > 0 then {
+  if p.fault != parse.OK then {
     let message = parse.diagnostic p input
     store header 0 (u32 message.len)
     try send tx (copy header[0..4])
@@ -105,13 +105,14 @@ fn syntax data str, tx wchan arr byte = {
     return
   }
   try send tx (copy header[0..4])
-  let size = 4 + 28 * p.nodes.len
+  let size = 8 + 28 * p.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 p.first
+  store out 4 p.comments
   for i in 0..p.nodes.len {
     let n = p.nodes[i]
-    let j = 4 + 28 * i
+    let j = 8 + 28 * i
     store out j (u32 n.kind)
     store out (j + 4) n.token
     store out (j + 8) n.a

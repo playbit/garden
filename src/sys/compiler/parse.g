@@ -12,12 +12,13 @@ type Node = rec
   next u32
 
 type Phase = enum#byte Expression#0 | Operator#1 | Right#2 | Negated#3 | Atom#4 | Postfix#5 | Parenthesis#6 | Subscript#7 | Arguments#8 | Argument#9 | Statement#10 | Assigned#11 | Value#12 | Place#13 | Statements#14 | Item#15 | Condition#16 | Then#17 | Otherwise#18 | Header#19 | Body#20 | Fields#21 | FieldValue#22
+type HeaderMode = enum#byte Normal#0 | ConditionHeader#1 | LoopHeader#2
 
 type Frame = rec
   phase Phase,
   depth int,
   minimum int,
-  header bool,
+  header HeaderMode,
   node u32,
   left u32,
   head u32,
@@ -27,12 +28,15 @@ type Frame = rec
 -- ten increasing binary precedences can wait for a right operand.
 type Input = rec source str, tokens slice lex.Token
 
+type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6
+
 type Parser = rec
   pos int,
   name int,
   stmt int,
   start int,
-  error buffer 128 byte,
+  fault Fault,
+  detail buffer 128 byte,
   comments u32,
   last u32,
   first u32,
@@ -43,27 +47,36 @@ type Parser = rec
 
 fn kind p ref Parser, input ref Input -> lex.Kind = input.tokens[p.pos].kind
 
-fn text p ref Parser, input ref Input -> str = {
-  let t = input.tokens[p.pos]
+fn spelling input ref Input, i int -> str = {
+  let t = input.tokens[i]
   input.source[int t.offset..int t.offset + int t.length]
 }
 
-fn fail p ref Parser, reason str = { if p.error.len == 0 then for c in reason { push p.error c } }
+fn text p ref Parser, input ref Input -> str = spelling input p.pos
+
+fn report p ref Parser, fault Fault, reason str = {
+  if p.fault != OK then return
+  p.fault = fault
+  for c in reason { push p.detail c }
+}
+
+fn fail p ref Parser, reason str = report p Unexpected reason
 fn put out ref buffer byte, s str = { for b in s { push out b } }
 
 fn diagnostic p ref Parser, input ref Input -> buffer byte = {
   var out = buffer byte
-  let reason = p.error[0..p.error.len]
+  let reason = p.detail[0..p.detail.len]
   let k = kind p input
   let token = text p input
-  let deep = lex.same reason "nesting limit"
-  let limit = lex.same reason "more than 2359296 nodes" || lex.same reason "more than 4096 definitions and free comments in one file"
-  let unknown = lex.same reason "unknown type"
-  if deep then put out "E003 " else if limit then put out "E004 " else if unknown then put out "E005 " else if k == lex.Error then put out "E002 " else put out "E001 "
-  if p.name == 0 then put out "?" else {
-    let t = input.tokens[p.name]
-    put out input.source[int t.offset..int t.offset + int t.length]
-  }
+  let bad = p.fault == Unexpected && k == lex.Error
+  put out (match p.fault {
+    Nesting => "E003 "
+    Limit => "E004 "
+    UnknownType => "E005 "
+    Lexical => "E002 "
+    _ => if bad then "E002 " else "E001 "
+  })
+  if p.name == 0 then put out "?" else put out (spelling input p.name)
   push out (byte 58)
   var scale = 1
   while scale <= p.stmt / 10 { scale = scale * 10 }
@@ -71,14 +84,22 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     push out (byte (48 + p.stmt / scale % 10))
     scale = scale / 10
   }
-  if deep then put out " Nesting deeper than 64" else if limit then {
-    put out " Limit "
-    put out reason
-  } else if unknown then {
+  if p.fault == TypeParameter then {
+    put out " Unexpected a type parameter is one upper-case letter, got \""
+    put out token
+    put out "\""
+  } else if p.fault == UnknownType then {
     put out " UnknownType \""
     put out token
     put out "\" is not a type"
-  } else if k == lex.Error then {
+  } else if p.fault != Unexpected then {
+    put out (match p.fault {
+      Nesting => " Nesting "
+      Limit => " Limit "
+      _ => " Lexical "
+    })
+    put out reason
+  } else if bad then {
     if token[0] == 34 then put out " Lexical unterminated string" else {
       if lex.digit token[0] then put out " Lexical bad number \"" else put out " Lexical bad character \""
       for b in token {
@@ -102,9 +123,9 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
 }
 
 fn add p ref Parser, k Kind, tok u32 -> u32 = {
-  if p.error.len > 0 then return 0
+  if p.fault != OK then return 0
   if p.nodes.len == lex.MAX then {
-    fail p "more than 2359296 nodes"
+    report p Limit "more than 2359296 nodes"
     return 0
   }
   let id = u32 p.nodes.len
@@ -113,7 +134,7 @@ fn add p ref Parser, k Kind, tok u32 -> u32 = {
 }
 
 fn comments p ref Parser, input ref Input = {
-  while kind p input == lex.Comment && p.error.len == 0 {
+  while kind p input == lex.Comment && p.fault == OK {
     let id = add p Comment (u32 p.pos)
     if p.last == 0 then p.comments = id else p.nodes[int p.last].next = id
     p.last = id
@@ -122,14 +143,14 @@ fn comments p ref Parser, input ref Input = {
 }
 
 fn advance p ref Parser, input ref Input = {
-  if kind p input != lex.End && p.error.len == 0 then {
+  if kind p input != lex.End && p.fault == OK then {
     p.pos = p.pos + 1
     comments p input
   }
 }
 
 fn accept p ref Parser, input ref Input, k lex.Kind -> bool = {
-  if kind p input != k || p.error.len != 0 then return false
+  if kind p input != k || p.fault != OK then return false
   advance p input
   true
 }
@@ -168,9 +189,42 @@ fn starts k lex.Kind -> bool = match k {
   _ => false
 }
 
+fn after input ref Input, i int -> int = {
+  var j = i
+  if input.tokens[j].kind != lex.End then j = j + 1
+  while input.tokens[j].kind == lex.Comment { j = j + 1 }
+  j
+}
+
+-- In an if condition a brace continues the expression only when
+-- another token after its matching brace still needs a branch.
+fn takes_brace input ref Input, pos int, mode HeaderMode -> bool = {
+  if mode == Normal then return true
+  if mode == LoopHeader then return false
+  var depth = 0
+  for i in pos..input.tokens.len {
+    let k = input.tokens[i].kind
+    if k == lex.Lbrace then depth = depth + 1
+    if k == lex.Rbrace then {
+      depth = depth - 1
+      if depth == 0 then {
+        let next = input.tokens[i + 1].kind
+        return next != lex.Semi && next != lex.Else && next != lex.Rbrace && next != lex.End
+      }
+    }
+  }
+  false
+}
+
+fn starts_expression input ref Input, i int, mode HeaderMode -> bool = match input.tokens[i].kind {
+  lex.Minus | lex.Bang | lex.Try | lex.Ref | lex.Copy | lex.Go | lex.Spawn | lex.Await | lex.At | lex.Asm | lex.If | lex.Match | lex.Select | lex.Loop | lex.While | lex.For => true
+  lex.Lbrace => takes_brace input i mode
+  _ => starts input.tokens[i].kind
+}
+
 fn enter p ref Parser, f Frame = {
   if f.depth > 64 || p.top + 1 == p.frames.len then {
-    fail p "nesting limit"
+    report p Nesting "deeper than 64"
     return
   }
   p.top = p.top + 1
@@ -194,7 +248,7 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
       } else if accept p input lex.If then {
         f.node = add p If (u32 p.pos)
         f.phase = Condition
-        enter p { depth = f.depth + 1, header = true }
+        enter p { depth = f.depth + 1, header = ConditionHeader }
       } else if k == lex.For || k == lex.While || k == lex.Loop then {
         if accept p input lex.For then {
           if kind p input != lex.Lower && kind p input != lex.Blank then fail p "a name"
@@ -202,7 +256,7 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
           expect p input lex.In "\"in\""
         } else f.node = leaf p input (if k == lex.Loop then Loop else While)
         f.phase = Header
-        if k != lex.Loop then enter p { depth = f.depth + 1, header = true }
+        if k != lex.Loop then enter p { depth = f.depth + 1, header = LoopHeader }
       } else {
         f.phase = Arguments
         enter p { phase = Atom, depth = f.depth, header = f.header }
@@ -220,7 +274,7 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
         advance p input
         p.nodes[int call].a = f.left
         f.left = call
-      } else if starts k || k == lex.Lbrace && !f.header then {
+      } else if starts k || k == lex.Lbrace && takes_brace input p.pos f.header then {
         f.phase = Argument
         enter p { phase = Atom, depth = f.depth, header = f.header }
         return
@@ -246,7 +300,10 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
     Right => {
       p.nodes[int f.node].b = p.value
       f.left = f.node
-      if p.nodes[int f.left].kind == Range && k == lex.Range then fail p "the end of the line or \";\""
+      if p.nodes[int f.left].kind == Range && k == lex.Range then {
+        finish p f.left
+        return
+      }
       f.phase = Operator
     }
     _ => panic "expression state"
@@ -260,7 +317,7 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
       f.phase = Postfix
       match k {
         lex.Lower | lex.Upper => {
-          if k == lex.Upper && !f.header && input.tokens[p.pos + 1].kind == lex.Lbrace then {
+          if k == lex.Upper && input.tokens[p.pos + 1].kind == lex.Lbrace && takes_brace input (p.pos + 1) f.header then {
             f.node = leaf p input Construct
             advance p input
             f.phase = Fields
@@ -285,7 +342,7 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         lex.Lbrace => {
           f.node = leaf p input Block
           f.depth = f.depth + 1
-          if f.depth > 64 then fail p "nesting limit"
+          if f.depth > 64 then report p Nesting "deeper than 64"
           f.phase = Statements
         }
         lex.Full => {
@@ -324,8 +381,9 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
       if f.phase == FieldValue then {
         if f.left != 0 then p.nodes[int f.left].a = p.value
         append p f (if f.left != 0 then f.left else p.value)
-        if !accept p input lex.Comma && k != lex.Rbrace then fail p ", or }"
+        if !accept p input lex.Comma && k != lex.Rbrace then fail p "\"}\""
       }
+      if kind p input == lex.End then fail p "\"}\""
       if accept p input lex.Rbrace then {
         p.nodes[int f.node].a = f.head
         f.left = f.node
@@ -338,7 +396,7 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         advance p input
       }
       f.phase = FieldValue
-      enter p { depth = f.depth + 2 }
+      enter p { depth = f.depth + 1 }
     }
     _ => panic "atom state"
   }
@@ -355,6 +413,10 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
       if kind p input == lex.End then fail p "\"}\""
       if accept p input lex.Rbrace then {
         p.nodes[int f.node].b = f.head
+        if p.frames[p.top - 1].phase == Body then {
+          finish p f.node
+          return
+        }
         f.depth = f.depth - 1
         f.left = f.node
         f.phase = Postfix
@@ -384,7 +446,7 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
         }
         lex.Return => {
           f.node = leaf p input Return
-          if kind p input == lex.Semi || kind p input == lex.Rbrace then {
+          if !starts_expression input p.pos f.header then {
             finish p f.node
             return
           }
@@ -421,12 +483,12 @@ fn branch p ref Parser, input ref Input, f ref Frame = {
       p.nodes[int f.node].a = p.value
       if kind p input != lex.Lbrace then expect p input lex.Then "\"then\""
       f.phase = Then
-      enter p { phase = Statement, depth = f.depth, header = f.header }
+      enter p { phase = Statement, depth = f.depth, header = (if f.header == LoopHeader then LoopHeader else Normal) }
       return
     }
     Then => {
       p.nodes[int f.node].b = p.value
-      if kind p input == lex.Semi && input.tokens[p.pos].length == 0 && input.tokens[p.pos + 1].kind == lex.Else then advance p input
+      if kind p input == lex.Semi && input.tokens[p.pos].length == 0 && input.tokens[after input p.pos].kind == lex.Else then advance p input
       if accept p input lex.Else then {
         f.phase = Otherwise
         enter p { phase = Statement, depth = f.depth, header = f.header }
@@ -438,7 +500,7 @@ fn branch p ref Parser, input ref Input, f ref Frame = {
       if p.nodes[int f.node].kind != Loop then p.nodes[int f.node].a = p.value
       if kind p input != lex.Lbrace then fail p "\"{\""
       f.phase = Body
-      enter p { phase = Atom, depth = f.depth }
+      enter p { phase = Atom, depth = f.depth, header = LoopHeader }
       return
     }
     Body => {
@@ -452,7 +514,7 @@ fn branch p ref Parser, input ref Input, f ref Frame = {
 
 fn body p ref Parser, input ref Input -> u32 = {
   enter p { depth = 1 }
-  while p.top > 0 && p.error.len == 0 {
+  while p.top > 0 && p.fault == OK {
     let level = p.top
     var f = p.frames[level]
     match f.phase {
@@ -477,13 +539,13 @@ fn constructor s str -> bool = {
 fn type_expr p ref Parser, input ref Input -> u32 = {
   var head = u32 0
   var tail = u32 0
-  for _ in 0..64 {
+  for depth in 0..64 {
     let k = kind p input
     let word = text p input
     var tag = Primitive
     if k == lex.Upper then tag = NamedType else if k == lex.Lower || k == lex.Ref then {
       if constructor word then tag = Constructor else if !primitive word then {
-        fail p "unknown type"
+        report p UnknownType ""
         return 0
       }
     } else {
@@ -495,7 +557,11 @@ fn type_expr p ref Parser, input ref Input -> u32 = {
     tail = n
     if tag == NamedType then {
       var args = Frame { }
-      while p.error.len == 0 && (kind p input == lex.Upper || kind p input == lex.Lower && primitive (text p input)) {
+      while p.fault == OK && (kind p input == lex.Upper || kind p input == lex.Lower && primitive (text p input)) {
+        if depth == 63 then {
+          report p Nesting "deeper than 64"
+          return 0
+        }
         let arg = leaf p input (if kind p input == lex.Upper then NamedType else Primitive)
         append p args arg
       }
@@ -503,18 +569,23 @@ fn type_expr p ref Parser, input ref Input -> u32 = {
     }
     if tag != Constructor then return head
     if (lex.same word "arr" || lex.same word "buffer") && kind p input == lex.Integer then {
+      let lit = input.tokens[p.pos]
       let count = leaf p input Integer
+      let next = input.tokens[p.pos]
+      if next.offset == lit.offset + lit.length && (next.kind == lex.Lower || next.kind == lex.Upper || next.kind == lex.Full) then {
+        report p Lexical "a number takes a unit in an expression alone"
+      }
       p.nodes[int n].kind = Fixed
       p.nodes[int n].a = count
     }
   }
-  fail p "nesting limit"
+  report p Nesting "deeper than 64"
   0
 }
 
 fn parameters p ref Parser, input ref Input, typed bool -> u32 = {
   var list = Frame { }
-  while kind p input == lex.Lower && p.error.len == 0 {
+  while kind p input == lex.Lower && p.fault == OK {
     let param = leaf p input Parameter
     let k = kind p input
     if typed || k != lex.Comma && k != lex.Arrow && k != lex.Equal && k != lex.Semi then {
@@ -531,10 +602,14 @@ fn parameters p ref Parser, input ref Input, typed bool -> u32 = {
 fn definition p ref Parser, input ref Input -> u32 = {
   if accept p input lex.Type then {
     if kind p input != lex.Upper then fail p "a type name"
-    if p.error.len == 0 then p.name = p.pos
+    if p.fault == OK then p.name = p.pos
     let d = leaf p input Type
     var args = Frame { }
-    while kind p input == lex.Upper && p.error.len == 0 {
+    while kind p input == lex.Upper && p.fault == OK {
+      if input.tokens[p.pos].length != 1 then {
+        report p TypeParameter ""
+        return 0
+      }
       let arg = leaf p input NamedType
       append p args arg
     }
@@ -553,7 +628,7 @@ fn definition p ref Parser, input ref Input -> u32 = {
   }
   expect p input lex.Fn "a definition"
   if kind p input != lex.Lower then fail p "a name"
-  if p.error.len == 0 then p.name = p.pos
+  if p.fault == OK then p.name = p.pos
   let d = leaf p input Function
   let params = parameters p input false
   p.nodes[int d].a = params
@@ -580,9 +655,9 @@ fn file p ref Parser, input ref Input = {
   var entries = Frame { }
   comments p input
   var count = 0
-  while kind p input != lex.End && p.error.len == 0 {
+  while kind p input != lex.End && p.fault == OK {
     let d = definition p input
-    if p.error.len != 0 then return
+    if p.fault != OK then return
     if kind p input != lex.Semi then {
       fail p "the end of the line or \";\""
       return
@@ -607,7 +682,7 @@ fn file p ref Parser, input ref Input = {
     p.stmt = 0
     append p entries d
     count = count + 1
-    if count > 4096 then fail p "more than 4096 definitions and free comments in one file"
+    if count > 4096 then report p Limit "more than 4096 definitions and free comments in one file"
     comments p input
   }
   p.first = entries.head

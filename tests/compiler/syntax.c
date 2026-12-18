@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
         return 1;
     _Static_assert(sizeof(struct node) == 28, "syntax test node");
     int failed = fwrite(&u.files[0].entries, 4, 1, stdout) != 1
+              || fwrite(&u.files[0].tail, 4, 1, stdout) != 1
               || fwrite(u.nodes, sizeof *u.nodes, u.node_count, stdout) != u.node_count;
     free(work);
     return failed || fclose(stdout);
