@@ -61,9 +61,10 @@ def path(d, fixed):
 
 
 def read(folder):
-    files = {f.stem.split('=')[1]: f.read_bytes() for f in sorted(folder.glob('concept=*.svg'), key=lambda p: p.stem)}
-    digest = sha256(b''.join(files.values())).hexdigest()
-    if digest != 'fd162b61fec6d5f12fa5eb16913aef0c1ed6e8f9bf9dbd56c92091f811b7c2e6':
+    files = {f.stem.split('=', 1)[1]: f.read_bytes() for f in sorted(folder.glob('concept=*.svg'), key=lambda p: p.stem)}
+    # The concept name selects the reference tile. Bind it to its drawing.
+    digest = sha256(b''.join(k.encode() + b'\0' + data + b'\0' for k, data in files.items())).hexdigest()
+    if digest != 'd80c0af0beedb7280374d20613c908002fb490e22fd8f1ef095b2dd5999ff165':
         raise SystemExit('Expected the 58 original concept=*.svg files from the measured export')
     stock = [s.split()[0] for s in Path('tools/ui-assets/icons.txt').read_text().splitlines()
              if s.strip() and not s.startswith('#')]

@@ -235,8 +235,9 @@ the outlines avoid. No claim of identical raster and outline coverage.
 Use the pinned main revision above plus [the study tools](../../tools/icon-study/)
 in a Mac checkout, Python 3.11+ with Pillow (12.3 here) and the usual
 build dependencies. Supply the unmodified `g-icons` folder as `art`.
-The reader checks the 58 files concatenated in concept-name order
-(SHA-256 prefix `fd162b61fec6`). Neither private input nor intermediate
+The reader hashes the 58 drawings in concept-name order. Each contributes
+its UTF-8 concept name, a zero byte, the original SVG bytes and another
+zero byte (SHA-256 prefix `d80c0af0beed`). Neither private input nor intermediate
 geometry is in the repository. No supervisor fixture is required.
 
 ```sh
