@@ -132,7 +132,9 @@ last two columns give the slowest individual turns.
 | 100 shadows | 74 | 73 | −1 | −138 to +112 | 12/24 | 376 | 302 |
 | 100 boxes under a rounded clip | 78.5 | 81.5 | +1.5 | −179 to +150 | 11/24 | 347 | 552 |
 
-Across all scenes, 46 of 6,744 circular frames and 49 of 6,744
-smooth frames took at least one refresh from tick to Dawn present.
+The runner timed 281 surface presentations per boot, including one
+outside the 280 scene frames. From tick to Dawn present, 46 of 6,744
+circular frames and 49 of 6,744 smooth frames took longer than one
+refresh.
 The timing differences are small beside the variation between boots.
 The clip cost seen under heavy load did not recur at that magnitude.
