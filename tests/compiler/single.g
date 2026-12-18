@@ -11,6 +11,8 @@ type Request = rec result wchan int, file opt cap Memory, path str
 
 fn receive inbox rchan Request = {
   for var request in inbox {
+    if request.path.len == 0 then break
+    if request.path[0] != 47 then break
     assert request.path.len == 5 && request.path[1] == 105
     if let file = request.file then {
       try send request.result (memsize file)

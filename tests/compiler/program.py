@@ -372,7 +372,8 @@ def inline_limits(compile):
     compile(bad, "bad control structure")
     # The first find callback returns Pair. A local return of the
     # wrong type must fail even when the enclosing scope is valid.
-    leave = next(i for i in range(scope, len(data), 16) if data[i] == 100)
+    leave = next(i for i in range(scope, len(data), 16)
+                 if data[i] == 100 and struct.unpack_from("<H", data, i + 6)[0] >= 16)
     bad = bytearray(data)
     struct.pack_into("<H", bad, leave + 6, 1)
     compile(bad, "bad checked operation")

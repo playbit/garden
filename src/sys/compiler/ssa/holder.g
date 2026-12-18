@@ -69,6 +69,9 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
     if op.id > 0 then {
       if !place f s p op.ty op.id 0 then return false
       s.ordinals[s.count - 1] = 0
+    } else if op.imm == 0 then {
+      if s.count == 0 || !clear f s p s.stack[s.count - 1] op.ty then return false
+      s.ordinals[s.count - 1] = 1
     } else {
       if s.count == 0 then return false
       let index = s.count - 1

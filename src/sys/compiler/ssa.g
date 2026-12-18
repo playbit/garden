@@ -269,6 +269,8 @@ fn other f ref Func, s ref Builder, frame ref Frame = {
 
 -- The else arm returned, but its instructions are already after
 -- the then arm. Continue in a fresh block to keep ranges disjoint.
+-- An empty else arm is already at the join position. Keep the
+-- branch's false edge and use it as the second predecessor.
 fn join f ref Func, s ref Builder, frame ref Frame = {
   let a = frame.left.current
   let b = s.path.current
@@ -284,8 +286,14 @@ fn join f ref Func, s ref Builder, frame ref Frame = {
     if frame.ty != input.UNIT then putwide s frame.result frame.second
     return
   }
-  let target = reserve f s a b
-  finish f s JUMP 0 target 0
+  var target = b
+  if f.entry == 0 && frame.ty == input.UNIT && b == f.blocks[frame.saved.current].no && f.blocks[b].first == f.nv + 1 then {
+    f.blocks[b].p = a
+    f.blocks[b].q = frame.saved.current
+  } else {
+    target = reserve f s a b
+    finish f s JUMP 0 target 0
+  }
   let left = ref f.blocks[a]
   left.term = JUMP
   left.yes = target
@@ -302,14 +310,19 @@ fn join f ref Func, s ref Builder, frame ref Frame = {
   }
 }
 
-fn loophead f ref Func, s ref Builder, frame ref Frame, index int = {
+-- A binding cannot vary around the back edge if its final assignment
+-- preceded the loop. Skip those phis while reserving the header. Memory
+-- and a counted loop's induction variable always have a back edge.
+fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref arr input.BINDINGS int, start int = {
   let h = reserve f s s.path.current 0
   finish f s JUMP 0 h 0
   enter f s h
   frame.header = h
   frame.index = index
   for i in 0..s.path.slots.len {
-    if s.path.slots[i] != 0 then s.path.slots[i] = phi f s s.path.slots[i] 0
+    if s.path.slots[i] == 0 then continue
+    let local = if i > input.LOCALS then i - input.LOCALS else i
+    if i == 0 || i == index || lastset[local] > start then s.path.slots[i] = phi f s s.path.slots[i] 0
   }
   frame.saved = s.path
 }
@@ -377,6 +390,8 @@ fn escape f ref Func, s ref Builder, op int -> bool = {
   false
 }
 
+-- A receive condition may bind temporaries between the header
+-- and its test. They are local to the loop, including break paths.
 fn endfor f ref Func, s ref Builder, frame ref Frame = {
   incomingpath f s frame.saved frame.continues
   if s.path.current != 0 then {
@@ -388,7 +403,7 @@ fn endfor f ref Func, s ref Builder, frame ref Frame = {
     f.blocks[frame.header].q = s.path.current
     for i in 0..s.path.slots.len {
       let id = frame.saved.slots[i]
-      if id != 0 then {
+      if id != 0 && f.values[id].block == frame.header then {
         f.values[id].b = s.path.slots[i]
         f.values[id].d = s.path.current
       }
@@ -396,7 +411,7 @@ fn endfor f ref Func, s ref Builder, frame ref Frame = {
   }
   s.path = frame.left
   if frame.exit == 0 then s.path.current = 0 else enter f s frame.exit
-  incomingpath f s frame.left frame.breaks
+  incomingpath f s frame.saved frame.breaks
   if frame.index != 0 then s.path.slots[frame.index] = 0
 }
 
@@ -689,10 +704,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var frames = buffer Frame
   var depth = 0
   var addressed = arr input.BINDINGS bool
+  var lastset = arr input.BINDINGS int
   for j in i..n {
     let op = input.read data j
     if op.op == input.ENDFN then break
     if op.op == input.ADDR then addressed[op.id] = true
+    if op.op == input.SET then lastset[op.id] = j
     if op.op == input.IF || op.op == input.FOR || op.op == input.LOOP || op.op == input.INLINE then {
       depth = depth + 1
       if depth > frames.len then push frames Frame { }
@@ -800,10 +817,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
           frame.ty = op.ty
           frame.depth = s.count
           frame.saved = s.path
-        } else if k == input.IF then branch f s frame op.ty else if k == input.LOOP then loophead f s frame 0 else {
+        } else if k == input.IF then branch f s frame op.ty else if k == input.LOOP then loophead f s frame 0 lastset j else {
           let hi = take s
           s.path.slots[op.id] = take s
-          loophead f s frame op.id
+          loophead f s frame op.id lastset j
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[op.id], b = hi }
           looptest f s frame cond
         }

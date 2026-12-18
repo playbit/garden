@@ -413,7 +413,8 @@ type Scope = rec
   height int,
   last int,
   stopped bool,
-  leftstopped bool
+  leftstopped bool,
+  endless bool
 
 type Check = rec
   entry int,
@@ -442,7 +443,7 @@ fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false, false }
+    s.scopes[s.depth] = Scope { kind = op.op, ty = op.ty, height = s.height, last = s.last }
     return true
   }
   if op.op == TEST then {
@@ -455,7 +456,7 @@ fn boundary s ref Check, op Op -> bool = {
       if !pop s BOOL then return false
     } else if op.ty != INT || !pop s INT || !pop s INT then return false
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false, false }
+    s.scopes[s.depth] = Scope { kind = op.op, ty = op.ty, height = s.height, last = s.last }
     return true
   }
   if s.depth == 0 then return false
@@ -479,7 +480,7 @@ fn boundary s ref Check, op Op -> bool = {
     s.scopes[s.depth].stopped = false
   } else {
     s.depth = s.depth - 1
-    if top.kind == ELSE && top.leftstopped && top.stopped then {
+    if top.endless || top.kind == ELSE && top.leftstopped && top.stopped then {
       s.scopes[s.depth].stopped = true
     } else if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
       s.stack[s.height] = top.ty
@@ -648,9 +649,13 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
   }
   if op == BREAK || op == CONTINUE then {
     if !p.general || ty != UNIT then return false
-    for i in 1..s.depth + 1 {
-      let kind = s.scopes[i].kind
-      if kind == TEST || kind == FOR then return true
+    for i in 0..s.depth {
+      let scope = ref s.scopes[s.depth - i]
+      if scope.kind == FOR then return true
+      if scope.kind == TEST then {
+        if op == BREAK then scope.endless = false
+        return true
+      }
     }
     return false
   }
@@ -988,6 +993,8 @@ fn discover data str, p ref Program -> str = {
 }
 
 -- Each record can push at most one operand or open one scope.
+-- Like looptest in SSA, a constant-true loop falls through
+-- only when a break targets that loop.
 fn validate data str, p ref Program -> str = {
   if p.count < 1 || p.count >= p.functions.len then return "bad signature count"
   for i in 1..p.count + 1 {
@@ -1085,6 +1092,10 @@ fn validate data str, p ref Program -> str = {
     } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR || p.general && (op >= LOOP && op <= ENDLOOP || op == INLINE || op == ENDINLINE) then {
       if op != IF && op != FOR && op != INLINE && x.ty != UNIT then return "bad end type"
       if !boundary s x then return "bad control structure"
+      if op == TEST then {
+        let test = read data (i - 1)
+        s.scopes[s.depth].endless = test.op == LITERAL && test.ty == BOOL && test.imm == 1
+      }
       if op == FOR then {
         if id <= s.last then return "bad induction id"
         s.locals[id] = INT

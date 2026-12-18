@@ -1232,7 +1232,8 @@ static bool construct(struct writer* w, uint32_t n, enum kind type) {
 
 static bool body(struct writer* w, uint32_t n, bool discard);
 static bool codec(struct writer*, const struct node*, enum kind, uint32_t, bool);
-static bool stack_record(struct writer* w, uint32_t n, uint32_t slot, uint32_t member, bool push);
+static bool stack_record(
+    struct writer* w, uint32_t n, uint32_t slot, uint32_t member, bool push, uint32_t place);
 
 /* A resized field is built at its enclosing record's tail. Empty
  * arrays and absent options are already clear. A copy of a borrowed
@@ -1267,7 +1268,7 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
     if ((e->kind == N_CONS && (ck->types[t].kind == TY_REC || ck->types[t].kind == TY_ENUM))
         || (ck->types[t].kind == TY_ENUM && e->kind == N_NAME && !ck->u->tok_local[e->tok]
             && ck->defs[names_lookup(ck, e->tok)].kind == D_VARIANT))
-        return stack_record(w, n, 0, id, false);
+        return stack_record(w, n, 0, id, false, 0);
     uint32_t b = e->kind == N_CALL ? builtin_of(ck, n) : 0;
     if (b && sys_at(b)->special == SB_EMPTY)
         return true;
@@ -1285,13 +1286,18 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
  * arguments before building the record, as cons_values does, then
  * write fields in source order, building nested records in place.
  * A push has already selected its destination in the parent buffer. */
-static bool stack_record(struct writer* w, uint32_t n, uint32_t slot, uint32_t member, bool push) {
+static bool stack_record(
+    struct writer* w, uint32_t n, uint32_t slot, uint32_t member, bool push, uint32_t place) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           t = ck->ntype[n];
     enum kind          type = wire_type(w, t);
     uint32_t           saved[LOCALS], count = 0;
     for (uint32_t pass = 0; pass < 2; pass++) {
+        /* Evaluate fixed operands before resolving a reference or
+         * indexed assignment place, as for other assignments. */
+        if (pass && place && !address(w, place, type_new(ck, TY_REF, t, 0)))
+            return false;
         if (pass && !push && !record(w, &nodes[n], BEGIN_MAKE, type, slot, member))
             return false;
         uint32_t first = 1;
@@ -2117,9 +2123,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 return false;
             if (literal && ck->types[elem].kind == TY_OPT) {
                 if (!record(w, e, LITERAL, BOOL, 0, 1) || !record(w, e, INIT_FIELD, BOOL, 1, member)
-                    || !stack_record(w, arg, 0, 2, false))
+                    || !stack_record(w, arg, 0, 2, false, 0))
                     return false;
-            } else if (!(literal ? stack_record(w, arg, 0, 0, true) : value(w, arg, elem, false)))
+            } else if (!(literal ? stack_record(w, arg, 0, 0, true, 0)
+                                 : value(w, arg, elem, false)))
                 return false;
             return transfer(w, arg) && record(w, e, END_PUSH, type, !literal, base_type(w, xs));
         }
@@ -3507,6 +3514,25 @@ static bool split_tuple(struct writer* w, const struct node* e, uint32_t tuple) 
 }
 
 /* Recursion follows the parsed expression tree, bounded by PARSE_DEPTH_MAX. */
+/* Build a holder directly at a referenced address. The checked
+ * assignment has a separate temporary when its source may alias it. */
+static bool store_holder(struct writer* w, uint32_t place, uint32_t value, uint32_t aside) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[value];
+    uint32_t           t = ck->ntype[value];
+    if (!aside && !destination(w, value)) {
+        if (e->kind == N_CONS)
+            return stack_record(w, value, 0, 0, false, place);
+        if (e->kind == N_IF && e->c && ck->ntype[e->b] == t && ck->ntype[e->c] == t)
+            return condition(w, e->a) && record(w, e, IF, UNIT, 0, 0)
+                && store_holder(w, place, e->b, 0) && record(w, e, ELSE, UNIT, 0, 0)
+                && store_holder(w, place, e->c, 0) && record(w, e, END_IF, UNIT, 0, 0);
+    }
+    uint32_t ref = type_new(ck, TY_REF, t, 0);
+    return place_value(w, value, aside) && address(w, place, ref)
+        && record(w, e, STORE_REF, UNIT, 0, wire_type(w, ref));
+}
+
 static bool emit_expression(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
     const struct unit* u = ck->u;
@@ -3628,6 +3654,12 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                         && !type_is_reference(ck, ck->ntype[e->b])
                         && has_handle(w->st, type_through(ck, ck->ntype[e->a])))))
                 return assign_owner(w, n);
+            if (w->program && (u->nodes[e->b].kind == N_CONS || u->nodes[e->b].kind == N_IF)
+                && ck->ntype[e->b] == type_through(ck, ck->ntype[e->a])
+                && (ck->types[ck->ntype[e->a]].kind == TY_REF || a->kind == N_INDEX
+                    || a->kind == N_FIELD)
+                && tinfo_get(w->st, ck->ntype[e->b], 0)->shape == SH_HELD)
+                return store_holder(w, e->a, e->b, destination(w, n));
             /* Assigning an empty growable buffer keeps the place and
              * its mapped prefix. Only an explicit trim revokes pages. */
             if (w->program && ck->types[type_through(ck, ck->ntype[e->a])].kind == TY_VEC
@@ -3887,6 +3919,11 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
         && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
+    if (e->kind == N_IF && e->c && ck->ntype[e->b] == ck->ntype[n]
+        && ck->ntype[e->c] == ck->ntype[n])
+        return condition(w, e->a) && record(w, e, IF, t, 0, 0) && place_value(w, e->b, dest)
+            && record(w, e, ELSE, UNIT, 0, 0) && place_value(w, e->c, dest)
+            && record(w, e, END_IF, UNIT, 0, 0);
     if (e->kind == N_SELECT)
         return choice(w, e, t, dest);
     if (e->kind == N_MATCH)
@@ -3907,7 +3944,7 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
             && (e->kind == N_CONS
                 || (e->kind == N_NAME && !ck->u->tok_local[e->tok]
                     && ck->defs[names_lookup(ck, e->tok)].kind == D_VARIANT))))
-        return stack_record(w, n, dest, 0, false);
+        return stack_record(w, n, dest, 0, false, 0);
     if (e->kind == N_CALL) {
         uint32_t b = builtin_of(ck, n);
         /* A send of a holder reserves space for the packed message.

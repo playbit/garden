@@ -19,7 +19,12 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
   let base = op.imm
   if op.op == BEGIN_MAKE then {
     if !layout.dynamic t ty || t.types[ty].kind != layout.RECORD && t.types[ty].kind != layout.VARIANT then return false
-    if id == 0 then {
+    if id == 0 && base == 0 then {
+      if s.height <= s.scopes[s.depth].height || t.types[ty].shape != 2 then return false
+      let ptr = s.stack[s.height - 1]
+      if !layout.valid t ptr || !reference t ptr ty then return false
+      s.height = s.height - 1
+    } else if id == 0 then {
       if s.height <= s.scopes[s.depth].height then return false
       let marker = s.stack[s.height - 1]
       if marker < BASE then return false

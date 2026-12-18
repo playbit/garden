@@ -3,7 +3,28 @@
 type Box = rec name str, words arr 2 str
 fn make x str -> Box = Box { name = x }
 fn get box ref Box -> str = box.name
+fn replace box ref Box, other Box, use_copy bool = {
+  box = if use_copy then other else Box { name = "a different value" }
+}
+
+type Row = rec item Box, count int
+fn update keep bool = {
+  var box = make "before"
+  replace box (make "unused") false
+  assert box.name.len == 17 && box.name[2] == 100
+  replace box (make "borrowed") true
+  assert box.name.len == 8 && box.name[0] == 98
+  var rows = buffer Row
+  push rows Row { item = make "old" }
+  rows[0] = Row { box, 42 }
+  box.name = "changed"
+  let saved = if keep then rows else buffer Row
+  if keep then assert saved.len == 1 && saved[0].count == 42 && saved[0].item.name.len == 8 else assert saved.len == 0
+}
+
 fn main = {
+  update false
+  update true
   var box = make "short"
   let before = get box
   box.name = "a longer replacement"

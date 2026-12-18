@@ -22,6 +22,15 @@ fn find tx wchan int, n int, test (fn int -> bool) -> Pair = {
   Pair { n, false }
 }
 
+fn seek n int, test (fn int -> bool) -> int = {
+  var i = 0
+  loop {
+    if i >= n then return -1
+    if test i then return i
+    i = i + 1
+  }
+}
+
 fn echo n int, callback (fn) -> int = { callback (); n }
 fn enter body (fn) = { body () }
 fn escape tx wchan int -> int = {
@@ -34,6 +43,8 @@ fn escape tx wchan int -> int = {
 }
 
 fn main = {
+  assert (seek 4 { it == 1 }) == 1
+  assert (seek 4 { it == 6 }) == -1
   let tx0, rx0 = channel int
   let a = find (clone tx0) 3 { it == 0 }
   let b = find (clone tx0) 3 { it == 2 }
