@@ -127,7 +127,10 @@ struct graph {
      * while hashing or selecting a program rebuilds it for the check,
      * in passes that may overwrite the source work. graph_begin drops it,
      * and every operation that writes them begins with it. A root names
-     * its contents, so the tree is the one a read of the root would make. */
+     * its contents, so the tree is the one a read of the root would make.
+     * A checked closure can instead occupy the model and program_hash
+     * at read_root until the next graph operation. */
+    bool     closure_kept;
     bool     read_kept;
     bool     read_resolved;
     uint8_t  read_root[32];
