@@ -287,6 +287,11 @@ fn contextual = { print (same 1) }
         chain = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
+        chain += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
+                         f"fn b{i} x T = f{i+1} x\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main x R0 = f0 x\n")
+        yield "shared_across_helpers", "probe.main", freeze(tree, "probe.main")
         # More than lex.MAX call/print pairs, but only one printer.
         prints = "; ".join(["print x"] * 1536)
         calls = "; ".join(["helper true"] * 1537)
