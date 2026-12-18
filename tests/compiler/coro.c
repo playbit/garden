@@ -474,7 +474,8 @@ int64_t app_coro_spawn(
     int64_t     stride,
     uint32_t    owners,
     uint32_t    width,
-    uint32_t    bytes) {
+    uint32_t    bytes,
+    uint64_t    first) {
     cell_assert(bytes >= 64 * 1024 && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
     cell_assert(!task_bytes || task_bytes == bytes);
     task_bytes = bytes;
@@ -503,6 +504,7 @@ int64_t app_coro_spawn(
     t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
+    t->regs.x[1] = first;
     t->owners = owners;
     if (stride < 0) {
         cell_assert(stride >= -8);

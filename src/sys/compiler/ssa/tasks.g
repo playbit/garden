@@ -3,6 +3,9 @@
 -- A result header has a hidden result pointer in the next free argument
 -- register. A positive stride identifies a variable-size result.
 -- Only literals can outlive the spawning task without a copy.
+-- A single register argument fits in the last free argument
+-- register of the spawn helper. Other arguments need separate
+-- binding, including any copy into the new task's stack.
 fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let sig = ref p.functions[op.id]
   let result = sig.result
@@ -19,6 +22,8 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
       if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
     }
   }
+  let direct = sig.n == 1 && slots == 1 && p.table.types[sig.params[0]].kind != layout.SIZED && !layout.aggregate p.table sig.params[0]
+  let first = if direct then take s else aggregate.literal f s 0
   put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
   plan f s sig
   put s (aggregate.literal f s stride)
@@ -27,7 +32,8 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   put s (aggregate.literal f s (if stride < 0 then header.size else 0))
   let size = emit f s { op = DATA, ty = PTR, imm = p.task_bytes }
   put s (aggregate.read f s size INT)
-  if !invoke f s p.newtask 7 input.CAP then return false
+  put s first
+  if !invoke f s p.newtask 8 input.CAP then return false
   let task = take s
   if header.shape == 2 then {
     put s task
@@ -42,7 +48,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
     if !invoke f s p.taskpart 3 input.UNIT then return false
   }
-  for i in 0..sig.n {
+  if !direct then for i in 0..sig.n {
     let j = sig.n - i - 1
     let value = take s
     let ty = sig.params[j]
@@ -422,9 +428,10 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     aggregate.store_value f s dst tx
     aggregate.store_value f s payload s.extra[s.count]
   } else {
-    aggregate.store_value f s payload (aggregate.literal f s 0)
+    let zero = aggregate.literal f s 0
+    aggregate.store_value f s payload zero
     put s payload
-    if op.id == input.WAIT_TASK then put s (aggregate.literal f s 0)
+    if op.id == input.WAIT_TASK then put s zero
     if !invoke f s symbol (if op.id == input.WAIT_TASK then 3 else op.imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
     if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 2 then {
