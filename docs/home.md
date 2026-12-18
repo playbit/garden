@@ -1424,7 +1424,9 @@ flowchart LR
 
 **Customize** starts a private draft from the exact program closure,
 including its dependencies. The copy has no project history. It lives
-in a local Source session on a new branch with no commits. Up to three
+in a local Source session on a new branch with no commits. The session
+stays local, though its immutable objects can replicate with the
+[Source store](source.md#5-history-sync-and-merge). Up to three
 source windows keep their selection and edits independently. **Save Draft**
 replaces one definition and checks the session's base and working tree.
 If the draft changed elsewhere, the text stays available to copy before

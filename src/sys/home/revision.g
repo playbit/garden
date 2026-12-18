@@ -200,6 +200,7 @@ fn answer id int, result int, text str, err str = {
       request p Showing p.selected
     } else {
       p.editing = false
+      p.first = 0
       tell p "Draft saved."
       data.touched p.session
     }
@@ -362,7 +363,7 @@ fn dialog = {
               what != ui.edit.PASTE && clip.publish text
             }
           }
-          ui.para "Your changes stay in a private copy on this computer. The original program and existing drawings keep their versions." look.BLACK
+          ui.para "You can edit this draft without changing the original program or any existing drawings." look.BLACK
         }
         if warning.len > 0 then ui.para warning look.BLACK
         ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
@@ -448,23 +449,36 @@ fn sidebar p ref Page, width int, h int = {
   }
 }
 
+-- A line can be as large as the desktop's entire text budget.
+-- Page by fragments of at most 256 bytes, keeping real line numbers.
 fn definition p ref Page, width int = {
   use std.ui
   ui.box { w = ui.FILL, pad = 14, gap = 3, color = look.LIGHTGREY, radius = 4, border = 0.5, bordercolor = look.RULE } {
     var start = 0
     var line = 0
+    var part = 0
+    var comment = false
     let limit = if p.overview then 9 else 24
-    while start < p.field.len && line < p.first + limit {
-      let end = real.lineend p.code[0..p.field.len] start
-      if line >= p.first then {
+    while start < p.field.len && part < p.first + limit {
+      var end = real.lineend p.code[0..look.min p.field.len (start + 256)] start
+      while end < p.field.len && p.code[end] & 192 == 128 { end = end - 1 }
+      let continued = start > 0 && p.code[start - 1] != 10
+      if !continued then comment = real.starts p.code[start..end] "--"
+      if part >= p.first then {
         ui.box { w = ui.FILL, row = true, gap = 12 } {
-          ui.box { w = 25 } { ui.label (look.num "" (line + 1)) look.MUTED 11 false }
+          ui.box { w = 25 } {
+            if continued then ui.label "..." look.MUTED 11 false else ui.label (look.num "" (line + 1)) look.MUTED 11 false
+          }
           let text = p.code[start..end]
-          let _ = ui.latin.line text (if real.starts text "--" then look.GREY else look.BLACK) (look.max 30 (width - 68)) (std.text.variation.coord 430)
+          let _ = ui.latin.line text (if comment then look.GREY else look.BLACK) (look.max 30 (width - 68)) (std.text.variation.coord 430)
         }
       }
-      start = end + 1
-      line = line + 1
+      part = part + 1
+      start = end
+      if start < p.field.len && p.code[start] == 10 then {
+        start = start + 1
+        line = line + 1
+      }
     }
     if start < p.field.len || p.first > 0 then ui.box { row = true, w = ui.FILL, gap = 8, pady = 5 } {
       if p.overview then {
