@@ -1464,7 +1464,8 @@ sequenceDiagram
   H->>T: Start with copy grant
   alt Keep as Copy
     H->>T: Drain input and save
-    H->>F: Move into Drawings under a new name
+    H->>F: Verify H and copy the pinned revision into Drawings
+    H->>F: Remove scratch file
   else Discard
     H->>F: Remove scratch file
   end

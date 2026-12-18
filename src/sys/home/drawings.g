@@ -500,6 +500,8 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   std.fs.Ok
 }
 
+-- A trial owner can still write after answering Save. Copy the checked
+-- version under a fresh ID so a later write cannot reach the kept drawing.
 fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
   use std.fs std.ap
   if action == files.Create then {
@@ -527,7 +529,7 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
   if src.status == fs.Ok then {
     if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
-    } else if files.pending == files.KeepTrial then {
+    } else if action == files.KeepTrial then {
       let checked, record = std.session.inspect s src
       if checked != fs.Ok || !ap.equal record.entry trial.hash then result.status = fs.Invalid
     }
@@ -542,12 +544,11 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- the original grant before offering the operation again.
 -- Moving the original publishes a new file revision. Drain its
 -- view before taking the revision to move, then reopen the receipt.
--- The first drawing can start as a blank trial. Move needs an
+-- The first drawing can start as a blank trial. Copy needs an
 -- existing parent, unlike creating a session by path.
 fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, requested files.Action -> std.fs.Status = {
   use std.fs
   let action = match requested {
-    files.KeepTrial => files.Rename
     files.ChooseTrial | files.Keep => files.Browse
     files.StartTrial => files.Open
     _ => requested
@@ -572,7 +573,6 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
         if closed.status != fs.Ok then return closed.status
       } else if created.status != fs.Occupied then return created.status
     }
-    files.choice = files.Entry { id = trial.file }
   }
   var reconciled = fs.Ok
   if requested == files.Review || requested == files.Keep then {
@@ -588,7 +588,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if i < 0 || files.sheets[i].original == 0 then return fs.Offline
     let active = ref live[i]
     target = fs.FileRef { disk.id, files.sheets[i].original }
-    if action == files.Close || action == files.Rename && !files.choice.desktop then {
+    if action == files.Close || action == files.KeepTrial || action == files.Rename && !files.choice.desktop then {
       if !retire active i (clone control) then return fs.Busy
     }
     if action != files.Alias && !(action == files.Rename && files.choice.desktop) then {
@@ -631,7 +631,11 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if !std.ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
     changedat = receipt.revision
     row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.choice.desktop }
-    if action == files.Rename && !row.desktop then stop (ref live[i]) i
+    if action == files.Rename && !row.desktop || action == files.KeepTrial then stop (ref live[i]) i
+    if action == files.KeepTrial then {
+      let removed = erase s trial.file
+      if removed != fs.Ok then print "home: trial cleanup failed " (u32 removed) "\n"
+    }
     for b in name { push row.name b }
     files.committed = true
   }
