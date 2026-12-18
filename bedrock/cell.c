@@ -2241,6 +2241,11 @@ static int64_t spawn_argument(
     if (n < 0)
         return n;
     for (int64_t i = 0; i < n; i++) {
+        /* The exact Program is borrowed, even on success. A distinct
+         * handle to the same entry may travel as part of the argument. */
+        if (!a->instance && a->binary
+            && sent[i] == cap_lookup(&c->caps, a->binary, SYS_OBJ_PROGRAM))
+            return SYS_E_INVALID;
         /* A root has its own share. Never transfer a Space charge across shares
          * or consume a handle also used by the admission itself. */
         if (caps[i].claim.handle || (d->sync && caps[i].object == d->sync->object)

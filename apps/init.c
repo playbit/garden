@@ -7241,7 +7241,7 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
         r = prepare_target(&key);
         held = NULL;
     }
-    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
     int64_t               status = r > 0 ? 0 : r;
     int64_t               sent = cell_msg_send_attached(
         reply, &status, sizeof status, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);

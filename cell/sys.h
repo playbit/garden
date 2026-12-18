@@ -311,7 +311,7 @@
 
 /* 9..11 encode Channel directions in an entry event. */
 #define SYS_OBJ_IMAGE   12 /* init's checked resident code or content, never transferable */
-#define SYS_OBJ_PROGRAM 13 /* a prepared entry, without data grants or Instance rights */
+#define SYS_OBJ_PROGRAM 13 /* READ starts this entry, TRANSFER permits forwarding it */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write the pages */
@@ -1056,6 +1056,9 @@
  * "." and a word, on a heap of its own, a table or the default store, the
  * caller's share of memory and the lowest free slot. Heap and store
  * admission follows CELL_FORK, including the named writer check.
+ * A supplied Program requires READ and must match both halves of key.
+ * It cannot double as an argument attachment. The caller keeps it on
+ * success and refusal. The child acquires its own entry on admission.
  * The Instance with WRITE, a root, under the instance: the binary in a
  * Memory handle, named whole, in its slot or the lowest free one whose
  * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap and store
@@ -1184,7 +1187,8 @@
  * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of
  * the root sys_program_key, e = f = 0. Row zero is the entry. Each bit
  * names one direct target, including a possible self reference. Return
- * a Program handle that init can move into the private reply. Neither
+ * a Program with READ and TRANSFER. An ordinary Channel can carry it
+ * with both rights or attenuate it to READ. No DUPLICATE. Neither
  * call consumes input handles. Drop the temporary Images after SELECT. */
 #define SYS_OP_PROGRAM_IMAGE  48
 #define SYS_OP_PROGRAM_SELECT 49
@@ -2131,6 +2135,7 @@ struct sys_inspect_space { /* 64 bytes */
     #define SYS_ENTRY_READER 10
     #define SYS_ENTRY_DUPLEX 11
 _Static_assert(SYS_MSG_CAPS == 8 && SYS_OBJ_CLIPBOARD < SYS_ENTRY_WRITER, "entry kind packing");
+_Static_assert(SYS_ENTRY_DUPLEX < SYS_OBJ_PROGRAM && SYS_OBJ_PROGRAM < 16, "Program entry kind");
 
 struct sys_event {
     uint64_t endpoint;            /* the handle named by the SYS_EVENT_* kind, or 0 */

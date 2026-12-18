@@ -3,7 +3,7 @@
 #include "apps/init.c"
 #undef cell_main
 
-enum { PLAYER, EXPORTER, GAIN, TONE, ALTERNATE, COUNT };
+enum { PLAYER, EXPORTER, GAIN, TONE, ALTERNATE, RECIPIENT, COUNT };
 static struct sys_program_key keys[COUNT];
 static struct sys_image_id    ids[COUNT];
 static int64_t                backing[COUNT], images[COUNT];
@@ -133,6 +133,73 @@ static void finish_player(struct play p) {
     drop(p.cell);
 }
 
+/* The caller's selection includes player -> exporter. The supplied
+ * Program says player -> alternate. Both workers will send 1320. */
+static void transfer_player(void) {
+    struct sys_program_row rows[] = {
+        { images[RECIPIENT], 2 },
+        { images[PLAYER], 20 },
+        { images[EXPORTER], 24 },
+        { images[GAIN], 0 },
+        { images[TONE], 0 }
+    };
+    int64_t caller = hcall(
+        SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)rows, 5, (uintptr_t)&keys[RECIPIENT], 0, 0);
+    int64_t player = select_player(ALTERNATE, 10);
+    cell_assert(caller > 0 && player > 0);
+    int64_t rx, tx, output, report, gate, release, heap, store;
+    cell_assert(!pair_of(1, &rx, &tx));
+    cell_assert(!pair_of(1, &output, &report));
+    cell_assert(!pair_of(1, &release, &gate));
+    struct sys_attachment move[] = {
+        { caller, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+        { player, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+        { report, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE },
+        { gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE }
+    };
+    cell_assert(!cell_msg_send_attached(tx, keys, 2 * sizeof keys[0], move, 4, SYS_MSG_NOW));
+    drop(tx);
+    cell_assert(cell_cap_drop(caller) == SYS_E_INVALID && cell_cap_drop(player) == SYS_E_INVALID);
+    cell_assert(
+        !cell_start_spaces(instance_, "owner", 5, SYS_SPACE_OPEN_DEFAULT_STORE, &heap, &store));
+    struct sys_cell_spawn a = {
+        .instance = instance_,
+        .slot = SYS_CELL_ANY,
+        .name = "owner",
+        .heap = heap,
+        .store = store,
+        .spawn_root = { 3, 4 },
+        .binary = binaries[RECIPIENT].mem,
+        .size = binaries[RECIPIENT].size,
+        .boot = { rx, SYS_RIGHT_RECV, SYS_CAP_MOVE }
+    };
+    int64_t root = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+    cell_assert(root > 0);
+    cell_msg_recv(output, 1);
+    wait_for(output, SYS_EVENT_MESSAGE);
+    cell_assert(inspect(backing[EXPORTER]).holds == 2 && inspect(backing[ALTERNATE]).holds == 3);
+    struct sys_inspect_cell cells[16];
+    int64_t                 n = hcall(
+        SYS_OP_INSTANCE_INSPECT,
+        instance_,
+        (uintptr_t)cells,
+        sizeof cells,
+        SYS_INSPECT_CELLS,
+        0,
+        0);
+    uint32_t found = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (!memcmp(cells[i].name, "owner.app.play.exporter", sizeof "owner.app.play.exporter")) {
+            cell_assert(
+                cells[i].share == a.index && !(cells[i].flags & SYS_INSPECT_HOLDS_INSTANCE));
+            found++;
+        }
+    }
+    cell_assert(found == 1);
+    drop(output);
+    finish_player((struct play){ root, release });
+}
+
 /* Same shape as a surviving independent fork. Bedrock holds the image
  * but none of init's start records names it. Keep its collection root
  * when a managed launch borrows this exact frozen object. */
@@ -197,6 +264,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(select_player(EXPORTER, 16) == SYS_E_INVALID);
     cell_assert(select_player(EXPORTER, 0) == SYS_E_INVALID);
     cell_assert(select_player(PLAYER, 10) == SYS_E_INVALID);
+    transfer_player();
     int64_t a = select_player(EXPORTER, 10), b = select_player(ALTERNATE, 10);
     cell_assert(a > 0 && b > 0 && inspect(a).object != inspect(b).object);
     int64_t again = select_player(EXPORTER, 10);

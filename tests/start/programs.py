@@ -47,9 +47,10 @@ fn main q exporter.Request = {
         compile_entry(directory, tree, name, name)
     worker.write_text(source.replace("Count", "Total"))
     compile_entry(directory, tree, "exporter", "alternate")
+    build(directory, "recipient")
     build(directory, "programs")
     disk = directory / "test.img"
     fresh(disk)
-    boot(directory, disk, "first=5 -- /garden/player.bin /garden/exporter.bin "
-         "/garden/gain.bin /garden/tone.bin /garden/alternate.bin /garden/programs.bin",
+    boot(directory, disk, "first=6 -- /garden/player.bin /garden/exporter.bin "
+         "/garden/gain.bin /garden/tone.bin /garden/alternate.bin /garden/recipient.bin /garden/programs.bin",
          "programs: both workers and survivor verified")

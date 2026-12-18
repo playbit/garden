@@ -343,8 +343,11 @@ Publishing a target requires the boot operator's authority.
 
 **Managed spawn.** G evaluates the target and argument once and tries
 `CELL_SPAWN`. A selected caller can start only a reachable entry by P.
-An unselected caller can use a boot entry. Only a bare miss there
-(`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
+Absence is final. [Explicit preparation](system.md#preparing-and-starting-software)
+obtains additional software before admission.
+
+**Temporary legacy path.** An unselected caller can use a boot entry.
+Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
 `PROGRAM_RESOLVE` reply. Siblings keep running. G rebuilds the message
 from the saved value on resumption and drops the offered end on final refusal.
 
@@ -356,9 +359,20 @@ checks the digest, executable and resource layout and takes its own hold
 on the pool object. Init releases the pool slot when it has no other user.
 `PROGRAM_SELECT` checks the root key including the boot type and returns
 a [prepared entry](system.md#executable-lifetime). Init drops the temporary
-Images and moves the read-only Program into the reply. G passes it as
-the child's `binary` and drops it after the attempt. A queued reply owns
-the reference even if the sender exits. Discarding the queue releases it.
+Images and moves the Program into the reply. G passes it as the child's
+`binary` and drops it after the attempt. Remove the retry, private reply
+and runtime wait with the [last legacy caller](source_plan.md#retiring-the-executable-catalog).
+
+**Transferring an entry.** A Program has READ and TRANSFER. Move it over
+an ordinary Channel or in a startup argument. The sender can strip
+TRANSFER to prevent forwarding. There is no DUPLICATE. A queued message
+owns the reference until delivery or discard. Starting borrows the handle.
+Supply the selected P and the expected structural boot type. A mismatch
+fails even if another entry matches. Admission cannot move that same
+handle in the argument. A refusal leaves all handles with the caller.
+On success the child acquires the entry and takes the argument under
+the caller's share and name chain. The preparation service never needs
+the argument grants.
 
 **C content edges in a source slot.** A checked `binary` expression
 contributes a BUILD_CONTENT edge at the same point as a `prog` reference
