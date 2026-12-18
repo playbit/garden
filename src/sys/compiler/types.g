@@ -291,6 +291,8 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
+    } else if f.kind == Packed && t.items[int result].kind == Named then {
+      result = packed_type t s result
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0

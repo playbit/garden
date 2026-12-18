@@ -33,6 +33,14 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
   u32 q.functions.len
 }
 
+fn unnamed t ref types.Table, ty u32 -> u32 = {
+  let x = t.items[int ty]
+  if x.kind != types.Alias then return ty
+  if t.items[int x.first].kind == types.Alias then x.plain else x.first
+}
+
+fn outer t ref types.Table, ty u32 -> types.Type = t.items[int (unnamed t ty)]
+
 type Pair = rec pattern u32, actual u32
 
 -- A value can be wrapped in an option. Under a type constructor
@@ -49,15 +57,28 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
     if pair.pattern == pair.actual then continue
     if pair.pattern == 0 || pair.actual == 0 then return false
     let x = t.items[int pair.pattern]
-    let y = t.items[int pair.actual]
+    let y = if whole then outer t pair.actual else t.items[int pair.actual]
     if x.kind == types.Variable then {
       let old = f.bindings[int x.a]
       if old == 0 then f.bindings[int x.a] = pair.actual else if old != pair.actual then return false
       continue
     }
-    if whole && x.kind == types.Optional && y.kind != types.Optional then {
+    if whole && x.kind == types.Optional then {
+      work[top] = Pair { x.a, (if y.kind == types.Optional then y.a else pair.actual) }
+      top = top + 1
+      if y.kind == types.Optional then whole = false
+      continue
+    }
+    if whole && x.kind == types.Link && y.kind == types.Ref then {
+      work[top] = Pair { x.a, y.a }
+      top = top + 1
+      whole = false
+      continue
+    }
+    if whole && x.kind == types.Packed && y.kind == types.Named then {
       work[top] = Pair { x.a, pair.actual }
       top = top + 1
+      whole = false
       continue
     }
     if whole && (x.kind == types.Slice || x.kind == types.View) then {
@@ -84,6 +105,57 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
     top = top + 1
   }
   true
+}
+
+-- A quantity can supply its number. A number does not acquire
+-- the unit of the place being written. Under an existing option tag,
+-- keep the payload bytes. A capability can widen to Any, but a channel
+-- end cannot become a capability under the tag.
+fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
+  if t.items[int value].kind == types.Never then return true
+  var src = value
+  var dst = target
+  var tags = 0
+  while src != dst {
+    let a = unnamed t src
+    let b = unnamed t dst
+    if src != a && dst != b then return false
+    let x = t.items[int a]
+    let y = t.items[int b]
+    if a == b then return wanted && src != a || fold.maximum x.kind == 0 && x.kind != types.Float && x.kind != types.F32
+    if y.kind != types.Optional then {
+      if y.kind == types.Cap && tags <= 1 then {
+        let any = y.a == types.capability "Any"
+        if x.kind == types.Cap then return any
+        return tags == 0 && (x.kind == types.Send || x.kind == types.Receive) && (any || y.a == types.capability "Channel")
+      }
+      if y.kind == types.Link && x.kind == types.Ref && tags <= 1 then return y.a == x.a
+      if tags != 0 then return false
+      var f = Function { }
+      return unify t f b a
+    }
+    if x.kind == types.Optional then {
+      tags = tags + 1
+      src = x.a
+    } else if tags != 0 then return false
+    dst = y.a
+  }
+  true
+}
+
+-- Only a writable place can supply an implicit reference. Its type
+-- must match the referent exactly, even for a generic parameter.
+fn argument t ref types.Table, f ref Function, pattern u32, actual u32, writable bool -> bool = {
+  var target = pattern
+  let value = outer t actual
+  if (outer t target).kind == types.Optional && value.kind != types.Optional then target = (outer t target).a
+  let formal = outer t target
+  if formal.kind == types.Ref && value.kind != types.Ref then {
+    if !writable then return false
+    let borrowed = types.intern t types.Ref actual 0
+    return unify t f (unnamed t target) borrowed
+  }
+  if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
 }
 
 fn save stack ref buffer T, top int, item T -> int = {
@@ -136,7 +208,8 @@ type Frame = rec
   call Function
 
 fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
-  let x = t.items[int base]
+  var x = outer t base
+  if x.kind == types.Ref then x = outer t x.a
   if x.kind != types.Named then {
     types.fail t "expected a record"
     return 0
@@ -146,7 +219,12 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
     var id = body.a
     while id != 0 {
       let n = tree.nodes[int id]
-      if lex.same (types.spelling tree n) name then return types.read t tree n.a x.b
+      if lex.same (types.spelling tree n) name then {
+        let start = t.items.len
+        let ty = types.read t tree n.a x.b
+        types.normalize t tree start
+        return ty
+      }
       id = n.next
     }
   }
@@ -189,6 +267,8 @@ fn discard t ref types.Table, value u32 = {
 
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var locals = arr 4096 u32
+  var mutable = arr 4096 bool
+  var writable = false
   var count = 0
   var param = t.items[int fnc.signature].a
   while param != 0 {
@@ -205,6 +285,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var context = result t fnc.signature
   while t.error.len == 0 {
     if id != 0 then {
+      writable = false
       let n = tree.nodes[int id]
       var frame = Frame { node = id }
       id = 0
@@ -215,7 +296,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             types.fail t "expected a local"
             return
           }
-          value = locals[int (slot - 0x80000001)]
+          let at_slot = int (slot - 0x80000001)
+          value = locals[at_slot]
+          writable = mutable[at_slot]
         }
         parse.Field => {
           depth = save stack depth frame
@@ -274,15 +357,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     if t.error.len != 0 then return
     if depth == 0 then {
       let expected = result t fnc.signature
-      var check_result = Function { }
-      if t.items[int expected].kind == types.Unit then discard t value else if !unify t check_result expected value then types.fail t "wrong function result"
+      if t.items[int expected].kind == types.Unit then discard t value else if !fits t expected value true then types.fail t "wrong function result"
       return
     }
     depth = depth - 1
     var frame = stack[depth]
     let n = tree.nodes[int frame.node]
+    if n.kind != parse.Field && n.kind != parse.Call then writable = false
     match n.kind {
-      parse.Field => value = field t tree value (types.spelling tree n)
+      parse.Field => {
+        if (outer t value).kind == types.Ref then writable = true
+        value = field t tree value (types.spelling tree n)
+      }
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
@@ -299,6 +385,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           types.fail t "binding has no value"
           return
         }
+        mutable[count] = tree.input.tokens[int n.token].kind == lex.Var
         locals[count] = value
         count = count + 1
         value = types.intern t types.Unit 0 0
@@ -306,7 +393,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
       parse.Call => {
         if value != 0 then {
           let item = t.items[int frame.param]
-          if t.items[int value].kind == types.Unit || !unify t frame.call item.a value then {
+          if t.items[int value].kind == types.Unit || !argument t frame.call item.a value writable then {
             types.fail t "incompatible argument"
             return
           }
@@ -334,6 +421,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           }
           frame.call.signature = sig
           let _ = require q t frame.call
+          writable = false
           value = result t sig
         }
       }

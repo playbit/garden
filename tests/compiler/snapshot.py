@@ -1063,6 +1063,9 @@ def bad_bindings(peer):
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x T -> T = x", b" = @take true", "discarded result"),
             (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
+            (b"x ref T = { }", b" = @take 1", "incompatible argument"),
+            (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
+            (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         helper = b"\x01fn take " + signature + b"\n"
@@ -1102,6 +1105,27 @@ fn outer x T = inner x
 fn main x arr 3 byte = outer x"""),
                 ("slice", """fn borrow xs slice T = { }
 fn main data arr 3 byte = borrow data"""),
+                ("packed_tag", """type State = enum#byte A#0 | B#1
+type Pair = rec x State, y packed State
+fn save x T = { }
+fn main p Pair = { save p.x; save p.y }"""),
+                ("named_optional", """type Maybe = opt int
+fn take x opt T = { }
+fn main x Maybe = take x"""),
+                ("reference", """fn take x ref T = { }
+fn write x ref int = { }
+fn maybe x opt ref T = { }
+fn main x int = { var y = x; take y; write y; maybe y }"""),
+                ("reference_field", """type Box = rec x int
+fn take x ref T = { }
+fn borrow val ref Box = take val.x
+fn main x Box = { var y = x; borrow y }"""),
+                ("capability", """fn take x cap Any = { }
+fn main x cap Memory = take x"""),
+                ("channel_capability", """fn take x cap Channel = { }
+fn main x wchan int = take x"""),
+                ("optional_capability", """fn take x opt cap Any = { }
+fn main x opt cap Memory = take x"""),
                 ("optional", """fn maybe value opt T = { }
 fn main a int = { maybe a; maybe true }"""),
                 ("nominal", """type Point = rec x int
