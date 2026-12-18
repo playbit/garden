@@ -353,8 +353,10 @@ final class ConsoleOutput {
     // VZ can retain its copy of the descriptor after power-off. End the
     // stream after the last accepted byte, then wait for it to reach stdout.
     func finish() {
-        if shutdown(guest.fileDescriptor, SHUT_WR) != 0 { fail("cannot finish the guest console") }
-        if drained.wait(timeout: .now() + 10) != .success { fail("guest console did not drain") }
+        // stderr can be the same full pipe. Even a diagnostic could block forever.
+        if shutdown(guest.fileDescriptor, SHUT_WR) != 0 || drained.wait(timeout: .now() + 10) != .success {
+            standaloneExit(1)
+        }
     }
 }
 
