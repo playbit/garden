@@ -32,10 +32,15 @@ In a [native layout experiment](measurements/native-shared-code.md),
 Sketch, Home and UI Gallery had zero equal pages in their linked images.
 Giving 90 common functions, their diagnostic strings and seven SDK call
 targets the same relative positions produced **19 identical 4 KiB pages**
-from each input. We checked the encoded references. We have yet to run
-those pages or measure a net saving. The experiment used all three
-programs to find matches. An independent build must work without knowing
-what else is installed.
+from each input. That experiment used all three programs to find matches.
+
+The [independent builds](measurements/independent-code-groups.md)
+found a smaller group of 13 identical pages by starting from text
+operations in each app. Sketch and Home encode different stack slots
+in the same checked function. Keeping that function private makes the
+rest match. The modeled saving depends on the number of distinct Images
+using the group and how we allocate the private stubs. No cell has run
+either layout.
 
 Ueyama and Shinagawa's [Faster Program Loading on Linux, §§4–5](https://arxiv.org/pdf/2612.23814)
 separates three costs in a dynamic loader. Its Linux speedups compare
@@ -124,8 +129,10 @@ and [prepared program](system.md#prepared-programs) separate.
 | Binding | Resolve each import to an exact provider and checked export offset. An export index is local to that provider. Pin every outgoing binding, including SDK calls. |
 | Preparation | Keep B as the digest of the exact entry bytes. Authenticate the complete choice, including every additional byte digest, placement, length, permission and binding. B alone cannot identify a split executable. |
 
-An imported routine runs **inside** the calling cell. It creates no
-child program edge or grant. Keep the existing checked child selection,
+Keep ranges and their bindings [inside the Image](system.md#retaining-a-selection).
+An imported routine runs **inside** the calling cell. The call creates no
+child program edge or grant. A `prog` reference reachable through that
+routine still contributes its checked requirement. Keep the existing checked child selection,
 asset order, persistent namespace declarations and argument contract.
 An edit to an inlined body invalidates its callers. A separately compiled
 callee may allow reuse of the caller's unrelocated body, but preparation
@@ -207,7 +214,7 @@ mapping. This is a change to admission and the memory map.
 
 | Step | Experiment | Advance when |
 |---|---|---|
-| 1. Count before fixing addresses | Repeat the native census with checked instance identities, use of literals and globals, and incoming as well as outgoing references. Include one app, repeated starts, a mixed desktop and concurrent revisions. | Independent builds choose common groups without consulting other apps. Savings survive alignment, stubs, metadata, unused code and the loss of any existing sharing. |
+| 1. Count before fixing addresses | [Measured independent builds](measurements/independent-code-groups.md) with checked instances, incoming calls and outgoing references. | The desktop estimate warrants a compiler experiment. Keep single-purpose builds flat and price the private stub allocation explicitly. |
 | 2. Link one group twice | Produce a flat control and an experimental layout from the same checked inputs. Try common text routines. Compare large immutable tables separately with existing blobs. Exercise different placements and SDK targets, changed inlined bodies, unknown imports and out-of-range branches. | Decode every reference against its intended target. Require equal final bytes for each shared range. Reject bad input before publication. Compare retained bytes, build work after an edit and transfer size separately. |
 | 3. Run in a disposable image | Map one extra frozen range in two different programs. Run both revisions together, evict the cache, stop either user, collect and restart offline. Exercise a refused start, private writes, diagnostics, grants and rollback. | Verify shared guest frame numbers, independent state, unchanged results and reclamation. Require a net benefit on the target workload before proposing a production ABI. |
 
