@@ -22,12 +22,13 @@ def freeze(tree, name):
 
 
 def unpack(data):
+    boot, data = data[:32], data[32:]
     bindings, data = data.split(b"\0", 1)
     expected = {}
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected
+    return data[:32], data[32:], expected, boot
 
 
 def fixtures():
@@ -112,6 +113,61 @@ fn helper load Local -> int = load.x
 fn main = { let _ = load.y () + helper (Local { 1 }) }
 """)
         yield "field", "probe.main", freeze(tree, "probe.main")
+        for label, source in (
+                ("recursive", "type Job = rec next wchan Job, id int\nfn main rx rchan Job = { }"),
+                ("alias_cycle", """type Back = prog Node
+type Node = rec back prog Back
+fn main x prog prog Node = { }"""),
+                ("alias_instance", """type Px = int
+type Loop T = rec next wchan Loop int, value T
+fn main rx rchan Loop Px = { }"""),
+                ("boot_signature", "fn main x prog (fn int) = { }"),
+                ("signature_lists", "fn main x prog (fn byte, int -> bool, u16) = { }"),
+                ("phantom", "type Handle K = rec id u32\nfn main x Handle (fn int) = { }"),
+                ("mutual", """type One = rec next wchan Two, id int
+type Two = rec prev rchan One, id int
+fn main rx rchan One = { }"""),
+                ("specialized", """type Pair A B = rec one A, two B
+type Check = rec x Pair byte u32, y Pair u32 byte
+fn main rx rchan Check = { }"""),
+                ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
+                ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
+                ("packed_alias", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x packed Bit = { }"""),
+                ("packed_program", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x prog packed Bit = { }"""),
+                ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
+                ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
+                ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
+                ("counts", """const N int = 32
+type Stamp = u64
+type Job = rec id Stamp, x arr N byte, y buffer N byte
+fn main input Job = { }""")):
+            (tree / "probe.g").write_text(source + "\n")
+            yield label, "probe.main", freeze(tree, "probe.main")
+        variants = " | ".join(f"V{i}" for i in range(256))
+        (tree / "probe.g").write_text(f"type Choice = enum {variants}\nfn main x Choice = {{ }}\n")
+        yield "variants", "probe.main", freeze(tree, "probe.main")
+        # The unused argument would expand to more than 524288 field
+        # edges. Handle's boot graph has just the edge to its u32.
+        batch = ", ".join(f"f{i} int" for i in range(1, 257))
+        huge = ", ".join(f"x{i} Batch (arr {i} T)" for i in range(1, 257))
+        many = ", ".join(f"y{i} Huge (arr {i} byte)" for i in range(1, 9))
+        (tree / "probe.g").write_text(f"""type Handle K = rec id u32
+type Batch T = rec {batch}
+type Huge T = rec {huge}
+type Many = rec {many}
+fn main h Handle Many = {{ }}
+""")
+        yield "unused", "probe.main", freeze(tree, "probe.main")
+        # 128 records and 128 program signatures form a single boot
+        # component with two pairs of structurally equivalent classes.
+        fields = ", ".join(f"x{i} prog R{i}" for i in range(127))
+        back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
+        (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
+        yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -137,9 +193,14 @@ def records(data):
     assert pos == len(data)
 
 
-def compare(peer, root, data, name, expected_refs=None):
+def compare(peer, root, data, name, expected_refs=None, boot=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
-    result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
+    op = 0xffffffff if boot is None else 0xfffffffd
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 32)
+    actual = result[-32:]
+    result = result[:-32]
+    if boot is not None:
+        assert boot == actual, (name, boot.hex(), actual.hex())
     entry, tokens, total = struct.unpack_from("<III", result)
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
@@ -286,6 +347,18 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    main = b"\x01fn main x = { }\n"
+    root = group(member(b"main", main))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
+                  0, "at most one transferable argument")
+    main = b"\x01fn main x @Choice = { }\n"
+    variants = b" | ".join(f"V{i}".encode() for i in range(257))
+    text = b"\x01type Choice = enum " + variants + b"\n"
+    choice = group(member(b"Choice", text))
+    root = group(member(b"main", main, (b"Choice", digest(choice))))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main, choice, text),
+                  0, "more than 256 variants")
+
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
     first, second = group(member(b"a", a)), group(member(b"b", b))
     text = b"\x01fn main = @a + @b\n"
@@ -356,16 +429,16 @@ def bad_bindings(peer):
 def check(peer, cases):
     bad_bindings(peer)
     namespace_limits(peer)
-    for key, name, (root, data, expected) in cases:
-        compare(peer, root, data, name, expected)
+    for key, name, (root, data, expected, boot) in cases:
+        compare(peer, root, data, name, expected, boot)
         if key == "cycle":
             sequence = [obj for _, obj in records(data)]
-            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected)
+            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, boot)
             selector = sequence[0][:-4] + struct.pack("<I", 2)
             test.exchange(peer, b"\xff" * 4 + digest(selector) + lex.unit(selector, *sequence[1:]),
                           0, "bad source index")
     assert cases[0][2][0] != cases[1][2][0]
-    root, data, _ = cases[0][2]
+    root, data, _, _ = cases[0][2]
     first = next(records(data))[1]
     for bad, reason in ((data[:2], "truncated"), (data[:-1], "length"),
                         (lex.unit(first), "missing source"), (data + lex.unit(first), "duplicate"),
@@ -421,7 +494,7 @@ if __name__ == "__main__":
         def run(peer):
             check(peer, cases)
             for path in paths:
-                root, data, expected = unpack(path.read_bytes())
-                compare(peer, root, data, path.name, expected)
+                root, data, expected, boot = unpack(path.read_bytes())
+                compare(peer, root, data, path.name, expected, boot)
 
         lex.main(run)
