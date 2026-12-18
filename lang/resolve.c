@@ -750,11 +750,12 @@ static void paren_type(struct resolver* rs, uint32_t n) {
         rs->u->tok_local[tok] = 0; /* the word, not a local of its name */
     }
     if (word && rs->u->tok_def[tok] == 0) {
-        if (tok_word(rs, tok, "cap") && args != 0 && at(rs, args)->kind == N_NAME
-            && !tok_word(rs, at(rs, args)->tok, "prog"))
-        {
+        if (tok_word(rs, tok, "cap") && args != 0 && at(rs, args)->kind == N_NAME) {
+            int program = !at(rs, args)->a && tok_word(rs, at(rs, args)->tok, "prog");
             kind_word(rs, args);
             args = at(rs, args)->next;
+            if (program)
+                args = type_run(rs, args, 0);
         } else {
             args = type_run(rs, args, tok_word(rs, tok, "arr") || tok_word(rs, tok, "buffer"));
         }
@@ -897,11 +898,11 @@ static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
             if (next == 0 || at(rs, next)->kind != N_NAME) {
                 return next;
             }
-            if (tok_word(rs, at(rs, next)->tok, "prog")) {
-                a = next;
+            kind_word(rs, next);
+            if (!at(rs, next)->a && tok_word(rs, at(rs, next)->tok, "prog")) {
+                a = at(rs, next)->next;
                 continue;
             }
-            kind_word(rs, next);
             return at(rs, next)->next;
         } else {
             return next; /* a scalar, or no type: the checker's to say */

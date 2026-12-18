@@ -147,8 +147,11 @@ G_RT int64_t g_spawn_program(
     static struct g_xfer         x;
     memset(&a, 0, sizeof a);
     x.n = 0;
-    if (!program && code)
+    if (!program) {
+        if (!code)
+            return 0;
         memcpy(a.key.code, code, 32);
+    }
     memcpy(a.key.boot, type, 32);
     a.slot = SYS_CELL_ANY;
     if (word)

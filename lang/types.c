@@ -876,6 +876,10 @@ static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32
         return 0;
     }
     switch (p->kind) {
+        case TY_PROGRAM:
+        case TY_PROG:
+            /* A parameterless entry has no argument type to infer. */
+            return a->a != TY_UNIT && unify_exact(ck, p->a, a->a, bindings);
         case TY_REC:
         case TY_ENUM:
             /* a pattern in a pattern: the instance of the same generic type */
@@ -968,11 +972,12 @@ static int unify(
         case TY_RCHAN:
         case TY_TASK:
         case TY_OPEN:
-        case TY_OBJ:
+        case TY_OBJ:     return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings);
         case TY_PROGRAM:
-        case TY_PROG:    return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings);
+        case TY_PROG:
+            return a->kind == p->kind && a->a != TY_UNIT && unify_exact(ck, p->a, a->a, bindings);
         case TY_REC:
-        case TY_ENUM:    {
+        case TY_ENUM: {
             /* A generic type's name before arguments with a variable among
              * them: an instance of that type, argument for argument, each
              * itself, as an element is: a Box Px is no Box int. */

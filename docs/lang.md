@@ -355,8 +355,9 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Global.** `global name T` optionally takes `= expr`. Each cell has its own
   storage. Initializers of reachable globals run after persistent roots open
   and before entry. An initializer may start a coroutine but cannot suspend.
-  If a global’s zero-filled storage would contain an undeclared tag, the
-  global needs an initializer. Access before that initializer finishes ends the cell.
+  A global needs an initializer if its zero-filled storage would contain
+  an undeclared tag or an empty Program handle. Use `opt cap prog T` to
+  start with `None`. Access before a required initializer finishes ends the cell.
 - **Constant.** `const NAME T = expr` has no address. For scalar `T` (including
   a named scalar), fold literals, constants and operators with checked
   arithmetic. Overflow, zero division and invalid shifts are `E010`. A `str`
@@ -391,7 +392,8 @@ Dropping it or leaving its scope releases the reference. It has no zero
 value, cannot be cloned, encoded or persisted, and cannot be made from
 a code hash. Use `opt cap prog T` for a choice that may be absent.
 The structural entry hash includes the full signature, even under an
-option or Channel. `cap prog0` takes no argument.
+option or Channel. `cap prog0` takes no argument. It can bind a generic
+`T` as a whole, but it has no argument type to bind in `cap prog T`.
 
 ### Source identity
 
