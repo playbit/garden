@@ -489,6 +489,10 @@ fn show x T = { helper x.len; helper x[0] }
 fn forwarded_index xs arr 1 bool = { show xs }
 fn wrapped = { let x = Wrap { true }; print x.on }
 fn wrapped_named = { let x = Wrap { on = true }; print x.on }
+type Data T = rec first T, next T, n u32
+fn omitted = { let x = Data { first = true }; print x.next x.n }
+fn declared = { let x = Data { true, false, 1 }; print x.n }
+fn inferred a u32 = { let x = Data { first = a, next = 1, n = 2 }; print x.next }
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -507,11 +511,25 @@ fn contextual = { print (same 1) }
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
                       "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
                       "via", "generic_size", "generic_field", "generic_index",
-                      "forwarded_index", "wrapped", "wrapped_named",
+                      "forwarded_index", "wrapped", "wrapped_named", "omitted", "declared", "inferred",
                       "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
+        chain = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main = f0 true\n")
+        yield "shared_forward", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
+        yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
+        chain += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
+                         f"fn b{i} x T = f{i+1} x\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main x R0 = f0 x\n")
+        yield "shared_across_helpers", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"fn f{i} x T, y U = {{ f{i+1} x true; f{i+1} true y }}\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T, y U = { }\nfn main = f0 true true\n")
+        yield "shared_replay", "probe.main", freeze(tree, "probe.main")
         # More than lex.MAX call/print pairs, but only one printer.
         prints = "; ".join(["print x"] * 1536)
         calls = "; ".join(["helper true"] * 1537)
