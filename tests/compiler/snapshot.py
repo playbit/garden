@@ -235,6 +235,14 @@ fn identity x T -> T = x
 fn result = { print (identity true) }
 fn helper x T = { print x }
 fn generic = { helper true; helper 1 }
+fn second x T, y T = { print y }
+fn repeat x u32 = { second x 1 }
+fn alias x T = { let local = x; print local }
+fn copied = { alias true }
+fn pass x T = { helper x }
+fn forwarded = { pass true }
+type Wrap T = rec on T
+fn projected x Wrap bool = { print x.on }
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -251,7 +259,8 @@ fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
-                      "split", "result", "generic", "draft", "boxed", "optional", "saved", "scoped",
+                      "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
