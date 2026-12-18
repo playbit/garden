@@ -108,7 +108,6 @@ static struct play start_player(int64_t program, char name) {
         { gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE }
     };
     struct sys_cell_spawn a = {
-        .key = keys[PLAYER],
         .slot = SYS_CELL_ANY,
         .binary = program,
         .name = { name },
@@ -117,6 +116,7 @@ static struct play start_player(int64_t program, char name) {
         .caps = (uintptr_t)caps,
         .ncaps = 2
     };
+    memcpy(a.key.boot, keys[PLAYER].boot, sizeof a.key.boot);
     p.cell = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
     cell_assert(p.cell > 0);
     cell_msg_recv(output, 1);
@@ -157,7 +157,8 @@ static void transfer_player(void) {
         { report, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE },
         { gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE }
     };
-    cell_assert(!cell_msg_send_attached(tx, keys, 2 * sizeof keys[0], move, 4, SYS_MSG_NOW));
+    cell_assert(!cell_msg_send_attached(
+        tx, keys[PLAYER].boot, sizeof keys[PLAYER].boot, move, 4, SYS_MSG_NOW));
     drop(tx);
     cell_assert(cell_cap_drop(caller) == SYS_E_INVALID && cell_cap_drop(player) == SYS_E_INVALID);
     cell_assert(

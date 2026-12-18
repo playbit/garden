@@ -334,8 +334,8 @@ later collected. The ordinary start checks still apply.
 
 A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
 copies the binary into private Memory, validates its `GRNPRG4` trailer
-and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
-code hash in its `struct sys_cell_spawn`, then checks the expected argument
+and refuses duplicate code hashes. For a bare target, `CELL_SPAWN` resolves
+the code hash in `struct sys_cell_spawn`, then checks the expected argument
 type, namespace bindings, name and requested attachment rights against the
 selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
@@ -369,9 +369,10 @@ and runtime wait with the [last legacy caller](source_plan.md#retiring-the-execu
 an ordinary Channel or in a startup argument. The sender can strip
 TRANSFER to prevent forwarding. There is no DUPLICATE. A queued message
 owns the reference until delivery or discard. Starting borrows the handle.
-Supply the selected P and the expected structural boot type. A mismatch
-fails even if another entry matches. Admission cannot move that same
-handle in the argument. A refusal leaves all handles with the caller.
+Pass the handle in `binary`, leave `key.code` zero and supply the expected
+structural boot type in `key.boot`. Bedrock reads the entry directly.
+A second identity or a type mismatch fails before admission. The same
+handle cannot move in the argument. A refusal leaves all handles with the caller.
 On success the child acquires the entry and takes the argument under
 the caller's share and name chain. The preparation service never needs
 the argument grants.
