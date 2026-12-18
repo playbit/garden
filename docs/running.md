@@ -1956,7 +1956,10 @@ garden src open main local-model
 garden src put local-model sys.garden <<EOF
 fn model -> opt prog rchan llm.Grant = {
   let code = "$program"
-  if !home.look.ishex code then return None
+  if !home.look.ishex code then {
+    print "desktop: invalid local model hash\n"
+    return None
+  }
   decode prog rchan llm.Grant (home.look.unhex code)
 }
 EOF

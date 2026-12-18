@@ -154,7 +154,10 @@ fn main boot rchan sys.llm.Grant = {{
         edit("chosen")
         src("put", "editor", "sys.garden", text=f'''fn model -> opt prog rchan llm.Grant = {{
   let code = "{model}"
-  if !home.look.ishex code then return None
+  if !home.look.ishex code then {{
+    print "desktop: invalid local model hash\\n"
+    return None
+  }}
   decode prog rchan llm.Grant (home.look.unhex code)
 }}
 ''')
