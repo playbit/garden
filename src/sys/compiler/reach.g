@@ -1,8 +1,7 @@
 type Seen = rec
   callee u32,
   parameter u32,
-  origin u32,
-  projection u32,
+  origin u64,
   previous u32
 
 -- Follow a concrete argument through forwarded calls only when
@@ -12,7 +11,7 @@ type Seen = rec
 -- once. A projection starts a new value for its descendants.
 fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
   trim chain
-  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg, 0 }
+  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
   var depth = 1
   while depth != 0 {
     let frame = chain[depth - 1]
@@ -31,18 +30,19 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       if cycle then continue
       let i = int use_arg.callee - 1
       let head = s.definitions[i].mark
+      let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
+      let key = resolve.origin r kind
       var old = head
       while old != 0 {
         let entry = seen[int old - 1]
-        if entry.parameter == use_arg.parameter && entry.origin == frame.origin && entry.projection == use_arg.projection then break
+        if entry.parameter == use_arg.parameter && entry.origin == key then break
         old = entry.previous
       }
       if old != 0 then continue
-      push seen Seen { use_arg.callee, use_arg.parameter, frame.origin, use_arg.projection, head }
-      let origin = if use_arg.projection == 0 then frame.origin else u32 seen.len
+      push seen Seen { use_arg.callee, use_arg.parameter, key, head }
       s.definitions[i].mark = u32 seen.len
       let next = s.definitions[i].first_arg
-      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next, origin }
+      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
       if depth == chain.len then push chain more else chain[depth] = more
       depth = depth + 1
       continue
