@@ -141,6 +141,12 @@ type Check = rec x Pair byte u32, y Pair u32 byte
 fn main rx rchan Check = { }"""),
                 ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
+                ("packed_alias", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x packed Bit = { }"""),
+                ("packed_program", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x prog packed Bit = { }"""),
                 ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
                 ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
                 ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
@@ -172,6 +178,9 @@ fn unchecked = { let _ = sourceof invalid }
         for entry in ("main", "both", "draft", "received", "indirect", "direct", "unchecked"):
             name = "probe." + entry
             yield "reach_" + entry, name, freeze(tree, name)
+        variants = " | ".join(f"V{i}" for i in range(256))
+        (tree / "probe.g").write_text(f"type Choice = enum {variants}\nfn main x Choice = {{ }}\n")
+        yield "variants", "probe.main", freeze(tree, "probe.main")
         # The unused argument would expand to more than 524288 field
         # edges. Handle's boot graph has just the edge to its u32.
         batch = ", ".join(f"f{i} int" for i in range(1, 257))
@@ -384,6 +393,18 @@ def bad_bindings(peer):
 
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    main = b"\x01fn main x = { }\n"
+    root = group(member(b"main", main))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
+                  0, "at most one transferable argument")
+    main = b"\x01fn main x @Choice = { }\n"
+    variants = b" | ".join(f"V{i}".encode() for i in range(257))
+    text = b"\x01type Choice = enum " + variants + b"\n"
+    choice = group(member(b"Choice", text))
+    root = group(member(b"main", main, (b"Choice", digest(choice))))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main, choice, text),
+                  0, "more than 256 variants")
 
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
     first, second = group(member(b"a", a)), group(member(b"b", b))
