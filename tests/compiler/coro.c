@@ -34,7 +34,10 @@ enum { REFUSED = -1 };
 struct offer {
     int64_t  h;
     uint64_t word;
-    int64_t  gift;
+    union {
+        int64_t                    gift;
+        const struct record_offer* record;
+    };
     uint32_t stride;
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
@@ -64,7 +67,7 @@ struct task {
     int64_t              selected;
     struct offer         offers[FN_PARAMS_MAX];
     uint32_t             count, filled, chosen, timer;
-    bool                 fallback, recorded;
+    bool                 fallback;
     int64_t              deadline;
     uint64_t             word;
     bool                 accepted, canceled, dropped;
@@ -787,8 +790,11 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
     struct channel* ch = &channels[id];
     uint32_t        n = (uint32_t)capacity;
     uint32_t        start = n ? reserve(n * stride, size == ARRAY_SIZE) : 0;
-    if (start == UINT32_MAX)
+    if (start == UINT32_MAX) {
+        if (capacity > SYS_CHANNEL_DEPTH || (size > SYS_MSG_MAX && size != ARRAY_SIZE))
+            fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
         return app_wire_channel(capacity);
+    }
     cell_assert(ch->generation != UINT32_MAX);
     *ch = (struct channel){
         .generation = ch->generation + 1,
@@ -803,7 +809,8 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
 }
 
 struct ends app_array_channel(int64_t capacity) {
-    cell_assert((uint64_t)capacity <= SYS_CHANNEL_DEPTH);
+    if (capacity > SYS_CHANNEL_DEPTH)
+        return app_fixed_channel(capacity, SIZED_SIZE);
     if (capacity && !arrays) {
         arrays = cell_pool_run(CO_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE);
         if (!arrays)
@@ -1543,7 +1550,6 @@ void app_select_start(int64_t count, int64_t fallback) {
     me->count = (uint32_t)count;
     me->filled = 0;
     me->fallback = fallback != 0;
-    me->recorded = false;
     me->chosen = 0;
     me->accepted = false;
 }
@@ -1570,8 +1576,8 @@ void app_select_typed(int64_t h, int64_t slot) {
     if (h) {
         struct channel* ch = channel_of(h, RX);
         cell_assert(ch && (ch->size || ch->rx || ch->events));
-        cell_assert((slot >= 0) == (ch->size == SIZED_SIZE));
-        if (slot >= 0) {
+        if (ch->size == SIZED_SIZE) {
+            cell_assert(slot >= 0);
             /* Only the chosen arm writes. Its opt payload starts one
              * word into the receiver's stack and may exceed a page. */
             offer(h, (uintptr_t)app_stack(slot, 0) + 8);
@@ -1654,9 +1660,21 @@ int64_t app_check_array(const uint64_t*, uint32_t, const uint8_t*, uint32_t);
 /* The evaluated array lives on the sender's checked data stack.
  * ROOM retries inspect that same value and never re-run the operand. */
 int64_t app_select_array(
-    int64_t h, const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    int64_t         h,
+    const uint64_t* src,
+    uint32_t        stride,
+    const uint8_t*  shape,
+    uint32_t        len,
+    struct sized*   pending) {
     if (h && !app_check_array(src, stride, shape, len))
         return -1;
+    struct channel* ch = channel_of(h, TX);
+    if (ch && ch->size == SIZED_SIZE) {
+        cell_assert(stride == 1);
+        *pending = (struct sized){ src, 8 + *src };
+        offer(h, (uintptr_t)pending);
+        return 0;
+    }
     offer(h, (uintptr_t)src);
     struct task* me = &tasks[current];
     me->offers[me->filled - 1].stride = stride;
@@ -1691,11 +1709,14 @@ static int try_bytes(struct offer a) {
     return 0;
 }
 
+/* An array stride is always a positive width at most SYS_MSG_MAX. */
+enum { RECORD_OFFER = UINT32_MAX };
+static int  try_record(struct offer);
+static void release_record(struct offer);
+
 static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
-    if (me->recorded)
-        return me->chosen;
     do {
         uint64_t before = rooms;
         me->deadline = 0;
@@ -1716,6 +1737,8 @@ static int64_t choose(void) {
             int  status;
             if (a.h > UNTIL)
                 status = take_cell((uint64_t)a.h, &me->word);
+            else if (a.stride == RECORD_OFFER)
+                status = try_record(a);
             else if (a.gift > 0)
                 status = try_end(a);
             else if (a.stride)
@@ -1752,11 +1775,15 @@ static int64_t choose(void) {
 int64_t app_select_wait(void) {
     int64_t      chosen = choose();
     struct task* me = &tasks[current];
-    if (!me->recorded)
-        for (uint32_t j = 0; j < me->count; ++j)
-            if (me->offers[j].gift && me->offers[j].gift != REFUSED
-                && !(chosen == j + 1 && me->accepted))
-                cell_assert(app_cap_drop(me->offers[j].gift));
+    for (uint32_t j = 0; j < me->count; ++j) {
+        if (chosen == j + 1 && me->accepted)
+            continue;
+        struct offer a = me->offers[j];
+        if (a.stride == RECORD_OFFER)
+            release_record(a);
+        else if (a.gift && a.gift != REFUSED)
+            cell_assert(app_cap_drop(a.gift));
+    }
     return chosen;
 }
 
@@ -2613,6 +2640,15 @@ static void retire_ends(struct channel* ch, const uint8_t* src) {
     }
 }
 
+static void release_fields(const uint8_t* src, const uint16_t* fields, int count) {
+    for (int i = 0; i < count; ++i) {
+        int64_t value;
+        memcpy(&value, src + (fields[i] & ~7u), 8);
+        if ((fields[i] & 3) != 3 || value > 0)
+            cell_assert(app_cap_drop(value));
+    }
+}
+
 enum delivery { BLOCK, CHOICE, POST };
 
 static int64_t send_record(
@@ -2632,6 +2668,8 @@ static int64_t send_record(
     if (ch && !ch->tx && !ch->size && size == 8 && lo <= 3 && !hi) {
         uint64_t value;
         memcpy(&value, src, sizeof value);
+        if (select)
+            return try_send(h, value, true);
         if (!lo)
             return try_send(h, value, true) == 1;
         if (lo == 3 && (int64_t)value <= 0)
@@ -2665,12 +2703,14 @@ static int64_t send_record(
                 if ((fields[i] & 3) == 3) {
                     if (end > 0)
                         continue;
-                    retire_ends(ch, src);
+                    if (!select)
+                        retire_ends(ch, src);
                     return 0;
                 }
                 cell_assert(end < 0);
                 if (end == handle(RX, index_of(h), ch->generation)) {
-                    retire_ends(ch, src);
+                    if (!select)
+                        retire_ends(ch, src);
                     return 0;
                 }
             }
@@ -2690,11 +2730,9 @@ static int64_t send_record(
             result = try_send(h, (uintptr_t)src, true);
             if (mode == POST)
                 result = result == 1;
-            else if (result < 0 && !tasks[current].fallback)
-                result = park(h, SELECT, (uintptr_t)src);
         } else
             result = app_fixed_send(h, src, size);
-        if (lo && result <= 0)
+        if (lo && !select && result <= 0)
             retire_ends(ch, src);
         return result;
     }
@@ -2702,7 +2740,6 @@ static int64_t send_record(
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
     struct task* me = &tasks[current];
-    bool         blocked = false;
     for (;;) {
         uint64_t n = size;
         if (table) {
@@ -2728,14 +2765,8 @@ static int64_t send_record(
             : me->canceled ? SYS_MSG_NOW
                            : SYS_MSG_ROOM | SYS_MSG_OFFER);
         transferred(&out, r >= 0);
-        if (select && r == SYS_E_AGAIN) {
-            if (me->fallback) {
-                blocked = true;
-                break;
-            }
-            (void)park(h, SELECT, 0);
-            continue;
-        }
+        if (select && r == SYS_E_AGAIN)
+            return -1;
         if (r >= 0) {
             cell_assert(!select || !r);
             if (!r) {
@@ -2756,17 +2787,35 @@ static int64_t send_record(
         if (!me->retry || me->canceled)
             break;
     }
-    for (int i = 0; i < count; ++i) {
-        int64_t value;
-        memcpy(&value, src + (fields[i] & ~7u), 8);
-        if ((fields[i] & 3) != 3 || value > 0)
-            cell_assert(app_cap_drop(value));
-    }
-    return blocked ? -1 : 0;
+    if (!select)
+        release_fields(src, fields, count);
+    return 0;
 }
 
-/* Only one operation and an optional default. Registration may run
- * it here because the compiler evaluates every operand beforehand. */
+struct record_offer {
+    const struct layout* table;
+    uint64_t             lo, hi;
+    uint32_t             size, type;
+};
+_Static_assert(sizeof(struct record_offer) == 32, "record offer ABI");
+
+static int try_record(struct offer a) {
+    const struct record_offer* r = a.record;
+    return (int)send_record(
+        CHOICE, a.h, (const uint8_t*)a.word, r->size, r->lo, r->hi, r->table, r->type);
+}
+
+static void release_record(struct offer a) {
+    const struct record_offer* r = a.record;
+    uint16_t                   fields[MESSAGE_FIELDS];
+    const uint8_t*             src = (const uint8_t*)a.word;
+    int                        n = record_fields(fields, r->lo, r->hi, src, r->size, false);
+    cell_assert(n >= 0);
+    release_fields(src, fields, n);
+}
+
+/* Keep the body in the caller's frame. Losing an arm consumes
+ * its handles but a retry never reevaluates or consumes them. */
 void app_select_record(
     int64_t              h,
     const uint8_t*       src,
@@ -2774,18 +2823,30 @@ void app_select_record(
     uint64_t             lo,
     uint64_t             hi,
     const struct layout* table,
-    uint32_t             type) {
-    struct task* me = &tasks[current];
-    cell_assert(me->count == 1 && !me->filled);
-    if (h == DISABLED) {
+    uint32_t             type,
+    struct record_offer* pending) {
+    struct channel* ch = channel_of(h, TX);
+    if (!h) {
         offer(DISABLED, 0);
         return;
     }
-    int64_t status = send_record(CHOICE, h, src, size, lo, hi, table, type);
-    me->accepted = status == 1;
-    me->chosen = status >= 0;
-    me->recorded = true;
-    me->filled = 1;
+    cell_assert(ch != NULL);
+    if (table && ch->size) {
+        cell_assert(!lo && !hi && (ch->size == ARRAY_SIZE || ch->size == PACKED_SIZE));
+        struct sized* msg = (struct sized*)(pending + 1);
+        uint64_t*     packed = (uint64_t*)(msg + 1);
+        packed[0] = app_pack(table, type, packed + 1, src);
+        *msg = (struct sized){ packed + 1, packed[0] };
+        offer(h, ch->size == ARRAY_SIZE ? (uintptr_t)packed : (uintptr_t)msg);
+        if (packed[0] > SYS_MSG_MAX)
+            tasks[current].offers[tasks[current].filled - 1].gift = REFUSED;
+        return;
+    }
+    offer(h, (uintptr_t)src);
+    *pending = (struct record_offer){ table, lo, hi, size, type };
+    struct offer* a = &tasks[current].offers[tasks[current].filled - 1];
+    a->stride = RECORD_OFFER;
+    a->record = pending;
 }
 
 int64_t app_send_packed(
@@ -3086,6 +3147,10 @@ int64_t app_recv_sized(int64_t h, void* dst, uint64_t empty) {
  * belongs to the receiver's own stack, outside the payload. */
 int64_t app_send_bytes(int64_t h, const uint64_t* src) {
     struct channel* ch = channel_of(h, TX);
+    if (ch && ch->size == SIZED_SIZE) {
+        struct sized msg = { src, 8 + *src };
+        return app_fixed_send(h, &msg, SIZED_SIZE);
+    }
     if (ch && ch->size == ARRAY_SIZE)
         return *src <= SYS_MSG_MAX && app_fixed_send(h, src, ARRAY_SIZE);
     if (!ch || !ch->tx)
@@ -3097,6 +3162,8 @@ int64_t app_send_bytes(int64_t h, const uint64_t* src) {
 
 int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
     struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size == SIZED_SIZE)
+        return app_recv_sized(h, dst, 8);
     if (ch && ch->size == ARRAY_SIZE) {
         *dst = 0;
         return app_fixed_recv(h, dst, ARRAY_SIZE);

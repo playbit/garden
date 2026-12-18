@@ -290,7 +290,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let ty = x.imm % TYPE_RADIX
     if !layout.valid t ty then return false
     let payload = t.types[ty]
-    if x.id == SELECT_RECORD && ty != BOOL && ty != U32 && payload.kind != layout.RECORD && payload.kind != layout.VARIANT then return false
+    if x.id == SELECT_RECORD && ty != BOOL && ty != U32 && payload.kind != layout.RECORD && payload.kind != layout.VARIANT && payload.kind != layout.ARRAY then return false
     if payload.flat && payload.size > 4000 then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty || payload.size > 65536 - 8 then return false
       if x.id != SEND_RECORD && x.id != RECV_RECORD then return false
@@ -407,14 +407,10 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
     let n = read data (i - 2)
     let d = read data (i - 1)
     if n.op != LITERAL || n.ty != INT || n.imm < 0 || n.imm > 32 || d.op != LITERAL || d.ty != BOOL || n.imm == 0 && d.imm == 0 then return false
-    s.single = n.imm == 1
     s.offers = n.imm + 1
     s.level = s.depth
     s.selected = false
-  } else if id == SELECT_RECORD || id == SELECT_SIZED then {
-    if !s.single || s.offers != 2 || s.level != s.depth then return false
-    s.offers = 1
-  } else if id == SELECT_ARRAY || id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
+  } else if id == SELECT_RECORD || id == SELECT_SIZED || id == SELECT_ARRAY || id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0

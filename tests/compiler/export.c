@@ -2202,12 +2202,15 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
     }
     if (sys_at(b)->special == SB_CHANNEL) {
-        uint32_t depth = channel_depth(ck, e - nodes);
-        uint32_t t = ck->ntype[e - nodes];
-        uint32_t tx = ck->types[ck->types[t].a].a;
-        bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
-        uint32_t elem = ck->types[tx].a;
-        unsigned k = ck->types[elem].kind;
+        uint32_t            depth = channel_depth(ck, e - nodes);
+        uint32_t            t = ck->ntype[e - nodes];
+        uint32_t            tx = ck->types[ck->types[t].a].a;
+        bool                shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
+        uint32_t            elem = ck->types[tx].a;
+        unsigned            k = ck->types[elem].kind;
+        const struct tinfo* layout = tinfo_get(w->st, elem, 0);
+        if (layout->shape == SH_FIXED && layout->size > SYS_MSG_MAX)
+            shared = false;
         /* Loan checks require real handles, even between coroutines in
          * one cell. An unexported pair still has no outside waiter. */
         if (!shared && depth <= SYS_CHANNEL_DEPTH) {
@@ -2237,7 +2240,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 return depth <= CO_CHANNEL_BYTES_MAX / CO_CHANNEL_VBYTES
                     && record(w, e, LITERAL, INT, 0, depth)
                     && record(w, e, BUILTIN, type, SIZED_CHANNEL, wire_type(w, elem));
-            if (ck->types[elem].kind == TY_ARR && depth <= SYS_CHANNEL_DEPTH
+            if (ck->types[elem].kind == TY_ARR
+                && (depth <= SYS_CHANNEL_DEPTH || ck->types[elem].a == TY_BYTE)
                 && fixed_message(w, ck->types[elem].a))
                 return record(w, e, LITERAL, INT, 0, depth)
                     && record(w, e, BUILTIN, type, ARRAY_CHANNEL, wire_type(w, elem));
@@ -3430,7 +3434,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
     uint32_t  offers[FN_PARAMS_MAX];
     uint8_t   ends[FN_PARAMS_MAX] = { 0 };
     enum kind chunks[FN_PARAMS_MAX] = { 0 };
-    uint32_t  payload = 0;
+    uint32_t  payloads[FN_PARAMS_MAX] = { 0 };
     for (uint32_t c = e->a; c; c = nodes[c].next) {
         const struct node* a = &nodes[c];
         if (!a->a) {
@@ -3455,12 +3459,13 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 return false;
             received[count] = ck->types[inner].a;
         } else if (ck->types[inner].a != TY_INT) {
-            /* A record send is the only enabled operation. Its value
-             * is still evaluated before registration and may suspend. */
+            /* Evaluate every enabled operand before registration. */
             unsigned k = ck->types[ck->types[inner].a].kind;
             if (!a->b
                 || (opt && k != TY_BOOL && k != TY_U32
-                    && !((k == TY_REC || k == TY_ENUM) && fixed_message(w, ck->types[inner].a))
+                    && !(
+                        (k == TY_REC || k == TY_ENUM || k == TY_FIX)
+                        && fixed_message(w, ck->types[inner].a))
                     && !(k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))))
                 return false;
             if (k == TY_WCHAN || k == TY_RCHAN)
@@ -3472,9 +3477,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             else if (k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))
                 chunks[count] = wire_type(w, ck->types[inner].a);
             else if (
-                k == TY_REC || k == TY_BOOL || k == TY_U32 || k == TY_ENUM
+                k == TY_REC || k == TY_BOOL || k == TY_U32 || k == TY_ENUM || k == TY_FIX
                 || sized_message(w, ck->types[inner].a))
-                payload = ck->types[inner].a;
+                payloads[count] = ck->types[inner].a;
             else
                 return false;
         }
@@ -3493,7 +3498,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                     && record(w, a, IF, elem, 0, 0)))
                 return false;
             if (!value(w, a->b, ck->types[inner].a, false) || !transfer(w, a->b)
-                || (payload && !outgoing(w, a, payload, -1)))
+                || (payloads[count] && !outgoing(w, a, payloads[count], -1)))
                 return false;
             if (opt
                 && !(
@@ -3510,8 +3515,6 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         }
         count++;
     }
-    if (payload && count != 1)
-        return false;
     if (!record(w, e, LITERAL, INT, 0, count) || !record(w, e, LITERAL, BOOL, 0, fallback)
         || !record(w, e, BUILTIN, UNIT, SELECT_START, 2))
         return false;
@@ -3538,6 +3541,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 return false;
         } else if (!record(w, a, LOCAL, ty, tmp, 0) || (opt && !record(w, a, FIELD, INT, 2, ty)))
             return false;
+        uint32_t payload = payloads[count];
         if (payload) {
             enum kind elem = wire_type(w, payload);
             if (!record(w, a, LOCAL, elem, offers[count], 0))
@@ -3547,7 +3551,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                     return false;
             } else if (!record_message(w, a, payload, UNIT, SELECT_RECORD))
                 return false;
-            break;
+            count++;
+            continue;
         }
         if (a->b
             && !record(
@@ -3569,7 +3574,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         if (received[count])
             op = wire_type(w, received[count]) == CAP ? SELECT_CAP : SELECT_TYPED;
         uint32_t meta = ends[count] ? ends[count] : until || a->b ? 2 : 1;
-        if (op == SELECT_TYPED && sized_message(w, received[count])) {
+        if (op == SELECT_TYPED
+            && (sized_message(w, received[count]) || byte_message(ck, received[count])))
+        {
             uint32_t dest = destination(w, a->d);
             if (!dest)
                 return false;

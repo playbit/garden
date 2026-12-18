@@ -455,7 +455,6 @@ type Check = rec
   offers int,
   level int,
   selected bool,
-  single bool,
   printing bool,
   remaining int,
   scopes arr 66 Scope

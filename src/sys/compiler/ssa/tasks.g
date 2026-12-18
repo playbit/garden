@@ -308,7 +308,8 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   if op.id == input.SEND_ARRAY || op.id == input.SELECT_ARRAY then {
     put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
     putwide s schema length
-    if !invoke f s p.builtin[op.id] 4 INT then return false
+    if op.id == input.SELECT_ARRAY then put s (aggregate.slot f s 16)
+    if !invoke f s p.builtin[op.id] (if op.id == input.SELECT_ARRAY then 5 else 4) INT then return false
     let status = take s
     let zero = aggregate.literal f s 0
     guard f s (emit f s { op = GE, ty = BOOL, a = status, b = zero }) true 102
@@ -335,6 +336,8 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   true
 }
 
+-- The offer lives across every retry. Private packed channels
+-- additionally need a length and up to 4000 bytes of payload.
 fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   var slots = arr input.MESSAGE_FIELDS int
   let flat = op.id == input.RECV_FLAT
@@ -367,7 +370,8 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s (aggregate.literal f s 0)
     put s (aggregate.literal f s 0)
   }
-  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD then 7 else 5
+  if op.id == input.SELECT_RECORD then put s (aggregate.slot f s (if p.table.types[payload].shape == 2 then 4056 else 32))
+  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else if op.id == input.SELECT_RECORD then 8 else 5
   if !invoke f s p.builtin[op.id] count (if op.id == input.SELECT_RECORD then input.UNIT else BOOL) then return false
   if dst != 0 then {
     aggregate.store_value f s dst (take s)
@@ -409,7 +413,11 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
     put s (aggregate.literal f s (op.imm / input.TYPE_RADIX))
     return invoke f s symbol 4 BOOL
   }
-  if op.imm != 0 && !aggregate.stack f s p op.ty op.imm (-1) then return false
+  if op.imm != 0 then {
+    put s (aggregate.literal f s (s.private_base + op.imm - 1))
+    put s (aggregate.literal f s 0)
+    if !invoke f s p.stack 2 op.ty then return false
+  }
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = result.kind == layout.SIZED
