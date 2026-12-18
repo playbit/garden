@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16
 
 type Task = rec op Op, id u32
 
@@ -12,6 +12,7 @@ type Scope = rec
   count int,
   top int,
   current u32,
+  operand Op,
   reached int,
   work buffer Task
 
@@ -22,7 +23,7 @@ fn create tokens int -> Scope = {
 }
 
 fn push_task r ref Scope, op Op, id u32 = {
-  if id == 0 && op != Restore then return
+  if id == 0 && op != Restore && op != RestoreOperand then return
   if r.top == r.work.len then push r.work Task { op, id } else r.work[r.top] = Task { op, id }
   r.top = r.top + 1
 }
@@ -34,6 +35,7 @@ const LIVE byte = 1
 const PROGRAM byte = 2
 const BINARY byte = 4
 const CALLED byte = 8
+const CONDITIONAL byte = 16
 
 fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if owner == 0 then return
@@ -50,7 +52,8 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     Head => CALLED | LIVE
     _ => LIVE
   }
-  s.definitions[i].roles = s.definitions[i].roles | role
+  if r.operand == SourceOperand then return
+  s.definitions[i].roles = s.definitions[i].roles | (if r.operand == ProgramOperand then CONDITIONAL else role)
 }
 
 fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
@@ -305,6 +308,10 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
     r.top = r.top - 1
     let task = r.work[r.top]
     let id = task.id
+    if task.op == RestoreOperand then {
+      r.operand = if id == 0 then Visit else ProgramOperand
+      continue
+    }
     if task.op == Restore then {
       r.count = int id
       continue
@@ -413,13 +420,17 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
           if head.kind == parse.Name then {
             let issue = reference r b s p input head Head false
             if issue.len != 0 then return issue
-            if r.refs[int head.token] == 0 && n.b != 0 && p.nodes[int n.b].next == 0 then {
+            if r.refs[int head.token] == 0 && n.b != 0 then {
               let word = parse.spelling input (int head.token)
               let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
               let operand = p.nodes[int n.b]
-              if op != Visit && (operand.kind == parse.Name || operand.kind == parse.Field) then {
+              if op != Visit && operand.next == 0 && (operand.kind == parse.Name || operand.kind == parse.Field) then {
                 push_task r op n.b
                 continue
+              }
+              if (op == SourceOperand || op == ProgramOperand) && r.operand != SourceOperand then {
+                push_task r RestoreOperand (if r.operand == Visit then 0 else 1)
+                r.operand = op
               }
             }
           } else push_task r Head n.a

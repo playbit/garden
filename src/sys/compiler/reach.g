@@ -20,6 +20,10 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
       let e = b.edges[int d.edge + i]
       let old = s.definitions[int e.target].roles
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      if e.roles & resolve.CONDITIONAL != 0 then {
+        ordinary = true
+        if !separate then roles = roles | resolve.LIVE
+      }
       if roles & resolve.PROGRAM != 0 then {
         let target = p.nodes[int s.definitions[int e.target].node]
         if target.kind == parse.Function then named = true else if !active then {
