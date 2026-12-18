@@ -58,9 +58,22 @@ fn main q exporter.Request = {
     worker.write_text(source.replace("Count", "Total"))
     compile_entry(directory, tree, "exporter", "alternate")
     build(directory, "recipient")
+    # Compile the typed receiver before adding any of its targets.
+    shutil.copytree(ROOT / "src/std", tree / "std")
+    for name in ("typed", "editor", "quiet", "data", "model"):
+        path = tree / (name + ".g")
+        if name == "quiet":
+            path.write_text("fn main = { }\n")
+        elif name == "data":
+            shutil.copyfile(ROOT / "src/tests/entry_bytes.g", path)
+        else:
+            shutil.copyfile(ROOT / "tests/start" / path.name, path)
+        compile_entry(directory, tree, name, name)
     build(directory, "programs")
     disk = directory / "test.img"
     fresh(disk)
-    boot(directory, disk, "first=6 -- /garden/player.bin /garden/exporter.bin "
-         "/garden/gain.bin /garden/tone.bin /garden/alternate.bin /garden/recipient.bin /garden/programs.bin",
+    boot(directory, disk, "first=11 -- /garden/player.bin /garden/exporter.bin "
+         "/garden/gain.bin /garden/tone.bin /garden/alternate.bin /garden/recipient.bin "
+         "/garden/typed.bin /garden/editor.bin /garden/quiet.bin /garden/data.bin /garden/model.bin "
+         "/garden/programs.bin", "programs: typed starts and cancellation verified",
          "programs: both workers and survivor verified")

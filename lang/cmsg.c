@@ -139,11 +139,12 @@ static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
             }
             *bad = t;
             return 3;
-        case TY_CELL:  return 0;
+        case TY_PROGRAM:
+        case TY_CELL:    return 0;
         case TY_WCHAN:
-        case TY_RCHAN: return cross_why(em, x->a, bad);
-        case TY_REC:   return cross_fields(em, at(em, at(em, em->ck->defs[x->a].node)->a)->a, bad);
-        case TY_ENUM:  {
+        case TY_RCHAN:   return cross_why(em, x->a, bad);
+        case TY_REC:  return cross_fields(em, at(em, at(em, em->ck->defs[x->a].node)->a)->a, bad);
+        case TY_ENUM: {
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
             for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
                 uint8_t why = cross_fields(em, at(em, v)->a, bad);
@@ -907,8 +908,9 @@ static uint32_t caps_walk(
     switch (x->kind) {
         case TY_WCHAN:
         case TY_RCHAN:
+        case TY_PROGRAM:
         case TY_CELL:
-        case TY_CAP:   {
+        case TY_CAP:     {
             const char* kind =
                 x->kind == TY_WCHAN ? "G_K_W"
                 : x->kind == TY_RCHAN
@@ -937,6 +939,8 @@ static uint32_t caps_walk(
                 object = "SYS_ENTRY_WRITER";
             else if (x->kind == TY_RCHAN)
                 object = "SYS_ENTRY_READER";
+            else if (x->kind == TY_PROGRAM)
+                object = "SYS_OBJ_PROGRAM";
             else if (x->kind == TY_CELL)
                 object = "SYS_OBJ_CELL";
             else {

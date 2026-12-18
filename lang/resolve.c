@@ -751,8 +751,11 @@ static void paren_type(struct resolver* rs, uint32_t n) {
     }
     if (word && rs->u->tok_def[tok] == 0) {
         if (tok_word(rs, tok, "cap") && args != 0 && at(rs, args)->kind == N_NAME) {
+            int program = !at(rs, args)->a && tok_word(rs, at(rs, args)->tok, "prog");
             kind_word(rs, args);
             args = at(rs, args)->next;
+            if (program)
+                args = type_run(rs, args, 0);
         } else {
             args = type_run(rs, args, tok_word(rs, tok, "arr") || tok_word(rs, tok, "buffer"));
         }
@@ -823,9 +826,9 @@ static int miscount_arg(struct resolver* rs, uint32_t a) {
 
 /* The arguments that are one type written as an expression, from a: the
  * run the checker's type_from_exprs reads (lang/call.c), word for word.
- * Each is walked as the name it is, but for the word after cap, which is
- * a kind. Returns the argument after the type. Past the type, "cap OFF"
- * is a local and a constant again ("load int cap OFF"). counted says that
+ * A capability kind like Memory is a word. In cap prog T, keep
+ * walking through the signature so T resolves in the caller. Returns the argument after the type.
+ * Past the type, "cap OFF" is a local and a constant again ("load int cap OFF"). counted says that
  * a count may stand at a, as one may after arr and buffer: a literal or a
  * name walk finds a constant by is the count, anything else the element
  * type, so that in "channel arr Item DEPTH" the run is "arr Item" and in
@@ -896,6 +899,10 @@ static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
                 return next;
             }
             kind_word(rs, next);
+            if (!at(rs, next)->a && tok_word(rs, at(rs, next)->tok, "prog")) {
+                a = at(rs, next)->next;
+                continue;
+            }
             return at(rs, next)->next;
         } else {
             return next; /* a scalar, or no type: the checker's to say */
@@ -1443,7 +1450,7 @@ static void walk(struct resolver* rs, uint32_t n) {
             walk(rs, e->b);
             break;
         case N_TCON:
-            if (tok_word(rs, e->tok, "cap")) {
+            if (tok_word(rs, e->tok, "cap") && at(rs, e->a)->kind == N_TNAME) {
                 kind_word(rs, e->a);
             } else {
                 walk(rs, e->a);
