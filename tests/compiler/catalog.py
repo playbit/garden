@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import dependencies
+import desktop_case
 import hello
 import vault
 
@@ -43,6 +44,7 @@ FRAMEBUFFER = "src.tests.framebuffer.main"
 CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
+CASES.update(desktop_case.CASES)
 
 
 def run(directory, control=False):
@@ -51,6 +53,7 @@ def run(directory, control=False):
     funded(directory, versions)
     devices(directory, versions)
     vault.run(directory, versions)
+    desktop_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
     links(directory, versions)
