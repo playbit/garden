@@ -198,7 +198,7 @@ const SELECT_END int = 118
 const SELECT_CAP int = 119
 const SELECT_SIZED int = 120
 const POST_RECORD int = 121
-const SELECT_BYTES int = 122
+const SELECT_ARRAY int = 122
 const SEND_ARRAY int = 147
 const RECV_ARRAY int = 148
 
@@ -401,7 +401,8 @@ type Scope = rec
   ty int,
   height int,
   last int,
-  stopped bool
+  stopped bool,
+  leftstopped bool
 
 type Check = rec
   entry int,
@@ -430,7 +431,7 @@ fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false }
+    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false, false }
     return true
   }
   if op.op == TEST then {
@@ -443,7 +444,7 @@ fn boundary s ref Check, op Op -> bool = {
       if !pop s BOOL then return false
     } else if op.ty != INT || !pop s INT || !pop s INT then return false
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false }
+    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false, false }
     return true
   }
   if s.depth == 0 then return false
@@ -463,10 +464,13 @@ fn boundary s ref Check, op Op -> bool = {
   for i in top.last + 1..s.last + 1 { s.locals[i] = UNIT }
   if op.op == ELSE then {
     s.scopes[s.depth].kind = ELSE
+    s.scopes[s.depth].leftstopped = top.stopped
     s.scopes[s.depth].stopped = false
   } else {
     s.depth = s.depth - 1
-    if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
+    if top.kind == ELSE && top.leftstopped && top.stopped then {
+      s.scopes[s.depth].stopped = true
+    } else if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
       s.stack[s.height] = top.ty
       s.height = s.height + 1
     }
@@ -478,7 +482,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= MAIL_PADDED && id <= RECV_PACKET || id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_BYTES || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
+  if id >= MAIL_PADDED && id <= RECV_PACKET || id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false

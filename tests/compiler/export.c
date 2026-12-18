@@ -197,7 +197,7 @@ enum intrinsic {
     SELECT_CAP,
     SELECT_SIZED,
     POST_RECORD = 121,
-    SELECT_BYTES,
+    SELECT_ARRAY,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -3036,7 +3036,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             if (!a->b
                 || (opt && k != TY_BOOL && k != TY_U32
                     && !((k == TY_REC || k == TY_ENUM) && fixed_message(w, ck->types[inner].a))
-                    && !byte_message(ck, ck->types[inner].a)))
+                    && !(k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))))
                 return false;
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
@@ -3044,7 +3044,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
                 && !is_lent(w->st, a->b))
                 ends[count] = 3;
-            else if (byte_message(ck, ck->types[inner].a))
+            else if (k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))
                 chunks[count] = wire_type(w, ck->types[inner].a);
             else if (
                 k == TY_REC || k == TY_BOOL || k == TY_U32 || k == TY_ENUM
@@ -3151,7 +3151,11 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             meta += dest;
         }
         if (chunks[count]) {
-            op = SELECT_BYTES;
+            uint8_t  schema[SCHEMA_BYTES_MAX];
+            uint32_t len = shape_write(ck, w->types[chunks[count]], schema);
+            if (!len || !text(w, a, MESSAGE_SCHEMA, STR, schema, len))
+                return false;
+            op = SELECT_ARRAY;
             meta = chunks[count];
         }
         if (!record(w, a, BUILTIN, UNIT, op, meta))
@@ -3185,6 +3189,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 if (byte_message(ck, elem)) {
                     uint32_t dest = destination(w, a->d);
                     if (!dest || !record(w, a, BUILTIN, result, RECV_BYTES, dest))
+                        return false;
+                } else if (ck->types[elem].kind == TY_ARR) {
+                    if (!array_message(w, a, elem, result, false, destination(w, a->d)))
                         return false;
                 } else if (sized_message(w, elem)) {
                     if (!receive_sized(w, a, elem, result, destination(w, a->d)))

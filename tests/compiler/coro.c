@@ -29,7 +29,7 @@ enum state {
     DONE
 };
 /* Neither value can denote a local handle (nonzero generation). */
-enum { REFUSED = -1, BYTES = -2 };
+enum { REFUSED = -1 }; /* Smaller values encode -1 minus the array element stride. */
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -1514,28 +1514,36 @@ static int try_end(struct offer a) {
     return 1;
 }
 
+int64_t app_check_array(const uint64_t*, uint32_t, const uint8_t*, uint32_t);
+
 /* The evaluated array lives on the sender's checked data stack.
  * ROOM retries inspect that same value and never re-run the operand. */
-void app_select_bytes(int64_t h, const uint64_t* src) {
+int64_t app_select_array(
+    int64_t h, const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    if (h && !app_check_array(src, stride, shape, len))
+        return -1;
     offer(h, (uintptr_t)src);
     struct task* me = &tasks[current];
-    me->offers[me->filled - 1].gift = BYTES;
+    me->offers[me->filled - 1].gift = -1 - (int64_t)stride;
+    return 0;
 }
 
 static int try_bytes(struct offer a) {
     struct channel* ch = channel_of(a.h, TX);
     const uint64_t* src = (const uint64_t*)(uintptr_t)a.word;
-    if (!ch || *src > SYS_MSG_MAX)
+    uint32_t        stride = (uint32_t)(-1 - a.gift);
+    if (!ch || *src > SYS_MSG_MAX / stride)
         return 0;
+    static uint64_t packet[1 + SYS_MSG_MAX / 8];
+    packet[0] = *src * stride;
+    memcpy(packet + 1, src + 1, packet[0]);
     if (ch->size == ARRAY_SIZE)
-        return try_send(a.h, a.word, true);
+        return try_send(a.h, (uintptr_t)packet, true);
     cell_assert(ch->tx);
-    static uint8_t bytes[SYS_MSG_MAX];
-    memcpy(bytes, src + 1, *src);
     int64_t r = cell_msg_send(
         ch->tx,
-        *src ? bytes : NULL,
-        *src,
+        packet[0] ? packet + 1 : NULL,
+        packet[0],
         NULL,
         0,
         SYS_MSG_NOW | (tasks[current].fallback ? 0 : SYS_MSG_ROOM));
@@ -1576,7 +1584,7 @@ static int64_t choose(void) {
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.gift > 0)
                 status = try_end(a);
-            else if (a.gift == BYTES)
+            else if (a.gift < REFUSED)
                 status = try_bytes(a);
             else if (a.gift == REFUSED)
                 status = 0;
@@ -1612,8 +1620,7 @@ int64_t app_select_wait(void) {
     struct task* me = &tasks[current];
     if (!me->recorded)
         for (uint32_t j = 0; j < me->count; ++j)
-            if (me->offers[j].gift && me->offers[j].gift != REFUSED && me->offers[j].gift != BYTES
-                && !(chosen == j + 1 && me->accepted))
+            if (me->offers[j].gift > 0 && !(chosen == j + 1 && me->accepted))
                 cell_assert(app_cap_drop(me->offers[j].gift));
     return chosen;
 }
@@ -2626,8 +2633,6 @@ int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
     *dst = 0;
     return 0;
 }
-
-int64_t app_check_array(const uint64_t*, uint32_t, const uint8_t*, uint32_t);
 
 int64_t app_send_array(
     int64_t h, const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {

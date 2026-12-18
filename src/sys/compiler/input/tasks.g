@@ -151,13 +151,13 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SEND_SIZED then return x.ty == BOOL && sized t x.imm && pop s x.imm && pop s CAP
   let ty = x.imm % TYPE_RADIX
   let dest = x.imm / TYPE_RADIX
-  if x.id == SEND_ARRAY || x.id == RECV_ARRAY then {
+  if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY then {
     if !layout.valid t ty || t.types[ty].kind != layout.SIZED then return false
     let item = t.types[layout.element t ty]
     if !item.flat || item.size < 1 || item.size > 4000 then return false
     if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
     s.height = s.height - 1
-    if x.id == SEND_ARRAY then return x.imm == ty && x.ty == BOOL && pop s ty && pop s CAP
+    if x.id == SEND_ARRAY || x.id == SELECT_ARRAY then return x.imm == ty && x.ty == (if x.id == SELECT_ARRAY then UNIT else BOOL) && pop s ty && pop s CAP
   }
   if dest < 1 || dest > STACKS || !layout.valid t x.ty then return false
   if x.id == RECV_ARRAY then {
@@ -197,7 +197,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   }
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
   if x.id == SELECT_SIZED then return x.ty == UNIT && sized t x.imm && pop s x.imm && pop s CAP
-  if x.id == SEND_ARRAY || x.id == RECV_ARRAY || x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
+  if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY || x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL || x.id == PACKED_CHANNEL then {
     let ty = x.imm % TYPE_RADIX
@@ -252,7 +252,6 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
-  if x.id == SELECT_BYTES then return x.ty == UNIT && layout.valid t x.imm && t.types[x.imm].kind == layout.SIZED && layout.element t x.imm == BYTE && pop s x.imm && pop s CAP
   if x.id == SELECT_END then return x.ty == UNIT && x.imm >= 1 && x.imm <= 3 && pop s CAP && pop s CAP
   if x.id == SELECT_TYPED then return x.ty == UNIT && x.imm >= 1 && x.imm <= 1 + STACKS && pop s CAP
   if x.id == SELECT_RECV || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
@@ -335,12 +334,12 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
   } else if id == SELECT_RECORD || id == SELECT_SIZED then {
     if !s.single || s.offers != 2 || s.level != s.depth then return false
     s.offers = 1
-  } else if id == SELECT_BYTES || id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
+  } else if id == SELECT_ARRAY || id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0
   } else if s.offers != 0 then {
-    return x.op == LITERAL || x.op == LOCAL || x.op == FIELD || x.op == PRESENT || x.op == IF || s.depth > s.level && (x.op == ELSE || x.op == ENDIF)
+    return x.op == MESSAGE_SCHEMA || x.op == LITERAL || x.op == LOCAL || x.op == FIELD || x.op == PRESENT || x.op == IF || s.depth > s.level && (x.op == ELSE || x.op == ENDIF)
   } else if id == SELECT_SENT || id == SELECT_RECEIVED then return s.selected
   true
 }

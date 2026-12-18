@@ -29,7 +29,32 @@ fn offer p ref Ports -> bool = select {
   default => false
 }
 
+type Point = rec x u16, y u16
+
+global paused opt wchan arr Point
+
+fn points = {
+  let tx, rx = channel arr Point 1
+  let active = Some tx
+  var items = arr 2 Point
+  items[0] = Point { 5, 11 }
+  items[1] = Point { 17, 23 }
+  select {
+    send paused (copy items[0..2]) _ => panic "disabled"
+    send active (copy items[0..2]) ok => assert ok
+    default => panic "full"
+  }
+  select {
+    recv rx batch => {
+      let data = try batch
+      assert data.len == 2 && data[0].y == 11 && data[1].x == 17
+    }
+    default => panic "empty"
+  }
+}
+
 fn main = {
+  points ()
   var p = Ports { }
   assert !offer p
   assert calls == 0
