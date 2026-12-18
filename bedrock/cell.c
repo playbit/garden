@@ -1968,8 +1968,10 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
     }
     return cell_program_asset_install(c, p, s->c);
 }
-/* The immutable object is charged to init, retained for this boot. All
- * checks run under the lock before the catalog exposes a new entry. */
+
+/* Init is stopped in this doorbell. Its READ handle pins the frozen bytes
+ * and only init can add to the boot catalog. Any prior image is held for
+ * the boot. Take the pointers under the lock, never walk tables without it. */
 static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
     struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (!instance || !(instance->rights & SYS_RIGHT_WRITE) || c != bedrock_init_cell)
@@ -1983,19 +1985,17 @@ static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
         return frozen;
     struct program_binary p = { .object = (uint32_t)frozen - 1, .size = s->c };
     if (object_at(p.object)->owner != c->charged || p.size > SYS_PROGRAM_SIZE_MAX
-        || !cell_program_read(&p))
-        return SYS_E_INVALID;
-    uint8_t digest[32];
-    sha256(object_at(p.object)->host, p.size, digest);
-    if (memcmp(&want.key, &p.interface.key, sizeof want.key) || memcmp(digest, want.binary, 32))
+        || !cell_program_read(&p) || memcmp(&want.key, &p.interface.key, sizeof want.key))
         return SYS_E_INVALID;
     const struct program_binary* old = program_find(want.key.code);
-    if (old) {
-        if (memcmp(&old->interface.key, &want.key, sizeof want.key) || old->size != p.size
-            || memcmp(object_at(old->object)->host, object_at(p.object)->host, p.size))
-            return SYS_E_INVALID;
+    if (old && (old->size != p.size || memcmp(&old->interface.key, &want.key, sizeof want.key)))
+        return SYS_E_INVALID;
+
+    if (!program_verify(&p, want.binary, old) || object_at(p.object)->owner != c->charged
+        || program_find(want.key.code) != old)
+        return SYS_E_INVALID;
+    if (old)
         return old - programs;
-    }
     if (program_count == SYS_PROGRAMS_MAX)
         return SYS_E_FULL;
     if (!!s->e != !!p.asset_table)
@@ -2862,13 +2862,14 @@ static void serve_range(struct cell* c, uint32_t n) {
         s.e = slot->e;
         s.f = slot->f;
         s.result = 0;
-        /* WRITE can block the service thread, as can the final partial line
-         * of a terminal call. Leave this slot pending and publish only the
+        /* Run console output and executable verification on the owner's
+         * thread. Leave this slot pending and publish only the
          * prefix already served. The owner's next step continues the same
          * count even if a preceding op wrote into the ring header. */
         if (c->borrower != NULL
             && (s.op == SYS_OP_WRITE || s.op == SYS_OP_EXIT || s.op == SYS_OP_PANIC
-                || s.op == SYS_OP_INSTANCE_HALT))
+                || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_PUBLISH
+                || s.op == SYS_OP_PROGRAM_IMAGE))
         {
             c->owner_slots = n - i;
             lend_end(c->borrower);

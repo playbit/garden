@@ -385,13 +385,28 @@ boot. Only G targets with checked trailers enter Bedrock's child-spawn
 catalog.
 
 **Limits.** A managed selection can name 64 entries, one per bit in a
-direct index mask. Each executable or content object fits in 2 MiB.
+direct index mask. Each executable including its trailer or content
+object fits in 4 MiB. The cache and direct starts can handle larger images.
 The boot line still enrolls up to eight targets. Boot publication through
 `PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
 rejects conflicting bindings for a code hash. Managed selections use
 charged objects outside those slots and can choose different B for one P.
 The [remaining boot work](source_plan.md#retiring-the-executable-catalog)
 removes that separate path.
+
+Init's READ handle pins the frozen image while its task is stopped.
+Only init can publish. The boot catalog holds any prior image until shutdown.
+Bedrock checks the interface and lengths under the lock, then releases it
+to hash a new Image or compare a duplicate boot publication in full.
+It checks ownership again before installing assets or exposing the entry.
+A managed hit reuses the live Image without hashing or releasing the lock.
+
+```mermaid
+flowchart LR
+  A[Check init and frozen image] -->|Pinned bytes| B[Hash and compare outside lock]
+  B -->|Reacquire lock| C[Recheck owner and capacity]
+  C --> D[Install Image or finish boot publication]
+```
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
 the name at `main` and holds that graph snapshot through the reply. An

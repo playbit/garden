@@ -32,6 +32,22 @@ static void trailer(const struct program_image* p, struct sys_program* out) {
     memcpy(out, object_at(p->memory)->host + p->size - sizeof *out, sizeof *out);
 }
 
+/* Only init verifies images. Its stopped task holds READ on the frozen
+ * bytes and any previous boot binding lasts until shutdown. Take pointers
+ * under the lock. The caller rechecks ownership after we reacquire it. */
+bool program_verify(
+    const struct program_binary* p, const uint8_t expected[32], const struct program_binary* old) {
+    const uint8_t* bytes = object_at(p->object)->host;
+    const uint8_t* prior = old ? object_at(old->object)->host : NULL;
+    uint8_t        digest[32];
+    cell_handoff_off();
+    bedrock_unlock();
+    sha256(bytes, p->size, digest);
+    bool match = !memcmp(digest, expected, 32) && (!prior || !memcmp(prior, bytes, p->size));
+    bedrock_lock();
+    return match;
+}
+
 /* One frozen image per B and kind, with its checked bindings. Only
  * init can request reuse, after authorizing the exact build result. */
 static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
@@ -63,11 +79,11 @@ static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     if (!s->f && (!cell_program_read(&p) || memcmp(p.interface.key.code, id.code, 32)))
         return SYS_E_INVALID;
-    uint8_t digest[32];
-    sha256(mem->host, p.size, digest);
-    if (memcmp(digest, id.binary, 32) || !!p.asset_table != !!s->e || s->e == s->c)
+    if (!!p.asset_table != !!s->e || s->e == s->c || !program_verify(&p, id.binary, NULL)
+        || object_at(p.object)->owner != c->charged)
         return SYS_E_INVALID;
-    if (!objects_room(cell_share(c), 1))
+    /* A message may have taken the last slot while the lock was out. */
+    if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1))
         return SYS_E_FULL;
     uint32_t n = object_create_program(SYS_OBJ_IMAGE, c->charged, cell_share(c));
     if (s->e) {
