@@ -250,6 +250,10 @@ fn inspect x T = { print x.on }
 fn generic_field x Box = inspect x
 fn element x T = { print x[0] x.len }
 fn generic_index x arr 2 bool = element x
+fn show x T = { helper x.len; helper x[0] }
+fn forwarded_index xs arr 1 bool = { show xs }
+fn wrapped = { let x = Wrap { true }; print x.on }
+fn wrapped_named = { let x = Wrap { on = true }; print x.on }
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -268,10 +272,21 @@ fn contextual = { print (same 1) }
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
                       "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
                       "via", "generic_size", "generic_field", "generic_index",
+                      "forwarded_index", "wrapped", "wrapped_named",
                       "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
+        # More than lex.MAX call/print pairs, but only one printer.
+        prints = "; ".join(["print x"] * 1536)
+        calls = "; ".join(["helper true"] * 1537)
+        (tree / "probe.g").write_text(f"""fn helper x T = {{ {prints} }}
+fn main = {{ {calls} }}
+fn draft = {{ let _ = sourceof main }}
+""")
+        for entry in ("main", "draft"):
+            name = "probe." + entry
+            yield "repeat_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }

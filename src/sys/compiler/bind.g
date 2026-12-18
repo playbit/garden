@@ -10,8 +10,13 @@ type Edge = rec
 -- its owning type when computing source identity.
 type Symbol = rec owner u32, token u32
 
--- A printer selected by a generic parameter depends on the caller.
-type Argument = rec printer u32
+-- Generic arguments can forward a parameter through a projection.
+-- A zero callee denotes a print, a zero source a concrete value.
+type Argument = rec
+  callee u32,
+  parameter u32,
+  value u32,
+  source u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 

@@ -81,7 +81,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var boot = arr 32 byte
   var manifest = reach.Manifest { }
   if program then {
-    reach.mark s bindings parser args[0..args.len]
+    reach.mark s bindings parser scope source args[0..args.len]
     var types = compiler.types.Table { }
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len] }
     let error = reach.read manifest tree
