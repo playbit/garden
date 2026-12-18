@@ -286,6 +286,19 @@ def named(compile):
 
 
 def program_arguments(compile):
+    # Import and forward a single Program without an enclosing record.
+    source = BUILD / "forward.g"
+    path = source.with_suffix(".in")
+    for signature, call in (
+        ("p cap prog0", "p ()"),
+        ("p opt cap prog0", "(try p) ()"),
+        ("input rchan cap prog0", "relay (try recv input)"),
+    ):
+        source.write_text("fn relay p cap prog0 = { drop p }\n"
+                          f"fn main {signature} = {{ let child = try spawn prog {call}; assert try await child == 0 }}\n")
+        subprocess.run([BUILD / "export", "--program", source, path], check=True)
+        compile(path.read_bytes())
+
     # A record carrying a writer requires exactly one direction.
     path = BUILD / "ask.in"
     subprocess.run([BUILD / "export", "--program", "src", "tests.ask.main", path], check=True)
@@ -308,6 +321,10 @@ def program_arguments(compile):
         for direction in (0, 4 if op == 97 else 3):
             bad = bytearray(data)
             bad[pos + 8] = direction
+            compile(bad, "bad checked operation")
+        if op == 98:
+            bad = bytearray(data)
+            bad[pos] = 104  # A digest cannot serve as a borrowed Program.
             compile(bad, "bad checked operation")
         if op == 97:
             bad[pos + 8] = 1

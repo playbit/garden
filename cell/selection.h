@@ -49,6 +49,7 @@ static inline int64_t cell_selection_select(
 typedef int64_t (*cell_image_assets)(
     void* context, const struct prepared_entry* entry, int64_t mem, int64_t size);
 
+/* With no binder the caller requests only Images already held live. */
 int64_t cell_selection_open(
     int64_t                          instance,
     const struct prepared_selection* s,

@@ -1471,6 +1471,15 @@ static int stored_unit(struct graph* g) {
     return 1;
 }
 
+/* As for a kept browse, rebuild the unit from an already verified
+ * model. The previous compiler passes have overwritten the checker. */
+int graph_read_checked(struct graph* g) {
+    if (!stored_unit(g))
+        return 2;
+    resolve_all(g->ck, NULL, NULL);
+    return g->ck->errors ? 2 : 0;
+}
+
 int graph_read_loaded(struct graph* g, int resolve) {
     if (!stored_unit(g)) {
         return 2;
@@ -1734,6 +1743,7 @@ int graph_valid(struct graph* g) {
 
 /* The readers of an operation, opened and closed around it. */
 static int readers_begin(struct graph* g) {
+    g->closure_kept = false;
     graph_source_begin(g);
     g->r0 = kv_begin_read(g->s, 0);
     g->r1 = kv_begin_read(g->s, 1);

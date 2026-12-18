@@ -310,7 +310,9 @@ static int compiler_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE)
         return 0;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
-        if ((e->size != sizeof(struct build_request) && e->size != 32) || e->ncaps != 1)
+        if ((e->size != sizeof(struct build_request) && e->size != 32
+             && e->size != sizeof(struct build_choice))
+            || e->ncaps != 1)
             fail("invalid competing build request");
         cell_msg_recv(build_jobs, 1);
         int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
@@ -610,14 +612,29 @@ static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_
         && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
 }
 static uint8_t job_source[32];
-static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
-    static const uint8_t zero[32];
-    if (memcmp(job_source, zero, 32)) {
-        if (share_walk(g, job_source, &closure, name) != SHARE_OK || graph_read_loaded(g, 0)
-            || !run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
-            return 2;
-        return graph_read_loaded(g, 1);
+/* A named prog may be several edges below the root. The union check
+ * already hashed those targets. The final named flags cover just one
+ * image. Never try arbitrary functions, pins or refs for this request. */
+static int find_member(struct graph* g, char name[DEF_STR_MAX], bool kept) {
+    struct checker* ck = g->ck;
+    if (!kept && share_walk(g, job_source, &closure, name) != SHARE_OK)
+        return 2;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind == D_FN && !memcmp(ck->program_hash[d], job.identity.program, 32)) {
+            def_str(ck, d, name);
+            return names_full(ck, name) == d ? graph_read_checked(g) : 2;
+        }
     }
+    out_put(g->err, "source: program outside the selected closure\n");
+    return 2;
+}
+
+static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
+    static const uint8_t zero[32];
+    if (!memcmp(job.identity.program, zero, 32))
+        return 2;
+    if (memcmp(job_source, zero, 32))
+        return find_member(g, name, kept);
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
     /* Installed packages, including their checked children, are available
@@ -761,6 +778,11 @@ static int compile_program(
     }
     int status;
     build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
+    /* Leave a small closure intact for subsequent misses. A full
+     * workspace still supports compilation with the normal buffer. */
+    if (private_build && memcmp(job_source, (uint8_t[32]){ 0 }, 32)
+        && g->m->text_len <= GRAPH_TEXT_MAX - BUILD_C_MAX)
+        build_buffer = (uint8_t*)g->m->text + GRAPH_TEXT_MAX - BUILD_C_MAX;
     if (!build_buffer) {
         out_put(g->err, "source: graph workspace is too small for emitted C\n");
         return 2;
@@ -941,6 +963,7 @@ static int source_build(struct graph* g, const struct source_request* q, const u
         out_put(g->err, "source: build port unavailable\n");
         return 2;
     }
+    bool         kept = private_build && g->closure_kept && !memcmp(g->read_root, job_source, 32);
     char         found[DEF_STR_MAX];
     struct where snapshot;
     uint8_t      pinned_root[32];
@@ -948,7 +971,7 @@ static int source_build(struct graph* g, const struct source_request* q, const u
     const char*  name = private_build || pinned ? found : q->name;
     int          status =
         !graph_begin(g) ? 2
-        : private_build ? find_build(g, found)
+        : private_build ? find_build(g, found, kept)
         : pinned
             ? (graph_unhex(q->where, pinned_root)
                        && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
@@ -969,8 +992,14 @@ static int source_build(struct graph* g, const struct source_request* q, const u
             out_put(g->err, "source: no verified program pinned at this hash\n");
         return graph_end(g, status);
     }
-    if (private_build)
-        return graph_end(g, compile_program(g, name, NULL, NULL));
+    if (private_build) {
+        status = compile_program(g, name, NULL, NULL);
+        if (!status && build_buffer == (uint8_t*)g->m->text + GRAPH_TEXT_MAX - BUILD_C_MAX) {
+            memcpy(g->read_root, job_source, 32);
+            g->closure_kept = true;
+        }
+        return graph_end(g, status);
+    }
 
     memset(&job, 0, sizeof job);
     job.meta.version = 2;
@@ -1266,6 +1295,7 @@ static int64_t store_prepare(const void* block) {
  * tree, so recover its data and meta from the last committed revision.
  * Pin one block at a time, and leave clean blocks clean. */
 static void store_restore(void) {
+    graph.closure_kept = false;
     prepare_error = 0;
     struct kv* s = graph.s;
     int64_t    ro = cell_cap_clone(store, SYS_RIGHT_READ);
@@ -1331,9 +1361,10 @@ static int store_settle(const struct kv_stat* before) {
  * the facts for SOURCE_HASH. No workspace pointers survive a graph operation.
  * Only the store decides which roots are pinned and how they may be used. */
 struct live_pin {
-    uint8_t             root[32], code[32], declaration[32];
-    char                argument[DEF_STR_MAX];
-    struct share_assets assets;
+    uint8_t                root[32], declaration[32];
+    struct sys_program_key key;
+    char                   argument[DEF_STR_MAX];
+    struct share_assets    assets;
 };
 static struct live_pin pins[SHARE_PINS_MAX];
 static uint32_t        pin_count;
@@ -1383,10 +1414,36 @@ static const struct live_pin* checked_pin(
     const uint8_t* identity = graph_model_source(&graph, name);
     if (!identity)
         return pin;
+    uint32_t t = type_plain(ck, program_arg(ck, ck->root));
+    if (hash_boot_type((struct hasher*)(void*)graph.passes, ck, t, pin->key.boot) != HASH_OK)
+        return pin;
     memcpy(pin->argument, name, strlen(name) + 1);
-    memcpy(pin->code, ck->program_hash[ck->root], 32);
+    memcpy(pin->key.code, ck->program_hash[ck->root], 32);
     memcpy(pin->declaration, identity, 32);
     return pin;
+}
+
+/* Bound identities include the declaration's full name. A structural
+ * argument digest, or a code hash obtained from the caller, cannot
+ * establish this choice. Only the current store snapshot grants use. */
+static int64_t selected_entry(const struct build_choice* choice, struct sys_program_key* key) {
+    struct graph* g = &graph;
+    if (!graph_begin(g))
+        return graph_end(g, INIT_E_BUILD);
+    if (!share_pinned(g, choice->source, SHARE_INSTALLED | SHARE_ON_DEMAND))
+        return graph_end(g, INIT_E_NOSOURCE);
+    bool                   fresh = !find_pin(choice->source);
+    const struct live_pin* p = checked_pin(choice->source, NULL);
+    if (!p)
+        return graph_end(g, INIT_E_BUILD);
+    if (!p->argument[0] || memcmp(p->declaration, choice->declaration, 32))
+        return graph_end(g, SYS_E_INVALID);
+    *key = p->key;
+    if (fresh) {
+        memcpy(g->read_root, p->root, 32);
+        g->closure_kept = true;
+    }
+    return graph_end(g, 0);
 }
 
 static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
@@ -2044,7 +2101,7 @@ static int shared_source(const struct source_request* q) {
         if (!pin->argument[0] || strcmp(pin->argument, q->name))
             return graph_end(g, 2);
         char code[65], argument[65];
-        graph_hex(pin->code, code);
+        graph_hex(pin->key.code, code);
         graph_hex(pin->declaration, argument);
         out_printf(g->out, "%s %s\n", code, argument);
         return graph_end(g, 0);
@@ -2465,18 +2522,24 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         if (build_jobs && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)build_jobs) {
             cell_msg_recv(build_jobs, 1);
-            if (e->size == 32 && e->ncaps == 1) {
-                uint8_t source[32];
-                memcpy(source, e->payload, sizeof source);
+            if ((e->size == sizeof(struct build_choice) || e->size == 32) && e->ncaps == 1) {
+                struct build_choice choice = { 0 };
+                bool                boot = e->size == 32;
+                memcpy(&choice, e->payload, e->size);
                 int64_t reply = (int64_t)e->caps[0];
                 cell_event_done();
-                struct build_root root;
+                struct build_root      root;
+                struct sys_program_key key;
                 private_build = 1;
                 diagnostic_size = 0;
-                int64_t status = local_root(source, &root);
+                int64_t status =
+                    boot ? local_root(choice.source, &root) : selected_entry(&choice, &key);
                 private_build = 0;
-                int64_t sent = status ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
-                                      : cell_msg_send(reply, &root, sizeof root, NULL, 0, 0);
+                const void* answer = boot ? (const void*)&root : (const void*)&key;
+                int64_t     sent =
+                    status
+                        ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
+                        : cell_msg_send(reply, answer, boot ? sizeof root : sizeof key, NULL, 0, 0);
                 if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                     fail("local source root reply");
                 continue;

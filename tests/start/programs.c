@@ -324,7 +324,7 @@ static void typed_starts(void) {
     cell_assert(
         !cell_start_spaces(instance_, "typed", 5, SYS_SPACE_OPEN_DEFAULT_STORE, &heap, &store));
     struct {
-        struct sys_cap_slot programs[6];
+        struct sys_cap_slot unused, programs[6];
         uint64_t            reached, proceed;
     } input = { 0 };
     const uint32_t        entries[] = { EDITOR, QUIET, DATA, DATA, DATA, MODEL };

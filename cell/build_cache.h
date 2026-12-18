@@ -62,11 +62,16 @@ struct build_root {
     uint8_t  code[32];
     uint32_t offline; /* 1 for the G startup record, 0 for the C writer */
 };
+/* A caller-selected entry. Both are bound source identities. The
+ * private reply carries the sys_program_key or a negative status. */
+struct build_choice {
+    uint8_t source[32], declaration[32];
+};
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
 #define BUILD_REQUEST_NS      ((BUILD_SECONDS + 30) * UINT64_C(1000000000))
 struct build_request {
     struct build_identity identity;
-    uint8_t               source[32]; /* for staging: restrict lookup to this checked closure */
+    uint8_t               source[32]; /* restrict lookup to this checked closure */
     uint64_t              deadline;   /* absolute SYS_OP_CLOCK nanoseconds from init */
 };
 

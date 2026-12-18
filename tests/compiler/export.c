@@ -108,7 +108,8 @@ enum op {
     LEAVE_INLINE,
     END_INLINE,
     TUPLE_COPY,
-    STACK_IDLE
+    STACK_IDLE,
+    SPAWN_PREPARED
 };
 enum intrinsic {
     PUT = 1,
@@ -351,7 +352,7 @@ struct writer {
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
     struct stacks*             st;
-    uint32_t                   direction;
+    uint64_t                   direction;
     uint32_t                   last_child;
     bool                       child[CALLEES];
     struct emitter*            em;
@@ -469,7 +470,8 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         t = type_new(ck, TY_FIX, TY_BYTE, 32);
     if (ck->types[t].kind == TY_OBJ)
         t = type_new(ck, TY_FIX, TY_U64, 2);
-    if (ck->types[t].kind == TY_CELL || ck->types[t].kind == TY_OPEN)
+    if (ck->types[t].kind == TY_CELL || ck->types[t].kind == TY_OPEN
+        || ck->types[t].kind == TY_PROGRAM)
         return CAP;
     if (ck->types[t].kind == TY_TASK) {
         uint32_t           result = ck->types[t].a;
@@ -505,7 +507,8 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
                      : UNSUPPORTED;
         }
         return result == TY_UNIT || result == TY_INT || result == TY_BOOL || item->kind == TY_CELL
-                    || item->kind == TY_ARR || (item->kind == TY_OPT && item->a == TY_INT)
+                    || item->kind == TY_PROGRAM || item->kind == TY_ARR
+                    || (item->kind == TY_OPT && item->a == TY_INT)
                  ? CAP
                  : UNSUPPORTED;
     }
@@ -1658,7 +1661,8 @@ static uint32_t message_schema(struct writer* w, uint32_t type, uint8_t* bytes) 
             used += 35;
             t = TY_BYTE;
         }
-        if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP || kind == TY_CELL)
+        if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP || kind == TY_CELL
+            || kind == TY_PROGRAM)
             t = opt ? type_new(ck, TY_OPT, TY_U64, 0) : TY_U64;
         uint32_t len = shape_write(ck, t, child);
         if (!len && ck->types[t].kind == TY_REC) {
@@ -1711,7 +1715,7 @@ static bool record_roles(
         uint32_t role =
             field->kind == TY_WCHAN   ? 1
             : field->kind == TY_RCHAN ? 2
-            : field->kind == TY_CELL
+            : field->kind == TY_CELL || field->kind == TY_PROGRAM
                     || (field->kind == TY_CAP
                         && (field->a == CAP_MEMORY || field->a == CAP_SPACE
                             || field->a == CAP_MAILBOX || field->a == CAP_DISPLAY
@@ -1720,10 +1724,15 @@ static bool record_roles(
                 ? 3
                 : 0;
         if (role) {
-            if (entry && role == 3 && (field->kind != TY_CAP || field->a != CAP_MEMORY))
+            if (entry && role == 3 && field->kind != TY_PROGRAM
+                && (field->kind != TY_CAP || field->a != CAP_MEMORY))
                 return false;
             if (count == 10) /* two words of five optional field descriptors */
                 return false;
+            /* Ten two-bit transfer roles, then a Program bit per declared
+             * entry field. Absent optionals still occupy their position. */
+            if (entry && field->kind == TY_PROGRAM)
+                *shape |= 1u << (20 + count);
             *shape |= role << (2 * count++);
         } else if (has_handle(w->st, t))
             return false;
@@ -1793,7 +1802,9 @@ static bool record_message(
     enum kind ty = wire_type(w, type);
     uint8_t   schema[SCHEMA_BYTES_MAX];
     unsigned  k = ck->types[type].kind;
-    if (k == TY_WCHAN || k == TY_RCHAN || k == TY_CELL || type_lendable(&ck->types[type])) {
+    if (k == TY_WCHAN || k == TY_RCHAN || k == TY_CELL || k == TY_PROGRAM
+        || type_lendable(&ck->types[type]))
+    {
         uint32_t role = k == TY_WCHAN ? 1 : k == TY_RCHAN ? 2 : 3;
         return record(w, e, BUILTIN, result, op, role * 65536u + CAP);
     }
@@ -1806,8 +1817,10 @@ static bool record_message(
         uint32_t role = ck->types[ck->types[type].a].kind == TY_WCHAN ? 5 : 6;
         return record(w, e, BUILTIN, result, op, role * 65536ll + ty);
     }
-    if (k == TY_OPT && ck->types[ck->types[type].a].kind == TY_CAP
-        && ck->types[ck->types[type].a].a == CAP_MEMORY)
+    if (k == TY_OPT
+        && (ck->types[ck->types[type].a].kind == TY_PROGRAM
+            || (ck->types[ck->types[type].a].kind == TY_CAP
+                && ck->types[ck->types[type].a].a == CAP_MEMORY)))
         return record(w, e, BUILTIN, result, op, 7 * 65536u + ty);
     if (fixed_message(w, type)) {
         if (send)
@@ -1908,9 +1921,14 @@ static bool receive_sized(
 /* A value entry uses the first message. The upper bits describe
  * the same attachment slots as a channel receive. First-message
  * imports also check the direction supplied by Bedrock. */
-static bool value_argument(struct writer* w, uint32_t type, uint32_t* direction) {
-    uint32_t shape = 0;
-    if (!byte_message(w->ck, type)) {
+static bool value_argument(struct writer* w, uint32_t type, uint64_t* direction) {
+    uint32_t           shape = 0;
+    const struct type* item = &w->ck->types[type];
+    if (item->kind == TY_PROGRAM)
+        shape = (1u << 20) | 3;
+    else if (item->kind == TY_OPT && w->ck->types[item->a].kind == TY_PROGRAM)
+        shape = (1u << 20) | 7;
+    else if (!byte_message(w->ck, type)) {
         const struct tinfo* info = tinfo_get(w->st, type, 0);
         bool                checked = false;
         if (w->ck->types[type].kind != TY_REC || info->shape > SH_HELD || !info->size
@@ -1919,7 +1937,7 @@ static bool value_argument(struct writer* w, uint32_t type, uint32_t* direction)
             || !record_roles(w, type, &shape, &checked, true))
             return false;
     }
-    *direction = 4 + 16 * shape;
+    *direction = 4 + 16ull * shape;
     return true;
 }
 
@@ -2261,7 +2279,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
          * one cell. An unexported pair still has no outside waiter. */
         if (!shared && depth <= SYS_CHANNEL_DEPTH) {
             uint32_t base = k == TY_OPT ? ck->types[elem].a : elem;
-            if (type_lendable(&ck->types[base]))
+            if (type_lendable(&ck->types[base]) || ck->types[base].kind == TY_PROGRAM)
                 shared = true;
             if (k == TY_REC && has_handle(w->st, elem)) {
                 uint32_t shape = 0;
@@ -2275,7 +2293,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         }
         if (!shared
             && (ck->types[elem].kind == TY_WCHAN || ck->types[elem].kind == TY_RCHAN
-                || ck->types[elem].kind == TY_CELL || type_lendable(&ck->types[elem])))
+                || ck->types[elem].kind == TY_CELL || ck->types[elem].kind == TY_PROGRAM
+                || type_lendable(&ck->types[elem])))
             return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
@@ -2309,9 +2328,11 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             }
             if (k == TY_OPT
                 && (ck->types[ck->types[elem].a].kind == TY_WCHAN
-                    || ck->types[ck->types[elem].a].kind == TY_RCHAN))
+                    || ck->types[ck->types[elem].a].kind == TY_RCHAN
+                    || ck->types[ck->types[elem].a].kind == TY_PROGRAM))
             {
-                uint32_t role = ck->types[ck->types[elem].a].kind == TY_WCHAN ? 5 : 6;
+                uint32_t base = ck->types[ck->types[elem].a].kind;
+                uint32_t role = base == TY_WCHAN ? 5 : base == TY_RCHAN ? 6 : 7;
                 return record(w, e, LITERAL, INT, 0, depth)
                     && record(
                            w, e, BUILTIN, type, FIXED_CHANNEL, role * 65536ll + wire_type(w, elem));
@@ -2765,7 +2786,8 @@ static bool spawn_program(struct writer* w, uint32_t n) {
     uint32_t           end = word ? nodes[word].next : nodes[call].b;
     uint32_t           arg = ck->types[ck->ntype[head]].a;
     const struct type* ty = &ck->types[arg];
-    uint32_t           direction = 0, kind = UNIT;
+    uint64_t           direction = 0;
+    enum kind          kind = UNIT;
     if (ty->kind == TY_WCHAN || ty->kind == TY_RCHAN)
         direction = ty->kind == TY_WCHAN ? 1 : 2;
     else if (arg != TY_UNIT) {
@@ -2792,9 +2814,16 @@ static bool spawn_program(struct writer* w, uint32_t n) {
         memcpy(metadata + size, tok_text(ck, tok), len);
         size += SYS_NAMESPACE_NAME;
     }
+    bool prepared = ck->types[ck->ntype[head]].kind == TY_PROGRAM;
     return expression(w, head) && text(w, e, STRING, STR, metadata, size)
         && (!end || (value(w, end, arg, false) && transfer(w, end)))
-        && record(w, e, SPAWN_PROG, wire_type(w, ck->ntype[n]), kind, direction);
+        && record(
+               w,
+               e,
+               prepared ? SPAWN_PREPARED : SPAWN_PROG,
+               wire_type(w, ck->ntype[n]),
+               kind,
+               direction);
 }
 
 /* The low nibble holds the argument count. Each following nibble
@@ -2877,10 +2906,12 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             kind = SYS_OBJ_CHANNEL;
         else if (item->kind == TY_CELL)
             kind = SYS_OBJ_CELL;
+        else if (item->kind == TY_PROGRAM)
+            kind = SYS_OBJ_PROGRAM;
         else if (wire_type(w, t) == U32)
             kind = 12;
         else if (wire_type(w, t) == BYTE)
-            kind = 13;
+            kind = 11; /* byte, distinct from SYS_OBJ_PROGRAM */
         else if (wire_type(w, t) == BOOL)
             kind = 14;
         else if (
@@ -3521,8 +3552,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
             else if (
-                k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
-                && !is_lent(w->st, a->b))
+                k == TY_PROGRAM
+                || (k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
+                    && !is_lent(w->st, a->b)))
                 ends[count] = 3;
             else if (k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))
                 chunks[count] = wire_type(w, ck->types[inner].a);
@@ -4562,7 +4594,13 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
             uint32_t arg = program_arg(ck, ck->root);
             if (!byte_message(ck, arg)) {
                 uint8_t  schema[SCHEMA_BYTES_MAX];
-                uint32_t len = message_schema(w, arg, schema);
+                uint32_t len;
+                if (ck->types[arg].kind == TY_PROGRAM)
+                    len = shape_write(ck, TY_U64, schema);
+                else if (ck->types[arg].kind == TY_OPT)
+                    len = shape_write(ck, type_new(ck, TY_OPT, TY_U64, 0), schema);
+                else
+                    len = message_schema(w, arg, schema);
                 if (!len || !text(w, fn, MESSAGE_SCHEMA, STR, schema, len))
                     return false;
             }

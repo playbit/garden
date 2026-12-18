@@ -1889,8 +1889,16 @@ static int64_t bindable(struct cell* c, uint64_t handle) {
             return pager->depth ? (int64_t)k->object : SYS_E_INVALID;
         }
         k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
-        if (!k || k->object != system_assets)
+        if (!k)
             return SYS_E_INVALID;
+        if (k->object != system_assets) {
+            /* Init can already delegate these bytes. Restrict a retained
+             * catalog to one frozen, init-funded leaf. No nested bindings. */
+            const struct object* o = object_at(k->object);
+            if (c != bedrock_init_cell || o->owner != c->charged || o->bound
+                || !(k->rights & SYS_RIGHT_TRANSFER) || frozen_asset(c, handle) < 0)
+                return SYS_E_RIGHTS;
+        }
     }
     return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object : SYS_E_RIGHTS;
 }

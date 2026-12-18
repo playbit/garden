@@ -179,12 +179,27 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   true
 }
 
+-- The target precedes the metadata and the single evaluated
+-- argument. Pass exactly one selector, even across suspension.
+-- A single Program has the same zero placeholder as a field.
 fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let dst = aggregate.slot f s 16
-  if op.op == input.SPAWN_PROG then {
+  if op.op == input.SPAWN_PROG || op.op == input.SPAWN_PREPARED then {
     var slots = arr input.MESSAGE_FIELDS int
     if op.id != 0 && !input.tasks.grants p.table op.id op.imm slots then return false
     if op.imm == 0 then put s (aggregate.literal f s 0)
+    if s.count < 3 then return false
+    if op.id == input.CAP then {
+      let addr = aggregate.slot f s 8
+      aggregate.store_value f s addr (take s)
+      put s addr
+    }
+    let i = s.count - 3
+    let zero = aggregate.literal f s 0
+    if op.op == input.SPAWN_PREPARED then {
+      s.extra[i] = s.stack[i]
+      s.stack[i] = zero
+    } else s.extra[i] = zero
     put s (aggregate.literal f s op.imm)
     boot_layout f s p op.id slots
     if !invoke f s p.spawnprog 9 input.STR then return false
@@ -298,7 +313,10 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   put s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape })
   put s (aggregate.literal f s sig.arg_len)
   boot_layout f s p ty slots
-  invoke f s p.argument 9 input.UNIT
+  put s (aggregate.literal f s (p.direction / input.tasks.PROGRAM_BITS))
+  if !invoke f s p.argument 10 input.UNIT then return false
+  if ty == input.CAP then s.path.slots[1] = aggregate.read f s s.path.slots[1] input.CAP
+  true
 }
 
 fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {

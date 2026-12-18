@@ -230,7 +230,8 @@ def exercise(profile):
         rebuilt = bytearray(prepared)
         rebuilt[288:320] = original[288:320]
         count = struct.unpack_from("<I", rebuilt, 136)[0]
-        rebuilt[140:172] = sha256(b"GRDNBOOT3" + rebuilt[40:140] + rebuilt[256:256+64*count]).digest()
+        rebuilt[140:172] = sha256(b"GRDNBOOT4" + rebuilt[40:140] + rebuilt[256:256+64*count]
+                                  + rebuilt[204:205] + rebuilt[172:172+2*count]).digest()
         for observation in (candidate + candidate + current + prepared,
                             running + candidate + prepared + prepared,
                             running + candidate + current + rebuilt):
