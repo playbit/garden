@@ -1296,8 +1296,10 @@ python3 -Bu tests/source-runtime.py
    Both tests use disposable profiles.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. Use `python3 tests/compiler/cycles.py` for individual
-passes on Apple silicon.
+verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
+compares Hello, Home startup and opening Sketch. Both scripts alternate
+the order and print ten pairs after warm-up. Use
+`python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 
 ### Sketch
 
