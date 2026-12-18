@@ -297,27 +297,35 @@ void program_release(uint32_t object, uint32_t rights) {
     }
 }
 
+/* Read the exact entry held by a Program or found in a live scope. */
+static int64_t program_read(uint32_t object, struct program_binary* out) {
+    const struct program_row* r = row(object + 1);
+    if (r->content)
+        return SYS_E_INVALID;
+    const struct program_image* p = image(r->image);
+    *out = (struct program_binary){
+        .object = p->memory, .size = p->size, .blocks = p->blocks, .assets = p->assets
+    };
+    trailer(p, &out->interface);
+    return object;
+}
+
 int64_t program_lookup(struct cell* c, const struct sys_cell_spawn* a, struct program_binary* out) {
-    uint32_t entry = c->program;
     if (a->binary) {
         struct cap* k = cap_lookup(&c->caps, a->binary, SYS_OBJ_PROGRAM);
         if (!k || !(k->rights & SYS_RIGHT_READ))
             return SYS_E_RIGHTS;
-        entry = k->object + 1;
+        if (memcmp(a->key.code, (const uint8_t[32]){ 0 }, 32))
+            return SYS_E_INVALID;
+        return program_read(k->object, out);
     }
-    uint64_t scope = a->binary ? UINT64_C(1) << row(entry)->index : row(entry)->scope;
-    for (uint32_t i = row(entry)->first; i; i = row(i)->next) {
+    const struct program_row* owner = row(c->program);
+    for (uint32_t i = owner->first; i; i = row(i)->next) {
         const struct program_row* r = row(i);
-        if (!(scope & (UINT64_C(1) << r->index)) || r->content)
+        if (!(owner->scope & (UINT64_C(1) << r->index)) || r->content)
             continue;
-        const struct program_image* p = image(r->image);
-        if (memcmp(p->id.code, a->key.code, 32))
-            continue;
-        *out = (struct program_binary){
-            .object = p->memory, .size = p->size, .blocks = p->blocks, .assets = p->assets
-        };
-        trailer(p, &out->interface);
-        return i - 1;
+        if (!memcmp(image(r->image)->id.code, a->key.code, 32))
+            return program_read(i - 1, out);
     }
     return SYS_E_INVALID;
 }

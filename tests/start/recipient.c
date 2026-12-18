@@ -26,34 +26,35 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(e->ncaps == (boot->boot_cap ? 4 : 3));
     if (!boot->boot_cap)
         cell_assert((e->entry_kinds & 15) == SYS_OBJ_PROGRAM);
-    struct sys_program_key keys[2];
-    cell_assert(e->size == sizeof keys);
-    memcpy(keys, e->payload, sizeof keys);
+    uint8_t type[32];
+    cell_assert(e->size == sizeof type);
+    memcpy(type, e->payload, sizeof type);
     struct sys_attachment args[3];
     for (uint32_t i = 1; i < e->ncaps; i++)
         args[i - 1] = (struct sys_attachment){ e->caps[i], SYS_RIGHT_SAME, SYS_CAP_MOVE };
     struct sys_cell_spawn a = {
         .slot = SYS_CELL_ANY,
         .binary = e->caps[0],
-        .key = target.key,
-        .payload = (uintptr_t)keys,
-        .bytes = sizeof keys,
+        .payload = (uintptr_t)type,
+        .bytes = sizeof type,
         .caps = (uintptr_t)args,
         .ncaps = e->ncaps - 1
     };
+    memcpy(a.key.boot, target.key.boot, sizeof a.key.boot);
     cell_event_done();
     int64_t payload[2] = { 0 };
     if (!boot->boot_cap) {
         a.payload = (uintptr_t)payload;
         a.bytes = sizeof payload;
         memcpy(a.name, "play", 5);
-        /* Even a reachable worker is not the supplied entry. */
-        a.key = keys[1];
+        /* The handle is the entire target. The structural type still matters. */
+        memcpy(a.key.boot, type, sizeof type);
+        a.key.code[0] = 1;
         cell_assert(start(&a) == SYS_E_INVALID);
-        a.key = keys[0];
+        a.key.code[0] = 0;
         a.key.boot[0] ^= 1;
         cell_assert(start(&a) == SYS_E_INVALID);
-        a.key = keys[0];
+        a.key.boot[0] ^= 1;
         a.ram_share = SYS_BLOCK_SIZE;
         cell_assert(start(&a) == SYS_E_RIGHTS);
         a.ram_share = 0;

@@ -28,11 +28,21 @@ static void drop(int64_t h) {
     cell_assert(cell_cap_drop(h) == 0);
 }
 
+static struct sys_program_key wanted;
+
+static void target(struct sys_program_key key) {
+    wanted = key;
+    a.key = key;
+#ifdef SYS_OBJ_PROGRAM
+    memset(a.key.code, 0, sizeof a.key.code);
+#endif
+}
+
 static int64_t request(void) {
 #ifdef SYS_OBJ_PROGRAM
-    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
+    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&wanted, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
 #else
-    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, 0, 0, 0, 0, 0);
+    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&wanted, 0, 0, 0, 0, 0);
 #endif
     cell_assert(h > 0);
     return h;
@@ -120,7 +130,7 @@ static void finish(int64_t first, int64_t second) {
 
 void cell_main(const struct sys_boot_info* b) {
     (void)b;
-    a.key = leaf;
+    target(leaf);
     a.slot = SYS_CELL_ANY;
     a.payload = (uintptr_t)&value;
     a.bytes = 8;
@@ -131,7 +141,7 @@ void cell_main(const struct sys_boot_info* b) {
     SAY("ABANDONED\n");
 #ifdef SYS_OBJ_PROGRAM
     /* A status-only caller would leave an unexpected Program held. */
-    cell_assert(hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, 0, 0, 0, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&wanted, 0, 0, 0, 0, 0) == SYS_E_INVALID);
     full_reply();
 #endif
     int64_t token = get();
@@ -152,10 +162,10 @@ void cell_main(const struct sys_boot_info* b) {
     a.binary = (uint64_t)token;
     a.key.code[0] ^= 1;
     cell_assert(start() == SYS_E_INVALID);
-    a.key = leaf;
+    target(leaf);
     a.key.boot[0] ^= 1;
     cell_assert(start() == SYS_E_INVALID);
-    a.key = leaf;
+    target(leaf);
     a.assets = (uint64_t)token;
     cell_assert(start() == SYS_E_RIGHTS);
     a.assets = 0;
@@ -191,14 +201,14 @@ void cell_main(const struct sys_boot_info* b) {
             drop((int64_t)a.binary);
     }
     for (unsigned pass = 0; pass < 4; pass++) {
-        a.key = (pass == 0 || pass == 3) ? leaf : wide;
+        target((pass == 0 || pass == 3) ? leaf : wide);
         SAY("PREPARE NS\n");
         uint64_t before = now();
         for (unsigned i = 0; i < 25; i++)
             drop(get());
         report(before);
     }
-    a.key = sleeper;
+    target(sleeper);
     for (unsigned i = 0; i < 50; i++)
         drop(get());
     for (unsigned i = 0; i < 100; i++) {
