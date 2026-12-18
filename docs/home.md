@@ -1067,11 +1067,25 @@ flowchart LR
     color --> draw
 ```
 
-**Icons.** The 16-unit icons of the design in one atlas image, drawn 4
-pixels to a unit (`tools/ui-assets/`), each a BOX of 16 units whose
-image paint's source is its 64-pixel cell: the compositor scales it to the
-display's pixels, so an icon is as sharp as the display at any scale up
-to 4.
+**Icons.** Icons and text follow the same display scale. A 16-unit
+[`ui.icon`](../src/std/ui.g) uses a Box with image paint. At 2×
+the painter samples a 64×64 tile of the raster atlas into 32×32 pixels.
+At 4× it draws one source pixel per display pixel. Inter and Noto CJK
+use glyph outlines evaluated at the requested size. The kit also draws
+[vector artwork](../src/std/ui/vector.g) through the outline renderer.
+The [first-use plan](scene.md#icons-on-first-use) preserves that choice
+of artwork and the existing appearance.
+
+```mermaid
+flowchart LR
+    F[Home frame] --> I[16-unit icon]
+    F --> T[Inter label]
+    I -->|64 px tile| A[Image paint]
+    T -->|Glyph run| O[Outline coverage]
+    V[Vector magnifier] -->|Path| O
+    A --> D[Scaled display]
+    O --> D
+```
 
 **Images.** `std.ui.image` shows an image of the program's own: its
 pixels in a Memory object, four bytes a pixel, sent to the compositor

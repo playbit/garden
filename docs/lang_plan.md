@@ -281,15 +281,13 @@ code into `std` need not put it in every cell. Preserve the selected
 [runtime and executable identities](source-build.md#where-a8g-and-g2-meet)
 when different revisions run together.
 
-Keep each executable complete and statically linked. A G namespace
-organizes source. It requires no installed library or runtime binding.
-After [N7](native_compiler_plan.md#keep-placement-separate-from-relocation),
-compare independent function placement, immutable data layout and
-eliminating redundant code [in parallel](shared-code.md#plan-after-n7).
-Measure a desktop, concurrent revisions and a dedicated device.
-Try one extra frozen range only if the estimates justify a live test.
-Require a net resident saving, independent reclamation and offline
-starts with the same [prepared selection](system.md#retaining-a-selection).
+Keep flat executables and reuse their immutable pages across starts.
+The [N7 studies](shared-code.md#plan-after-n7) favor ordinary blob
+constants for generated tables and [smaller functions](native_compiler_plan.md#smaller-native-functions).
+Namespaces organize source without imposing placement boundaries.
+Leave cross-program mappings out of the production plan. Measure
+[reuse between revisions](shared-code.md#reuse-between-revisions)
+with independent builds before considering any changes to Bedrock.
 
 ## Other deferred work
 

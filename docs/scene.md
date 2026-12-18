@@ -887,13 +887,29 @@ the protocol library so clients need no host implementation.
   outstanding. Delete duplicate records and manual slot encoding as
   their last callers move.
 
-**Independent kit work.** Opening a remote kit window currently builds
-and sends the [icon atlas](../src/std/ui/icons.g) even when the window
-never displays an icon. Arrange for the first use of an icon to bring
-in the atlas before its first referencing frame. Check an icon-free
-program's reachable code and resource traffic, a first icon added
-after several frames, repeated use and Home's local display path.
-Keep this choice out of program entry arguments.
+### Icons on first use
+
+Today [`windowon`](../src/std/ui.g) expands, hashes and sends the
+[icon atlas](../src/std/ui/icons.g) on every remote window open.
+Home constructs it locally. The black and white tiles occupy 2.5 MiB
+of RGBA8 pixels. The [scene store](../src/std/scene/store.g) can
+reuse a matching resource after verification. That still leaves the
+client's work and the host's hash check on the opening path.
+
+**Target.** Let the first use of `ui.icon` acquire the ordinary image
+resource. Make it available before the first referencing frame, once
+per connection, including when layout repeats or the ring fills.
+A program with no reachable `ui.icon` call should omit the atlas
+builder and its [compressed blob](shared-code.md#generated-data).
+Check compiled dependencies separately from observed resource traffic.
+
+Keep the public icon call and scene protocol. Use the same ownership
+rule for local Home and remote clients. Remove the startup hash argument
+and special handoff when their callers move. Exercise an icon-free window,
+a first icon after several frames, repeated use, replacement and release.
+Compare pixels at several scales, first frame time, allocation and bytes
+sent. A [vector icon](../src/tests/ui_assets.g) can already use outline
+coverage when the original artwork supplies a path.
 
 ## 4) What it costs
 
