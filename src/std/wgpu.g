@@ -1129,21 +1129,23 @@ fn room n int = {
   if FRAME_MAX - len < n then fail "more than a frame of commands in the batch: a program that appends that many between two calls that send them calls wgpu.flush between"
 }
 
--- A Transfer struct of n bytes into the batch, and zeros to the next
--- multiple of 8, which is where the wire has the next piece.
+-- A Transfer struct of n bytes into the batch.
 fn put v, n int = {
-  let m = pad8 n
   store batch[0..FRAME_MAX] len v
-  for i in len + n..len + m { batch[i] = 0 }
-  len = len + m
+  advance n
 }
 
--- A string's or an array's bytes into the batch, and zeros to the next
--- multiple of 8.
+-- A string's or an array's bytes into the batch.
 fn text s str = {
   blit batch[len..len + s.len] s
-  for i in len + s.len..len + pad8 s.len { batch[i] = 0 }
-  len = len + pad8 s.len
+  advance s.len
+}
+
+-- Pad the n bytes just written with zeros up to the next wire piece.
+fn advance n int = {
+  let end = len + pad8 n
+  for i in len + n..end { batch[i] = 0 }
+  len = end
 }
 
 -- The size of the command that began at start, into its first 8 bytes.

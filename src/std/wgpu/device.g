@@ -115,8 +115,7 @@ fn createpipelinelayout g ref Gpu, device Device, layouts view BindGroupLayout -
   put Make { cmd = CmdDeviceCreatePipelineLayout, self = device.id, result = h } 24
   put PipelineLayoutDesc { label = nolabel (), layouts = u64 layouts.len } 40
   for i in 0..layouts.len { store batch[0..FRAME_MAX] (len + 4 * i) layouts[i].id }
-  for i in len + 4 * layouts.len..len + pad8 (4 * layouts.len) { batch[i] = 0 }
-  len = len + pad8 (4 * layouts.len)
+  advance (4 * layouts.len)
   done start
   PipelineLayout { h.id }
 }
