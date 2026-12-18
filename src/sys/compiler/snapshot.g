@@ -23,13 +23,16 @@ type Definition = rec
   first int,
   node u32,
   count int,
-  ns int
+  ns int,
+  token int,
+  sibling int
 
 type Namespace = rec
   start int,
   end int,
-  entries int,
-  lines int
+  depth int,
+  first int,
+  last int
 
 type Snapshot = rec
   table cap Memory,
@@ -213,12 +216,14 @@ fn read s ref Snapshot, data str, root str -> str = {
 fn namespaces s ref Snapshot, data str -> str = {
   var slots = arr 2048 u32
   push s.spaces Namespace { }
-  push s.spaces Namespace { }
+  push s.spaces Namespace { depth = 1 }
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     var ns = 1
+    var depth = 0
     for j in d.name..d.end {
       if data[j] != 46 then continue
+      depth = depth + 1
       let prefix = data[d.name..j + 1]
       if lex.same prefix "prelude." then return "reserved prelude namespace"
       let hash = sha256 prefix
@@ -231,11 +236,65 @@ fn namespaces s ref Snapshot, data str -> str = {
       if slots[at_slot] == 0 then {
         if s.spaces.len == 1024 then return "more than 1024 namespaces"
         slots[at_slot] = u32 s.spaces.len
-        push s.spaces Namespace { start = d.name, end = j + 1 }
+        push s.spaces Namespace { start = d.name, end = j + 1, depth = depth }
       }
       ns = int slots[at_slot]
     }
     s.definitions[i].ns = ns
+    let last = s.spaces[ns].last
+    if last == 0 then s.spaces[ns].first = i + 1 else s.definitions[last - 1].sibling = i + 1
+    s.spaces[ns].last = i + 1
+  }
+  ""
+}
+
+-- Source visits directories breadth first and files in byte order.
+-- The root definitions share prelude.g with no directory above it.
+fn before data str, a Namespace, b Namespace -> bool = {
+  if a.depth != b.depth then return a.depth < b.depth
+  let x = if a.end == 0 then "prelude." else data[a.start..a.end]
+  let y = if b.end == 0 then "prelude." else data[b.start..b.end]
+  for i in 0..x.len {
+    if i == y.len then return false
+    if x[i] != y[i] then return x[i] < y[i]
+  }
+  x.len < y.len
+}
+
+fn file s ref Snapshot, input ref parse.Input, p ref parse.Parser, ns Namespace -> str = {
+  let data = input.source
+  var line = 1
+  var count = 0
+  var member = ns.first
+  while member != 0 {
+    let i = member - 1
+    let d = s.definitions[i]
+    let obj = s.objects[d.text]
+    p.pos = d.token
+    p.site = parse.Site { ns.start, ns.end, obj.start + 1, line }
+    parse.file p input
+    if p.fault != parse.OK then return "invalid stored syntax"
+    if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
+    var start = d.end
+    while start > d.name && data[start - 1] != 46 { start = start - 1 }
+    let word = parse.spelling input (int p.nodes[int p.first].token)
+    if !lex.same word data[start..d.end] then return "wrong stored definition name"
+    s.definitions[i].node = p.first
+    line = line + 1
+    for b in data[obj.start + 1..obj.end] { if b == 10 then line = line + 1 }
+    count = count + 1
+    member = d.sibling
+    if count > 4096 then {
+      if member != 0 then {
+        let next = s.definitions[member - 1]
+        p.site.source = s.objects[next.text].start + 1
+        p.site.line = line
+        p.pos = next.token
+        while parse.kind p input == lex.Comment { p.pos = p.pos + 1 }
+      }
+      parse.entries_limit p
+      return "invalid stored syntax"
+    }
   }
   ""
 }
@@ -248,13 +307,14 @@ fn namespaces s ref Snapshot, data str -> str = {
 fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = {
   let error = namespaces s data
   if error.len != 0 then return error
-  for d in s.definitions {
+  for index in 0..s.definitions.len {
+    let d = s.definitions[index]
     let obj = s.objects[d.text]
-    if s.spaces[d.ns].entries > 0 then {
+    if s.spaces[d.ns].first != index + 1 then {
       u.extra_ends = u.extra_ends + 1
       u.bytes = u.bytes + 1
     }
-    s.spaces[d.ns].entries = s.spaces[d.ns].entries + 1
+    s.definitions[index].token = u.tokens.len
     let first = u.tokens.len
     let why = lex.scan_at u data[obj.start + 1..obj.end] (obj.start + 1)
     if why.len != 0 then return why
@@ -262,27 +322,21 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
       if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
     }
   }
-  for i in 1..s.spaces.len { s.spaces[i].entries = 0 }
+  var files = buffer 1024 int
+  for i in 1..s.spaces.len {
+    if s.spaces[i].first == 0 then continue
+    var j = files.len
+    push files i
+    while j > 0 && before data s.spaces[i] s.spaces[files[j - 1]] {
+      files[j] = files[j - 1]
+      j = j - 1
+    }
+    files[j] = i
+  }
   var input = parse.Input { data, u.tokens[0..u.tokens.len] }
-  for i in 0..s.definitions.len {
-    let member = s.definitions[i]
-    let ns = s.spaces[member.ns]
-    let obj = s.objects[member.text]
-    p.site = parse.Site { ns.start, ns.end, obj.start + 1, ns.lines + 1, ns.entries }
-    parse.file p input
-    if p.fault != parse.OK then return "invalid stored syntax"
-    if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
-    let d = s.definitions[i]
-    var start = d.end
-    while start > d.name && data[start - 1] != 46 { start = start - 1 }
-    let word = parse.spelling input (int p.nodes[int p.first].token)
-    if !lex.same word data[start..d.end] then return "wrong stored definition name"
-    s.definitions[i].node = p.first
-    var lines = ns.lines + 1
-    for b in data[obj.start + 1..obj.end] { if b == 10 then lines = lines + 1 }
-    s.spaces[d.ns].lines = lines
-    s.spaces[d.ns].entries = ns.entries + 1
-    p.pos = p.pos + 1
+  for i in files {
+    let why = file s input p s.spaces[i]
+    if why.len != 0 then return why
   }
   var source = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len], stored = true }
   var out = render.Output { }
