@@ -1,10 +1,10 @@
 # 2026-12-17, smooth corners, Mac window presentation
 
-On the direct Mac window path, rounded clips had a median paired
+In the first 12 pairs on the direct Mac window path, rounded clips had a median paired
 change of 0 µs in the compositor. For 1,000 rounded boxes the paired
 change was +2.5 µs, for 100 shadows −9.5 µs. Both square and rounded
 1,000-box scenes stayed within the 4 ms turn budget on every measured
-frame with the smooth shader in the first 12 pairs. The spread is
+frame with the smooth shader. The spread is
 large compared with most of the differences. In a separate run under
 heavier load, both builds missed the budget.
 
@@ -113,3 +113,26 @@ shadows and +81.5 µs for the clip. The clip took longer in three of
 four pairs, with changes from −1,857 to +229 µs. The worst square
 and rounded turns were 6.989 and 4.896 ms circular, 2.767 and
 1.583 ms smooth. None of these sittings measured an idle Mac.
+
+## Lower load with the stock runner
+
+With local activity down, the one-minute load average went from 7.77
+to 4.28. We compared `90dc22aa` against `cd806388` on the same Mac,
+same direct 120 Hz window, without readback or the temporary timing
+instrumentation. Both builds used the same stock runner, kernel,
+GPU cell and benchmark. After a warmup pair we ran eight alternating
+pairs and extended the sample by 16 because of the spread. All 24
+pairs are included. Turn times are in microseconds as above. The
+last two columns give the slowest individual turns.
+
+| Scene | Circular | Smooth | Paired change | Range of changes | Smooth faster | Worst circular | Worst smooth |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 square boxes | 235.5 | 224.5 | −11.5 | −424 to +341 | 14/24 | 867 | 1,062 |
+| 1,000 rounded boxes | 233.5 | 224.5 | −7.5 | −419 to +373 | 13/24 | 884 | 925 |
+| 100 shadows | 74 | 73 | −1 | −138 to +112 | 12/24 | 376 | 302 |
+| 100 boxes under a rounded clip | 78.5 | 81.5 | +1.5 | −179 to +150 | 11/24 | 347 | 552 |
+
+Across all scenes, 46 of 6,744 circular frames and 49 of 6,744
+smooth frames took at least one refresh from tick to Dawn present.
+The timing differences are small beside the variation between boots.
+The clip cost seen under heavy load did not recur at that magnitude.
