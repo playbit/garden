@@ -154,7 +154,7 @@ fn collect t ref types.Table, s ref types.Source, fields ref buffer u32, roots r
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let before = t.items.len
     let ty = types.read t s n.a 0
-    types.expand t s fields ty before
+    types.expand t s fields ty before types.Stored
     if t.error.len != 0 then return
     var w = Writer { }
     write w t s fields[0..fields.len] fields[0]

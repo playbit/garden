@@ -284,9 +284,11 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
   0
 }
 
+-- Field storage follows the syntax node budget, including concrete
+-- type instances. Only the boot hash counts all fields as hash edges.
 -- The root occupies slot zero and is not an edge.
 fn append_field t ref Table, values ref buffer u32, ty u32 = {
-  if values.len > 524288 then fail t "too many field references" else push values ty
+  if values.len > lex.MAX then fail t "too many field references" else push values ty
 }
 
 fn fields t ref Table, s ref Source, values ref buffer u32, head u32, bindings u32 = {
@@ -308,12 +310,14 @@ fn signature t ref Table, values ref buffer u32, head u32 = {
   }
 }
 
+type Purpose = enum#byte Boot#0 | Stored#1
+
 -- A type argument participates in nominal identity, but only its use
 -- in a field contributes to the boot graph. Use the edges themselves
 -- as a queue. A nonzero first offset marks an expanded type.
 -- Slot zero is the next root. Reuse previously expanded fields
 -- without walking earlier roots again.
-fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int = {
+fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int, purpose Purpose = {
   normalize t s start
   if t.error.len != 0 then return
   if values.len == 0 then push values 0
@@ -346,6 +350,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int 
         signature t values x.b
       }
       Cap => { }
+      Prog => { if purpose == Boot then append_field t values x.a }
       _ => { if x.a != 0 then append_field t values x.a }
     }
     t.items[id].first = u32 first

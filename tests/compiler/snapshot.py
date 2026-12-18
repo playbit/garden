@@ -229,13 +229,17 @@ fn unchecked = { let _ = sourceof invalid }
         batch = ", ".join(f"f{i} int" for i in range(1, 257))
         huge = ", ".join(f"x{i} Batch (arr {i} T)" for i in range(1, 257))
         many = ", ".join(f"y{i} Huge (arr {i} byte)" for i in range(1, 9))
-        (tree / "probe.g").write_text(f"""type Handle K = rec id u32
+        large = f"""type Handle K = rec id u32
 type Batch T = rec {batch}
 type Huge T = rec {huge}
 type Many = rec {many}
-fn main h Handle Many = {{ }}
-""")
+"""
+        (tree / "probe.g").write_text(large + "fn main h Handle Many = { }\n")
         yield "unused", "probe.main", freeze(tree, "probe.main")
+        # The stored Program identity is independent of the argument
+        # graph, even when expanding that graph would exceed the budget.
+        (tree / "probe.g").write_text(large + "persist saved prog Many\nfn main = { let _ = saved }\n")
+        yield "saved", "probe.main", freeze(tree, "probe.main")
         # 128 records and 128 program signatures form a single boot
         # component with two pairs of structurally equivalent classes.
         fields = ", ".join(f"x{i} prog R{i}" for i in range(127))
