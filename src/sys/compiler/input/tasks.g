@@ -14,15 +14,56 @@ fn words t ref layout.Table, id int -> bool = {
 
 fn fixed_result t ref layout.Table, id int -> bool = {
   let item = t.types[id]
-  pair t id || (item.kind == layout.VARIANT || item.kind == layout.RECORD) && item.flat && item.size > 0
+  if item.flat then return (item.kind == layout.VARIANT || item.kind == layout.RECORD) && item.size > 0
+  owners t id > 0
 }
 
-fn pair t ref layout.Table, id int -> bool = {
-  let r = t.types[id]
-  if r.kind != layout.RECORD || r.size != 16 || r.count != 2 then return false
-  let a = t.fields[r.first]
-  let b = t.fields[r.first + 1]
-  a.offset == 0 && b.offset == 8 && (a.ty == BOOL || a.ty == INT || a.ty == CAP) && (b.ty == INT || b.ty == CAP)
+type OwnerPath = rec
+  next int,
+  end int,
+  base int,
+  guard int
+
+-- The scheduler can discard a completed task without awaiting it.
+-- Each of the first eight words has a nibble. 0 is plain data, 1 owns a
+-- handle, and 2 + tag word checks a preceding optional before drop.
+-- A nested tag has its own dependency, stored as 9 + outer tag word.
+fn owners t ref layout.Table, id int -> int = {
+  let item = t.types[id]
+  if item.kind != layout.RECORD || item.shape != 1 || item.pack != 0 then return 0
+  var path = arr 64 OwnerPath
+  path[0] = OwnerPath { item.first, item.first + item.count, 0, (if item.optional then 2 else 1) }
+  var depth = 1
+  var mask = 0
+  while depth > 0 {
+    let d = depth - 1
+    let i = path[d].next
+    if i == path[d].end then {
+      depth = d
+      continue
+    }
+    path[d].next = i + 1
+    let field = t.fields[i]
+    let child = t.types[field.ty]
+    if child.flat then continue
+    let offset = path[d].base + field.offset
+    var guard = path[d].guard
+    if offset % 8 != 0 || offset + child.size > item.size then return 0
+    if field.ty == CAP then {
+      if offset >= 64 then return 0
+      mask = mask + int (u64 guard << u64 (offset / 8 * 4))
+      continue
+    }
+    if child.kind != layout.RECORD || child.shape != 1 || child.pack != 0 || depth == path.len then return 0
+    if child.optional then {
+      if offset >= 56 then return 0
+      if guard != 1 then mask = mask + int (u64 (guard + 7) << u64 (offset / 8 * 4))
+      guard = 2 + offset / 8
+    }
+    path[depth] = OwnerPath { child.first, child.first + child.count, offset, guard }
+    depth = depth + 1
+  }
+  mask
 }
 
 type FieldPath = rec next int, end int, base int

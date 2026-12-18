@@ -13,6 +13,7 @@ const VARIANT int = 9
 const TUPLE int = 10
 const PACK int = 11
 const OPTIONAL_PACK int = 12
+const OWNED_OPT int = 13
 const FIRST int = 16
 const TYPES int = 1024
 
@@ -29,6 +30,7 @@ type Type = rec
   movable bool,
   shape int,
   borrowed bool,
+  optional bool,
   pack int,
   parts int,
   stride int,
@@ -170,6 +172,7 @@ fn resolve t ref Table, id int -> int = {
     if item.pack == OPTIONAL_PACK && (item.count != 2 || t.fields[item.first].ty != input.BOOL || t.types[t.fields[item.first + 1].ty].parts == 0) then return -1
     item.parts = parts
   }
+  if item.optional && (item.shape != 1 || item.count != 2 || t.fields[item.first].ty != input.BOOL || t.fields[item.first + 1].offset != 8) then return -1
   if item.size != (if item.shape >= 3 then n else round n a) then return -1
   if item.shape >= 3 then {
     if item.kind != RECORD || item.count == 0 then return -1
@@ -223,10 +226,10 @@ fn read t ref Table, data str -> bool = {
     if x.op == input.TYPE then {
       let k = x.id
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false
-      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT && k != TUPLE && k != PACK && k != OPTIONAL_PACK then return false
+      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT && k != TUPLE && k != PACK && k != OPTIONAL_PACK && k != OWNED_OPT then return false
       last = x.ty
       if k != RECORD && !(k == VARIANT && x.site >= 3) && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
-      t.types[last] = Type { kind = (if k >= TUPLE then RECORD else k), borrowed = k == TUPLE, pack = (if k >= PACK then k else 0), first = t.used, size = x.imm, shape = x.site }
+      t.types[last] = Type { kind = (if k >= TUPLE then RECORD else k), borrowed = k == TUPLE, optional = k == OWNED_OPT, pack = (if k == PACK || k == OPTIONAL_PACK then k else 0), first = t.used, size = x.imm, shape = x.site }
       if k == VARIANT && x.site >= 3 then {
         if x.imm >= t.types.len then return false
         t.types[last].source = x.imm

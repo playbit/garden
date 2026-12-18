@@ -17,10 +17,12 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if layout.aggregate p.table result then {
     stride = -(slots + 1)
     let item = p.table.types[result]
-    if !item.flat then for i in 0..item.count {
-      owners = owners * 2
-      if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
-    }
+    if item.pack == layout.PACK then {
+      for i in 0..item.count {
+        owners = owners * 16
+        if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
+      }
+    } else if !item.flat then owners = input.tasks.owners p.table result
   }
   let direct = sig.n == 1 && slots == 1 && p.table.types[sig.params[0]].kind != layout.SIZED && !layout.aggregate p.table sig.params[0]
   let first = if direct then take s else aggregate.literal f s 0

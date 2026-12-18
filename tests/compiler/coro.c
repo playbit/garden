@@ -425,13 +425,38 @@ static void reserve_stacks(struct task* t, uint32_t plan, const char* name) {
     fail(", none left\n");
 }
 
+/* Large result storage was reserved first, above the copied arguments. */
+static const uint64_t* task_result(const struct task* t) {
+    if (t->result_stride >= -8192)
+        return t->header;
+    size_t width = (size_t)(-8192 - t->result_stride);
+    return (const uint64_t*)(t->top - ((width + 15) & ~(size_t)15));
+}
+
 static void finish_task(struct task* t) {
     /* A successful await transferred these handles. A dropped task
      * retains them, whether cancellation came before or after DONE. */
-    if (t->dropped)
-        for (uint32_t i = 0; i < 8; i++)
-            if (t->owners & (1u << i))
-                cell_assert(app_cap_drop((int64_t)t->header[i]));
+    if (t->dropped && t->owners) {
+        const uint64_t* words = task_result(t);
+        uint32_t        absent = 0;
+        for (uint32_t i = 0; i < 8; i++) {
+            uint32_t guard = (t->owners >> (4 * i)) & 15;
+            if (!guard)
+                continue;
+            /* Nested tags depend on earlier tags. Never read through
+             * an absent option, including when its storage was reused. */
+            bool tag = guard > 8;
+            if (tag)
+                guard -= 7;
+            cell_assert(guard <= i + 1);
+            bool live =
+                guard == 1 || (!(absent & (1u << (guard - 2))) && (uint8_t)words[guard - 2]);
+            if (tag && !live)
+                absent |= 1u << i;
+            if (!tag && live)
+                cell_assert(app_cap_drop((int64_t)words[i]));
+        }
+    }
     for (uint32_t k = t->base; k < t->base + t->need; k++) {
         cell_stack_idle(k);
         occupied &= ~(UINT64_C(1) << k);
@@ -488,7 +513,7 @@ int64_t app_coro_spawn(
     task_bytes = bytes;
     cell_assert(
         stride < 0
-            ? width && width <= bytes && (width > 64 ? !owners : owners < (1u << (width / 8)))
+            ? width && width <= bytes && (width > 64 || owners < (UINT64_C(1) << (4 * (width / 8))))
             : !width && (!owners || (!stride && owners == 1)));
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
@@ -646,12 +671,9 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
     cell_assert(stride == t->result_stride);
     if (t->holder) {
         app_assign(t->holder, -64 - stride, result, (const void*)(uintptr_t)t->word);
-    } else if (stride < -8192) {
-        size_t    width = (size_t)(-8192 - stride);
-        uintptr_t top = t->top - ((width + 15) & ~(size_t)15);
-        memcpy(result, (const void*)top, width);
     } else if (stride < 0) {
-        memcpy(result, t->header, (size_t)-stride);
+        size_t width = stride < -8192 ? (size_t)(-8192 - stride) : (size_t)-stride;
+        memcpy(result, task_result(t), width);
         for (uint32_t i = 0; i < 8; i++) {
             if (!t->strides[i])
                 continue;

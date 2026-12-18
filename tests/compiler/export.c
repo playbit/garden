@@ -485,7 +485,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
             }
             return CAP;
         }
-        if (item->kind == TY_REC || item->kind == TY_ENUM) {
+        if (item->kind == TY_REC || item->kind == TY_ENUM || item->kind == TY_OPT) {
             const struct tinfo* info = tinfo_get(w->st, result, 0);
             if (info->shape == SH_FIXED && !info->has_handle && !info->has_ref && !info->has_slice
                 && info->size)
@@ -494,14 +494,10 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
                 return UNSUPPORTED;
             if (slice_message(w->st, result) && !has_handle(w->st, result))
                 return CAP;
-            uint32_t x = fields(ck, result), y = ck->u->nodes[x].next;
-            if (!x || !y || ck->u->nodes[y].next)
-                return UNSUPPORTED;
-            uint32_t l = field_type(ck, x), r = field_type(ck, y);
-            if (ck->types[l].kind == TY_TASK || ck->types[r].kind == TY_TASK)
-                return UNSUPPORTED;
-            enum kind a = wire_type(w, l), b = wire_type(w, r);
-            return (a == BOOL || a == INT || a == CAP) && (b == INT || b == CAP)
+            /* The scheduler retains at most eight owner words. The
+             * checked layout supplies each tag and handle position. */
+            return info->shape == SH_FIXED && info->has_handle && !info->has_ref && !info->has_slice
+                        && info->size
                      ? CAP
                      : UNSUPPORTED;
         }
@@ -813,7 +809,7 @@ static bool layout(struct writer* w) {
         const struct tinfo* info = tinfo_get(w->st, t, 0);
         uint32_t            id;
         switch (ty->kind) {
-            case TY_OPT:
+            case TY_OPT:    id = info->shape == SH_FIXED && info->has_handle ? 13 : 1; break;
             case TY_TUPLE:
             case TY_REC:    id = 1; break;
             case TY_PACKED:
