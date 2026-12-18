@@ -1,4 +1,4 @@
-/* Hold a writable window, or just a watch, across UI demo's restart. */
+/* Hold a writable window, or just a watch, across a desktop restart. */
 #include "cell/cell.h"
 #include "lib/sha256.h"
 
@@ -23,8 +23,8 @@ const struct sys_event* __wrap_cell_event_next(void) {
     if (m.kind != SYS_BOOT_EXITED || m.cell != 0 || m.code != SYS_EXIT_FAULTED)
         return e;
 
-    static const char heap[] = "garden heap\0/garden/_build/tests/ui_demo.g.bin";
-    static const char store[] = "garden store\0/garden/_build/tests/ui_demo.g.bin";
+    static const char heap[] = "garden heap\0" CONTENDED;
+    static const char store[] = "garden store\0" CONTENDED;
     int64_t h = CONTENTION == 0 ? open_id(heap, sizeof heap - 1) : open_id(store, sizeof store - 1);
     if (CONTENTION == 2) {
         uint64_t va = cell_space_reserve(h, 1);
@@ -36,7 +36,7 @@ const struct sys_event* __wrap_cell_event_next(void) {
     uint64_t until = cell_ticks() + cell_ticks_per_second();
     while (!cell_space_map(h, 0, 1))
         cell_assert(cell_ticks() < until);
-    static const char acquired[] = "test: replicator acquired UI demo window\n";
+    static const char acquired[] = "test: replicator acquired writable window\n";
     cell_write(acquired, sizeof acquired - 1);
     until = cell_ticks() + cell_ticks_per_second() / 2;
     while (cell_ticks() < until) {}

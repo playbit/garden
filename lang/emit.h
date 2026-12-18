@@ -210,7 +210,6 @@ struct emitter {
     bool     mailbox_grants;              /* a message may carry a raw Mailbox */
     bool     lending;                     /* the current send contains lend */
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
-    bool     padded;                      /* the program calls std.mailbox.padded */
     uint32_t packet_tag, packet_send_tag; /* std.mailbox.packets: inbound value and byte writer */
     uint32_t control_tag;                 /* local KVR handoff input */
     uint32_t changes_tag;                 /* std.replica.changes, one pending wake */

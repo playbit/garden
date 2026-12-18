@@ -190,6 +190,13 @@ or for USB.
   launchd's child and not `garden`'s. Without `display=` there is no
   window. Headless runs keep the `.prohibited` policy, and
   `garden boot offscreen=1` also uses `open -g`.
+- The guest console reads stdin. A Unix socket pair connects its output
+  to one thread that copies up to 16 KiB at a time to stdout. This lets
+  the VM service return a small write to `hvc0` while stdout is busy.
+  Linux waits for that return with interrupts disabled (section 8).
+  Once the socket fills, further output waits for the reader. On normal
+  power-off the runner closes the sending direction and allows up to ten
+  seconds for accepted bytes to reach stdout. Failure to drain fails the run.
 - A serial queue drives the VM and receives its start, pause, resume and
   stop callbacks. An ordinary boot starts the VM while the main thread
   initializes AppKit. The time-port reader starts before the VM so it can

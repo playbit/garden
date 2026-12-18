@@ -75,6 +75,7 @@ fn copies = {
     }
     if p.clicked then revision.reopen branches[i]
   }
+  if requested then ui.text "Checking private branches..." look.GREY
   if problem then ui.para "Some revisions could not be listed." look.GREY
   if !requested && !problem && branches.len == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.GREY
   if look.button 916 "Refresh" false then refresh ()
@@ -107,7 +108,7 @@ fn sketch pane ref files.Browser = {
     ui.title "Existing drawings" look.BLACK
     ui.para "Each drawing keeps its saved program. An open view can still be using an earlier revision." look.GREY
     let n = files.split ()
-    if n == 0 then ui.text "No drawings yet" look.GREY else ui.list 904 { w = ui.FILL, h = ui.min 384 (n * 64) } n 64 { i =>
+    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else ui.list 904 { w = ui.FILL, h = ui.min 384 (n * 64) } n 64 { i =>
       let row = ref files.rows[i]
       let j = files.attached row.id
       let p = ui.press (700 + i) { row = true, h = 56, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER } {
