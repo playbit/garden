@@ -346,6 +346,56 @@ Publishing a target requires the boot operator's authority.
 Absence is final. [Explicit preparation](system.md#preparing-and-starting-software)
 obtains additional software before admission.
 
+**Explicit preparation.** With a trusted Source build port, init
+offers the gateway a separate send-only Channel in the optional
+`tx` slot of its Source grant. The gateway can give this writer to
+a launcher without giving it any of the management or Source ports.
+The last writer closes the service. An installation can omit it.
+
+A caller uses [sys.prepare.ask](../src/sys/prepare.g) with the entry's
+source identity H and the bound declaration D of its named parameter.
+Send those two 32-byte hashes and one dedicated reply writer. Source
+checks the installed or on-demand pin and D, which includes the full
+name. The live pin supplies the code hash P and structural boot type.
+These facts are rebuilt on first use after restart and discarded on drop.
+
+```mermaid
+sequenceDiagram
+    participant L as Launcher
+    participant I as Init
+    participant S as Source
+    participant B as Bedrock
+    L->>I: H, D and a fresh reply writer
+    I->>S: Check pin and declaration
+    S-->>I: P and boot type
+    loop Authenticated direct dependencies
+        opt Missing result
+            I->>S: Build this P under H and the active toolchain
+            S-->>I: Checked result with direct edges
+        end
+        I->>B: PROGRAM_IMAGE for exact B
+    end
+    I->>S: Recheck H and D
+    I->>B: PROGRAM_SELECT with held Images, indexes and entry key
+    I-->>L: H, status and optional owned Program
+    L->>B: Borrow Program and supply fresh argument grants
+```
+
+A miss stays inside H. The checker already computed the hashes of
+named program targets there. Consecutive misses can reuse its verified
+model while it fits alongside emitted code. A displaced model costs
+another read of H. A hit still has to authenticate each binding.
+
+Init checks the current pin and entry key after building, then acquires
+the exact selection before dropping temporary Images. The reply echoes H
+and carries a signed eight-byte status and one optional Program slot.
+Success moves one attachment with READ and TRANSFER. A missing pin or
+mismatched declaration returns a negative status with no attachment.
+Abandoning the private reader releases a queued result or prevents
+delivery. A build already underway may finish. The caller must trust the
+service, keep H for source display and recheck its choice before granting
+access. Admission checks the structural argument and borrows the handle.
+
 **Temporary legacy path.** An unselected caller can use a boot entry.
 Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
 `PROGRAM_RESOLVE` reply. The request must name `SYS_OBJ_PROGRAM` as its

@@ -1987,6 +1987,7 @@ static void start_display(void) {
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
 static int64_t        build_jobs;
+static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
 
@@ -2172,7 +2173,31 @@ static void start_gateway(void) {
             fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
-        tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        if (build_jobs) {
+            /* The writer alone can request a prepared entry. It conveys no
+             * authority to edit source, manage cells or choose a boot. */
+            int64_t writer;
+            preparations = cell_channel_create(
+                SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
+            struct sys_boot_message m = {
+                .kind = SYS_BOOT_SOURCE,
+                .cell = (uint32_t)source_cell,
+                .send.tag = 1,
+                .gpu_send.tag = 1
+            };
+            struct sys_attachment caps[] = {
+                { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+                { (uint64_t)source_end,
+                  system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
+                  SYS_CAP_MOVE }
+            };
+            if (preparations < 0
+                || cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
+                fail("Source and preparation grants");
+            cell_msg_recv(preparations, 1);
+        } else {
+            tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        }
         source_end = 0;
     }
     /* A root's home: a Channel between it and the gateway, the gateway's
@@ -4902,10 +4927,10 @@ struct staging_roots {
     struct prepared_selection selection;
 };
 
-static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
+static int64_t build_on_miss(const uint8_t key[COMPILED_KEY], const uint8_t* source) {
     struct build_request q = { 0 };
-    if (staging)
-        memcpy(q.source, staging->slot->root, 32);
+    if (source)
+        memcpy(q.source, source, 32);
     memcpy(&q.identity, key + 1, sizeof q.identity);
     q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t mine, reply_end;
@@ -4968,14 +4993,15 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     return compiled_payload(key, &result->meta);
 }
 
-static int64_t resolve_code(const uint8_t hash[32], struct build_result* result) {
+static int64_t resolve_code(
+    const uint8_t hash[32], const uint8_t* source, struct build_result* result) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     uint8_t key[COMPILED_KEY];
     compiled_key(key, hash, active_toolchain);
     int64_t o = compiled_object(key, result);
     if (o == INIT_E_NOBINARY) {
-        int64_t r = build_on_miss(key);
+        int64_t r = build_on_miss(key, source);
         o = r < 0 ? r : compiled_object(key, result);
     }
     if (o >= 0 && !compatible_build(&result->meta))
@@ -5573,7 +5599,8 @@ static int64_t prepare_content(const uint8_t hash[32]) {
 /* The growing table is the work list. A cache hit still has to supply
  * the selected bytes, trailer, runtime and asset bindings. */
 static int64_t prepare_selection(
-    struct prepared_selection* s, const struct build_root* root, struct boot_blobs* blobs) {
+    struct staging_roots* candidate, const struct build_root* root, struct boot_blobs* blobs) {
+    struct prepared_selection* s = &candidate->selection;
     selection_begin(s, root->code);
     for (uint32_t i = 0; i < s->count; i++) {
         const struct prepared_entry* p = &s->entries[i];
@@ -5586,7 +5613,7 @@ static int64_t prepare_selection(
             continue;
         }
         struct build_result build;
-        int64_t             o = resolve_code(p->code, &build);
+        int64_t             o = resolve_code(p->code, candidate->slot->root, &build);
         if (o < 0)
             return o;
         if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
@@ -5612,10 +5639,9 @@ static int64_t prepare_selection(
     return selection_complete(s) ? 0 : INIT_E_BUILD;
 }
 
-/* Ask only the verified Source on init's private build endpoint. A PUSH
- * and a self-reported binary trailer cannot identify a source closure. */
-static int64_t stage_programs(struct staging_roots* candidate) {
-    struct sys_boot_slot* h = candidate->slot;
+/* One private reply endpoint per request. No subsequent request
+ * can consume this answer, including after timeout or abandonment. */
+static int64_t ask_source(const void* request, uint32_t size, void* answer, uint32_t capacity) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     int64_t mine, reply;
@@ -5623,38 +5649,46 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     if (r < 0)
         return r;
     cell_msg_recv(mine, 1);
-    r = cell_msg_send(build_jobs, h->root, 32, &reply, 1, SYS_MSG_NOW);
-    union {
-        struct build_root root;
-        int64_t           error;
-    } answer;
+    r = cell_msg_send(build_jobs, request, size, &reply, 1, SYS_MSG_NOW);
     if (r < 0)
         drop(reply);
     else {
         /* Allow the source lookup its receipt budget plus time to check
          * the graph, commit the pin and reply. */
         uint64_t until = build_now() + (30 + BUILD_RECEIPT_SECONDS) * UINT64_C(1000000000);
-        r = build_await(mine, until, &answer, sizeof answer);
+        r = build_await(mine, until, answer, capacity);
     }
     drop(mine);
-    if (r == sizeof answer.error && answer.error < 0)
-        return answer.error;
-    if (r != sizeof answer.root || answer.root.offline > 1)
+    if (r == sizeof(int64_t)) {
+        int64_t error;
+        memcpy(&error, answer, sizeof error);
+        return error < 0 ? error : INIT_E_BUILD;
+    }
+    return r < 0 ? r : r == capacity ? 0 : INIT_E_BUILD;
+}
+
+/* Ask only the verified Source on init's private build endpoint. A PUSH
+ * and a self-reported binary trailer cannot identify a source closure. */
+static int64_t stage_programs(struct staging_roots* candidate) {
+    struct sys_boot_slot* h = candidate->slot;
+    struct build_root     root;
+    int64_t               r = ask_source(h->root, 32, &root, sizeof root);
+    if (r < 0 || root.offline > 1)
         return r < 0 ? r : INIT_E_BUILD;
     memcpy(h->bedrock_hash, bedrock_digest, 32);
-    memcpy(h->init_hash, answer.root.offline ? offline_digest : bootstrap_digest, 32);
+    memcpy(h->init_hash, root.offline ? offline_digest : bootstrap_digest, 32);
     /* Ask for just the selected image before building. A listed image
      * may have lost its Space during a full-disk sweep. A normal push
      * repairs it. Stage still checks the final copy. */
     const uint8_t* corrupt = NULL;
     r = stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, NULL, &corrupt);
     if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT || r == INIT_E_TOOBIG)
-        return answer.root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
+        return root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
     if (r < 0)
         return r;
     struct prepared_selection* s = &candidate->selection;
     struct boot_blobs          blobs = { 0 };
-    r = prepare_selection(s, &answer.root, &blobs);
+    r = prepare_selection(candidate, &root, &blobs);
     if (r < 0)
         return r;
 
@@ -6820,7 +6854,7 @@ static int64_t start_prepare(const struct init_request* q) {
     struct build_result result;
     /* A preview already linked. Its digest names only the returned bytes. */
     if (o == INIT_E_NOBINARY && !q->incarnation && !(q->flags & INIT_START_PREVIEW))
-        return resolve_code(q->hash, &result);
+        return resolve_code(q->hash, NULL, &result);
     return o;
 }
 
@@ -7161,7 +7195,7 @@ static int64_t managed_image(
 
 /* Use the same authenticated rows, work list and direct indexes as staging.
  * A missing payload invalidates its compiled row. Try the compiler once. */
-static int64_t managed_entry(struct prepared_selection* s, uint32_t i) {
+static int64_t managed_entry(struct prepared_selection* s, uint32_t i, const uint8_t* source) {
     const struct prepared_entry* p = &s->entries[i];
     struct sys_image_id          id;
     memcpy(id.code, p->code, 32);
@@ -7191,14 +7225,17 @@ static int64_t managed_entry(struct prepared_selection* s, uint32_t i) {
         }
         if (attempt || r != INIT_E_NOBINARY)
             return r;
-        r = build_on_miss(key);
+        r = build_on_miss(key, source);
         if (r < 0)
             return r;
     }
     return INIT_E_NOBINARY;
 }
 
-static int64_t prepare_target(const struct sys_program_key* key) {
+/* Open the exact bindings while all Images are held. A selected caller
+ * also needs a final authorization from Source after any compilation. */
+static int64_t prepare_target(
+    const struct sys_program_key* key, const struct build_choice* choice) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     struct prepared_selection s;
@@ -7207,12 +7244,18 @@ static int64_t prepare_target(const struct sys_program_key* key) {
     int64_t  r = INIT_E_BUILD;
     uint32_t n = 0;
     for (; n < s.count; n++) {
-        r = managed_entry(&s, n);
+        r = managed_entry(&s, n, choice ? choice->source : NULL);
         if (r < 0)
             break;
         rows[n] = (struct sys_program_row){ (uint64_t)r, s.entries[n].direct };
     }
-    if (n == s.count)
+    if (n == s.count && choice) {
+        struct sys_program_key current;
+        r = ask_source(choice, sizeof *choice, &current, sizeof current);
+        if (!r && memcmp(&current, key, sizeof current))
+            r = INIT_E_CHANGED;
+    }
+    if (n == s.count && r >= 0)
         r = selection_complete(&s)
               ? hcall(SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)rows, n, (uintptr_t)key, 0, 0)
               : INIT_E_BUILD;
@@ -7221,7 +7264,48 @@ static int64_t prepare_target(const struct sys_program_key* key) {
     return r;
 }
 
+/* One private reply writer per request. A closed or full destination
+ * must never retain an unsent Program or affect another caller. */
+static void prepare_request(const struct sys_event* e, uint32_t index, bool available) {
+    struct build_choice choice;
+    if (e->size != sizeof choice || e->ncaps != 1) {
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            drop((int64_t)e->caps[i]);
+        cell_event_remove(index);
+        cell_msg_recv(preparations, 1);
+        return;
+    }
+    memcpy(&choice, e->payload, sizeof choice);
+    int64_t reply = (int64_t)e->caps[0];
+    cell_event_remove(index);
+    struct sys_program_key key;
+    int64_t r = available ? ask_source(&choice, sizeof choice, &key, sizeof key) : SYS_E_BUSY;
+    if (!r) {
+        held = key.code;
+        r = prepare_target(&key, &choice);
+        held = NULL;
+    }
+    struct {
+        uint8_t             source[32];
+        int64_t             status;
+        struct sys_cap_slot program;
+    } answer = { .status = r > 0 ? 0 : r, .program.tag = r > 0 };
+    _Static_assert(sizeof answer == 56, "one optional Program");
+    memcpy(answer.source, choice.source, sizeof answer.source);
+    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
+    int64_t               sent = cell_msg_send_attached(
+        reply, &answer, sizeof answer, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
+    if (sent < 0 && r > 0)
+        drop(r);
+    drop(reply);
+    cell_msg_recv(preparations, 1);
+}
+
 static int target_request(const struct sys_event* e, uint32_t index, int available) {
+    if (preparations && e->endpoint == (uint64_t)preparations && e->kind == SYS_EVENT_MESSAGE) {
+        prepare_request(e, index, available);
+        return 1;
+    }
     struct sys_boot_message m;
     if (e->endpoint != (uint64_t)boot_cap || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m)
         return 0;
@@ -7238,7 +7322,7 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     int64_t r = SYS_E_BUSY;
     if (available) {
         held = key.code;
-        r = prepare_target(&key);
+        r = prepare_target(&key, NULL);
         held = NULL;
     }
     struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
@@ -7368,6 +7452,11 @@ done:
 static bool source_event(const struct sys_event* e);
 
 static void lifecycle(const struct sys_event* e) {
+    if (preparations && e->endpoint == (uint64_t)preparations && e->kind == SYS_EVENT_CLOSED) {
+        drop(preparations);
+        preparations = 0;
+        return;
+    }
     /* EXITED supervises the child. A final pull can finish before it. */
     if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
         uint64_t sent;
