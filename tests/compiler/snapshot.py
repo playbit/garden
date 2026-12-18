@@ -26,11 +26,13 @@ def unpack(data):
     count, = struct.unpack_from("<I", data)
     assets = data[4:4 + 32 * count]
     entries, data = data[4 + 32 * count:].split(b"\0", 1)
-    roles, pins, schemas = {}, {}, {}
+    roles, pins, schemas, signatures = {}, {}, {}, {}
     for line in entries.splitlines():
-        member, flags, *pin = line.split()
+        member, flags, *pin = line.split(maxsplit=2)
         roles[member] = int(flags)
-        if pin and pin[0].startswith(b"schema="):
+        if pin and pin[0].startswith(b"signature="):
+            signatures[member] = pin[0][10:]
+        elif pin and pin[0].startswith(b"schema="):
             schemas[member] = bytes.fromhex(pin[0][7:].decode())
         elif pin:
             pins[member] = bytes.fromhex(pin[0].decode())
@@ -39,7 +41,7 @@ def unpack(data):
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas)
+    return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas, signatures)
 
 
 def fixtures():
@@ -255,6 +257,20 @@ fn shadow print int = arr 1 print
 fn main = { let _ = sourceof helper; let _ = sourceof shadow }
 """)
         yield "printer_word", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""type Box T = rec val T
+type Count = u32
+fn choose ignored, x T, convert (fn T -> U) -> U = { let _ = ignored; convert x }
+fn value x Box (arr 3 Count) -> Count = x.val[0]
+fn main = {
+  let _ = choose true 3 { it + 1 }
+  let _ = value (Box { arr 3 Count })
+}
+""")
+        yield "generic_signatures", "probe.main", freeze(tree, "probe.main")
+        params = ", ".join(f"x{i} arr 3 byte" for i in range(32))
+        args = " ".join("(arr 3 byte)" for _ in range(32))
+        (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
+        yield "long_signature", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
     for name in ("tests.hello.main", "tests.compiler.rebuild.main", "sys.home.main"):
@@ -274,11 +290,14 @@ def records(data):
 def compare(peer, root, data, name, expected_refs=None, manifest=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
     op = 0xffffffff if manifest is None else 0xfffffffd
-    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 44 + 65535 * 69 + 60 * 32)
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 48 + 65535 * (69 + 258) + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)
     nroots, nassets, npins, boot = struct.unpack_from("<III32s", result, len(result) - 44)
-    end = len(result) - 44 - 36 * nroots
-    roots = struct.iter_unpack("<I32s", result[end:-44])
+    length, = struct.unpack_from("<I", result, len(result) - 48)
+    start = len(result) - 48 - length
+    end = start - 36 * nroots
+    roots = struct.iter_unpack("<I32s", result[end:start])
+    declared = result[start:-48]
     base = end - 32 * (nassets + npins) - total
     flags = result[base:base + total]
     assets = result[base + total:base + total + 32 * nassets]
@@ -296,7 +315,18 @@ def compare(peer, root, data, name, expected_refs=None, manifest=None):
                 binary[member], = next(pins)
         assert next(pins, None) is None
         schemas = {data[rows[i][2]:rows[i][3]]: value for i, value in roots}
-        expected_boot, expected_assets, expected_roles, expected_binary, expected_schemas = manifest
+        expected_boot, expected_assets, expected_roles, expected_binary, expected_schemas, signatures = manifest
+        pos = 0
+        signatures = signatures.copy()
+        while pos < len(declared):
+            i, length = struct.unpack_from("<HB", declared, pos)
+            member = data[rows[i][2]:rows[i][3]]
+            pos += 3
+            expected = signatures.pop(member)
+            actual = declared[pos:pos + length]
+            assert actual == expected, (name, member, expected, actual)
+            pos += length
+        assert pos == len(declared) and not signatures, (name, list(signatures)[:10])
         assert len(schemas) == nroots and schemas == expected_schemas, (name, schemas, expected_schemas)
         assert boot == expected_boot, (name, expected_boot.hex(), boot.hex())
         assert assets == expected_assets, (name, expected_assets.hex(), assets.hex())

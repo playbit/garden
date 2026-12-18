@@ -22,6 +22,8 @@ type Table = rec
   values view fold.Entry in memory,
   buckets arr 4096 u32,
   error buffer 128 byte,
+  variables buffer 8 u32,
+  pattern bool,
   items buffer Type
 
 fn create count int -> Table = {
@@ -190,7 +192,9 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.NamedType => {
           let slot = s.refs[int n.token]
-          if slot >= 0x80000000 then {
+          if slot == 0 && t.pattern && n.b == 0 && word.len == 1 && lex.upper word[0] then {
+            result = variable t s n.token
+          } else if slot >= 0x80000000 then {
             var list = bindings
             var i = slot & 0x7fffffff
             while i > 1 && list != 0 {
@@ -395,7 +399,7 @@ fn normalize t ref Table, s ref Source, start int = {
     loop {
       let x = t.items[int id]
       t.items[int id].plain = 0xffffffff
-      let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap then u32 0 else x.a
+      let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap || x.kind == Variable then u32 0 else x.a
       let right = if x.kind == Named || x.kind == List || x.kind == Function then x.b else u32 0
       let a = t.items[int left].plain
       let b = t.items[int right].plain
@@ -431,4 +435,70 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
   }
   if d.a == 0 then return intern t Unit 0 0
   read t s s.nodes[int d.a].a 0
+}
+
+-- Variables are numbered by their first occurrence in the signature.
+-- Untyped parameters introduce a variable named for that parameter.
+fn variable t ref Table, s ref Source, token u32 -> u32 = {
+  let word = parse.spelling s.input (int token)
+  for i in 0..t.variables.len {
+    if lex.same word (parse.spelling s.input (int t.variables[i])) then return intern t Variable (u32 i) 0
+  }
+  if t.variables.len == 8 then {
+    fail t "more than 8 type variables"
+    return 0
+  }
+  let index = u32 t.variables.len
+  push t.variables token
+  intern t Variable index 0
+}
+
+fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
+  trim t.variables
+  var inputs = buffer 32 u32
+  var outputs = buffer 32 u32
+  var id = decl.a
+  while id != 0 && t.error.len == 0 {
+    if inputs.len == 32 then {
+      fail t "more than 32 parameters"
+      return 0
+    }
+    let param = s.nodes[int id]
+    let name = spelling s param
+    var prev = decl.a
+    while prev != id {
+      let other = s.nodes[int prev]
+      if lex.same name (spelling s other) then {
+        fail t "duplicate parameter"
+        return 0
+      }
+      prev = other.next
+    }
+    let ty = if param.a == 0 then variable t s param.token else read t s param.a 0
+    push inputs ty
+    id = param.next
+  }
+  id = decl.b
+  while id != 0 && t.error.len == 0 {
+    if outputs.len == 32 then {
+      fail t "more than 32 results"
+      return 0
+    }
+    let ty = read t s id 0
+    push outputs ty
+    id = s.nodes[int id].next
+  }
+  let params = list_of t inputs[0..inputs.len]
+  let results = list_of t outputs[0..outputs.len]
+  intern t Function params results
+}
+
+fn function t ref Table, s ref Source, decl parse.Node -> u32 = {
+  let start = t.items.len
+  t.pattern = true
+  let sig = pattern_type t s decl
+  t.pattern = false
+  normalize t s start
+  if t.error.len != 0 then return 0
+  t.items[int sig].plain
 }
