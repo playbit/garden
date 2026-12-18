@@ -1463,7 +1463,11 @@ member as one definition with its own token boundary, comparing the
 result with the C parser. For N8.2 compare the text and source hashes
 of every member, including selectors for recursive groups. Check that
 the supplied edges name those exact revisions and each group is strongly
-connected. Deriving the edge set from syntax still needs resolution.
+connected. Resolve names independently in G and compare every global
+and local binding by member and byte offset with the C graph reader.
+Reject missing and extra edges, including a different set of the same
+size. Add `--programs` to check all Garden entry points from the native
+suite, freezing each closure once for both builds.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

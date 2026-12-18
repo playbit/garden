@@ -27,6 +27,7 @@ type Definition = rec
   edge u32,
   reverse u32,
   seen bool,
+  mark u32,
   ns int,
   token int,
   sibling int

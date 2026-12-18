@@ -1,5 +1,5 @@
 /* Freeze the existing Source pack records in one graph read transaction.
- * Write the pinned source identity followed by the complete PACK payload. */
+ * Write the binding oracle, pinned source identity and complete PACK payload. */
 #include "lang/graph_in.h"
 #include "lang/share.h"
 #include <stdio.h>
@@ -15,6 +15,48 @@ static void report(void* arg, const char* bytes, uint32_t len) {
         fwrite(bytes, 1, len, arg);
 }
 
+/* Compare the resolver's own bindings by member and byte offset. File
+ * order, token numbers and declaration indices differ between builds. */
+static int bindings(struct graph* g) {
+    if (graph_read_loaded(g, 1))
+        return 0;
+    const struct unit* u = &g->u;
+    for (uint32_t i = 1; i < g->m->ns_count; i++) {
+        const struct graph_ns* ns = &g->m->ns[i];
+        if (!ns->first)
+            continue;
+        const struct file* file = &u->files[ns->file - 1];
+        char               prefix[DEF_STR_MAX];
+        ns_str(u, file->ns, prefix, sizeof prefix);
+        uint32_t start = file->src_off, tok = file->tok_first;
+        for (uint32_t j = ns->first; j; j = g->m->e[j].next) {
+            const struct graph_entry* member = &g->m->e[j];
+            for (; u->toks[tok].kind != T_EOF && u->toks[tok].off < start + member->len; tok++) {
+                uint32_t d = u->tok_def[tok], local = u->tok_local[tok];
+                if (!local && (!d || d == UINT32_MAX))
+                    continue;
+                char target[DEF_STR_MAX];
+                if (local)
+                    snprintf(target, sizeof target, "#%u", local);
+                else
+                    def_str(g->ck, d, target);
+                if (printf(
+                        "%s%s%.*s %u %s\n",
+                        prefix,
+                        *prefix ? "." : "",
+                        (int)member->name_len,
+                        g->m->text + member->name,
+                        u->toks[tok].off - start,
+                        target)
+                    < 0)
+                    return 0;
+            }
+            start += member->len + 1;
+        }
+    }
+    return putchar(0) != EOF;
+}
+
 static int pack(struct graph* g, const char* name) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
@@ -27,7 +69,7 @@ static int pack(struct graph* g, const char* name) {
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
         return graph_end(g, 1);
-    if (fwrite(root, 1, sizeof root, stdout) != sizeof root)
+    if (!bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
         return graph_end(g, 1);
     for (uint32_t i = 0; i < inv.count; i++) {
         const struct share_entry* e = &inv.entries[i];
