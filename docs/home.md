@@ -1441,7 +1441,9 @@ flowchart LR
   F["Personal · Cypress Cove"] -->|Saved program hash| S[Source status]
   S -->|On demand| K[Keep Offline]
   K -->|Install exact revision| S
-  S -->|Installed| O[Available offline]
+  S -->|Installed| D[Verify OpenFile declaration]
+  D -->|Matches and file usable| O[Available offline]
+  D -->|Different declaration| I[Incompatible program]
   A[Account presence] --> I[Instances]
 ```
 
