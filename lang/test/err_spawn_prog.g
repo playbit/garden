@@ -1,6 +1,6 @@
 -- expect: E008 cellprog:1 Type spawn cell starts a function of the program; a prog is started by spawn prog
 -- expect: E009 noend:1 Arity a program spawn takes one argument
--- expect: E008 notprog:2 Type spawn prog takes the main function of a program or a prog
+-- expect: E008 notprog:2 Type spawn prog takes a main function, a prog or a program capability
 -- expect: E008 coroprog:1 Type spawn coro starts a function of the program
 -- expect: E008 reversed:2 Type expected wchan int, got rchan int
 -- What follows spawn prog (lang.md 4, "Cells"): the name of a program's

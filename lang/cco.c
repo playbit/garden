@@ -489,13 +489,17 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         if (has_handle(em->st, arg))
             consume(em, end);
     }
-    char resolved[CX_MAX];
-    /* Evaluate once. Only a bare miss can park. Rebuild the shared bounce
-     * buffer and temporary attachment clones after another coroutine ran. */
-    temp_init(em, TY_INT, "0", resolved);
+    /* Only a bare identity can miss and park. Repack its one evaluated
+     * argument after another coroutine has used the shared bounce buffer. */
+    bool exact = ty(em, ntype(em, head))->kind == TY_PROGRAM;
+    char resolved[CX_MAX], code[CX_MAX + 3] = "0";
     temp_new(em, TY_CELL, r);
-    eline(em, "do {");
-    em->indent++;
+    if (!exact) {
+        snprintf(code, sizeof code, "%s.a", program);
+        temp_init(em, TY_INT, "0", resolved);
+        eline(em, "do {");
+        em->indent++;
+    }
     char pack[CX_MAX] = "0";
     if (end && slice_message(em->st, arg)) {
         temp_new(em, TY_INT, pack);
@@ -504,9 +508,9 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     snprintf(
         init,
         sizeof init,
-        "g_spawn_program(%s,%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s%s,%u,%s)",
-        resolved,
-        program,
+        "g_spawn_program(%s,%s,(const uint8_t[32]){%s},%s,%s,%u,%s%s,%u,%s)",
+        exact ? program : resolved,
+        code,
         type,
         wc,
         names,
@@ -516,13 +520,17 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         end ? argument_tag(em, arg) : 0,
         pack);
     eline(em, "%s = %s;", r, init);
-    eline(em, "if (%s != SYS_E_NO_PROGRAM) break;", r);
-    eline(em, "%s = 0;", r);
-    eline(em, "if (%s) break;", resolved);
-    eline(em, "%s = g_resolve_program(%s.a,(const uint8_t[32]){%s});", resolved, program, type);
-    park_glue(em, resolved, "co->task");
-    em->indent--;
-    eline(em, "} while (%s > 0);", resolved);
+    if (!exact) {
+        /* The reply to an implicit lookup belongs to this spawn. */
+        eline(em, "if (%s) g_bedrock_drop((uint64_t)%s);", resolved, resolved);
+        eline(em, "if (%s != SYS_E_NO_PROGRAM) break;", r);
+        eline(em, "%s = 0;", r);
+        eline(em, "if (%s) break;", resolved);
+        eline(em, "%s = g_resolve_program(%s.a,(const uint8_t[32]){%s});", resolved, program, type);
+        park_glue(em, resolved, "co->task");
+        em->indent--;
+        eline(em, "} while (%s > 0);", resolved);
+    }
     spawn_result(em, n, r, 0, argument, &arg, !!end, out);
 }
 

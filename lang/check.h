@@ -94,6 +94,7 @@ enum type_kind {
     TY_OBJ,         /* a = payload, a persistent field owning a space by id */
     TY_OPEN,        /* a = payload, a live handle lending a reference to it */
     TY_INT_OPERAND, /* a = conversion target for integer literals and unbound results */
+    TY_PROGRAM,     /* cap prog T: a = startup argument type, TY_UNIT for cap prog0 */
     TY_KIND_COUNT
 };
 

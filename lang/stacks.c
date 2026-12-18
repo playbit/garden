@@ -206,8 +206,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
     switch (ty_->kind) {
         case TY_INT:
         case TY_FLOAT:
-        case TY_U64:   tinfo_scalar(info, 8); break;
-        case TY_CELL:  /* a Cell capability: Bedrock moves it in a message as any other */
+        case TY_U64:     tinfo_scalar(info, 8); break;
+        case TY_PROGRAM:
+        case TY_CELL:    /* A non-mappable capability, moved as one attachment. */
             tinfo_scalar(info, 8);
             info->has_cap = 1;
             info->has_handle = 1;
@@ -630,6 +631,7 @@ static void desc_walk(
     }
     switch (x->kind) {
         case TY_CAP:
+        case TY_PROGRAM:
         case TY_CELL:
         case TY_WCHAN:
         case TY_RCHAN:
@@ -637,12 +639,13 @@ static void desc_walk(
                 check_error(st->ck, 4, "Limit", "more than %u capabilities in a message", CAPS_MAX);
                 return;
             }
-            m->rights |= x->kind == TY_CAP || x->kind == TY_CELL;
+            m->rights |= x->kind == TY_CAP || x->kind == TY_CELL || x->kind == TY_PROGRAM;
             m->caps[m->ncaps++] = base;
             return;
         case TY_OPT:
-            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_CELL
-                || ty(st, x->a)->kind == TY_WCHAN || ty(st, x->a)->kind == TY_RCHAN)
+            if (ty(st, x->a)->kind == TY_PROGRAM || ty(st, x->a)->kind == TY_CAP
+                || ty(st, x->a)->kind == TY_CELL || ty(st, x->a)->kind == TY_WCHAN
+                || ty(st, x->a)->kind == TY_RCHAN)
             {
                 desc_walk(st, m, msgt, x->a, base, depth + 1);
                 return;

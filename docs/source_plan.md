@@ -185,14 +185,14 @@ limited to reachable entries. [Live ownership](system.md#executable-lifetime)
 already handles a surviving child and different workers under identical
 entry bytes. Boot still publishes programs and v3 drops the indexes.
 
-**Remaining work.** The G interface, durable selection and host build
-can proceed independently. Use the same [selection](system.md#retaining-a-selection)
-for all three.
+The [G interface](lang_plan.md#starting-a-prepared-child) borrows an
+exact Program. The [guest test](../tests/start/typed.g) covers transfer,
+refusal, repeated starts, cancellation and a surviving child.
 
-1. **Expose the borrowed entry in G.** [Test](lang_plan.md#starting-a-prepared-child)
-   two starts, a refusal followed by success, transfer, an abandoned
-   reply and a surviving child after the caller drops the handle.
-2. **Move dynamic callers to explicit preparation.** Start with
+**Remaining work.** Use the same [selection](system.md#retaining-a-selection)
+for dynamic callers, durable storage and host builds.
+
+1. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
    from checked preparation instead of converting H to P and searching
    again. Keep the service out of the transfer of the file grant.
@@ -202,7 +202,7 @@ for all three.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-3. **Retain the checked graph.** Store [direct indexes](measurements/prepared-programs.md#where-the-direct-edges-could-live)
+2. **Retain the checked graph.** Store [direct indexes](measurements/prepared-programs.md#where-the-direct-edges-could-live)
    in a versioned selection. Keep the flat executable and its trailer
    unchanged. Bind the complete table, including count, order, row kinds,
    direct sets and exact digests, to the approved build. Keep the packed
@@ -226,7 +226,7 @@ for all three.
    entries before starting. Prove offline return with archived owners
    before changing the production writer.
 
-4. **Open a retained root.** Reuse the [Image and Program operations](source-build.md#where-a8g-and-g2-meet)
+3. **Open a retained root.** Reuse the [Image and Program operations](source-build.md#where-a8g-and-g2-meet)
    on the approved rows without running the build resolver. The starter
    supplies Instance WRITE, budget, label, descendant key, Spaces and
    fresh grants. Preserve [refusal and readiness](system.md#two-ways-to-start-a-program)
@@ -240,7 +240,7 @@ for all three.
    digest and private compiler grant checks. Ordinary spawn needs no
    serving first cell, compiler or network.
 
-5. **Prepare bare launches at build time.** Use the [same checked
+4. **Prepare bare launches at build time.** Use the [same checked
    requirements](lang_plan.md#where-to-compile) to produce a selection
    per host root. Keep a standalone leaf convenient. Scope explicit
    native fixture edges to one launch. Test a nested worker and two
@@ -253,7 +253,7 @@ for all three.
    catalog cache pins, indexed asset masks and retries, `PROGRAM_PUBLISH`,
    `PROGRAM_ASSETS` and the global program array and lookup with their
    last callers.
-6. **Delete privileged resolution with its last caller.** Remove
+5. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
    allocation and queue reservation, init's `target_request` handlers
    and the [compiler and runtime wait](lang_plan.md#starting-a-prepared-child)

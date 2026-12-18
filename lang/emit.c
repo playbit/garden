@@ -276,11 +276,12 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
                     ? "capinput"
                     : "cap");
             return;
-        case TY_WCHAN: sappend(buf, max, "wchan_"); break;
-        case TY_RCHAN: sappend(buf, max, "rchan_"); break;
-        case TY_TASK:  sappend(buf, max, "task_"); break;
-        case TY_PROG:  sappend(buf, max, "prog_"); break;
-        case TY_TUPLE: {
+        case TY_WCHAN:   sappend(buf, max, "wchan_"); break;
+        case TY_RCHAN:   sappend(buf, max, "rchan_"); break;
+        case TY_TASK:    sappend(buf, max, "task_"); break;
+        case TY_PROGRAM: sappend(buf, max, "capprog_"); break;
+        case TY_PROG:    sappend(buf, max, "prog_"); break;
+        case TY_TUPLE:   {
             char part[CX_MAX];
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
@@ -962,14 +963,15 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     buf[0] = 0;
     switch (x->kind) {
         case TY_UNIT:
-        case TY_NEVER: strcpy(buf, "void"); return buf;
+        case TY_NEVER:   strcpy(buf, "void"); return buf;
+        case TY_PROGRAM:
         case TY_CAP:
         case TY_WCHAN:
         case TY_RCHAN:
-        case TY_TASK:  strcpy(buf, "int64_t"); return buf;
-        case TY_OBJ:   strcpy(buf, "struct cell_obj_id"); return buf;
-        case TY_OPEN:  strcpy(buf, "int64_t"); return buf;
-        case TY_LINK:  strcpy(buf, "int32_t"); return buf;
+        case TY_TASK:    strcpy(buf, "int64_t"); return buf;
+        case TY_OBJ:     strcpy(buf, "struct cell_obj_id"); return buf;
+        case TY_OPEN:    strcpy(buf, "int64_t"); return buf;
+        case TY_LINK:    strcpy(buf, "int32_t"); return buf;
         case TY_PROG:
             /* a program's code hash, 32 bytes as an arr 32 byte's, one C type
              * whatever the program speaks, which no code depends on */
@@ -2305,9 +2307,10 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
     }
     need_drop_protos(em);
     switch (x->kind) {
-        case TY_OPEN:  strcpy(buf, "cell_obj_drop"); return buf;
-        case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
-        case TY_CELL:  strcpy(buf, em->co->conc ? "g_cell_drop" : "g_cap_drop"); return buf;
+        case TY_OPEN:    strcpy(buf, "cell_obj_drop"); return buf;
+        case TY_WCHAN:   strcpy(buf, "g_wchan_drop"); return buf;
+        case TY_CELL:    strcpy(buf, em->co->conc ? "g_cell_drop" : "g_cap_drop"); return buf;
+        case TY_PROGRAM:
         case TY_CAP:
             if (em->co->loans && type_lendable(x)) {
                 strcpy(buf, "g_loan_drop");

@@ -132,8 +132,9 @@ static int g_prepare(
     return 1;
 }
 
+/* Borrow a Program through admission. Only a bare identity supplies P. */
 G_RT int64_t g_spawn_program(
-    int64_t        resolved,
+    int64_t        program,
     const uint8_t* code,
     const uint8_t* type,
     const char*    word,
@@ -146,7 +147,7 @@ G_RT int64_t g_spawn_program(
     static struct g_xfer         x;
     memset(&a, 0, sizeof a);
     x.n = 0;
-    if (!resolved)
+    if (!program && code)
         memcpy(a.key.code, code, 32);
     memcpy(a.key.boot, type, 32);
     a.slot = SYS_CELL_ANY;
@@ -155,11 +156,9 @@ G_RT int64_t g_spawn_program(
     a.names = (uintptr_t)names;
     a.names_count = count;
     int64_t r = SYS_E_INVALID;
-    a.binary = (uint64_t)resolved;
+    a.binary = (uint64_t)program;
     if (g_prepare(&a, &x, p, tag, packed))
         r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
-    if (resolved)
-        g_bedrock_drop((uint64_t)resolved);
     if (r == SYS_E_NO_PROGRAM) {
         g_out_refused(&x);
         return r;

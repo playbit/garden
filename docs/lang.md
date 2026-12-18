@@ -204,6 +204,7 @@ head of an ordinary call a local hides a builtin.
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
 | `prog T`, `prog0` | 32-byte code identity of a program accepting a transferable `T` or no argument, respectively. |
+| `cap prog T`, `cap prog0` | Owned handle to an exact prepared entry with the corresponding signature. |
 
 An array or buffer count is an integer literal or integer constant in
 `1..4294967295` inclusive. In a declaration `arr N Item` has count `N`
@@ -248,7 +249,8 @@ other conversion is made under the tag, so an `opt arr 4 byte` is no
 `opt view byte` and an `opt int` no `opt opt int` (`E008`); unwrap the
 option and convert its value. A reference can initialize a matching link,
 and a variant value can initialize its `packed` enum. Channel ends fit
-`cap Channel`. Capabilities and channel ends fit `cap Any`.
+`cap Channel`. Ordinary `cap K` values and channel ends fit `cap Any`.
+A program capability keeps its signature and cannot be converted to `cap Any`.
 
 ### Definitions
 
@@ -382,6 +384,14 @@ The bytes alone establish neither a declaration's identity nor authority.
 Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
+
+A `cap prog T` names a live prepared entry on this instance. Receive it
+over a Channel or as a startup grant. Moving it transfers ownership.
+Dropping it or leaving its scope releases the reference. It has no zero
+value, cannot be cloned, encoded or persisted, and cannot be made from
+a code hash. Use `opt cap prog T` for a choice that may be absent.
+The structural entry hash includes the full signature, even under an
+option or Channel. `cap prog0` takes no argument.
 
 ### Source identity
 
@@ -1259,7 +1269,7 @@ A transferable Channel uses these rules even within one cell.
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Instance`, `cap Space`, `cap Mailbox`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Instance`, `cap Space`, `cap Mailbox`, `cap prog T`, `cap prog0` and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
 
 For a record containing slices, visit the fixed fields in declaration order,
@@ -2009,14 +2019,30 @@ The digest travels with the source closure. A C service needs a
 [bootstrap grant](source.md#8-init-and-the-root-function) for its duplex
 channel and data label. It has no G program trailer for ordinary child spawn.
 
-`spawn prog` starts a cell of another program. The target is a program
-value or the function whose code it names. Write `spawn prog quiet ()`
+`spawn prog` starts a cell of another program. The target is a function,
+a code identity or a prepared program capability. Write `spawn prog quiet ()`
 for a parameterless entry and `spawn prog worker input` for an entry
 with one argument. An optional name precedes the argument and bindings
 follow it, as in `spawn prog p "reader" inbox in shared`.
 
-The caller constructs the actual value and gives it up on the spawn.
-If lookup waits for a build, the child receives the value evaluated
+A prepared start borrows the target while evaluating the argument
+and submitting one admission. The argument may suspend. Moving or
+overwriting the borrowed target in that expression is `E027`.
+Success and refusal both leave the target usable. The child acquires
+its own hold before the caller can drop the Program.
+
+```
+fn twice inbox rchan cap prog0 -> opt cell, opt cell = {
+  let p = try recv inbox
+  let first = spawn prog p ()
+  let second = spawn prog p ()
+  drop p
+  return first, second
+}
+```
+
+The caller evaluates the argument once and gives it up on the spawn.
+If a code identity needs a build, the child receives the value evaluated
 before the wait, even if another coroutine changes the source.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
@@ -2029,9 +2055,9 @@ It signals startup after opening its roots and running its initializers.
 
 For a function's name such as `spawn prog reader.main writer in shared`, the
 compiler checks the target’s naming and binding requirements while building
-the caller. At every program spawn Bedrock looks up the code hash,
-checks the entry argument by structure, and matches the supplied names
-against the target’s main entry. Each external read needs one binding.
+the caller. Bedrock reads a supplied Program directly or looks up a
+bare code hash. It checks the entry argument by structure and matches
+the supplied names against the target’s main entry. Each external read needs one binding.
 A program spawn returns `None` and drops the moved argument on transfer
 refusal or a final `SYS_E_INVALID`, `SYS_E_RIGHTS`, `SYS_E_FULL` or `SYS_E_BUSY`. This includes a
 repeated or unused binding, a commit to an external namespace, an

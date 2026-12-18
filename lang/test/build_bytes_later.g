@@ -3,6 +3,7 @@
 -- build: E029 p:2 Actor a variable-size message across cells, Doc
 -- build: E029 h:1 Actor decode of a variable-size type, Doc
 -- build: E025 k:1 Schema Gift holds a handle, which bytes cannot carry
+-- build: E025 k:2 Schema cap prog0 holds a handle, which bytes cannot carry
 -- build: E025 w:3 Schema wchan Held holds task int, which stays in its cell
 -- build: E029 v:3 Actor a variable-size message across cells, Doc
 -- What check accepts and build refuses (lang.md 5): a message type on the
@@ -22,7 +23,7 @@ fn one -> int = 1
 fn held t task int = { }
 fn far docs rchan Doc = { }
 fn h b str = { let _ = decode Doc b }
-fn k b str = { let _ = decode Gift b }
+fn k b str = { let _ = decode Gift b; let _ = decode cap prog0 b }
 fn w = { let out, _ = channel arr byte; let tx, _ = channel Held; let _ = sendraw out "x" tx }
 fn v = { let out, _ = channel arr byte; let tx, _ = channel Doc; let _ = sendraw out "x" tx }
 fn m1 = { let t = spawn coro one; let _ = try spawn cell held t }
