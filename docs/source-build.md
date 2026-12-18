@@ -348,7 +348,9 @@ obtains additional software before admission.
 
 **Temporary legacy path.** An unselected caller can use a boot entry.
 Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
-`PROGRAM_RESOLVE` reply. Siblings keep running. G rebuilds the message
+`PROGRAM_RESOLVE` reply. The request must name `SYS_OBJ_PROGRAM` as its
+result kind. Bedrock refuses a status-only request before allocating
+a reply endpoint. Siblings keep running. G rebuilds the message
 from the saved value on resumption and drops the offered end on final refusal.
 
 Init authenticates each (P, T) row and builds missing programs with

@@ -1480,7 +1480,7 @@ static int64_t program_bindings(
 }
 
 static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
-    if (s->b || s->c || s->d || s->e || s->f)
+    if (s->b != SYS_OBJ_PROGRAM || s->c || s->d || s->e || s->f)
         return SYS_E_INVALID;
     if (!cell_in_ram(c, s->a, sizeof(struct sys_program_key)))
         return SYS_E_BOUNDS;

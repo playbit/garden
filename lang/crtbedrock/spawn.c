@@ -55,7 +55,7 @@ G_RT int64_t g_resolve_program(const uint8_t* code, const uint8_t* type) {
     static struct sys_program_key key;
     memcpy(key.code, code, sizeof key.code);
     memcpy(key.boot, type, sizeof key.boot);
-    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, 0, 0, 0, 0, 0);
+    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
     if (reply <= 0)
         return reply;
     struct g_co* co = &g_cos[g_current];

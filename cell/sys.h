@@ -1112,7 +1112,8 @@
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * CELL_SPAWN returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
-/* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
+/* RESOLVE(a=key IPA, b=SYS_OBJ_PROGRAM, c..f=0) requires the caller to
+ * accept a Program. Return zero for a resident matching target, otherwise
  * a private reply endpoint for an unselected caller. A successful reply
  * carries status zero and one Program. A refusal carries only a negative status.
  * PUBLISH(a=init Instance WRITE, b=frozen image, c=byte size, d=identity IPA,

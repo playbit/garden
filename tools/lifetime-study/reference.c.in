@@ -29,7 +29,11 @@ static void drop(int64_t h) {
 }
 
 static int64_t request(void) {
+#ifdef SYS_OBJ_PROGRAM
+    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
+#else
     int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, 0, 0, 0, 0, 0);
+#endif
     cell_assert(h > 0);
     return h;
 }
@@ -126,6 +130,8 @@ void cell_main(const struct sys_boot_info* b) {
     }
     SAY("ABANDONED\n");
 #ifdef SYS_OBJ_PROGRAM
+    /* A status-only caller would leave an unexpected Program held. */
+    cell_assert(hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, 0, 0, 0, 0, 0) == SYS_E_INVALID);
     full_reply();
 #endif
     int64_t token = get();
