@@ -243,7 +243,8 @@ enum intrinsic {
     INSTANCE_IDENTITY,
     INSTANCE_STOP,
     INSTANCE_SPACES,
-    INSTANCE_PUBLISH
+    INSTANCE_PUBLISH,
+    INSTANCE_START
 };
 enum kind {
     UNIT,
@@ -1230,6 +1231,7 @@ static bool construct(struct writer* w, uint32_t n, enum kind type) {
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard);
+static bool codec(struct writer*, const struct node*, enum kind, uint32_t, bool);
 static bool stack_record(struct writer* w, uint32_t n, uint32_t slot, uint32_t member, bool push);
 
 /* A resized field is built at its enclosing record's tail. Empty
@@ -1269,6 +1271,8 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
     uint32_t b = e->kind == N_CALL ? builtin_of(ck, n) : 0;
     if (b && sys_at(b)->special == SB_EMPTY)
         return true;
+    if (b && !strcmp(sys_at(b)->name, "encode") && !destination(w, n))
+        return codec(w, e, type, 0, false) && record(w, e, INIT_FIELD, type, id, parent);
     if (e->kind == N_PREFIX && ck->u->toks[e->tok].kind == T_COPY && ck->types[t].kind == TY_ARR) {
         uint32_t src = ck->ntype[e->a];
         if (ck->types[src].kind == TY_SLICE || ck->types[src].kind == TY_VIEW)
@@ -1849,6 +1853,42 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return read_base(w, e->b)
             && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, INPUT_WRITE, 2);
+    if (!strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
+        bool     empty = !strcmp(name, "std.instance.start0");
+        uint32_t t = empty ? TY_UNIT : start_arg(ck, e->b);
+        uint32_t shape = 0;
+        uint8_t  hash[32];
+        if (hash_boot_type(w->hs, ck, type_plain(ck, t), hash) != HASH_OK)
+            return false;
+        if (!empty) {
+            const struct type*  arg = &ck->types[t];
+            const struct tinfo* info = tinfo_get(w->st, t, 0);
+            bool                checked = false;
+            if (arg->kind == TY_WCHAN || arg->kind == TY_RCHAN)
+                shape = arg->kind == TY_WCHAN ? 1 : 2;
+            else if (arg->kind != TY_ARR || arg->a != TY_BYTE) {
+                if (arg->kind != TY_REC || info->any_link
+                    || ((info->shape != SH_FIXED || info->has_ref) && !slice_message(w->st, t))
+                    || !info->size || info->size > SYS_MSG_MAX || info->align != 8
+                    || !record_roles(w, t, &shape, &checked))
+                    return false;
+            }
+        }
+        uint32_t label = nodes[e->b].next;
+        if (!read_base(w, e->b) || !value(w, label, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
+            return false;
+        for (uint32_t p = nodes[label].next; p; p = nodes[p].next)
+            if (!read_base(w, p))
+                return false;
+        return text(w, e, STRING, STR, hash, sizeof hash)
+            && record(
+                   w,
+                   e,
+                   BUILTIN,
+                   type,
+                   INSTANCE_START,
+                   empty ? 0 : (int64_t)shape * 65536 + wire_type(w, t));
+    }
     if (!strcmp(name, "std.instance.stop")) {
         uint32_t index = nodes[e->b].next;
         return read_base(w, e->b) && expression(w, index) && expression(w, nodes[index].next)

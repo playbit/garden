@@ -30,6 +30,38 @@ fn optional_cap t ref layout.Table, id int -> bool = {
   r.kind == layout.RECORD && r.count == 2 && r.size == 16 && t.fields[r.first].ty == BOOL && t.fields[r.first + 1].ty == CAP
 }
 
+-- A start borrows all options until Bedrock admits the child. The
+-- option payload and the structural boot digest are checked separately.
+fn start s ref Check, t ref layout.Table, op Op -> bool = {
+  let r = t.types[op.ty]
+  if r.kind != layout.RECORD || r.count != 3 || r.size != 32 || t.fields[r.first].ty != INT || t.fields[r.first + 1].ty != U64 || !optional_cap t t.fields[r.first + 2].ty then return false
+  if !pop s STR || s.height - s.scopes[s.depth].height < 8 then return false
+  if op.imm != 0 then {
+    let ty = op.imm % TYPE_RADIX
+    if !layout.valid t s.stack[s.height - 1] then return false
+    let item = t.types[s.stack[s.height - 1]]
+    if !layout.valid t ty || item.kind != layout.RECORD || item.count != 2 || t.fields[item.first].ty != BOOL then return false
+    let field = t.fields[item.first + 1]
+    if field.offset != 8 || field.ty != ty then return false
+    s.height = s.height - 1
+    let arg = t.types[ty]
+    if arg.kind == layout.SIZED then {
+      if op.imm != ty || layout.element t ty != BYTE then return false
+    } else {
+      var slots = arr MESSAGE_FIELDS int
+      if !tasks.fields t { id = (if arg.shape == 2 then SEND_PACKED else SEND_RECORD), imm = op.imm } slots then return false
+    }
+  }
+  if s.height - s.scopes[s.depth].height < 8 then return false
+  for _ in 0..2 {
+    if !optional_cap t s.stack[s.height - 1] then return false
+    s.height = s.height - 1
+  }
+  if !pop s INT || !optional_cap t s.stack[s.height - 1] then return false
+  s.height = s.height - 1
+  pop s INT && pop s CAP && pop s STR && pop s CAP
+}
+
 -- Trust the device payload only as a plain value of its ABI size.
 fn device s ref Check, table ref layout.Table, op Op -> bool = {
   if !layout.valid table op.ty then return false
@@ -38,6 +70,7 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
     let data = table.types[op.ty]
     return op.imm == 0 && data.kind == layout.ARRAY && data.size == 16 && layout.element table op.ty == BYTE
   }
+  if op.id == INSTANCE_START then return start s table op
   if op.id == INSTANCE_STOP then return op.ty == INT && op.imm == 3 && pop s U64 && pop s INT && pop s CAP
   if op.id == INSTANCE_SPACES then {
     let r = table.types[op.ty]

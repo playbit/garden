@@ -586,6 +586,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s dst
     return true
   }
+  if id == input.INSTANCE_START then return tasks.admit f s p op
   if id == input.INSTANCE_SPACES then {
     if !holder.unpack f s p (s.count - 1) then return false
     let dst = aggregate.slot f s p.table.types[op.ty].size

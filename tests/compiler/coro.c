@@ -2181,6 +2181,161 @@ void app_grants(
 struct layout;
 uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 
+/* Each option has a tag followed by its aligned payload. A start
+ * differs from an ordinary send: refusal preserves every caller-owned
+ * field. Delay changing endpoint counts until Bedrock accepts. */
+struct admission {
+    int64_t        instance;
+    const void*    label;
+    uint64_t       length;
+    int64_t        binary, size;
+    const int64_t* assets;
+    int64_t        budget;
+    int64_t*       heap;
+    int64_t*       data;
+    uint8_t*       argument;
+    const uint8_t* expected;
+    uint64_t       bytes;
+};
+_Static_assert(sizeof(struct admission) == 96, "admission frame");
+
+struct independent {
+    int64_t              index;
+    uint64_t             incarnation;
+    struct optional_cell owner;
+};
+
+static int64_t admit(
+    struct sys_cell_spawn* request, uint8_t* bytes, uint32_t n, uint64_t lo, uint64_t hi) {
+    static struct sys_attachment caps[SYS_MSG_CAPS];
+    uint16_t                     fields[MESSAGE_FIELDS];
+    struct channel*              moved[SYS_MSG_CAPS] = { 0 };
+    int64_t                      ends[SYS_MSG_CAPS];
+    bool                         copied[SYS_MSG_CAPS] = { 0 };
+    int                          count = record_fields(fields, lo, hi, bytes, n, false);
+    int64_t                      status = SYS_E_INVALID;
+    if (count < 0 || count > SYS_MSG_CAPS)
+        return status;
+    int i = 0;
+    for (; i < count; i++) {
+        uint32_t role = fields[i] & 3;
+        uint8_t* field = bytes + (fields[i] & ~7u);
+        int64_t  h;
+        memcpy(&h, field, 8);
+        memset(field, 0, 8);
+        if (role != 3) {
+            struct channel* ch = channel_of(h, role == 1 ? TX : RX);
+            if (!ch)
+                break;
+            moved[i] = ch;
+            ends[i] = h;
+            h = role == 1 ? ch->tx : ch->rx;
+            if (h > 0 && (ch->narrow || (role == 1 ? ch->writers : ch->readers) > 1)) {
+                uint32_t rights = role == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
+                int64_t  clone = cell_cap_clone(h, rights | SYS_RIGHT_DELEGATE);
+                if (clone > 0) {
+                    copied[i] = true;
+                    h = clone;
+                } else if (
+                    !ch->foreign || ch->narrow || (clone != SYS_E_RIGHTS && clone != SYS_E_INVALID))
+                    break;
+            }
+        }
+        if (h <= 0)
+            break;
+        caps[i] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    }
+    if (i == count) {
+        request->caps = count ? (uintptr_t)caps : 0;
+        request->ncaps = (uint64_t)count;
+        request->payload = n ? (uintptr_t)bytes : 0;
+        request->bytes = n;
+        status = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)request, sizeof *request, 0, 0, 0, 0);
+    }
+    for (int j = 0; j < i; j++) {
+        struct channel* ch = moved[j];
+        if (status < 0) {
+            if (copied[j])
+                cell_assert(cell_cap_drop((int64_t)caps[j].handle) == 0);
+        } else if (ch) {
+            ch->shared = true;
+            if (!copied[j]) {
+                if (ch->tx == (int64_t)caps[j].handle)
+                    ch->tx = 0;
+                if (ch->rx == (int64_t)caps[j].handle)
+                    ch->rx = 0;
+            }
+            cell_assert(app_local_drop(ends[j]));
+        } else
+            app_forget_cell(caps[j].handle);
+    }
+    return status;
+}
+
+void app_instance_start(
+    const struct admission* a,
+    struct independent*     out,
+    int64_t                 size,
+    uint64_t                lo,
+    uint64_t                hi,
+    const struct layout*    table,
+    uint32_t                type) {
+    static struct sys_cell_spawn request;
+    static _Alignas(8) uint8_t   bytes[SYS_MSG_MAX];
+    struct sys_program           trailer;
+    memset(&request, 0, sizeof request);
+    *out = (struct independent){ .index = SYS_E_INVALID };
+    if (!*(uint8_t*)a->heap || !*(uint8_t*)a->data || (a->argument && !*a->argument)
+        || a->bytes != 32 || a->size < (int64_t)sizeof trailer || a->budget <= 0
+        || !cell_mem_copy(
+            a->binary,
+            a->size - (int64_t)sizeof trailer,
+            (uint8_t*)&trailer,
+            sizeof trailer,
+            SYS_RIGHT_READ)
+        || memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || !!trailer.direction != !!a->argument
+        || memcmp(trailer.key.boot, a->expected, 32)
+        || cell_start_label(&request, a->label, a->length) < 0)
+        return;
+    request.instance = (uint64_t)a->instance;
+    request.binary = (uint64_t)a->binary;
+    request.assets = *(const uint8_t*)a->assets ? (uint64_t)a->assets[1] : 0;
+    request.size = (uint64_t)a->size;
+    request.ram_share = (uint64_t)a->budget;
+    request.slot = SYS_CELL_ANY;
+    request.heap = (uint64_t)a->heap[1];
+    request.store = (uint64_t)a->data[1];
+    uint64_t n = 0;
+    if (a->argument) {
+        const uint8_t* src = a->argument + 8;
+        if (table)
+            n = app_pack(table, type, bytes, src);
+        else {
+            if (size < 0) {
+                memcpy(&n, src, 8);
+                src += 8;
+            } else
+                n = (uint64_t)size;
+            if (n <= SYS_MSG_MAX)
+                memcpy(bytes, src, n);
+        }
+        if (n > SYS_MSG_MAX)
+            return;
+    }
+    int64_t h = admit(&request, bytes, (uint32_t)n, lo, hi);
+    if (h < 0) {
+        out->index = h;
+        return;
+    }
+    out->index = (int64_t)request.index;
+    out->incarnation = request.incarnation;
+    out->owner = (struct optional_cell){ 1, h };
+    memset(a->heap, 0, 16);
+    memset(a->data, 0, 16);
+    if (a->argument)
+        memset(a->argument, 0, size < 0 ? 16 : 8 + (size_t)size);
+}
+
 /* A private record owns local ends until it is taken or retired.
  * The field positions are fixed for the life of the queue. */
 static void retire_ends(struct channel* ch, const uint8_t* src) {

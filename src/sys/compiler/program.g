@@ -41,6 +41,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.DISPLAY_FRAMES] != 0 then p.builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
   if p.builtin[input.INPUT_WRITE] != 0 then p.builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
   if p.builtin[input.INSTANCE_INSPECT] != 0 then p.builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
+  if p.builtin[input.INSTANCE_START] != 0 then p.builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
   if p.builtin[input.INSTANCE_STOP] != 0 then p.builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
   if p.builtin[input.INSTANCE_SPACES] != 0 then p.builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
   if p.builtin[input.INSTANCE_PUBLISH] != 0 then p.builtin[input.INSTANCE_PUBLISH] = object.symbol obj "app_instance_publish"

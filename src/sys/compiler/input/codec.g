@@ -13,7 +13,15 @@ fn check s ref Check, table ref layout.Table, x Op -> bool = {
   let result = table.types[x.ty]
   let held = item.kind == layout.RECORD && item.shape == 2
   if x.id == ENCODE then {
-    if dest == 0 || result.kind != layout.SIZED || layout.element table x.ty != BYTE then return false
+    if result.kind != layout.SIZED || layout.element table x.ty != BYTE then return false
+    if dest == 0 then {
+      if s.height <= s.scopes[s.depth].height then return false
+      let marker = s.stack[s.height - 1]
+      if marker < holder.BASE then return false
+      let parent = table.types[marker % TYPE_RADIX]
+      if parent.kind != layout.RECORD || parent.shape < 3 || parent.count == 0 then return false
+      if table.fields[parent.first + parent.count - 1].ty != x.ty then return false
+    }
     if !item.flat && !held && item.shape < 3 then return false
   } else {
     if !item.flat && !held || held != (dest > 0) then return false

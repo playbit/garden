@@ -251,6 +251,7 @@ const INSTANCE_IDENTITY int = 168
 const INSTANCE_STOP int = 169
 const INSTANCE_SPACES int = 170
 const INSTANCE_PUBLISH int = 171
+const INSTANCE_START int = 172
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -371,7 +372,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 172 int,
+  builtin arr 173 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -515,7 +516,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_PUBLISH then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START then {
     if id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
       if !record.replica s p.table x then return false
       p.replica = true

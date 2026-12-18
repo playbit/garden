@@ -36,10 +36,11 @@ SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "moti
           "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
+FUNDED = "src.tests.funded.main"
 FIRST = "src.tests.compiler.device.main"
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {COMPOSITOR, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -47,6 +48,7 @@ CASES.update(vault.CASES)
 def run(directory, control=False):
     versions = ("", ".control") if control else ("",)
     entries(directory, versions)
+    funded(directory, versions)
     devices(directory, versions)
     vault.run(directory, versions)
     framebuffer(directory, versions)
@@ -262,6 +264,20 @@ def byte_output(log, expected, fault):
     output = body.split("bedrock: boot channel:", 1)[1].splitlines()[1:]
     lines = [line for line in output if not line.startswith("bedrock: ")]
     assert lines == expected, (expected, lines)
+
+
+def funded(directory, versions):
+    # Mirror the isolated first-cell run of tests/funded/run.sh. A
+    # refusal keeps the grants usable. An admission transfers them.
+    counter = "_build/tests/funded_counter.g.bin"
+    for variant in versions:
+        log = subprocess.check_output(
+            ["./run.sh", "incognito=1", "first=5", "prog=" + counter,
+             "_build/tests/funded_parent.g.bin", counter, "_build/tests/entry_empty.g.bin",
+             "_build/tests/entry_note.g.bin", "_build/tests/entry_bytes.g.bin",
+             directory / f"{FUNDED}{variant}.bin"],
+            text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "Instance alone" in log and "funded starts passed" in log and ": fault:" not in log, log[-2000:]
 
 
 def entries(directory, versions):

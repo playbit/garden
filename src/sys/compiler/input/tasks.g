@@ -71,7 +71,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
       if child.kind == layout.RECORD && child.count == 2 && child.size == 16 && t.fields[child.first].ty == BOOL && t.fields[child.first + 1].ty == CAP then {
         offset = offset + 8
         kind = kind + 4
-      } else if child.kind == layout.RECORD && !child.flat && !layout.dynamic t f.ty then {
+      } else if child.kind == layout.RECORD && !child.flat && (!layout.dynamic t f.ty || packed && child.shape == 2) then {
         if depth == path.len || offset + child.size > item.size then return false
         path[depth] = FieldPath { child.first, child.first + child.count, offset }
         depth = depth + 1

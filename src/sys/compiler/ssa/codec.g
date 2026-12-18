@@ -1,5 +1,6 @@
 -- The descriptor names the encoded value, separate from its arr byte
 -- or optional result. A holder also carries its field-walk table.
+-- An inline encode owns the last field of the pending constructor.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let ty = op.imm % input.TYPE_RADIX
   let dest = op.imm / input.TYPE_RADIX
@@ -14,6 +15,10 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if dest > 0 then {
     if !aggregate.stack f s p op.ty dest (-1) then return false
     result = take s
+  } else if !decode then {
+    let parent = p.table.types[s.pending[s.count - 1]]
+    let tail = p.table.fields[parent.first + parent.count - 1]
+    result = aggregate.address f s s.stack[s.count - 1] tail.offset
   } else {
     result = aggregate.slot f s p.table.types[op.ty].size
     if !aggregate.transfer f s p op.ty result 0 then return false

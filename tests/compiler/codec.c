@@ -116,23 +116,28 @@ int64_t app_encode(
     const struct layout* table,
     uint32_t             type) {
     uint64_t n = size;
+    /* A constructor may supply its inline tail instead of a fresh slot. */
+    uint64_t prefix = ((uintptr_t)dst - SYS_DATA_STACK_VA) % SYS_DATA_STACK_STRIDE;
+    cell_assert(prefix <= SYS_DATA_STACK_SIZE - 8);
+    uint64_t room = SYS_DATA_STACK_SIZE - 8 - prefix;
     /* A descriptor with nonzero stride selects the active variant.
      * Without a descriptor stride is the element width of a sized tail. */
     if (table && stride) {
         n = app_extent(table, type, src);
-        cell_assert(n <= SYS_DATA_STACK_SIZE - 8);
+        cell_assert(n <= room);
         memmove(dst + 1, src, n);
     } else if (table) {
+        cell_assert(room >= SYS_MSG_MAX);
         n = app_pack(table, type, dst + 1, src);
         if (n > SYS_MSG_MAX)
             return 2;
     } else {
         if (stride) {
             uint64_t count = *(const uint64_t*)((const uint8_t*)src + n);
-            cell_assert(
-                n <= SYS_DATA_STACK_SIZE - 16 && count <= (SYS_DATA_STACK_SIZE - 16 - n) / stride);
+            cell_assert(n + 8 <= room && count <= (room - n - 8) / stride);
             n += 8 + count * stride;
         }
+        cell_assert(n <= room);
         memmove(dst + 1, src, n);
     }
     if (!stride && shape[0] != 0xff) {

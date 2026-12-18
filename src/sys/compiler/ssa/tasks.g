@@ -199,6 +199,48 @@ fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int
   }
 }
 
+-- Pack the checked arguments into the fixed twelve-word admission
+-- block. The callee may clear options in place, but only on success.
+fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let n = if op.imm == 0 then 8 else 9
+  let hash = take s
+  let bytes = s.extra[s.count]
+  let base = s.count - n
+  if !holder.unpack f s p (base + 1) then return false
+  let args = aggregate.slot f s 96
+  aggregate.store_value f s args s.stack[base]
+  aggregate.store_value f s (aggregate.address f s args 8) s.stack[base + 1]
+  aggregate.store_value f s (aggregate.address f s args 16) s.extra[base + 1]
+  for j in 2..n {
+    aggregate.store_value f s (aggregate.address f s args ((j + 1) * 8)) s.stack[base + j]
+  }
+  let zero = aggregate.literal f s 0
+  if n == 8 then aggregate.store_value f s (aggregate.address f s args 72) zero
+  aggregate.store_value f s (aggregate.address f s args 80) hash
+  aggregate.store_value f s (aggregate.address f s args 88) bytes
+  s.count = base
+  let ty = op.imm % input.TYPE_RADIX
+  let item = p.table.types[ty]
+  var size = 0
+  var slots = arr input.MESSAGE_FIELDS int
+  if item.kind == layout.SIZED then size = -1 else if ty != 0 then {
+    size = item.size
+    if !input.tasks.fields p.table { id = (if item.shape == 2 then input.SEND_PACKED else input.SEND_RECORD), imm = op.imm } slots then return false
+  }
+  let dst = aggregate.slot f s 32
+  put s args
+  put s dst
+  put s (aggregate.literal f s size)
+  attachments f s slots
+  if item.shape == 2 then holder.descriptor f s p ty else {
+    put s zero
+    put s zero
+  }
+  if !invoke f s p.builtin[op.id] 7 input.UNIT then return false
+  put s dst
+  true
+}
+
 fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   let sig = ref p.functions[1]
   let ty = sig.params[0]
