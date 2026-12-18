@@ -637,6 +637,8 @@ fn number p ref Parser, input ref Input -> u32 = {
   n
 }
 
+fn starts_type k lex.Kind -> bool = k == lex.Lower || k == lex.Upper || k == lex.Lparen || k == lex.Ref || k == lex.Full
+
 type TypePhase = enum#byte Start#0 | Element#1 | Group#2 | TypeArgs#3 | Inputs#4 | Results#5
 
 type TypeFrame = rec
@@ -674,8 +676,7 @@ fn type_expr p ref Parser, input ref Input, depth int -> u32 = {
             advance p input
             f.phase = Inputs
             if accept p input lex.Arrow then f.phase = Results
-            let next = kind p input
-            if f.phase == Inputs && next != lex.Lower && next != lex.Upper && next != lex.Lparen && next != lex.Ref && next != lex.Full then {
+            if f.phase == Inputs && !starts_type (kind p input) then {
               expect p input lex.Rparen "\")\""
             } else more = true
           } else {
@@ -721,6 +722,7 @@ fn type_expr p ref Parser, input ref Input, depth int -> u32 = {
         }
       }
     }
+    if more && f.phase == Results && f.head == 0 && !starts_type (kind p input) then fail p "a type"
     if more then {
       frames[level] = f
       level = level + 1

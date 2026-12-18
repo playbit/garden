@@ -35,7 +35,11 @@ def declarations():
     # Exercise the declarations in real source, independently of function bodies.
     for directory in ("src/sys", "src/std", "src/sketch"):
         rows = []
-        for path in sorted(Path(directory).rglob("*.g")):
+        root = Path(directory)
+        paths = sorted(root.rglob("*.g"))
+        if root.with_suffix(".g").exists():
+            paths.append(root.with_suffix(".g"))
+        for path in paths:
             rows.extend(re.findall(r"^(?:type|global|persist|const) .*(?:\n +.*)*",
                                    path.read_text(), re.MULTILINE))
         yield f"{directory} ({len(rows)} declarations)", "\n".join(rows)
@@ -85,6 +89,7 @@ def check(peer):
         'const B str = blob "' + "z" * 44 + '"',
         "type X = enum#byte A#256", "type X = enum#u64 A#18446744073709551616",
         "type X = enum#u16 A#0x10000", "type X = enum#i32 A#1", "type X = enum#byte A",
+        "type X = " + "view " * 63 + "(fn -> )",
         "type X = Pair opt int", "type X = @int", "type X = (fn int -> )",
         "type X = rec value int in Y", "type X = arr lib.N @lib.", "scrub fn f",
         "global g int align x", "persist g byte in A", "const B str = blob \"abc\"",
