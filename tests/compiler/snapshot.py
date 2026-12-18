@@ -532,6 +532,19 @@ fn contextual = { print (same 1) }
         forwarders = "".join(f"fn f{i} x T, y U = {{ f{i+1} x true; f{i+1} true y }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T, y U = { }\nfn main = f0 true true\n")
         yield "shared_replay", "probe.main", freeze(tree, "probe.main")
+        # Each parameter has sixteen possible origins, but all the
+        # arrays have one type. Never enumerate their Cartesian product.
+        params = "a A, b B, c C, d D, e E"
+        layers = []
+        for i in range(5):
+            args = list("abcde")
+            args[i] = "(arr 1 bool)"
+            calls = "; ".join([f"f{i+1} " + " ".join(args)] * 16)
+            layers.append(f"fn f{i} {params} = {{ {calls} }}")
+        layers.append(f"fn f5 {params} = {{ print a[0] e[0] }}")
+        layers.append("fn main = f0" + " (arr 1 bool)" * 5)
+        (tree / "probe.g").write_text("\n".join(layers) + "\n")
+        yield "independent_arguments", "probe.main", freeze(tree, "probe.main")
         # More than lex.MAX call/print pairs, but only one printer.
         prints = "; ".join(["print x"] * 1536)
         calls = "; ".join(["helper true"] * 1537)
