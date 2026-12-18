@@ -78,7 +78,7 @@ def exercise(profile):
         assert head("main") == head("upstream") == base
         shipped = src("hash", base, ENTRY).split()[0]
         original = (ROOT / "src/sys/garden.g").read_text()
-        assert src("show", base, ENTRY).startswith(original)
+        assert src("show", base, ENTRY).startswith(original.split("\n\n", 1)[0])
 
         src("open", "main", "work")
         src("put", "work", "studio", text="fn idea -> int = 70\n")
@@ -110,6 +110,7 @@ def exercise(profile):
         garden("boot", *options, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("activate", shipped)
         installed(shipped, True)
+        assert "desktop: local model unavailable" not in log()
         print("confirmed", base, ENTRY, shipped, flush=True)
         assert head("main") == first_work and head("upstream") == base
         assert "70" in src("show", first_work, "studio.idea")
@@ -137,20 +138,28 @@ def exercise(profile):
             src("put", "editor", "sys.garden", text=body)
 
         src("open", "main", "editor")
-        edit("chosen")
-        src("put", "editor", "sys.home.frame", text="const BAR int = 32\n")
-        # Prepare an optional program with its own missing blob. Only this
-        # copy of Home faults on F12, after a real frame and a model reply.
+        # Prepare an optional program from its own revision, without its blob.
         weight = "C8cpdxcHfxpBzyYsLBbSCToAnjZpT8w99tRKTjmwo118"
         src("put", "editor", "probe", text=f'''const WEIGHTS str = blob "{weight}"
 
 fn main boot rchan sys.llm.Grant = {{
   assert WEIGHTS.len == 7 && WEIGHTS[0] == 119
-  tests.llm_probe.main boot
+  tests.llm_probe.run boot 2
 }}
 ''')
-        model = src("hash", "editor", "probe.main").split()[1]
-        src("put", "editor", "sys.desktop.model", text=f'const PROGRAM str = "{model}"\n')
+        revision = src("commit", "editor", "My model")
+        src("build", "probe.main", revision)
+        model = src("hash", revision, "probe.main").split()[1]
+
+        edit("chosen")
+        src("put", "editor", "sys.garden", text=f'''fn model -> opt prog rchan llm.Grant = {{
+  let code = "{model}"
+  if !home.look.ishex code then return None
+  decode prog rchan llm.Grant (home.look.unhex code)
+}}
+''')
+        src("put", "editor", "sys.home.frame", text="const BAR int = 32\n")
+        # Only this copy of Home faults on F12.
         # Show appends the signatures of referenced definitions.
         driver = src("show", base, "sys.desktop.oninput").split("\n\n", 1)[0]
         hook = "fn oninput c ref Caps, r InputRecord = {"
@@ -168,7 +177,6 @@ fn main boot rchan sys.llm.Grant = {{
 }
 ''')
         reviewed = src("commit", "editor", "My desktop")
-        src("build", "probe.main", reviewed)
         custom = src("hash", reviewed, ENTRY).split()[0]
         assert custom != shipped
         owner = "sys.home.session"
@@ -178,8 +186,13 @@ fn main boot rchan sys.llm.Grant = {{
         build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
         assert f"committed {build} for next boot" in garden("choose", build, approval)
 
+        # Later edits restore the shipped None and replace the model source.
+        # The installed composition must keep using the reviewed program.
         edit("later")
+        src("put", "editor", "probe", text='fn main boot rchan sys.llm.Grant = { panic "unselected model" }\n')
         personal = src("commit", "editor", "More work")
+        assert src("hash", personal, "probe.main").split()[1] != model
+        assert " = None" in src("show", personal, "sys.garden.model")
         edit("draft")
         draft = src("hash", "editor")
         assert draft != src("hash", personal)
@@ -187,6 +200,7 @@ fn main boot rchan sys.llm.Grant = {{
 
         # Rebuild the image with the same foundation and compiler grants.
         subprocess.run(["gmake", "build", "-W", "_build/build-grants"], cwd=ROOT, check=True, timeout=600)
+        answer = "G model: The local model answered."
         for first in (True, False):
             garden("boot", *options)
             slots = installed(custom, first)
@@ -205,18 +219,19 @@ fn main boot rchan sys.llm.Grant = {{
                 assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
                 assert garden("blob", "put", "-", text="weights") == weight
             else:
-                answer = "G model: The local model answered."
                 wait(lambda: answer in garden("thread", "read", "3"), "model answer")
+                garden("input", "move 1096 744", "down left", "up left", "key 46 down", "key 46 up",
+                       "key 28 down", "key 28 up")
+                wait(lambda: "llm_probe: holding ask" in log(), "pending conversation")
+                assert "Person: c" in garden("thread", "read", "4")
                 before = cell_records(name)
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
                 after = cell_records(name)
                 changed = {label for label in before if before[label] != after.get(label)}
                 assert changed == {"/garden/_build/apps/home.g.bin"}, (before, after)
-                garden("input", "move 1096 744", "down left", "up left", "key 46 down", "key 46 up",
-                       "key 28 down", "key 28 up")
-                wait(lambda: "thread 4:" in garden("thread", "list"), "replacement conversation")
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
+                assert garden("thread", "read", "4").count(answer) == 1
                 assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: client") == 2
                 assert "cc-service: build " not in log()
             assert head("upstream") == base and head("main") == personal
@@ -232,7 +247,8 @@ fn main boot rchan sys.llm.Grant = {{
         assert "Person: a" in garden("thread", "read", "2")
         assert garden("blob", "read", blob) == "iris"
         assert "Person: b" in garden("thread", "read", "3")
-        assert "The local model answered." in garden("thread", "read", "4")
+        recovered = garden("thread", "read", "4")
+        assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
         assert garden("blob", "read", another) == "crocus"
         assert head("main") == personal and head("upstream") == base
         assert src("hash", "editor") == draft and src("hash", "work") == unfinished

@@ -1953,7 +1953,13 @@ revision=$(garden src log main | head -1 | cut -d' ' -f1)
 garden src build sys.llm.main "$revision"
 program=$(garden src hash "$revision" sys.llm.main | cut -d' ' -f2)
 garden src open main local-model
-printf 'const PROGRAM str = "%s"\n' "$program" | garden src put local-model sys.desktop.model
+garden src put local-model sys.garden <<EOF
+fn model -> opt prog rchan llm.Grant = {
+  let code = "$program"
+  if !home.look.ishex code then return None
+  decode prog rchan llm.Grant (home.look.unhex code)
+}
+EOF
 garden src diff main local-model
 garden src commit local-model "Use the local G model"
 ```
@@ -1968,20 +1974,25 @@ garden boot mem=4096 background=1 service=0 network=0
 ```
 
 In a checkout, `garden boot` accepts the same `mem=<MiB>` option as
-`./run.sh`. Supply it on each boot. The desktop stores only the code
-identity for this optional start. The ordinary resolver needs a compatible
+`./run.sh`. Supply it on each boot. Today the edited `sys.garden.model`
+supplies only a typed program identity. The ordinary resolver needs a compatible
 compiler grant and can build on a cache miss. The filesystem grants the
 model's blob at launch. The desktop can boot without those resources.
-An empty `PROGRAM`, refused start or closed model Channel leaves waiting
+`None`, a refused start or a closed model Channel leaves waiting
 threads available to the outside agent. This recipe uses
 `service=0` to keep that agent stopped during tests.
 
-To turn the model off, select a desktop with `const PROGRAM str = ""`.
-Changing the model source alone leaves the chosen program in place.
+To turn the model off, restore the shipped
+`fn model -> opt prog rchan llm.Grant = None` and select that desktop.
+Editing the model source or advancing main leaves the installed choice in place.
+When updating an older customized desktop, review its model choice along
+with the entry. Carry the reviewed hash into `sys.garden.model` if you
+want the new desktop to keep using it.
 The [installation test](../tests/installed-garden.py) uses a small blob
 and [a probe](../src/tests/llm_probe.g) to exercise missing weights,
-a real GPU stream, Home replacement and a second answer on a fresh
-Channel. It returns to the checkout with the same store.
+a real GPU stream and Home replacement while an answer is pending.
+The replacement answers on a fresh Channel. The test then returns to
+the checkout with the same store.
 
 ### A model's GGUF in a store
 
