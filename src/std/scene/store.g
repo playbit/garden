@@ -1901,7 +1901,8 @@ fn clipwide k paint.Clip, x float, y float, w f32, h f32 -> paint.Clip = paint.C
 -- under a thumb that is wide; and the thumb. Each is a BOX with the group's id, which the tree's
 -- record says is a bar's. They are there while the bars go too.
 -- A rail shorter than its width has smaller caps. Keep it as narrow
--- as its thumb so its outer edge stays clear of the group's turn.
+-- as its thumb, at least one pixel inside the edge. At half scale
+-- centre the pair on the inner of the two nearest pixel positions.
 fn placebars f ref Frame, e Walk = {
   let i = e.bar - 1
   let b = barof i
@@ -1917,10 +1918,11 @@ fn placebars f ref Frame, e Walk = {
     let both = (rail i (1 - axis) wide f.scale).span > 0
     let long = (if axis == 0 then h else w) - (if both then BAR_CORNER - 1 else 0)
     let far = if axis == 0 then w else h
-    let edge = far - BAR_CENTER - r.thick / 2
+    let short = wide && r.span < r.thick
+    let edge = if short then paint.high (far - BAR_STRIP) (far - r.thick - paint.high 1 (1 / f.scale)) else far - BAR_CENTER - r.thick / 2
     barrow f e axis (far - BAR_STRIP) 0 BAR_STRIP long 0 0 0 true
     if wide then {
-      let pad = if r.span < r.thick then f32 0 else 1
+      let pad = if short then f32 0 else 1
       barrow f e axis (edge - pad) (r.start - 1) (r.thick + 2 * pad) (r.span + 2) (tohalf (0.4 * level) << 48 | 0x351935193519) 0 0 false
     }
     let ink = if bars[b].held == axis + 1 then 0.9 else if wide then 0.7 else 0.6

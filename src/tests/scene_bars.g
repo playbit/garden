@@ -260,19 +260,23 @@ fn corner = {
   var radii = arr 4 f32
   radii[1] = 16
   put { id = 1, kind = scene.Group, w = 100, h = 32, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
-  host.compose 19 431 0 0 true 2 1 1 false
-  let g = ref host.snapshots[1].frame
-  var rails = 0
-  for j in 0..g.rows.len {
-    let t = g.rows[j].tree
-    if t.bar != 1 || g.rows[j].input || t.node.border != 0 then continue
-    rails = rails + 1
-    let inset = 100 - store.snap (t.x + t.node.w) 2
-    assert float (store.snap t.y 2) >= std.paint.cornerheight (float inset) 16 100 32 0 0
+  for step in 1..9 {
+    let scale = f32 step / 2
+    host.compose 19 (430 + u64 step) 0 0 true scale 1 1 false
+    let g = ref host.snapshots[1].frame
+    var painted = 0
+    for j in 0..g.rows.len {
+      let t = g.rows[j].tree
+      if t.bar != 1 || g.rows[j].input then continue
+      painted = painted + 1
+      let gap = store.pixel 100 scale - store.pixel (float t.x + float t.node.w) scale
+      assert gap >= 1 && store.snap t.x scale >= 84
+      assert float (store.snap t.y scale) >= std.paint.cornerheight (float gap / float scale) 16 100 32 0 0
+    }
+    assert painted == 2
   }
-  assert rails == 1
   let _ = group 18 300 300 0
-  host.compose 20 432 0 0 true 1 1 1 false
+  host.compose 20 439 0 0 true 1 1 1 false
   let short, _ = bars (ref host.snapshots[0].frame)
   assert short == 0
   assert store.barpoint i 0 0
