@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
         ok = tree_text(&u, argv[1]) && !parse(&u);
         if (ok) {
             fmt_file(&u, 0, FMT_WRITTEN);
+            if (u.out_overflow)
+                fputs("source rendering too large\n", stderr);
             ok = !u.out_overflow && fwrite(&u.out_len, 4, 1, stdout) == 1
               && fwrite(u.out, 1, u.out_len, stdout) == u.out_len && tree(&u);
         }

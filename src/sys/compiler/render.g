@@ -82,8 +82,9 @@ type TypeFrame = rec
   step byte,
   parens bool
 
+-- A point declaration wraps a complete type of up to 64 levels.
 fn type_text o ref Output, s ref Source, root u32 = {
-  var stack = arr 64 TypeFrame
+  var stack = arr 65 TypeFrame
   stack[0].id = root
   var depth = 0
   while depth >= 0 {
@@ -262,6 +263,7 @@ const WRAP byte = 1
 const HEADER byte = 2
 const DANGLING byte = 4
 const UPPER byte = 8
+const LOOP_BODY byte = 16
 const UNARY int = 11
 const PREFIX int = 12
 const ATOM int = 14
@@ -333,6 +335,7 @@ fn items o ref Output, s ref Source, stack ref Stack, f ref Frame = {
   f.step = 1
 }
 
+-- Without the comma, a single field reparses as assignment.
 fn list o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Node = {
   let keep = f.flags & (WRAP | HEADER | UPPER)
   if f.step == 0 then {
@@ -357,7 +360,10 @@ fn list o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Node =
   }
   if f.cursor == 0 then {
     if n.kind == parse.Call && n.b == 0 then write o " ()"
-    if n.kind == parse.Construct then write o " }"
+    if n.kind == parse.Construct then {
+      if f.flags & LOOP_BODY != 0 && n.a != 0 && s.nodes[int n.a].next == 0 then write o ","
+      write o " }"
+    }
     return
   }
   let id = f.cursor
@@ -424,7 +430,7 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
     parse.Loop => {
       if step == 0 then {
         write o "loop "
-        child stack n.a 0 wrap f.indent
+        child stack n.a 0 (wrap | LOOP_BODY) f.indent
       }
     }
     parse.For | parse.While | parse.Match => {
@@ -441,7 +447,7 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
           enter stack { phase = Items, cursor = n.b, flags = wrap, indent = f.indent }
         } else {
           write o " "
-          child stack n.b 0 wrap f.indent
+          child stack n.b 0 (wrap | LOOP_BODY) f.indent
         }
       }
     }

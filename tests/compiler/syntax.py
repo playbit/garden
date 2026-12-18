@@ -103,6 +103,7 @@ def check(peer):
                        ("flat", 'fn f = { "' + 'x' * 87 + '" }'),
                        ("wrapped", 'fn f = { "' + 'x' * 88 + '" }'),
                        ("quoted", "fn f = { `use` " + "x" * 85 + " }"),
+                       ("point", "type X = point " + "view " * 63 + "int"),
                        ("prefixes", "fn f = " + "try " * 1021 + "x"),
                        ("nested await", "fn f = await a, try await b, copy c"),
                        ("last definition", "fn f = x\n" * 4096)):
@@ -112,6 +113,8 @@ def check(peer):
         print(name, compare(control, result), "syntax nodes")
 
     failures = [
+        "type X = point " + "view " * 64 + "int",
+        "fn f = " + "{ " * 31 + "x;" * 230000 + " }" * 31,
         "fn f = 0x" + "g" * 5000,
         test.EDITED.replace("src[i]", "src[i"),
         "fn f = " + "T { " * 64 + "0" + " }" * 64,
