@@ -203,6 +203,8 @@ fn main h Handle Many = {{ }}
 fn printbool x T = { let _ = binary PIN }
 const POS str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const NEG str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const BYTES str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+fn printbytes x T = { let _ = binary BYTES }
 fn printint x T = { let _ = binary NEG }
 fn printuint x T = { let _ = binary POS }
 fn printflush = { }
@@ -226,9 +228,26 @@ fn reverse x u32 = { print (x + 1) }
 fn matched = { print (match 1 { 1 => false; _ => true }) }
 fn branch = { let x = if true then { false } else { true }; print x }
 fn option = { if let v = Some true then print v }
+fn pair -> bool, int = false, 0
+fn split = { let a, b = pair (); print a b }
+fn identity x T -> T = x
+fn result = { print (identity true) }
+fn helper x T = { print x }
+fn generic = { helper true; helper 1 }
+fn draft = { print "hi"; let _ = sourceof generic }
+fn boxed = { let x = Box { true }; print x.on }
+fn optional x opt bool = { if let b = x then print b }
+fn saved = { let x = if true then { let t = true; t } else { false }; print x }
+fn scoped = { let x = if true then { let n = 1; let t = n == 1; t } else { false }; let other = 1; print x; let _ = other }
+fn size = { let a = arr 1 bool; print a.len }
+const N int = 2
+fn named_size = { let a = arr N bool; print a[0] }
+fn sliced x arr 3 byte = { print x[0..1] }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
-                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option"):
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
+                      "split", "result", "generic", "draft", "boxed", "optional", "saved", "scoped",
+                      "size", "named_size", "sliced"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
