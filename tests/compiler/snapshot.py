@@ -273,8 +273,21 @@ fn main = {{ let _ = take (arr 1 byte) }}
 fn main = {{ let _ = sourceof Job; let _ = N0; let _ = Job {{ }} }}
 """)
         yield "first_live_use", "probe.main", freeze(tree, "probe.main")
+        for constructor in ("arr", "buffer"):
+            (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+fn main = {{ let _ = {constructor} N0 Job }}
+""")
+            yield constructor + "_count_first", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn touch first (fn int), value int = first value
+fn main = touch {{ let _ = key }} N0
+""")
+        yield "value_before_block", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("fn printbool x bool = { let _ = probe.N0 }\nfn printflush = { }\n")
-        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true")):
+        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true"),
+                            ("both", 'print "hi"; let _ = prog printbool')):
             (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job

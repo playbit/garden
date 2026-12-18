@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20
 
 type Task = rec op Op, id u32
 
@@ -513,6 +513,20 @@ fn missing_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
   false
 }
 
+-- Type operands are scanned left to right. Restore that order on
+-- the work stack before checking the remaining value arguments.
+fn ordered r ref Scope, start int = {
+  var lo = start
+  var hi = r.top - 1
+  while lo < hi {
+    let tmp = r.work[lo]
+    r.work[lo] = r.work[hi]
+    r.work[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
@@ -538,6 +552,8 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- exactly the bindings introduced inside one lexical scope.
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
+-- The values bind type variables used by block parameters.
+-- Visit the blocks in order after the last value.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   while r.top != 0 {
     r.top = r.top - 1
@@ -553,8 +569,13 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
     }
     let n = p.nodes[int id]
     match task.op {
-      List | Arguments | Params | Locals => {
+      List | Arguments | Params | Locals | Blocks => {
         push_task r task.op n.next
+        if task.op == Blocks then {
+          if n.kind == parse.Block then push_task r Callback id
+          continue
+        }
+        if task.op == Arguments && n.kind == parse.Block then continue
         if task.op == Locals then push_task r Local id else {
           if task.op == Params then {
             let ty = p.nodes[int n.a]
@@ -569,7 +590,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
             if n.a == 0 || block then s.definitions[int r.current - 1].deferred = true
             push_task r Local id
           }
-          push_task r (if task.op == Arguments && n.kind == parse.Block then Callback else Visit) id
+          push_task r Visit id
         }
         continue
       }
@@ -592,6 +613,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       TypeArg => {
         if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Name then {
           let head = p.nodes[int n.a]
+          let start = r.top
           push_task r TypeWord n.a
           if head.kind == parse.Name && head.a == 0 && (head.token == 0 || input.tokens[int head.token - 1].kind != lex.Full) && input.tokens[int head.token].kind == lex.Lower && visible r b s p input (parse.spelling input (int head.token)) false == 0 then {
             let word = parse.spelling input (int head.token)
@@ -606,6 +628,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
               push_task r List rest
             }
           } else push_task r TypeArgs n.b
+          ordered r start
         } else push_task r TypeWord id
         continue
       }
@@ -697,8 +720,11 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
             }
           }
           if missing_type b s p input head n.b then return "expected an explicit construction type"
+          let start = r.top
           let first = arguments r b s p input head n.b
           push_task r Arguments first
+          push_task r Blocks first
+          ordered r start
           if head.kind != parse.Name then push_task r Head n.a
         }
       }
