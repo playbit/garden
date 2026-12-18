@@ -127,6 +127,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
   p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
   p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
+  p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
   p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"

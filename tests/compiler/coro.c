@@ -2399,6 +2399,14 @@ int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* sch
 
 uint64_t app_extent(const struct layout*, uint32_t, const uint8_t*);
 
+void app_select_sized(
+    int64_t h, const void* src, const struct layout* table, uint32_t type, struct sized* pending) {
+    struct channel* ch = channel_of(h, TX);
+    cell_assert(ch && ch->size == SIZED_SIZE);
+    *pending = (struct sized){ src, app_extent(table, type, src) };
+    offer(h, (uintptr_t)pending);
+}
+
 int64_t app_send_sized(int64_t h, const void* src, const struct layout* table, uint32_t type) {
     struct sized msg = { src, app_extent(table, type, src) };
     return app_fixed_send(h, &msg, SIZED_SIZE);

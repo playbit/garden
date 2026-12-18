@@ -144,6 +144,7 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
+  if x.id == SELECT_SIZED then return x.ty == UNIT && sized t x.imm && pop s x.imm && pop s CAP
   if x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL || x.id == PACKED_CHANNEL then {
@@ -276,7 +277,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
     s.offers = n.imm + 1
     s.level = s.depth
     s.selected = false
-  } else if id == SELECT_RECORD then {
+  } else if id == SELECT_RECORD || id == SELECT_SIZED then {
     if !s.single || s.offers != 2 || s.level != s.depth then return false
     s.offers = 1
   } else if id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {

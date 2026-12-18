@@ -4,7 +4,8 @@ type Packet = rec id u16, body arr byte
 fn sender output wchan std.wgpu.Event = {
   use std.wgpu
   try send output wgpu.Error { wgpu.Device { 7 }, 1, copy "error" }
-  try send output wgpu.Lost { wgpu.Device { 9 }, 2, copy "lost" }
+  let lost = wgpu.Lost { wgpu.Device { 9 }, 2, copy "lost" }
+  select { send output lost ok => try ok }
 }
 
 fn reader input rchan std.wgpu.Event = {
@@ -51,6 +52,7 @@ fn selected input rchan Packet = {
 }
 
 fn main = {
+  use std.wgpu
   wrap ()
   let writer, input = channel Packet
   let worker = spawn coro big writer
@@ -62,10 +64,17 @@ fn main = {
   yield ()
   big tx2
   try await receiver
-  let tx, rx = channel std.wgpu.Event 2
+  let tx, rx = channel wgpu.Event 2
   sender tx
+  let full, unread = channel wgpu.Event 1
+  try send full wgpu.Error { wgpu.Device { 1 }, 0, copy "first" }
+  select {
+    send full wgpu.Error { wgpu.Device { 2 }, 0, copy "full" } _ => panic "no space"
+    default => { }
+  }
+  let _ = try recv unread
   reader rx
-  let out, inbox = channel std.wgpu.Event
+  let out, inbox = channel wgpu.Event
   let child = spawn coro sender out
   reader inbox
   try await child

@@ -265,11 +265,14 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 
 -- A selected receive has already filled the payload, so activate
 -- without zeroing. A closed receive clears the empty payload.
+-- Keep the data pointer and length alive until SELECT_WAIT.
 fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
-  if op.id == input.SEND_SIZED then {
+  if op.id == input.SEND_SIZED || op.id == input.SELECT_SIZED then {
     holder.descriptor f s p op.imm
-    return invoke f s symbol 4 BOOL
+    if op.id == input.SEND_SIZED then return invoke f s symbol 4 BOOL
+    put s (aggregate.slot f s 16)
+    return invoke f s symbol 5 input.UNIT
   }
   put s (aggregate.literal f s (s.private_base + op.imm / input.TYPE_RADIX - 1))
   put s (aggregate.literal f s 0)

@@ -195,6 +195,7 @@ enum intrinsic {
     SELECT_CELL = 117,
     SELECT_END,
     SELECT_CAP,
+    SELECT_SIZED,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -2854,7 +2855,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                 k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
                 && !is_lent(w->st, a->b))
                 ends[count] = 3;
-            else if (k == TY_REC)
+            else if (k == TY_REC || sized_message(w, ck->types[inner].a))
                 payload = ck->types[inner].a;
             else
                 return false;
@@ -2914,8 +2915,13 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
         } else if (!record(w, a, LOCAL, ty, tmp, 0) || (opt && !record(w, a, FIELD, INT, 2, ty)))
             return false;
         if (payload) {
-            if (!record(w, a, LOCAL, wire_type(w, payload), offers[count], 0)
-                || !record_message(w, a, payload, UNIT, SELECT_RECORD))
+            enum kind elem = wire_type(w, payload);
+            if (!record(w, a, LOCAL, elem, offers[count], 0))
+                return false;
+            if (sized_message(w, payload)) {
+                if (!record(w, a, BUILTIN, UNIT, SELECT_SIZED, elem))
+                    return false;
+            } else if (!record_message(w, a, payload, UNIT, SELECT_RECORD))
                 return false;
             break;
         }

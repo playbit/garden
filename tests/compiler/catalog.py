@@ -28,7 +28,7 @@ DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "test
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
-          "surface_pointer", "bar_pointer", "image_churn")
+          "surface_pointer", "bar_pointer", "image_churn", "readback")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
@@ -245,10 +245,14 @@ def scenes(directory, versions, names=SCENES):
         for version in versions:
             client = directory / f"src.tests.{name}.main{version}.bin"
             print("scene", client, flush=True)
-            log = subprocess.check_output(
-                ["./run.sh", "incognito=1", "compositor=0", "gpu=2", *options,
-                 "_build/apps/compositor.g.bin", client, "_build/apps/gpu.g.bin"],
-                text=True, stderr=subprocess.STDOUT, timeout=150)
+            if name == "readback":
+                # Exercise the GPU stream directly, without the compositor.
+                args = ["gpu=0", "_build/apps/gpu.g.bin", client]
+            else:
+                args = ["compositor=0", "gpu=2", *options, "_build/apps/compositor.g.bin",
+                        client, "_build/apps/gpu.g.bin"]
+            log = subprocess.check_output(["./run.sh", "incognito=1", *args],
+                                          text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
             lines = [line for line in log.splitlines() if line.startswith(name.split(".")[0] + ":")]
             if name == "clicker":
