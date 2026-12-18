@@ -335,7 +335,6 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   }
   for i in 1..p.count + 1 {
     let sig = ref p.functions[i]
-    if sig.stacks == 0 && sig.child == 0 then continue
     if sig.arg_shape != 0 then {
       let index = sig.arg_shape
       sig.arg_len = (input.read data index).id
@@ -346,6 +345,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       }
       pool.n = pool.n + sig.arg_len
     }
+    if sig.stacks == 0 && sig.child == 0 then continue
     let marker = sig.start + 1
     let n = (input.read data marker).id
     ssa.extend pool n

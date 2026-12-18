@@ -153,8 +153,12 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
 fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let dst = aggregate.slot f s 16
   if op.op == input.SPAWN_PROG then {
+    var slots = arr input.MESSAGE_FIELDS int
+    if op.id != 0 && !input.tasks.grants p.table op.id op.imm slots then return false
+    if op.imm == 0 then put s (aggregate.literal f s 0)
     put s (aggregate.literal f s op.imm)
-    if !invoke f s p.spawnprog 4 input.STR then return false
+    boot_layout f s p op.id slots
+    if !invoke f s p.spawnprog 9 input.STR then return false
   } else {
     let n = op.imm % 16
     let args = aggregate.slot f s 64
@@ -241,21 +245,31 @@ fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   true
 }
 
+fn boot_layout f ref Func, s ref Builder, p ref input.Program, ty int, slots ref arr input.MESSAGE_FIELDS int = {
+  put s (aggregate.literal f s p.table.types[ty].size)
+  attachments f s slots
+  if layout.held p.table ty then holder.descriptor f s p ty else {
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+  }
+}
+
 fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   let sig = ref p.functions[1]
   let ty = sig.params[0]
   let item = p.table.types[ty]
   var slots = arr input.MESSAGE_FIELDS int
   if !input.tasks.grants p.table ty p.direction slots then return false
-  if item.kind == layout.SIZED then {
+  if layout.dynamic p.table ty then {
     if !aggregate.stack f s p ty sig.destinations[0] (-1) then return false
     s.path.slots[1] = take s
   } else s.path.slots[1] = aggregate.slot f s item.size
   put s boot
   put s s.path.slots[1]
-  put s (aggregate.literal f s item.size)
-  attachments f s slots
-  invoke f s p.argument 5 input.UNIT
+  put s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape })
+  put s (aggregate.literal f s sig.arg_len)
+  boot_layout f s p ty slots
+  invoke f s p.argument 9 input.UNIT
 }
 
 fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {

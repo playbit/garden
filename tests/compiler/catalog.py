@@ -36,13 +36,17 @@ COMPOSITOR = "src.sys.compositor.main"
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
           "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask")
 OFFER = "lang.build_mailbox"
-ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
+ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main",
+         "src.tests.entry_note.main", "src.tests.entry_empty.main")
 FUNDED = "src.tests.funded.main"
 FIRST = "src.tests.compiler.device.main"
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
 CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
+CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
+CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
+CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
 
@@ -284,15 +288,45 @@ def funded(directory, versions):
 
 
 def entries(directory, versions):
-    # The original caller supplies the receiver, an empty program
-    # and a byte argument. Cross the compiler boundary at spawn.
-    for variant in versions:
-        programs = [directory / f"{name}{variant}.bin" for name in ENTRY]
-        log = subprocess.check_output(
-            ["./run.sh", "incognito=1", "prog=_build/tests/entry_note.g.bin",
-             "prog=_build/tests/entry_empty.g.bin", *(f"prog={p}" for p in programs), "_build/tests/entry.g.bin"],
-            text=True, stderr=subprocess.STDOUT, timeout=90)
-        assert "entry: three workers and empty entry passed" in log and "cell 0: exit 0:" in log, log[-2000:]
+    # A typed first argument can be the reader of a pre-filled FIFO.
+    # The second worker drops its final reader before acknowledging.
+    for source in versions:
+        for target in versions:
+            child = directory / f"src.tests.channel_home.main{target}.bin"
+            caller = directory / f"src.tests.channel_boot.main{source}.bin"
+            log = subprocess.check_output(["./run.sh", "incognito=1", f"prog={child}", caller],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "channel_boot: ok" in log, log[-1800:]
+            assert re.findall(r"^bedrock: cell (\d+): exit (\d+):", log, re.M)[:3] == [
+                ("1", "0"), ("1", "23"), ("0", "0")], log[-1800:]
+
+            # Nested directions and slices, empty and oversized arguments,
+            # including refusal paths that must retire the moved handles.
+            programs = [directory / f"{name}{target}.bin" for name in ENTRY]
+            entry = directory / f"src.tests.entry.main{source}.bin"
+            log = subprocess.check_output(
+                ["./run.sh", "incognito=1", *(f"prog={p}" for p in programs), entry],
+                text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "entry: three workers and empty entry passed" in log, log[-1800:]
+            assert "cell 0: exit 0:" in log, log[-1800:]
+
+            # The compiler's job carries a Memory and a reply endpoint.
+            child = directory / f"src.tests.compiler.job.worker{target}.bin"
+            caller = directory / f"src.tests.compiler.job.main{source}.bin"
+            log = subprocess.check_output(["./run.sh", "incognito=1", f"prog={child}", caller],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "job: memory and reply passed" in log, log[-1800:]
+            assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+
+            # Pass two independently authorized sessions to the trainer.
+            trainer = directory / f"src.tests.fs_trainer.main{target}.bin"
+            client = directory / f"src.tests.fs_training.main{source}.bin"
+            log = subprocess.check_output(
+                ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
+                 f"prog={trainer}", "_build/apps/fs.g.bin", client],
+                text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "fs: trainer saved model from read-only input" in log, log[-1800:]
+            assert "cell 1: exit 0:" in log and "cell 2: exit 0:" in log, log[-1800:]
 
 
 def scenes(directory, versions, names=SCENES):

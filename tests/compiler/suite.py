@@ -70,6 +70,7 @@ def language():
 
 
 def programs():
+    yield Case("src.tests.compiler.job.worker", ("src", "tests.compiler.job.worker"))
     yield Case("src.tests.entry.worker", ("src", "tests.entry.worker"))
     mains = subprocess.check_output(["_build/lang", "mains", "src"], text=True)
     for main in mains.splitlines():

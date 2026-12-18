@@ -95,9 +95,8 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
 fn grants t ref layout.Table, ty int, direction int, slots ref arr MESSAGE_FIELDS int -> bool = {
   if direction < 4 || direction >= 16 * 0x100000 || direction % 16 != 4 then return false
   if t.types[ty].kind == layout.SIZED then return direction == 4 && layout.element t ty == BYTE
-  if !fields t { id = RECV_RECORD, imm = ty + TYPE_RADIX * (direction / 16) } slots then return false
-  for i in 0..slots.len { if slots[i] % 4 == 3 then return false }
-  true
+  let operation = if layout.held t ty then SEND_PACKED else RECV_TYPED
+  fields t { id = operation, imm = ty + TYPE_RADIX * (direction / 16) } slots
 }
 
 -- A sized byte array carries its length on the data stack. Its
@@ -300,7 +299,13 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
   if p.table.fields[item.first].ty != BOOL || p.table.fields[item.first + 1].ty != CAP then return false
   if x.op == SPAWN_PROG then {
-    if x.imm != 1 && x.imm != 2 || !pop s CAP || !pop s STR || !pop s UNIT then return false
+    if x.id == UNIT then {
+      if x.imm != 0 && (x.imm != 1 && x.imm != 2 || !pop s CAP) then return false
+    } else {
+      var slots = arr MESSAGE_FIELDS int
+      if !layout.valid p.table x.id || !grants p.table x.id x.imm slots || !pop s x.id then return false
+    }
+    if !pop s STR || !pop s UNIT then return false
     let digest = p.table.types[s.stack[s.height]]
     return digest.kind == layout.ARRAY && digest.size == 32 && p.table.fields[digest.first].ty == BYTE
   }

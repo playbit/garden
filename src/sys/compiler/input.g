@@ -778,6 +778,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     } else {
       var slots = arr MESSAGE_FIELDS int
       if !tasks.grants p.table root.params[0] x.imm slots then return false
+      if p.table.types[root.params[0]].kind == layout.SIZED != (root.arg_shape == 0) then return false
     }
     p.direction = x.imm
     s.started = true
@@ -1049,8 +1050,14 @@ fn validate data str, p ref Program -> str = {
         if s.params != p.functions[s.entry].n || x.site == 0 then return "bad string position"
         if op == MESSAGE_SCHEMA then {
           let next = i + 1 + (id + 7) / 8
-          if id < 1 || id > 4096 || next >= n || (read data next).op != BUILTIN then return "bad message schema"
+          if id < 1 || id > 4096 || next >= n then return "bad message schema"
           let check = read data next
+          if check.op == ROOT_START && check.imm >= 4 then {
+            p.functions[1].arg_shape = i
+            chunks = next - i - 1
+            continue
+          }
+          if check.op != BUILTIN then return "bad message schema"
           if check.id == CHECK_LINKS && check.imm > 1 then {
             let target = check.imm % TYPE_RADIX
             let roles = check.imm / TYPE_RADIX
@@ -1083,7 +1090,7 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op == SPAWN_CELL || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH || op == TRIM)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == SPAWN_PROG || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH || op == TRIM)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"

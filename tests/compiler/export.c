@@ -1394,7 +1394,7 @@ static bool codec(
         && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 65536u + payload);
 }
 
-static bool     record_roles(struct writer*, uint32_t, uint32_t*, bool*);
+static bool     record_roles(struct writer*, uint32_t, uint32_t*, bool*, bool);
 static uint32_t message_schema(struct writer*, uint32_t, uint8_t*);
 
 /* A stale relative link is a sender-side fault. Check the entire
@@ -1408,7 +1408,7 @@ static bool outgoing(struct writer* w, const struct node* e, uint32_t t, int64_t
     if (target > 1 && !fixed_message(w, t)) {
         uint32_t roles = 0;
         bool     checked = false;
-        if (!record_roles(w, t, &roles, &checked))
+        if (!record_roles(w, t, &roles, &checked, false))
             return false;
         for (uint32_t k = roles; k; k >>= 2)
             if ((k & 3) == 3)
@@ -1539,7 +1539,8 @@ static uint32_t message_schema(struct writer* w, uint32_t type, uint8_t* bytes) 
     return n + used;
 }
 
-static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool* checked) {
+static bool record_roles(
+    struct writer* w, uint32_t type, uint32_t* shape, bool* checked, bool entry) {
     struct checker* ck = w->ck;
     uint32_t        count = 0, depth = 1;
     uint32_t        next[TINFO_DEPTH_MAX] = { fields(ck, type) };
@@ -1572,6 +1573,8 @@ static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool*
                 ? 3
                 : 0;
         if (role) {
+            if (entry && role == 3 && (field->kind != TY_CAP || field->a != CAP_MEMORY))
+                return false;
             if (count == 10) /* two words of five optional field descriptors */
                 return false;
             *shape |= role << (2 * count++);
@@ -1655,7 +1658,7 @@ static bool record_message(
         return false;
     uint32_t shape = 0;
     bool     checked = false;
-    if (!record_roles(w, type, &shape, &checked))
+    if (!record_roles(w, type, &shape, &checked, false))
         return false;
     if (packed && op != SELECT_RECORD)
         op = SEND_PACKED;
@@ -1720,7 +1723,7 @@ static bool receive_packed(
     uint8_t  schema[SCHEMA_BYTES_MAX];
     uint32_t roles = 0;
     bool     checked = false;
-    if (has_handle(w->st, elem) && !record_roles(w, elem, &roles, &checked))
+    if (has_handle(w->st, elem) && !record_roles(w, elem, &roles, &checked, false))
         return false;
     uint32_t len = roles ? message_schema(w, elem, schema) : shape_write(w->ck, elem, schema);
     int64_t  descriptor = ((int64_t)roles * 65536 + dest) * 65536 + wire_type(w, elem);
@@ -1736,20 +1739,18 @@ static bool receive_sized(
 /* A value entry uses the first message. The upper bits describe
  * the same attachment slots as a channel receive. First-message
  * imports also check the direction supplied by Bedrock. */
-static bool value_entry(struct writer* w, uint32_t type) {
+static bool value_argument(struct writer* w, uint32_t type, uint32_t* direction) {
     uint32_t shape = 0;
     if (!byte_message(w->ck, type)) {
         const struct tinfo* info = tinfo_get(w->st, type, 0);
         bool                checked = false;
-        if (w->ck->types[type].kind != TY_REC || info->shape != SH_FIXED || !info->size
-            || info->size > SYS_MSG_MAX || info->any_link || info->has_ref || info->has_slice
-            || !record_roles(w, type, &shape, &checked) || checked)
+        if (w->ck->types[type].kind != TY_REC || info->shape > SH_HELD || !info->size
+            || info->size > SYS_MSG_MAX || info->any_link
+            || (info->has_ref && !slice_message(w->st, type))
+            || !record_roles(w, type, &shape, &checked, true))
             return false;
-        for (uint32_t roles = shape; roles; roles >>= 2)
-            if ((roles & 3) == 3)
-                return false;
     }
-    w->direction = 4 + 16 * shape;
+    *direction = 4 + 16 * shape;
     return true;
 }
 
@@ -1895,7 +1896,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 if (arg->kind != TY_REC || info->any_link
                     || ((info->shape != SH_FIXED || info->has_ref) && !slice_message(w->st, t))
                     || !info->size || info->size > SYS_MSG_MAX || info->align != 8
-                    || !record_roles(w, t, &shape, &checked))
+                    || !record_roles(w, t, &shape, &checked, false))
                     return false;
             }
         }
@@ -2022,7 +2023,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             if (k == TY_REC && has_handle(w->st, elem)) {
                 uint32_t shape = 0;
                 bool     checked = false;
-                if (!record_roles(w, elem, &shape, &checked))
+                if (!record_roles(w, elem, &shape, &checked, false))
                     return false;
                 for (; shape; shape >>= 2)
                     if ((shape & 3) == 3)
@@ -2052,7 +2053,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 bool                checked = false;
                 const struct tinfo* info = tinfo_get(w->st, elem, 0);
                 if (info->shape != SH_FIXED || info->size > SYS_MSG_MAX || info->has_slice
-                    || info->has_ref || !record_roles(w, elem, &shape, &checked))
+                    || info->has_ref || !record_roles(w, elem, &shape, &checked, false))
                     return false;
                 for (uint32_t roles = shape; roles; roles >>= 2)
                     if ((roles & 3) == 3)
@@ -2495,11 +2496,17 @@ static bool spawn_program(struct writer* w, uint32_t n) {
     uint32_t           end = word ? nodes[word].next : nodes[call].b;
     uint32_t           arg = ck->types[ck->ntype[head]].a;
     const struct type* ty = &ck->types[arg];
-    if (!end || (ty->kind != TY_WCHAN && ty->kind != TY_RCHAN)
-        || (ty->a != TY_INT && ty->a != TY_U64))
+    uint32_t           direction = 0, kind = UNIT;
+    if (ty->kind == TY_WCHAN || ty->kind == TY_RCHAN)
+        direction = ty->kind == TY_WCHAN ? 1 : 2;
+    else if (arg != TY_UNIT) {
+        if (!value_argument(w, arg, &direction))
+            return false;
+        kind = wire_type(w, arg);
+    }
+    if (!!end != !!direction)
         return false;
-    uint32_t direction = ty->kind == TY_WCHAN ? 1 : 2;
-    uint8_t  metadata[32 + SYS_SPAWN_WORD_MAX + SYS_NAMESPACE_SLOTS * SYS_NAMESPACE_NAME] = { 0 };
+    uint8_t metadata[32 + SYS_SPAWN_WORD_MAX + SYS_NAMESPACE_SLOTS * SYS_NAMESPACE_NAME] = { 0 };
     if (hash_boot_type(w->hs, ck, arg, metadata) != HASH_OK)
         return false;
     if (word) {
@@ -2516,8 +2523,9 @@ static bool spawn_program(struct writer* w, uint32_t n) {
         memcpy(metadata + size, tok_text(ck, tok), len);
         size += SYS_NAMESPACE_NAME;
     }
-    return expression(w, head) && text(w, e, STRING, STR, metadata, size) && expression(w, end)
-        && transfer(w, end) && record(w, e, SPAWN_PROG, wire_type(w, ck->ntype[n]), 0, direction);
+    return expression(w, head) && text(w, e, STRING, STR, metadata, size)
+        && (!end || (value(w, end, arg, false) && transfer(w, end)))
+        && record(w, e, SPAWN_PROG, wire_type(w, ck->ntype[n]), kind, direction);
 }
 
 /* The low three bits hold the argument count. Each following pair
@@ -3991,7 +3999,11 @@ static bool expression(struct writer* w, uint32_t n) {
      * storage for the expression's result. */
     uint8_t  k = w->ck->u->nodes[n].kind;
     uint32_t dest = (k == N_IFLET || k == N_FOR || k == N_ASSIGN) ? 0 : destination(w, n);
-    bool     ok = dest ? place_value(w, n, dest) : emit_expression(w, n);
+    /* For a program start the variable slot belongs to the argument,
+     * never to the fixed-size optional Cell result. */
+    if (k == N_PREFIX && w->ck->u->toks[w->ck->u->nodes[n].tok].kind == T_SPAWN)
+        dest = 0;
+    bool ok = dest ? place_value(w, n, dest) : emit_expression(w, n);
     if (!ok && !w->unsupported)
         w->unsupported = w->ck->u->nodes[n].tok;
     return ok;
@@ -4155,7 +4167,18 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         if (!retain(w, fn, w->local[i]))
             return false;
     if (w->program && id == 1) {
-        if (!initialize_globals(w) || !record(w, fn, ROOT_START, UNIT, 0, w->direction))
+        if (!initialize_globals(w))
+            return false;
+        if (w->direction >= 4) {
+            uint32_t arg = program_arg(ck, ck->root);
+            if (!byte_message(ck, arg)) {
+                uint8_t  schema[SCHEMA_BYTES_MAX];
+                uint32_t len = message_schema(w, arg, schema);
+                if (!len || !text(w, fn, MESSAGE_SCHEMA, STR, schema, len))
+                    return false;
+            }
+        }
+        if (!record(w, fn, ROOT_START, UNIT, 0, w->direction))
             return false;
         w->instance = g;
     }
@@ -4319,7 +4342,7 @@ int export_program(
             w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;
         else if (ck->types[arg].kind == TY_CAP && ck->types[arg].a == CAP_MAILBOX)
             w.direction = 3;
-        else if (arg != TY_UNIT && !value_entry(&w, arg)) {
+        else if (arg != TY_UNIT && !value_argument(&w, arg, &w.direction)) {
             out_put(ck->u->err, "unsupported native input: unsupported entry argument\n");
             return 1;
         }

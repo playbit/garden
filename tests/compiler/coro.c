@@ -2102,19 +2102,103 @@ struct optional_cell app_cell_spawn(
     return start_result(fork_child(tag, mask, bytes, length, fields, count, word), name);
 }
 
+struct layout;
+uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
+int64_t  app_decode(
+    const uint8_t*,
+    uint32_t,
+    const uint8_t*,
+    uint64_t,
+    void*,
+    uint32_t,
+    const struct layout*,
+    uint32_t);
+
+/* Move all live fields, including on refusal. Size and the number of
+ * active attachments are checked before taking any endpoint. */
+static bool prepare_argument(
+    struct sys_cell_spawn* request,
+    uint64_t               value,
+    uint64_t               direction,
+    uint32_t               size,
+    uint64_t               lo,
+    uint64_t               hi,
+    const struct layout*   table,
+    uint32_t               type,
+    struct channel**       moved) {
+    static _Alignas(8) uint8_t   payload[SYS_MSG_MAX];
+    static struct sys_attachment caps[SYS_MSG_CAPS];
+    const uint8_t*               src = (const uint8_t*)(uintptr_t)value;
+    uint16_t                     fields[MESSAGE_FIELDS];
+    int                          count = 0;
+    uint64_t                     n = size;
+    if (!direction)
+        return true;
+    if (direction <= 2) {
+        src = (const uint8_t*)&value;
+        n = sizeof value;
+        fields[count++] = (uint16_t)direction;
+        memcpy(payload, src, n);
+    } else if (!size) {
+        memcpy(&n, src, 8);
+        if (n > sizeof payload)
+            return false;
+        memcpy(payload, src + 8, n);
+    } else {
+        cell_assert(size <= sizeof payload);
+        count = record_fields(fields, lo, hi, src, size, false);
+        cell_assert(count >= 0);
+        if (table)
+            n = app_pack(table, type, payload, src);
+        else
+            memcpy(payload, src, n);
+    }
+    bool ok = n <= sizeof payload && count <= SYS_MSG_CAPS;
+    for (int i = 0; i < count; ++i) {
+        int64_t  h;
+        uint32_t off = fields[i] & ~7u;
+        memcpy(&h, src + off, 8);
+        if (!ok) {
+            cell_assert(app_cap_drop(h));
+            continue;
+        }
+        int64_t cap = (fields[i] & 3) == 3 ? h : stage(h, fields[i] & 3, &moved[i]);
+        if (cap <= 0) {
+            ok = false;
+            continue;
+        }
+        memset(payload + off, 0, 8);
+        caps[request->ncaps++] =
+            (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    }
+    /* Bedrock distinguishes an empty byte argument from no argument by
+     * the presence of the payload address. */
+    request->payload = (uintptr_t)payload;
+    request->bytes = n;
+    request->caps = request->ncaps ? (uintptr_t)caps : 0;
+    return ok;
+}
+
 /* Admit once against the prepared set. Only a successful admission
  * waits for startup. Program identity is the code digest plus the checked
  * boot type. Bound names are copied verbatim, including their NULs.
  * A refused start still consumes the supplied endpoint. */
 struct optional_cell app_program(
-    const uint8_t* code, const uint8_t* metadata, uint64_t bytes, int64_t end, uint64_t direction) {
+    const uint8_t*       code,
+    const uint8_t*       metadata,
+    uint64_t             bytes,
+    uint64_t             value,
+    uint64_t             direction,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const struct layout* table,
+    uint32_t             type) {
     static struct sys_cell_spawn request;
     static uint8_t               names[SYS_NAMESPACE_SLOTS * SYS_NAMESPACE_NAME];
-    static struct sys_attachment attachment;
-    static uint64_t              placeholder;
     const uint32_t               header = 32 + SYS_SPAWN_WORD_MAX;
     if (bytes < header || bytes - header > sizeof names || (bytes - header) % SYS_NAMESPACE_NAME
-        || metadata[header - 1] || (direction != 1 && direction != 2))
+        || metadata[header - 1] || direction == 3)
         fail("spawn: malformed program interface\n");
     memset(&request, 0, sizeof request);
     memcpy(request.key.code, code, 32);
@@ -2126,17 +2210,18 @@ struct optional_cell app_program(
         memcpy(names, metadata + header, bytes - header);
         request.names = (uintptr_t)names;
     }
-    struct channel* moved;
-    attachment = stage_end(end, direction, &moved);
-    request.payload = (uintptr_t)&placeholder;
-    request.bytes = sizeof placeholder;
-    request.caps = (uintptr_t)&attachment;
-    request.ncaps = 1;
-    int64_t h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
-    if (h > 0)
-        moved->shared = true;
-    else if (cell_cap_drop((int64_t)attachment.handle) < 0)
-        fail("spawn: drop refused capability\n");
+    struct channel* moved[SYS_MSG_CAPS] = { 0 };
+    int64_t         h = SYS_E_INVALID;
+    if (prepare_argument(&request, value, direction, size, lo, hi, table, type, moved))
+        h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
+    const struct sys_attachment* caps = (const void*)(uintptr_t)request.caps;
+    for (uint32_t i = 0; i < request.ncaps; ++i) {
+        if (h > 0) {
+            if (moved[i])
+                moved[i]->shared = true;
+        } else if (cell_cap_drop((int64_t)caps[i].handle) < 0)
+            fail("spawn: drop refused capability\n");
+    }
     if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL)
         return (struct optional_cell){ 0 };
     return start_result(h, NULL);
@@ -2176,7 +2261,15 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
  * or a fixed record with plain fields and optional channel ends.
  * Check all directions before importing the first attachment. */
 void app_grants(
-    const struct sys_boot_info* boot, uint8_t* dst, uint64_t size, uint64_t lo, uint64_t hi) {
+    const struct sys_boot_info* boot,
+    uint8_t*                    dst,
+    const uint8_t*              schema,
+    uint32_t                    length,
+    uint32_t                    size,
+    uint64_t                    lo,
+    uint64_t                    hi,
+    const struct layout*        table,
+    uint32_t                    type) {
     if (!app_is_root(boot))
         return;
     if (boot->boot_cap)
@@ -2194,24 +2287,27 @@ void app_grants(
         return;
     }
     uint16_t fields[MESSAGE_FIELDS];
-    int count = e->size == size ? record_fields(fields, lo, hi, e->payload, e->size, true) : -1;
+    if (!app_decode(schema, length, e->payload, e->size, dst, size, table, type))
+        fail("entry: invalid program argument\n");
+    int count = record_fields(fields, lo, hi, dst, size, true);
     if (count < 0 || (uint32_t)count != e->ncaps)
         fail("entry: invalid program argument\n");
     for (int i = 0; i < count; ++i) {
-        uint32_t want = (fields[i] & 3) == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER;
+        uint32_t role = fields[i] & 3;
+        uint32_t want =
+            role == 1   ? SYS_ENTRY_WRITER
+            : role == 2 ? SYS_ENTRY_READER
+                        : SYS_OBJ_MEMORY;
         if ((int64_t)e->caps[i] <= 0 || ((e->entry_kinds >> (4 * i)) & 15) != want)
             fail("entry: attachment kind or direction mismatch\n");
     }
-    memcpy(dst, e->payload, size);
     for (int i = 0; i < count; ++i) {
-        int64_t end = import_end(e->caps[i], (fields[i] & 3) == 1 ? TX : RX);
+        uint32_t role = fields[i] & 3;
+        int64_t end = role == 3 ? (int64_t)e->caps[i] : import_end(e->caps[i], role == 1 ? TX : RX);
         memcpy(dst + (fields[i] & ~7u), &end, sizeof end);
     }
     cell_event_done();
 }
-
-struct layout;
-uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 
 /* Each option has a tag followed by its aligned payload. A start
  * differs from an ordinary send: refusal preserves every caller-owned
@@ -2670,16 +2766,6 @@ static bool receive(int64_t h, struct sys_event* event) {
     me->packet = NULL;
     return ok;
 }
-
-int64_t app_decode(
-    const uint8_t*,
-    uint32_t,
-    const uint8_t*,
-    uint64_t,
-    void*,
-    uint32_t,
-    const struct layout*,
-    uint32_t);
 
 struct packet {
     int64_t             size;

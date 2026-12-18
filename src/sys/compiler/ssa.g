@@ -936,6 +936,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !builtin f s p op then return "unsupported builtin or call capacity"
     } else if k == input.NAME || k == input.STRING || k == input.MESSAGE_SCHEMA then {
       let length = if k == input.STRING then op.imm else op.id
+      if k == input.MESSAGE_SCHEMA && (input.read data (j + 1 + (op.id + 7) / 8)).op == input.ROOT_START then continue
       let pos = pool.n
       extend pool length
       for piece in 0..(length + 7) / 8 {

@@ -285,6 +285,22 @@ def program_arguments(compile):
             bad[spaces + 4] = 0
             compile(bad, "bad namespace table")
 
+    # A nested held argument has exactly one attachment. Reject an
+    # omitted role, extra roles and a swapped-out checked input type.
+    for root, op in (("entry_note", 97), ("entry", 98)):
+        path = BUILD / f"{root}.in"
+        subprocess.run([BUILD / "export", "--program", "src", f"tests.{root}.main", path], check=True)
+        data = path.read_bytes()
+        pos = next(i for i in range(8, len(data), 16) if data[i] == op and data[i + 8] == 20)
+        for direction in (4, 84):
+            bad = bytearray(data)
+            bad[pos + 8] = direction
+            compile(bad, "bad checked operation")
+        if op == 98:
+            bad = bytearray(data)
+            struct.pack_into("<H", bad, pos + 4, 65535)
+            compile(bad, "bad checked operation")
+
     # The unnamed child of plain has no independent store. It cannot
     # gain one through a well-formed but inconsistent access row.
     subprocess.run([BUILD / "export", "--program", "lang/test/tree_bound_print", "app.plain", path], check=True)
