@@ -3,7 +3,7 @@
 fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> bool = {
   use arm64.object
   var count = layout.FIRST
-  var needed = false
+  var needed = p.builtin[input.SEND_SIZED] != 0 || p.builtin[input.SELECT_SIZED] != 0
   for i in layout.FIRST..p.table.types.len {
     let t = p.table.types[i]
     if t.kind != 0 then count = i + 1

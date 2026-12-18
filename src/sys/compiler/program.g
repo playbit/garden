@@ -168,7 +168,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.CLIPBOARD_OPEN] != 0 then p.builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
   p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
-  p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
+  if p.builtin[input.SELECT_SIZED] != 0 then p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
   p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   p.builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
   p.builtin[input.POST_RECORD] = object.symbol obj "app_post_record"

@@ -95,19 +95,21 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let field = p.table.fields[p.table.types[op.imm].first + op.id - 1]
   let addr = aggregate.address f s target field.offset
   if op.ty != field.ty && p.table.types[field.ty].source == op.ty then return store_part f s p addr field.ty (take s) 0
-  if op.ty != field.ty then {
-    if !unpack f s p (s.count - 1) then return false
-    let src = take s
-    let n = s.extra[s.count]
-    put s addr
-    put s src
-    put s n
-    put s (aggregate.literal f s p.table.types[layout.element p.table field.ty].size)
-    put s (aggregate.literal f s 0)
-    return invoke f s p.stackcopy 5 input.UNIT
-  }
+  if op.ty != field.ty then return copy_slice f s p addr field.ty
   let value = take s
   store_part f s p addr op.ty value s.extra[s.count]
+}
+
+fn copy_slice f ref Func, s ref Builder, p ref input.Program, addr int, ty int -> bool = {
+  if !unpack f s p (s.count - 1) then return false
+  let src = take s
+  let n = s.extra[s.count]
+  put s addr
+  put s src
+  put s n
+  put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+  put s (aggregate.literal f s 0)
+  return invoke f s p.stackcopy 5 input.UNIT
 }
 
 fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, stride int -> bool = {

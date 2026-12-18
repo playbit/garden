@@ -465,6 +465,8 @@ fn pop s ref Check, ty int -> bool = {
   s.stack[s.height] < TYPE_RADIX && (ty == UNIT || s.stack[s.height] == ty)
 }
 
+-- A typed scope can end with an unreachable value after an endless
+-- loop. Check its type if present and require a value on live paths.
 fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
@@ -488,7 +490,7 @@ fn boundary s ref Check, op Op -> bool = {
   if s.depth == 0 then return false
   if op.op == ENDINLINE then {
     if top.kind != INLINE then return false
-    if !top.stopped && top.ty != UNIT && !pop s top.ty then return false
+    if top.ty != UNIT && (!top.stopped || s.height > top.height) && !pop s top.ty then return false
     if s.height != top.height then return false
   } else if op.op == ENDLOOP then {
     if top.kind != TEST || s.height != top.height then return false
@@ -496,7 +498,7 @@ fn boundary s ref Check, op Op -> bool = {
     if top.kind != FOR || s.height != top.height then return false
   } else {
     if top.kind != (if op.op == ELSE then IF else ELSE) then return false
-    if !top.stopped && top.ty != UNIT && !pop s top.ty then return false
+    if top.ty != UNIT && (!top.stopped || s.height > top.height) && !pop s top.ty then return false
     if s.height != top.height then return false
   }
   for i in top.last + 1..s.last + 1 { s.locals[i] = UNIT }
@@ -540,7 +542,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     } else if !tasks.valid s p.table x then return false
     if id == SELECT_TYPED && p.functions[s.entry].stacks != 0 && x.imm > 1 + p.functions[s.entry].stacks / 256 then return false
     if (id == RECV_ARRAY || id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape == 2) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX % TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
-    if id == SEND_ARRAY || id == RECV_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL then p.builtin[id] = -1
+    if id == SEND_ARRAY || id == RECV_ARRAY || id == SELECT_SIZED || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL then p.builtin[id] = -1
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
       s.height = s.height + 1
@@ -776,7 +778,10 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let item = p.table.types[x.imm]
     if item.kind != layout.RECORD && item.kind != layout.VARIANT || x.id < 1 || x.id > item.count then return false
     let field = p.table.fields[item.first + x.id - 1]
-    if op == SET_FIELD then return ty == UNIT && pop s field.ty
+    if op == SET_FIELD then {
+      if ty == UNIT then return pop s field.ty
+      return item.shape == 3 && p.table.types[field.ty].kind == layout.SIZED && layout.wide p.table ty && holder.compatible p.table field.ty ty && pop s ty
+    }
     if op == LINK_STORE then return field.ty == I32 && ty == UNIT && pop s UNIT && p.table.types[s.stack[s.height]].kind == layout.REF
     if op == LINK_LOAD then {
       if field.ty != I32 || p.table.types[ty].kind != layout.REF then return false

@@ -81,6 +81,7 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let dst = address f s (take s) member.offset
   if op.op == input.LINK_LOAD || op.op == input.LINK_STORE then return link f s dst op
   if op.op == input.SET_FIELD then {
+    if op.ty != input.UNIT then return holder.copy_slice f s p dst member.ty
     let value = take s
     if layout.dynamic p.table op.imm then return holder.store_part f s p dst member.ty value s.extra[s.count]
     return assign f s p dst member.ty value s.extra[s.count]

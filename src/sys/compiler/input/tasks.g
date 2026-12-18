@@ -187,13 +187,22 @@ fn sized t ref layout.Table, ty int -> bool = {
   true
 }
 
+-- A local buffer uses the same length and payload as a record with
+-- a zero-byte prefix. It remains in the cell's private channel arena.
+fn local_size t ref layout.Table, ty int -> bool = {
+  if !layout.valid t ty then return false
+  if t.types[ty].kind != layout.GROW then return sized t ty
+  let elem = t.types[layout.element t ty]
+  elem.flat && elem.size > 0 && elem.size <= 4000
+}
+
 fn packed t ref layout.Table, ty int -> bool = {
   var slots = arr MESSAGE_FIELDS int
   return layout.valid t ty && t.types[ty].shape == 2 && fields t { id = SEND_PACKED, imm = ty } slots
 }
 
 fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
-  if x.id == SEND_SIZED then return x.ty == BOOL && sized t x.imm && pop s x.imm && pop s CAP
+  if x.id == SEND_SIZED then return x.ty == BOOL && local_size t x.imm && pop s x.imm && pop s CAP
   let ty = x.imm % TYPE_RADIX
   let dest = if x.id == RECV_PACKED then x.imm / TYPE_RADIX % TYPE_RADIX else x.imm / TYPE_RADIX
   if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY then {
@@ -215,7 +224,7 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
     if !fields t { id = SEND_PACKED, imm = roles * TYPE_RADIX + ty } slots then return false
     if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
     s.height = s.height - 1
-  } else if !sized t ty then return false
+  } else if !local_size t ty then return false
   if x.ty != ty then {
     let result = t.types[x.ty]
     if result.kind != layout.RECORD || result.count != 2 || t.fields[result.first].ty != BOOL then return false
@@ -253,7 +262,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     return x.ty == BOOL && pop s U32 && pop s INT && pop s CAP
   }
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
-  if x.id == SELECT_SIZED then return x.ty == UNIT && sized t x.imm && pop s x.imm && pop s CAP
+  if x.id == SELECT_SIZED then return x.ty == UNIT && local_size t x.imm && pop s x.imm && pop s CAP
   if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY || x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL || x.id == PACKED_CHANNEL then {
@@ -267,7 +276,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     } else if x.id == PACKED_CHANNEL then {
       if !packed t x.imm then return false
     } else if x.id == SIZED_CHANNEL then {
-      if !sized t x.imm then return false
+      if !local_size t x.imm then return false
     } else if x.id == ARRAY_CHANNEL then {
       if elem.kind != layout.SIZED then return false
       let entry = t.types[layout.element t x.imm]

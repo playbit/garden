@@ -1803,6 +1803,10 @@ static bool byte_message(struct checker* ck, uint32_t t) {
 static bool sized_message(struct writer* w, uint32_t type) {
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     uint32_t            kind = w->ck->types[type].kind;
+    /* A local buffer has a zero-byte prefix followed by the same
+     * length and payload as a sized record's trailing array. */
+    if (kind == TY_VEC)
+        return info->shape == SH_GROW && !info->any_link && fixed_message(w, w->ck->types[type].a);
     if ((kind != TY_REC && kind != TY_ENUM) || info->shape != SH_SIZED || info->has_handle
         || info->has_ref || info->has_slice || info->any_link)
         return false;
@@ -3136,6 +3140,24 @@ static bool branch_value(struct writer* w, uint32_t n, uint32_t t) {
     return wire_type(w, t) == UNIT ? body(w, n, true) : value(w, n, t, false) && transfer(w, n);
 }
 
+/* An arm can supply the payload of an implicit Some. Materialize
+ * its tag and copy its variable tail in the selected destination,
+ * just as for an explicit constructor. A return needs no destination. */
+static bool arm_value(struct writer* w, uint32_t n, uint32_t want, uint32_t dest) {
+    struct checker* ck = w->ck;
+    uint32_t        t = ck->ntype[n];
+    if (!dest || t == TY_NEVER)
+        return branch_value(w, n, want);
+    if (ck->types[want].kind == TY_OPT && ck->types[want].a == t) {
+        const struct node* e = &ck->u->nodes[n];
+        enum kind          type = wire_type(w, want);
+        return record(w, e, BEGIN_MAKE, type, dest, 0) && record(w, e, LITERAL, BOOL, 0, 1)
+            && record(w, e, INIT_FIELD, BOOL, 1, type) && stack_field(w, n, t, type, 2)
+            && record(w, e, END_MAKE, type, 0, 0);
+    }
+    return place_value(w, n, dest);
+}
+
 /* An ignored NOP in a loop of NOPs is pushed for each iteration. A
  * single flush follows the loop. Reading the NOP forces a sync call. */
 static bool loop(struct writer* w, const struct node* e) {
@@ -3362,7 +3384,7 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
                 f = nodes[f].next;
             }
         }
-        if (!(dest ? place_value(w, a->b, dest) : branch_value(w, a->b, ck->ntype[e - nodes]))
+        if (!arm_value(w, a->b, ck->ntype[e - nodes], dest)
             || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark)))
             return false;
         w->depth = mark;
@@ -3389,9 +3411,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
     if (!w->st->co->has_go && !first->next && first->a && tok_is(ck, first->tok, "until")
         && wire_type(w, ck->ntype[first->a]) == INT)
         return expression(w, first->a) && record(w, e, BUILTIN, UNIT, WAIT_UNTIL, 1)
-            && (dest && ck->ntype[first->c] != TY_NEVER
-                    ? place_value(w, first->c, dest)
-                    : branch_value(w, first->c, ck->ntype[e - nodes]));
+            && arm_value(w, first->c, ck->ntype[e - nodes], dest);
     bool      fallback = false;
     uint32_t  count = 0;
     uint32_t  received[FN_PARAMS_MAX] = { 0 };
@@ -3600,9 +3620,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             if (!record_binding(w, &nodes[a->d], LET, result))
                 return false;
         }
-        if (!(dest && ck->ntype[a->c] != TY_NEVER
-                  ? place_value(w, a->c, dest)
-                  : branch_value(w, a->c, ck->ntype[e - nodes]))
+        if (!arm_value(w, a->c, ck->ntype[e - nodes], dest)
             || (ck->ntype[a->c] != TY_NEVER && !release(w, a, mark)))
             return false;
         w->depth = mark;
@@ -4048,6 +4066,17 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->program && a->kind == N_FIELD) {
                 uint32_t decl = 0;
                 uint32_t id = ordinal(ck, type_through(ck, ck->ntype[a->a]), a->tok, &decl);
+                const struct node* rhs = &u->nodes[e->b];
+                /* Assign an explicitly copied slice directly to the sized
+                 * tail. There is no temporary stack for this source. */
+                if (id && ck->types[decl].kind == TY_ARR && rhs->kind == N_PREFIX
+                    && u->toks[rhs->tok].kind == T_COPY && !destination(w, n))
+                {
+                    uint32_t src = ck->ntype[rhs->a];
+                    if (ck->types[src].kind == TY_SLICE || ck->types[src].kind == TY_VIEW)
+                        return expression(w, rhs->a) && read_base(w, a->a)
+                            && record(w, a, SET_FIELD, wire_type(w, src), id, base_type(w, a->a));
+                }
                 bool     link = link_type(ck, decl);
                 uint32_t t = link ? read_type(ck, decl) : decl;
                 bool     none =

@@ -9,7 +9,10 @@ fn append q Queue -> Queue = {
   copyq
 }
 fn main = {
-  let p = packet "garden"
+  var p = packet "abcd"
+  let src = "garden"
+  p.body = copy src[0..6]
+  assert p.body.len == 6 && p.body[5] == 110
   var q = Queue { 3, buffer u32 }
   push q.entries 9
   let next = append q

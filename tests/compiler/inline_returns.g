@@ -31,6 +31,14 @@ fn seek n int, test (fn int -> bool) -> int = {
   }
 }
 
+fn finalvalue visit (fn -> int) -> int = {
+  loop {
+    let n = visit ()
+    if n > 0 then return n
+  }
+  0
+}
+
 fn echo n int, callback (fn) -> int = { callback (); n }
 fn enter body (fn) = { body () }
 fn escape tx wchan int -> int = {
@@ -43,6 +51,7 @@ fn escape tx wchan int -> int = {
 }
 
 fn main = {
+  assert (finalvalue { 5 }) == 5
   assert (seek 4 { it == 1 }) == 1
   assert (seek 4 { it == 6 }) == -1
   let tx0, rx0 = channel int

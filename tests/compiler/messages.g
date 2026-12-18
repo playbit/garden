@@ -11,6 +11,14 @@ fn read inbox rchan Parcel -> int = {
   p.n
 }
 
+fn choose left rchan arr byte, right rchan arr byte -> arr byte = {
+  let result = select {
+    recv left next => if next then next else return copy ""
+    recv right next => next
+  }
+  try result
+}
+
 type Input = rec n int, pending arr byte
 
 fn read_bytes input ref Input, rx rchan arr byte = {
@@ -52,7 +60,10 @@ fn main = {
   try send second (copy "two")
   assert (try recv left).len == 4000
   var input = Input { n = 19 }
-  read_bytes input right
+  read_bytes input (clone right)
+  try send first (copy "tail")
+  let part = choose left right
+  assert part.len == 4 && part[3] == 108
   let tx, rx = channel Parcel 1
   var p = Parcel { 19, 19, true }
   try send tx p
