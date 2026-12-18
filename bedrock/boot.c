@@ -10,6 +10,7 @@
  * end powers off; the execve of a slot's Bedrock happens once per life, and
  * the life it starts powers off when its own hash is still not the
  * slot's. */
+#include "bedrock/mem.h"
 #include "cell/boot.h"
 #include "bedrock/boot.h"
 #include "linux/dhcp.h"
@@ -17,7 +18,6 @@
 #include "cell/sys.h"
 #include "bedrock/cap.h"
 #include "bedrock/linux.h"
-#include "bedrock/mem.h"
 #include "bedrock/print.h"
 #include "bedrock/sha256.h"
 #include "bedrock/store.h"
@@ -272,7 +272,7 @@ static const char* slot_check(void) {
     if (s.magic != SYS_BOOT_SLOT_MAGIC) {
         return "its magic is not GRDNSLOT";
     }
-    if (s.version != SYS_BOOT_SLOT_VERSION && s.version != SYS_BOOT_SLOT_SOURCE) {
+    if (s.version != SYS_BOOT_SLOT_VERSION && !boot_source(&s)) {
         return "unsupported boot slot version";
     }
     if (s.state == SYS_BOOT_SLOT_EMPTY) {
@@ -290,9 +290,6 @@ static const char* slot_check(void) {
     if (s.line_len >= SYS_BOOT_LINE_MAX) {
         return "the line's length is not below 1,024";
     }
-    if (s.version == SYS_BOOT_SLOT_SOURCE
-        && (s.line_len || !s.program_count || s.program_count > BOOT_PROGRAMS_MAX))
-        return "invalid source slot program list";
     for (uint32_t i = 0; s.version == SYS_BOOT_SLOT_VERSION && i < SYS_BOOT_LINE_MAX; i++) {
         if ((s.line[i] == 0) != (i >= s.line_len)) {
             return "the line's bytes do not end in NUL padding at its length";
@@ -307,10 +304,8 @@ static const char* slot_check(void) {
     if (memcmp(h, s.init_hash, SHA256_SIZE) != 0) {
         return "init's binary does not hash to its hash";
     }
-    if (s.version == SYS_BOOT_SLOT_SOURCE) {
-        boot_binding(&s, h);
-        return memcmp(h, s.binding, sizeof h) ? "source slot build binding mismatch" : NULL;
-    }
+    if (boot_source(&s))
+        return boot_bound(&s) ? NULL : "source slot build binding mismatch";
     root_hash(&s, h);
     if (memcmp(h, s.root, SHA256_SIZE) != 0) {
         return "the root's hash is not the hash of its Bedrock, its init and its line";
@@ -375,7 +370,7 @@ static uint32_t choose_system(uint32_t space, const char* w) {
         if (slot_load(space, SYS_BOOT_SLOT_GOOD))
             power_off("system=previous: no confirmed system");
         const struct sys_boot_slot* good = (const struct sys_boot_slot*)slot_buf;
-        if (good->version != SYS_BOOT_SLOT_SOURCE || memcmp(good->bedrock_hash, self_hash, 32))
+        if (!boot_source(good) || memcmp(good->bedrock_hash, self_hash, 32))
             power_off("system=previous: requires a source system on this Bedrock");
         root_previous = 1;
         return SYS_BOOT_SLOT_GOOD;
@@ -422,7 +417,7 @@ static int count_attempt(uint32_t space, uint32_t k) {
  * with two SDKs. A version 2 root already identifies its build. */
 static const uint8_t* slot_build(void) {
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-    return s->version == SYS_BOOT_SLOT_SOURCE ? s->binding : s->root;
+    return boot_source(s) ? s->binding : s->root;
 }
 
 static int good_root(uint32_t space, uint8_t out[SHA256_SIZE]) {
@@ -564,7 +559,7 @@ static void say_root(void) {
     print_hash(s->init_hash);
     print_str(BEDROCK_STDERR, ", ");
     print_u64(BEDROCK_STDERR, s->init_size);
-    if (s->version == SYS_BOOT_SLOT_SOURCE) {
+    if (boot_source(s)) {
         print_str(BEDROCK_STDERR, " bytes\nbedrock: boot: G root code ");
         print_hash(s->programs[0].code);
         print_str(BEDROCK_STDERR, ", binary ");
@@ -614,14 +609,14 @@ int64_t boot_root_slot(void) {
 }
 
 int boot_root_source(void) {
-    return selected.version == SYS_BOOT_SLOT_SOURCE;
+    return boot_source(&selected);
 }
 
 uint32_t boot_root_flags(void) {
     if (root_previous)
         return SYS_BOOT_WORDS_PREVIOUS;
-    if (selected.version == SYS_BOOT_SLOT_SOURCE && root_slot == SYS_BOOT_SLOT_CURRENT
-        && !root_by_system && root_on_trial)
+    if (boot_source(&selected) && root_slot == SYS_BOOT_SLOT_CURRENT && !root_by_system
+        && root_on_trial)
         return SYS_BOOT_WORDS_PROMOTE;
     return 0;
 }
