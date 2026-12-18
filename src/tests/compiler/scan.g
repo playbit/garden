@@ -55,9 +55,7 @@ fn packed_source input str, tx wchan arr byte = {
   if parser.fault != parse.OK then {
     var source = parse.Input { data, u.tokens[0..u.tokens.len] }
     let message = parse.diagnostic parser source
-    store header 0 (u32 message.len)
-    try send tx (copy header[0..4])
-    try send tx (copy message[0..message.len])
+    sendbytes (clone tx) message[0..message.len]
     return
   }
   store header 0 (u32 why.len)
@@ -66,7 +64,8 @@ fn packed_source input str, tx wchan arr byte = {
     try send tx (copy why)
     return
   }
-  let base = 12 + 36 * s.definitions.len
+  let spans = 12 + 36 * s.definitions.len
+  let base = spans + 12 * u.tokens.len
   let size = base + 28 * parser.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
@@ -85,6 +84,13 @@ fn packed_source input str, tx wchan arr byte = {
     store out (p + 24) (u32 d.first)
     store out (p + 28) (u32 d.count)
     store out (p + 32) d.node
+  }
+  for i in 0..u.tokens.len {
+    let t = u.tokens[i]
+    let j = spans + 12 * i
+    store out j t.offset
+    store out (j + 4) t.length
+    store out (j + 8) (u32 (byte t.kind))
   }
   nodes parser out base
   sendbytes tx out[0..size]
@@ -120,9 +126,7 @@ fn syntax data str, tx wchan arr byte = {
   parse.file p input
   if p.fault != parse.OK then {
     let message = parse.diagnostic p input
-    store header 0 (u32 message.len)
-    try send tx (copy header[0..4])
-    try send tx (copy message[0..message.len])
+    sendbytes (clone tx) message[0..message.len]
     return
   }
   try send tx (copy header[0..4])

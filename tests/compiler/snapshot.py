@@ -54,12 +54,13 @@ def records(data):
 
 
 def compare(peer, root, data, name):
-    limit = 12 + 65535 * 36 + 28 * (2304 << 10)
+    limit = 12 + 65535 * 36 + 40 * (2304 << 10)
     result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
     entry, tokens, total = struct.unpack_from("<III", result)
     base = 12 + total * 36
     rows = list(struct.iter_unpack("<9I", result[12:base]))
-    nodes = list(struct.iter_unpack("<7I", result[base:]))
+    spans = struct.iter_unpack("<3I", result[base:base + 12 * tokens])
+    nodes = list(struct.iter_unpack("<7I", result[base + 12 * tokens:]))
     objects = dict(records(data))
     texts = []
     # Derive spans from the records independently of the reader's offsets.
@@ -95,8 +96,14 @@ def compare(peer, root, data, name):
     pos = tok = 0
     seen = set()
     for row in rows:
-        ntok, count, root, tail = struct.unpack_from("<4I", control, pos)
-        pos += 16
+        ntok, count = struct.unpack_from("<2I", control, pos)
+        pos += 8
+        for _ in range(ntok):
+            offset, length, kind = struct.unpack_from("<IIB", control, pos)
+            assert next(spans) == (row[4] + 1 + offset, length, kind)
+            pos += 12
+        root, tail = struct.unpack_from("<II", control, pos)
+        pos += 8
         end = pos + 28 * count
         tree = list(struct.iter_unpack("<7I", control[pos:end]))
         assert root and not tail
@@ -134,6 +141,7 @@ def check(peer, cases):
     for data, reason in ((many, "too many source objects"), (large, "source pack too large")):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
     for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
+                          (b"fn use = 0x" + b"g" * 5000 + b"\n", "invalid stored syntax"),
                           (b"fn use = {\n", "invalid stored syntax"),
                           (b"fn use = 0\nfn second = 0\n", "expected one"),
                           (b"-- empty\n", "expected one"),
@@ -147,7 +155,8 @@ def check(peer, cases):
                                          input=lex.unit(source), capture_output=True)
                 assert control.returncode == 1 and not control.stdout
                 error = control.stderr.decode().splitlines()[0]
-            test.exchange(peer, b"\xff" * 4 + digest(group) + data, 0, error)
+            test.exchange(peer, b"\xff" * 4 + digest(group) + data, 0, error,
+                          diagnostic_limit=len(source) + 256)
         else:
             compare(peer, digest(group), data, "old.use")
     print("malformed source packs refused")

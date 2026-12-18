@@ -32,9 +32,11 @@ static int stored(struct unit* u, char* work, struct out* err) {
         for (uint32_t i = 0; i < u->tok_count; i++)
             if (u->toks[i].kind == T_USE)
                 u->toks[i].kind = T_LOWER; /* lang/graph.c unit_file */
+        _Static_assert(sizeof(struct tok) == 12, "syntax test token");
         if (parse(u) || !u->files[0].entries || u->nodes[u->files[0].entries].next
             || u->files[0].tail || fwrite(&u->tok_count, 4, 1, stdout) != 1
-            || fwrite(&u->node_count, 4, 1, stdout) != 1 || !tree(u))
+            || fwrite(&u->node_count, 4, 1, stdout) != 1
+            || fwrite(u->toks, sizeof *u->toks, u->tok_count, stdout) != u->tok_count || !tree(u))
             return 0;
     }
 }

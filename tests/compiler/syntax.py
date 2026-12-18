@@ -94,6 +94,7 @@ def check(peer):
         print(name, compare(control, result), "syntax nodes")
 
     failures = [
+        "fn f = 0x" + "g" * 5000,
         test.EDITED.replace("src[i]", "src[i"),
         "fn f = " + "T { " * 64 + "0" + " }" * 64,
         "fn f x " + "view " * 63 + "Pair int = 0", "type Pair AA B = rec x AA, y B",
@@ -127,7 +128,8 @@ def check(peer):
         control = subprocess.run([test.BUILD / "syntax", path], capture_output=True)
         assert control.returncode == 1 and not control.stdout, text[:120]
         first = control.stderr.decode().splitlines()[0]
-        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + text.encode(), 0, first)
+        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + text.encode(), 0, first,
+                               diagnostic_limit=len(text.encode()) + 256)
         assert result == first, (result, first)
     print(len(failures), "first diagnostics and sites matched")
     corpus(peer)
