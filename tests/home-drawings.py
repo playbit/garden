@@ -247,9 +247,15 @@ def adopt(out, capture):
     # Mark the trial and the original separately. Move the branch again
     # without changing either open program.
     pattern = r'cell/\d+/node/\d+ box at \S+ \S+ visible (\d+),(\d+) (\d+)x\3 image'
-    pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
-                   if int(side) > 500 and int(y) > 0)
-    assert len(pages) == 2
+    # The pen label can arrive before the compositor has both images.
+    deadline = time.monotonic() + 20
+    while True:
+        pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
+                       if int(side) > 500 and int(y) > 0)
+        if len(pages) == 2 and pages[0][1:] == pages[1][1:]:
+            break
+        assert time.monotonic() < deadline, pages
+        time.sleep(.1)
     for (x, y, side), line in zip(pages, [380, 400]):
         row = y + line * side // 512
         garden("input", f"move {x+110} {row}", "down left", f"move {x+210} {row}", "up left")
