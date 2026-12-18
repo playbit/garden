@@ -2,9 +2,9 @@
 -- its functions must be to each other, and as the hash of the bits of
 -- 4,000 results, which is the same wherever it runs.
 --   ./run.sh incognito=1 _build/tests/math.g.bin
--- run: math: sqrt, exp, sin and cos within <n> parts in 10^16 of 12 known values
--- run: math: 1000 points: sin^2 + cos^2, exp x * exp -x and sqrt x squared within <n> parts in 10^16
--- run: math: the bits of 4000 results hash to <hex>
+-- run: math: sqrt, exp, sin and cos within 1 parts in 10^16 of 12 known values
+-- run: math: 1000 points: sin^2 + cos^2, exp x * exp -x and sqrt x squared within 4 parts in 10^16
+-- run: math: the bits of 4000 results hash to e78e842f60d4827d
 fn main = {
   use std.math
   var worst = float 0

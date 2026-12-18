@@ -1,3 +1,4 @@
+-- run: mail_prefetch: maximum byte window and queued reply with Memory, in both orders
 -- A separate cross-cell reply can arrive while a byte reader reserves 16
 -- messages. It must fit in the ordinary stash whichever reader reserves first.
 type Reply = rec value int, memory opt cap Memory, bytes arr 3968 byte

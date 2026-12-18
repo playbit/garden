@@ -19,7 +19,11 @@
 -- run: ui_edit: a line longer than its room scrolled to keep its head in view and no further
 -- run: ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection
 -- run: ui_edit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
+-- run: ui_edit: first view <us> us, 553 paragraph bytes, 16 deferred frames; 1639 rows agree with full layout in <us> us
 -- run: ui_edit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
+-- run: ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the capped final row held the exact suffix
+-- run: ui_edit: four large fields finished their slices with a fifth visible and editable in scratch
+-- run: ui_edit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset
 
 -- A line and its text, and another; a line whose array is eight
 -- bytes; a secret; a field of many lines, and four more; text longer

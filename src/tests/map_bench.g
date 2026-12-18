@@ -5,7 +5,9 @@
 -- 64 KiB, 1 MiB, a client's ring, and 4 MiB: the first map of a new
 -- handle, then ROUNDS maps of the same handle, timed with the counter.
 -- run: map_bench: 4096 bytes: the first map <ns> ns, again <n.nn> ns each, 10000 rounds
--- run: map_bench: 65536 bytes: ... (a line a size, four)
+-- run: map_bench: 65536 bytes: the first map <ns> ns, again <n.nn> ns each, 10000 rounds
+-- run: map_bench: 1048576 bytes: the first map <ns> ns, again <n.nn> ns each, 10000 rounds
+-- run: map_bench: 4194304 bytes: the first map <ns> ns, again <n.nn> ns each, 10000 rounds
 -- run: map_bench: ok
 
 const ROUNDS int = 10000

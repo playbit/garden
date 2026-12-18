@@ -98,6 +98,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "lang/mirror.h"
+#include "lang/graph_in.h"
 #include "lib/sha256.h"
 
 enum command {
@@ -116,7 +117,7 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program | lang check dir [program] | "
+        "usage: lang build dir program [requirements] | lang check dir [program] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
@@ -552,6 +553,39 @@ static int blob_main(const char* path) {
     return 0;
 }
 
+/* Write the same checked identities as the native compiler's dependency
+ * export. The optional build output belongs to host tools alone. */
+static int requirements(struct checker* ck, const char* path) {
+    uint8_t  boot[32];
+    uint32_t t = type_plain(ck, program_arg(ck, ck->root));
+    if (hash_boot_type((void*)(ck + 1), ck, t, boot) != HASH_OK)
+        return 2;
+    FILE* f = fopen(path, "w");
+    if (!f) {
+        perror(path);
+        return 2;
+    }
+    char hash[65], type[65], name[DEF_STR_MAX];
+    graph_hex(ck->program_hash[ck->root], hash);
+    graph_hex(boot, type);
+    fprintf(f, "%s %s\n", hash, type);
+    _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
+    uint32_t* targets = (void*)(ck + 1);
+    uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t d = targets[i];
+        graph_hex(ck->program_hash[d], hash);
+        fprintf(
+            f, "%s %s %s\n", ck->defs[d].binary ? "binary" : "prog", hash, def_str(ck, d, name));
+    }
+    int failed = ferror(f);
+    if (fclose(f) || failed) {
+        fprintf(stderr, "lang: cannot write %s\n", path);
+        return 2;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
@@ -567,11 +601,12 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    if (argc < 3 || argc > 5 || (argc == 5 && !refs && strcmp(argv[1], "show") != 0)) {
+    bool deps = argc == 5 && !strcmp(argv[1], "build");
+    if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
     uint32_t columns = 0; /* show's width, 0 for the canonical form */
-    if (argc == 5 && !refs) {
+    if (argc == 5 && !refs && !deps) {
         columns = fmt_columns(argv[4]);
         if (columns == 0) {
             fprintf(
@@ -681,6 +716,8 @@ int main(int argc, char** argv) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
+            if (!status && deps)
+                status = requirements(ck, argv[4]);
         } else if (cmd == C_HASH) {
             status = run_hash(ck, (char*)(ck + 1), name, NULL, &answer);
         } else if (errors != 0) {

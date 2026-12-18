@@ -119,8 +119,10 @@ async function compileHello(conn, report, files) {
 	await exchange(AGENT_HALT);
 }
 
-const [chromium, base = "http://127.0.0.1:8099/"] = process.argv.slice(2);
-assert.ok(chromium, "usage: node tests/web-compiler.mjs <Chromium binary> [local web host URL]");
+// With --native, first run python3 tests/compiler/source.py browser.
+const native = process.argv[2] === "--native";
+const [chromium, base = "http://127.0.0.1:8099/"] = process.argv.slice(native ? 3 : 2);
+assert.ok(chromium, "usage: node tests/web-compiler.mjs [--native] <Chromium binary> [local web host URL]");
 const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "std/start.g", "tests/hello.g"].map(name => {
 	const path = Buffer.from(name);
 	const text = readFileSync(`src/${name}`);
@@ -133,7 +135,11 @@ const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "std/start.g",
 }));
 
 const port = "vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));";
-const page = readFileSync("host/web/index.html", "utf8");
+let page = readFileSync("host/web/index.html", "utf8");
+if (native) {
+	page = page.replace("garden-compiler.cpio", "native/guest/browser.cpio")
+		.replace("resource-programs-compiler", "native/guest/resource-programs");
+}
 assert.ok(page.includes(port), "agent listener changed");
 const test = `
 	const files = Uint8Array.from(atob(${JSON.stringify(files.toString("base64"))}), c => c.charCodeAt(0));
@@ -155,9 +161,14 @@ try {
 	assert.equal(run.status, 0);
 	assert.doesNotMatch(run.stdout, /Compiler test failed:/);
 	assert.match(run.stdout, /^done: halt 0$/m);
-	assert.equal((run.stdout.match(/cc-service: build \d+/g) || []).length, 1, "expected one cold compiler job");
-	assert.match(run.stdout, /cc-service: cc pid=\d+ status=0/);
-	assert.match(run.stdout, /cc-service: link pid=\d+ status=0/);
+	if (native) {
+		assert.equal((run.stdout.match(/native: build /g) || []).length, 1, "expected one native compiler job");
+		assert.doesNotMatch(run.stdout, /cc-service: build /);
+	} else {
+		assert.equal((run.stdout.match(/cc-service: build \d+/g) || []).length, 1, "expected one cold compiler job");
+		assert.match(run.stdout, /cc-service: cc pid=\d+ status=0/);
+		assert.match(run.stdout, /cc-service: link pid=\d+ status=0/);
+	}
 	assert.match(run.stdout, /hello from cell/);
 	assert.match(run.stdout, /hello-from-source exited with 0/);
 } finally {

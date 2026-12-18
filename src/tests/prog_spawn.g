@@ -31,8 +31,9 @@ fn main = {
   print "prog_spawn: missing binding refused\n"
   let zero = arr 32 byte
   let missing = try decode prog wchan int (encode zero)
-  let w, _ = channel int
+  let w, closed = channel int
   if let _ = spawn prog missing w in shared then panic "unknown hash accepted"
+  if let _ = recv closed then panic "missing program kept its argument"
   print "prog_spawn: unknown hash refused\n"
   let wrong = try decode prog wchan u64 data
   let u, _ = channel u64

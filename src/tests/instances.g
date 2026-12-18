@@ -1,5 +1,6 @@
 -- A retiring membership and its successor can overlap. Reuse the same
 -- slot and even the same visible label for an unrelated replacement.
+-- run: instances: overlap, movement, replacement, account change and sign-out passed
 fn main = {
   use sys.home sys.ap.instances std.account
   var local = arr 16 byte
