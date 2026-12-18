@@ -55,8 +55,17 @@ Publish changed bytes with their new IDs. Each managed selection retains
 its own union of required assets. The general checkout and packaged
 loader also carry a public catalog. A dedicated installation can omit
 unused assets. [World Text and its GPU](measurements/generated-ui-data.md)
-run with only Inter and the outline shader. [First use in the kit](scene.md#icons-on-first-use)
-is a separate change to when the expanded image exists.
+run with only Inter and the outline shader.
+
+For [outline icons](scene.md#outline-collections), compare compact
+quadratic contours prepared on [first use](scene.md#icons-on-first-use)
+with a blob prepared by the same G code at generation time. Prefer the
+latter if the saved work justifies the retained bytes. Count the directory,
+placement data, catalog, client code, preparation, verification and GPU
+upload. The [initial geometry sample](measurements/icon-outlines.md)
+covers only part of the artwork. Keep the chosen representation an
+ordinary reachable asset. Change its ID with its bytes and reopen old
+and new selections independently offline.
 
 ### Reuse between revisions
 

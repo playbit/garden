@@ -682,7 +682,9 @@ colour stays while its content scrolls.
 **States.** A press may say how it looks while the pointer is on it and
 while a button holds it: its box's `hover` and `pressed` colours, those
 of a box in it, and `std.ui.states hover pressed` after a text or an
-icon in it, which gives a text that colour and an icon its other one.
+icon in it. Today text takes the supplied colour and a nonzero value
+switches the icon between black and white. The [outline plan](#icons-as-outlines)
+gives both the supplied ink.
 The scene shows them (scene.md 3.9). Such a press is a group
 of its own whose nodes show their states together, and the compositor
 goes from one look to the other by the box's curve as the pointer comes
@@ -1067,27 +1069,59 @@ flowchart LR
     color --> draw
 ```
 
-**Icons.** Icons and text follow the same display scale. A 16-unit
+**Icons today.** Icons and text follow the same display scale. A 16-unit
 [`ui.icon`](../src/std/ui.g) uses a Box with image paint. At 2×
 the painter samples a 64×64 tile of the raster atlas into 32×32 pixels.
 At 4× it draws one source pixel per display pixel. Inter and Noto CJK
 use glyph outlines evaluated at the requested size. The kit also draws
 [vector artwork](../src/std/ui/vector.g) through the outline renderer.
 The kit acquires the atlas [on first use](scene.md#icons-on-first-use).
-Home's 32-unit file icons use the same tiles and image as its 16-unit icons.
+Home's 32-unit file icons use `ui.sizedicon` with the same tiles.
+
+### Icons as outlines
+
+**Proposed G interface.** A folder in a list, the same folder in a
+larger view and a disabled arrow all take a shape, a logical size
+and an ink. Inside a press, the folder and its label can change
+colour together without waking Home.
+
+```text
+ui.icon icons.Folder 16 look.BLACK
+ui.states 0 look.WHITE
+ui.text "Documents" look.BLACK
+ui.states 0 look.WHITE
+
+ui.icon icons.Folder 32 look.BLACK
+ui.icon icons.ChevronLeft 16 look.MUTED
+```
+
+Use the same drawing operation for an application's own artwork.
+Keep the name in G. A 32-unit folder doubles every coordinate in its
+16-unit design box, including the margins. Place the padded outline
+relative to that box, preserving fractional offsets. Stretching the ink
+to fill the box would make a checkmark as tall as a folder.
 
 ```mermaid
 flowchart LR
-    F[Home frame] --> I[16-unit icon]
-    F --> T[Inter label]
-    I -->|64 px tile| A[Image paint]
-    T -->|Glyph run| O[Outline coverage]
-    V[Vector magnifier] -->|Path| O
-    A --> D[Scaled display]
-    O --> D
+    F[Folder at 32 units] -->|Size and ink| K[UI kit]
+    K -->|Resource and shape index| S[Scene]
+    S -->|Checked curve offset| P[Outline painter]
+    T[Documents] -->|Shaped glyphs| G[Glyph cache]
+    G -->|Curve offset| P
+    P --> D[Display]
 ```
 
-**Images.** `std.ui.image` shows an image of the program's own: its
+After [qualification](scene.md#outline-collections), replace the
+boolean `icon` and separate `sizedicon` calls together with their
+callers, including Home's large file icons and the gallery's
+`ui.states 0 1`. Use `OutlineElement` for both stock and custom
+shapes. Delete `IconElement`, tile arithmetic, the image exception
+when lifting nodes and the alternate atlas row for interaction.
+Ordinary images retain cropping.
+
+### Images
+
+`std.ui.image` shows an image of the program's own: its
 pixels in a Memory object, four bytes a pixel, sent to the compositor
 once (`send`, which gives the image's name, the hash of its bytes),
 drawn in as many boxes as name it (`draw p w h`, a BOX of the image
