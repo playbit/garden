@@ -54,7 +54,7 @@ def records(data):
 
 
 def compare(peer, root, data, name):
-    limit = 12 + 65535 * 36 + 40 * (2304 << 10)
+    limit = 12 + 65535 * (36 + 12) + 40 * (2304 << 10)
     result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
     entry, tokens, total = struct.unpack_from("<III", result)
     base = 12 + total * 36
@@ -114,7 +114,45 @@ def compare(peer, root, data, name):
     print(name, len(objects), "objects", total, "definitions", tokens, "tokens", len(seen), "nodes")
 
 
+def syntax_error(peer, root, data, namespace, source):
+    control = subprocess.run([test.BUILD / "syntax", "--stored", namespace],
+                             input=lex.unit(source), capture_output=True)
+    assert control.returncode == 1 and not control.stdout
+    first = control.stderr.partition(b"\n")[0]
+    result = test.exchange(peer, b"\xff" * 4 + root + data, 0, first,
+                           diagnostic_limit=len(source) + 1024)
+    assert result == first, (result, first)
+
+
+def namespace_limits(peer):
+    for size in (4096, 4097, 1021, 1022):
+        # The last case has one intermediate directory and 1022 leaves.
+        names = [f"old.f{i:04}".encode() if size > 1022 else f"old.n{i:04}.f".encode()
+                 for i in range(size)]
+        group = bytearray(b"\x04" + struct.pack("<I", size))
+        texts = []
+        for i, name in enumerate(names):
+            target = names[(i + 1) % size]
+            text = b"\x01fn " + name.split(b".")[-1] + b" = @" + target + b" ()\n"
+            texts.append(text)
+            group += name + b"\0" + digest(text) + struct.pack("<I", 1) + target + bytes(33)
+        selector = b"\x05" + digest(group) + bytes(4)
+        data = lex.unit(selector, group, *texts)
+        if size in (4096, 1021):
+            compare(peer, digest(selector), data, names[0].decode())
+        elif size == 4097:
+            syntax_error(peer, digest(selector), data, "old", b"\n".join(t[1:] for t in texts))
+        else:
+            test.exchange(peer, b"\xff" * 4 + digest(selector) + data, 0, "more than 1024 namespaces")
+    for namespace in ("old", "new"):
+        for source in (b"fn bad = {\n", b"fn bad = \xff\n", b"fn bad = 0x" + b"g" * 5000 + b"\n"):
+            text = b"\x01" + source
+            group = b"\x04" + struct.pack("<I", 1) + namespace.encode() + b".bad\0" + digest(text) + bytes(4)
+            syntax_error(peer, digest(group), lex.unit(group, text), namespace, source)
+
+
 def check(peer, cases):
+    namespace_limits(peer)
     for key, name, (root, data) in cases:
         compare(peer, root, data, name)
         if key == "cycle":
@@ -141,9 +179,7 @@ def check(peer, cases):
     for data, reason in ((many, "too many source objects"), (large, "source pack too large")):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
     for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
-                          (b"fn use = 0x" + b"g" * 5000 + b"\n", "invalid stored syntax"),
                           (b"fn use = use  \n", "noncanonical"),
-                          (b"fn use = {\n", "invalid stored syntax"),
                           (b"fn use = 0\nfn second = 0\n", "expected one"),
                           (b"-- empty\n", "expected one"),
                           (b"fn use = 1\n-- loose\n", "expected one")):
@@ -151,13 +187,7 @@ def check(peer, cases):
         group = b"\x04" + struct.pack("<I", 1) + b"old.use\0" + digest(text) + bytes(4)
         data = lex.unit(group, text)
         if error:
-            if error == "invalid stored syntax":
-                control = subprocess.run([test.BUILD / "syntax", "--stored"],
-                                         input=lex.unit(source), capture_output=True)
-                assert control.returncode == 1 and not control.stdout
-                error = control.stderr.decode().splitlines()[0]
-            test.exchange(peer, b"\xff" * 4 + digest(group) + data, 0, error,
-                          diagnostic_limit=len(source) + 256)
+            test.exchange(peer, b"\xff" * 4 + digest(group) + data, 0, error)
         else:
             compare(peer, digest(group), data, "old.use")
     print("malformed source packs refused")

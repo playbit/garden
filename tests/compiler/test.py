@@ -74,7 +74,9 @@ def exchange(peer, payload, limit, error=None, *, diagnostic_limit=4096):
     peer.sendall(struct.pack("<I", len(payload)) + payload)
     n, = struct.unpack("<I", receive(peer, 4))
     assert n <= diagnostic_limit
-    diagnostic = receive(peer, n).decode()
+    diagnostic = receive(peer, n)
+    if isinstance(error, str):
+        diagnostic = diagnostic.decode()
     if error:
         assert error in diagnostic, (error, diagnostic)
         return diagnostic

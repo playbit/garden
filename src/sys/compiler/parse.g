@@ -33,7 +33,17 @@ type Input = rec source str, tokens slice lex.Token
 
 type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10 | Obsolete#11
 
+-- Stored definitions share their namespace's logical file. A raw
+-- text has neither a namespace prefix nor a file line (line zero).
+type Site = rec
+  start int,
+  end int,
+  source int,
+  line int,
+  entries int
+
 type Parser = rec
+  site Site,
   pos int,
   name int,
   stmt int,
@@ -67,6 +77,15 @@ fn report p ref Parser, fault Fault, reason str = {
 fn fail p ref Parser, reason str = report p Unexpected reason
 fn put out ref buffer byte, s str = { for b in s { push out b } }
 
+fn decimal out ref buffer byte, n int = {
+  var scale = 1
+  while scale <= n / 10 { scale = scale * 10 }
+  while scale > 0 {
+    push out (byte (48 + n / scale % 10))
+    scale = scale / 10
+  }
+}
+
 fn diagnostic p ref Parser, input ref Input -> buffer byte = {
   var out = buffer byte
   let reason = p.detail[0..p.detail.len]
@@ -81,14 +100,11 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     Literal | TagOverflow => "E010 "
     _ => if bad then "E002 " else "E001 "
   })
+  let prefix = input.source[p.site.start..p.site.end]
+  put out prefix
   if p.name == 0 then put out "?" else put out (spelling input p.name)
   push out (byte 58)
-  var scale = 1
-  while scale <= p.stmt / 10 { scale = scale * 10 }
-  while scale > 0 {
-    push out (byte (48 + p.stmt / scale % 10))
-    scale = scale / 10
-  }
+  decimal out p.stmt
   if p.fault == TypeParameter then {
     put out " Unexpected a type parameter is one upper-case letter, got \""
     put out token
@@ -135,6 +151,19 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
       put out token[0..(if token.len > 32 then 32 else token.len)]
       put out "\""
     }
+  }
+  if p.name == 0 && p.site.line > 0 then {
+    var line = p.site.line
+    for b in input.source[p.site.source..int input.tokens[p.pos].offset] {
+      if b == 10 then line = line + 1
+    }
+    put out ", line "
+    decimal out line
+    put out " of "
+    if prefix.len == 0 then put out "prelude" else {
+      for b in prefix[0..prefix.len - 1] { push out (if b == 46 then byte 47 else b) }
+    }
+    put out ".g"
   }
   out
 }
@@ -537,18 +566,20 @@ fn use_paths p ref Parser, input ref Input -> u32 = {
         fail p "a namespace name"
         return 0
       }
-      let name = leaf p input Name
+      let token = u32 p.pos
+      advance p input
       depth = depth + 1
       if depth > 8 then {
         report p Limit "a name of more than 8 namespaces"
         return 0
       }
       if !accept p input lex.Dot then {
-        p.nodes[int name].kind = Path
+        let name = add p Path token
         p.nodes[int name].a = words.head
         append p paths name
         break
       }
+      let name = add p Name token
       append p words name
     }
     if p.fault != OK || kind p input != lex.Full && kind p input != lex.Lower then break
@@ -683,8 +714,9 @@ fn choices p ref Parser, input ref Input, f ref Frame = {
     }
     if is_match then f.left = match_arm p input else {
       let word = text p input
-      if k == lex.Default then f.left = leaf p input Case else if k == lex.Await || k == lex.Lower && (lex.same word "recv" || lex.same word "send" || lex.same word "until") then {
-        f.left = leaf p input Case
+      f.left = add p Case (u32 p.pos)
+      if k == lex.Default then advance p input else if k == lex.Await || k == lex.Lower && (lex.same word "recv" || lex.same word "send" || lex.same word "until") then {
+        advance p input
         f.phase = Channel
         enter p { phase = Atom, depth = f.depth }
         return
@@ -847,6 +879,11 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
           enter p { depth = f.depth + 2 }
         }
         lex.Lbrace => {
+          f.depth = f.depth + 1
+          if f.depth > 64 then {
+            report p Nesting "deeper than 64"
+            return
+          }
           f.node = leaf p input Block
           var i = p.pos
           while binding input.tokens[i].kind { i = i + 1 }
@@ -855,8 +892,6 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
             p.nodes[int f.node].a = names
             advance p input
           }
-          f.depth = f.depth + 1
-          if f.depth > 64 then report p Nesting "deeper than 64"
           f.phase = Statements
         }
         lex.Full => {
@@ -1386,7 +1421,7 @@ fn file p ref Parser, input ref Input = {
   if p.nodes.len == 0 then push p.nodes Node { }
   var entries = Frame { }
   comments p input
-  var count = 0
+  var count = p.site.entries
   while kind p input != lex.End && p.fault == OK {
     let d = definition p input
     if p.fault != OK then return
@@ -1399,7 +1434,7 @@ fn file p ref Parser, input ref Input = {
     if kind p input == lex.Comment then {
       var beside = true
       for b in input.source[int semi.offset..int input.tokens[p.pos].offset] {
-        if b == 10 || b == 13 then beside = false
+        if b == 10 then beside = false
       }
       if beside then {
         let c = add p Comment (u32 p.pos)
