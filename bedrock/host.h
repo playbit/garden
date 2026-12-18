@@ -57,6 +57,9 @@ enum room_use {
     ROOM_USES,
 };
 
+/* On a restartable request, a shortage can be returned to the caller.
+ * Only the caller knows when it is safe to give the lock up. */
+int      room_try(uint64_t bytes, enum room_use use, uint64_t* retry);
 int      room_has(uint64_t bytes, enum room_use use);
 uint64_t room_shared_absent(const uint8_t* at, uint64_t size);
 uint64_t room_page(void);

@@ -34,9 +34,10 @@
  * what is left unasked is bedrock/room.h's to say. */
 #define ROOM_KEPT (SYS_U64(32) << 20)
 
-static uint64_t page;            /* the host's page size */
-static int64_t  meminfo_fd = -1; /* /proc/meminfo, open for the run */
-static int64_t  pagemap_fd = -1; /* /proc/self/pagemap, likewise */
+static uint64_t page;             /* the host's page size */
+static int64_t  meminfo_fd = -1;  /* /proc/meminfo, open for the run */
+static int64_t  zoneinfo_fd = -1; /* /proc/zoneinfo, boot and slow admission */
+static int64_t  pagemap_fd = -1;  /* /proc/self/pagemap, likewise */
 
 /* An entry of /proc/self/pagemap, 8 bytes a page of ours
  * (Documentation/admin-guide/mm/pagemap.rst): bit 63, the page is
@@ -84,6 +85,7 @@ void room_init(uint64_t host_page) {
     if (meminfo_fd < 0) {
         bedrock_die("cannot open /proc/meminfo (CONFIG_PROC_FS)");
     }
+    zoneinfo_fd = linux_openat(LINUX_AT_FDCWD, "/proc/zoneinfo", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     pagemap_fd = linux_openat(
         LINUX_AT_FDCWD, "/proc/self/pagemap", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     if (pagemap_fd < 0) {
@@ -252,6 +254,51 @@ static uint64_t available(void) {
     return kib << 10;
 }
 
+/* Linux 7.3.3 takes pages out of NR_FREE_PAGES on the way from the
+ * buddy to a CPU's free list and puts them back only on return to the
+ * buddy (mm/page_alloc.c, rmqueue_bulk and free_pcppages_bulk). A
+ * discard may leave hundreds of MiB there. Count only complete pageset
+ * count lines (mm/vmstat.c, zoneinfo_show_print). Missing or truncated
+ * output can only reduce the count. Under Bedrock's lock. */
+static uint64_t cpu_free(void) {
+    static char       text[8192];
+    static const char field[] = "              count:";
+    if (zoneinfo_fd < 0)
+        return 0;
+    int64_t n = linux_pread64(zoneinfo_fd, text, sizeof text, 0);
+    if (n <= 0)
+        return 0;
+    uint64_t pages = 0;
+    for (int64_t i = 0; i < n;) {
+        int64_t start = i;
+        while (i < n && text[i] != '\n')
+            i++;
+        int64_t p = start + (int64_t)sizeof field - 1;
+        if (i < n && p < i && !memcmp(text + start, field, sizeof field - 1)) {
+            while (p < i && text[p] == ' ')
+                p++;
+            uint64_t count = 0;
+            for (; p < i && text[p] >= '0' && text[p] <= '9' && count < 100000000; p++)
+                count = count * 10 + (uint64_t)(text[p] - '0');
+            if (p == i)
+                pages += count;
+        }
+        i++;
+    }
+    return pages * page;
+}
+
+/* Use the lower of two samples of each list to discount pages
+ * moving between them. This is still an estimate, like MemAvailable. */
+static uint64_t available_with_cpu_pages(uint64_t have) {
+    uint64_t first = cpu_free();
+    if (!first)
+        return have;
+    uint64_t now = available();
+    uint64_t last = cpu_free();
+    return (have < now ? have : now) + (first < last ? first : last);
+}
+
 /* Does what is available hold bytes beside the owed and the kept? */
 static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
     return have >= owe && have - owe >= ROOM_KEPT && have - owe - ROOM_KEPT >= bytes;
@@ -296,7 +343,61 @@ uint64_t room_now(void) {
     return holds(have, owe, 0) ? have - owe - ROOM_KEPT : 0;
 }
 
-uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
+/* Set the boot share from the same estimate as final admission.
+ * Unpacking the image can leave tens of MiB on a CPU's free list.
+ * Leave pool and table sizing (room_now) alone. */
+uint64_t room_boot_limit(void) {
+    uint64_t owe = owed_recount();
+    uint64_t have = available_with_cpu_pages(available());
+    return holds(have, owe, 0) ? have - owe - ROOM_KEPT : 0;
+}
+
+/* Give a waiting thread a turn every 32 huge blocks (64 MiB).
+ * Releasing an entire pool can otherwise cost more than 100 ms. */
+#define RECLAIM_BATCH (32 * SYS_BLOCK_SIZE)
+
+static uint64_t cached_owed(void) {
+    return own_absent + memory_owed() + ram_owed + space_owed();
+}
+
+/* No outstanding allocation, slot choice or transfer spans a break.
+ * Prefer cached upper bounds. The final admission recounts if
+ * necessary. Limit each request to one pool's worth of batches even if
+ * another thread keeps filling the pool. */
+void room_recover(struct cell* c, uint64_t bytes) {
+    uint64_t incarnation = c->incarnation;
+    uint64_t capacity = space_capacity();
+    for (uint64_t done = 0; done < capacity; done += RECLAIM_BATCH) {
+        /* The initial recount itself can take several milliseconds. */
+        cell_handoff_off();
+        bedrock_batch_break();
+        if (c->incarnation != incarnation || c->stopping)
+            break;
+        uint64_t owe = cached_owed();
+        uint64_t have = available();
+        /* The cached estimate can make even a whole pool look too
+         * small. Check actual promises and CPU lists before ruling it
+         * out, just as at final admission. */
+        if (!holds(have + capacity, owe, bytes)) {
+            owe = owed_recount();
+            have = available_with_cpu_pages(available());
+        }
+        if (holds(have, owe, bytes))
+            break;
+        uint64_t need = owe + ROOM_KEPT + bytes - have;
+        if (need > capacity)
+            break;
+        /* Start with the measured shortfall. If Linux still reports too
+         * little room, take a full batch even for a small shortage. */
+        uint64_t batch = !done && need < RECLAIM_BATCH ? need : RECLAIM_BATCH;
+        if (!space_reclaim(batch))
+            break;
+        if (holds(available(), owe, bytes))
+            break;
+    }
+}
+
+static uint64_t room_check(uint64_t least, uint64_t bytes, enum room_use use, uint64_t* retry) {
     if (!bedrock_locked()) {
         bedrock_die("bug: the machine's room asked without the lock");
     }
@@ -311,7 +412,7 @@ uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
      * first, none below what is owed; and only where they say no, each
      * counted again from the host, less if anything was touched since. */
     uint64_t have = available();
-    if (holds(have, own_absent + memory_owed() + ram_owed + space_owed(), bytes)) {
+    if (holds(have, cached_owed(), bytes)) {
         return bytes;
     }
     /* What this hold of the lock let go of is the host's still, to be
@@ -324,19 +425,22 @@ uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     uint64_t owe = owed_recount();
     have = available();
     /* The store and the pool can be in the middle of a fill or a spill.
-     * Only reclaim for other users. Huge units carry no missing-page
-     * promise. Count only what Linux actually gave back. */
-    if (use != ROOM_UNIT && use != ROOM_STORE) {
-        /* MemAvailable need not rise by the bytes discarded. A single
-         * block per pass can leave even a start short after three walks.
-         * Raise the minimum batch from one to four to sixteen blocks. */
-        for (unsigned pass = 0; pass < 3 && !holds(have, owe, least); pass++) {
-            uint64_t need = owe + ROOM_KEPT + least - have;
-            uint64_t batch = SYS_BLOCK_SIZE << (2 * pass);
-            if (!space_reclaim(need > batch ? need : batch))
-                break;
-            have = available();
+     * Only an operation that can start over may release the lock. */
+    if (!holds(have, owe, least) && use != ROOM_UNIT && use != ROOM_STORE) {
+        if (retry && !*retry) {
+            *retry = least;
+            return 0;
         }
+        /* A table step or a small allocation can be part of a larger
+         * operation. Stay under the lock and limit the work here. */
+        if (!retry) {
+            uint64_t need = owe + ROOM_KEPT + least - have;
+            if (need <= space_capacity()
+                && space_reclaim(need < RECLAIM_BATCH ? need : RECLAIM_BATCH))
+                have = available();
+        }
+        if (!holds(have, owe, least))
+            have = available_with_cpu_pages(have);
     }
     if (holds(have, owe, least)) {
         uint64_t fit = have - owe - ROOM_KEPT;
@@ -347,6 +451,14 @@ uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     refused[use].available = have;
     refused[use].owed = owe;
     return 0;
+}
+
+uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
+    return room_check(least, bytes, use, NULL);
+}
+
+int room_try(uint64_t bytes, enum room_use use, uint64_t* retry) {
+    return room_check(bytes, bytes, use, retry) == bytes;
 }
 
 int room_has(uint64_t bytes, enum room_use use) {

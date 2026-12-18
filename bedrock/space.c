@@ -1152,6 +1152,10 @@ static void window_detach(struct cell* c, uint32_t w) {
     window_update(c, w);
 }
 
+uint64_t space_capacity(void) {
+    return (uint64_t)units_huge * SYS_BLOCK_SIZE;
+}
+
 /* A scan of a large blob can leave almost the whole pool resident.
  * Prefer unused backing, then disposable shadows. Walk the windows
  * once for clean blocks with a single grant so the work under the lock
@@ -1159,7 +1163,7 @@ static void window_detach(struct cell* c, uint32_t w) {
  * instruction. Never spill or change a snapshot's saved leaf. */
 bool space_reclaim(uint64_t shortfall) {
     locked();
-    if (!shortfall || shortfall > (uint64_t)units_huge * SYS_BLOCK_SIZE)
+    if (!shortfall || shortfall > space_capacity())
         return false;
     uint64_t freed = 0;
     for (uint32_t u = 0; u < units_huge && freed < shortfall; u++) {

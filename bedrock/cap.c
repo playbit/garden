@@ -1070,6 +1070,10 @@ void object_adopt_memory(struct object* o, struct share* from, uint32_t owner, s
 }
 
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share) {
+    return object_try_memory(size, owner, share, NULL);
+}
+
+int64_t object_try_memory(uint64_t size, uint32_t owner, struct share* share, uint64_t* retry) {
     locked();
     share_check(owner, share);
     if (size == 0 || size % SYS_PAGE_SIZE != 0 || size > SYS_MEMORY_SIZE_MAX) {
@@ -1088,7 +1092,7 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share)
     uint8_t* mapping = NULL;
     if (span >= SYS_BLOCK_SIZE) {
         /* A mapping of its own, new from the host. */
-        if (!room_has(taken, ROOM_MEMORY)) {
+        if (!room_try(taken, ROOM_MEMORY, retry)) {
             return SYS_E_FULL;
         }
         if (vm_extent_alloc(taken, &host, &mapping) < 0) {
