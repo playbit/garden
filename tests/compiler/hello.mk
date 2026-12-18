@@ -23,7 +23,7 @@ $(B)/native/persist.o: tests/compiler/persist.c tests/compiler/hello.mk Makefile
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
-$(B)/native/coro.o: tests/compiler/coro.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h lang/co.h
+$(B)/native/coro.o: tests/compiler/coro.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h cell/kvr.h lang/co.h
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 

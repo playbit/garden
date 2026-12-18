@@ -48,3 +48,29 @@ fn replica s ref Check, t ref layout.Table, x Op -> bool = {
   if id == REPLICA_OPEN then return n == 3 && pop s BOOL && bytes.writable s t && pop s STR
   id == REPLICA_PUBLISH && n == 3 && pop s STR && pop s U64 && pop s UNIT && reference t s.stack[s.height] CAP
 }
+
+fn session s ref Check, t ref layout.Table, x Op -> bool = {
+  let id = x.id
+  let n = x.imm
+  if id == KVTS_CANCEL || id == REPLICA_UNWATCH then return x.ty == UNIT && n == 0
+  if !layout.valid t x.ty then return false
+  if id == REPLICA_ADAPT then return x.ty == CAP && n == 1 && pop s CAP
+  if id == REPLICA_CHANGES then return x.ty == CAP && n == 0
+  let r = t.types[x.ty]
+  if id == REPLICA_IDENTIFY then {
+    if r.kind != layout.RECORD || r.count != 2 || t.fields[r.first].ty != BOOL then return false
+    let ty = t.fields[r.first + 1].ty
+    return t.types[ty].kind == layout.ARRAY && t.types[ty].size == 16 && layout.element t ty == BYTE && n == 1 && pop s CAP
+  }
+  if id == REPLICA_RESTRICT then return memory.optional_cap t x.ty && n == 1 && pop s CAP
+  if id == KVTS_NEXT then {
+    if r.kind != layout.RECORD || r.size != 16 || r.count != 2 || t.fields[r.first].ty != INT then return false
+    return t.fields[r.first + 1].ty == INT && n == 1 && bytes.writable s t
+  }
+  if x.ty != INT then return false
+  if id == KVTS_BEGIN then return n == 1 && pop s BOOL
+  if id == KVTS_RESET || id == KVTS_INSERT || id == KVTS_PULL || id == KVTS_FEED then return n == 1 && pop s STR
+  if id == KVTS_SNAPSHOT then return n == 2 && pop s BOOL && pop s STR
+  if id == KVTS_SELECTED then return n == 3 && pop s BOOL && pop s STR && pop s UNIT && reference t s.stack[s.height] CAP
+  id == REPLICA_SELECTED && n == 2 && bytes.writable s t && pop s UNIT && reference t s.stack[s.height] CAP
+}

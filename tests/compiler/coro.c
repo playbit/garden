@@ -2,6 +2,7 @@
  * the fixed native stack. Each other slot keeps one pool run
  * across generations. Only positive capabilities go to Bedrock. */
 #include "cell/cell.h"
+#include "cell/kvr.h"
 #include "lang/co.h"
 
 struct context {
@@ -71,7 +72,7 @@ struct channel {
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
     uint32_t       prefix, full_kind;
-    bool           strict, malformed, sole, foreign;
+    bool           strict, malformed, sole, foreign, replica;
     uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
     uint64_t       lo, hi;
@@ -1002,7 +1003,7 @@ struct events {
     uint8_t* data;
     uint32_t size, capacity, count, head;
 };
-static struct events frames, inputs;
+static struct events frames, inputs, changes;
 
 static int64_t event_reader(
     struct events* q, uint8_t* data, uint32_t size, uint32_t capacity, bool start) {
@@ -1026,6 +1027,25 @@ int64_t app_display_frames(int64_t start) {
 int64_t app_input_events(int64_t start) {
     static uint8_t data[(SYS_INPUT_QUEUE - 1) * sizeof(struct sys_input)];
     return event_reader(&inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
+}
+
+int64_t app_replica_changes(int64_t start) {
+    /* A second change before the reader runs is coalesced below. */
+    return event_reader(&changes, NULL, 1, 2, start);
+}
+
+int64_t app_replica_adapt(int64_t h) {
+    struct channel* ch = channel_of(h, RX);
+    cell_assert(ch != NULL);
+    ch->replica = true;
+    return h;
+}
+
+int64_t app_replica_restrict(int64_t grant, int64_t* result) {
+    int64_t h = cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
+    cell_assert(!cell_cap_drop(grant));
+    *result = h > 0 ? h : 0;
+    return h > 0;
 }
 
 static void advance(struct events* q) {
@@ -1185,6 +1205,15 @@ static void channel_event(const struct sys_event* e) {
     uint64_t word = 0;
     if (e->size == sizeof word)
         memcpy(&word, e->payload, sizeof word);
+    if (changes.reader && (e->kind == SYS_EVENT_SPACES || e->kind == SYS_EVENT_REVISION)) {
+        if (e->kind == SYS_EVENT_REVISION && !cell_replica_revision((int64_t)word))
+            return;
+        if (!channels[index_of(changes.reader)].stored) {
+            const struct sys_event wake = { .size = 1, .payload = { 1 } };
+            deliver(changes.reader, &wake);
+        }
+        return;
+    }
     if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) && word) {
         for (uint32_t id = waiting.first; id; id = tasks[id].next) {
             struct task* t = &tasks[id];
@@ -2833,6 +2862,41 @@ int64_t app_recv_packet(int64_t h, struct packet* dst) {
     return 0;
 }
 
+/* KVR sends control words without the G option tags. Expand those
+ * exact records before the ordinary attachment and schema checks. */
+static void replica_message(struct sys_event* e, uint32_t size) {
+    if (size == sizeof(struct sys_boot_message)) {
+        if (!e->size && e->ncaps == 2) {
+            const struct sys_boot_message boot = { .gpu_recv.tag = 1, .clipboard_grant.tag = 1 };
+            memcpy(e->payload, &boot, sizeof boot);
+            e->size = sizeof boot;
+        }
+        return;
+    }
+    struct {
+        uint32_t            kind, reserved;
+        uint8_t             body[48];
+        struct sys_cap_slot grant, port;
+    } msg = { 0 };
+    if (size == sizeof msg && e->size <= sizeof(struct kvr_pair)) {
+        memcpy(&msg, e->payload, e->size);
+        if (e->size == sizeof(struct kvr_select) && e->ncaps == 2 && msg.kind == KVR_SELECT)
+            msg.grant.tag = msg.port.tag = 1;
+        else if (e->size == sizeof(struct kvr_pair) && e->ncaps == 1 && msg.kind == KVR_PAIR)
+            msg.port.tag = 1;
+        else if (
+            e->size != sizeof(struct kvr_control) || e->ncaps
+            || (msg.kind != KVR_END && msg.kind != KVR_RETRY))
+        {
+            e->size = 0;
+            return;
+        }
+        memcpy(e->payload, &msg, sizeof msg);
+        e->size = sizeof msg;
+    } else
+        e->size = 0;
+}
+
 static int64_t recv_wire(
     int64_t              h,
     uint8_t*             dst,
@@ -2848,6 +2912,8 @@ static int64_t recv_wire(
     cell_assert(size <= SYS_MSG_MAX);
     struct channel* ch = channel_of(h, RX);
     while (receive(h, &e)) {
+        if (ch->replica)
+            replica_message(&e, size);
         if (!ch->prefix)
             ch->prefix = UINT32_MAX;
         if (ch->prefix != UINT32_MAX) {
@@ -2880,6 +2946,8 @@ static int64_t recv_wire(
         for (int i = 0; i < count; ++i) {
             uint32_t k = fields[i] & 3;
             int64_t  value = k == 3 ? (int64_t)e.caps[i] : import_end(e.caps[i], k == 1 ? TX : RX);
+            if (ch->replica && k == 2)
+                app_replica_adapt(value);
             memcpy(dst + (fields[i] & ~7u), &value, sizeof value);
         }
         return 1;

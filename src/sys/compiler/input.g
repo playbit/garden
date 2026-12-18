@@ -256,6 +256,21 @@ const OBJ_NEW int = 173
 const OBJ_OPEN int = 174
 const OBJ_MOVE int = 175
 const OBJ_REF int = 176
+const KVTS_RESET int = 177
+const KVTS_INSERT int = 178
+const KVTS_BEGIN int = 179
+const KVTS_NEXT int = 180
+const KVTS_SELECTED int = 181
+const KVTS_PULL int = 182
+const KVTS_SNAPSHOT int = 183
+const KVTS_FEED int = 184
+const KVTS_CANCEL int = 192
+const REPLICA_ADAPT int = 193
+const REPLICA_IDENTIFY int = 194
+const REPLICA_RESTRICT int = 195
+const REPLICA_SELECTED int = 196
+const REPLICA_UNWATCH int = 197
+const REPLICA_CHANGES int = 198
 const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -378,7 +393,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 191 int,
+  builtin arr 199 int,
   children bool,
   printers arr 15 int,
   output int,
@@ -534,6 +549,15 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     if !t.flat && x.imm <= 1 || t.size <= 0 || t.size > 4000 || s.height < s.scopes[s.depth].height + 2 then return false
     if s.stack[s.height - 1] != codec.MARKER || s.stack[s.height - 2] != x.ty then return false
     s.height = s.height - 1
+    return true
+  }
+  if id >= KVTS_RESET && id <= KVTS_FEED || id >= KVTS_CANCEL && id <= REPLICA_CHANGES then {
+    if !record.session s p.table x then return false
+    p.builtin[id] = -1
+    if x.ty != UNIT then {
+      s.stack[s.height] = x.ty
+      s.height = s.height + 1
+    }
     return true
   }
   if id >= OBJ_NEW && id <= OBJ_REF then {

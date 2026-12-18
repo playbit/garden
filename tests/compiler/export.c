@@ -249,7 +249,22 @@ enum intrinsic {
     OBJ_NEW = 173,
     OBJ_OPEN,
     OBJ_MOVE,
-    OBJ_REF
+    OBJ_REF,
+    KVTS_RESET,
+    KVTS_INSERT,
+    KVTS_BEGIN,
+    KVTS_NEXT,
+    KVTS_SELECTED,
+    KVTS_PULL,
+    KVTS_SNAPSHOT,
+    KVTS_FEED,
+    KVTS_CANCEL = 192,
+    REPLICA_ADAPT,
+    REPLICA_IDENTIFY,
+    REPLICA_RESTRICT,
+    REPLICA_SELECTED,
+    REPLICA_UNWATCH,
+    REPLICA_CHANGES
 };
 enum kind {
     UNIT,
@@ -2375,6 +2390,21 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [REPLICA_PUBLISH] = "std.replica.publish",
         [REPLICA_USAGE] = "std.replica.usage",
         [REPLICA_ROOT] = "std.replica.root",
+        [KVTS_RESET] = "std.kvts.reset",
+        [KVTS_INSERT] = "std.kvts.insert",
+        [KVTS_BEGIN] = "std.kvts.begin",
+        [KVTS_NEXT] = "std.kvts.next",
+        [KVTS_SELECTED] = "std.kvts.selected",
+        [KVTS_PULL] = "std.kvts.pull",
+        [KVTS_SNAPSHOT] = "std.kvts.snapshot",
+        [KVTS_FEED] = "std.kvts.feed",
+        [KVTS_CANCEL] = "std.kvts.cancel",
+        [REPLICA_ADAPT] = "std.replica.adapt",
+        [REPLICA_IDENTIFY] = "std.replica.identify",
+        [REPLICA_RESTRICT] = "std.replica.restrict",
+        [REPLICA_SELECTED] = "std.replica.selected",
+        [REPLICA_UNWATCH] = "std.replica.unwatch",
+        [REPLICA_CHANGES] = "std.replica.changes",
         [RECORD_MOUNT] = "recordmount",
         [RECORD_STAGE] = "recordstage",
         [RECORD_EDIT] = "recordedit",
@@ -2411,9 +2441,11 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [ATOMIC_CAS] = "std.atomic.cas",
         [ATOMIC_FENCE] = "std.atomic.fence"
     };
-    for (enum intrinsic op = WALLTIME; op <= REPLICA_ROOT; op++) {
+    for (enum intrinsic op = WALLTIME; op <= REPLICA_CHANGES; op++) {
         if (!intrinsics[op] || strcmp(name, intrinsics[op]))
             continue;
+        if (op == REPLICA_ADAPT && replica_control(w->em) == TY_ERR)
+            return false;
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
         uint32_t sig = ck->sys_sig[b - 1];
@@ -2423,9 +2455,11 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 return false;
             params = ck->types[params].b;
         }
-        /* The record runtime takes the Space even when the map or mount fails. */
+        /* Record and replica primitives consume the grant even on refusal. */
+        bool takes = op == RECORD_MOUNT || op == RECORD_MAP || op == REPLICA_ADAPT
+                  || op == REPLICA_IDENTIFY || op == REPLICA_RESTRICT;
         return !params && record(w, e, BUILTIN, type, op, count_list(ck, e->b))
-            && ((op != RECORD_MOUNT && op != RECORD_MAP) || transfer(w, e->b));
+            && (!takes || transfer(w, e->b));
     }
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;

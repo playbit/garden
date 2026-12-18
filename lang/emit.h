@@ -521,6 +521,7 @@ void param_copy(
 
 /* ---- lang/ccall.c ------------------------------------------------------- */
 
+uint32_t replica_control(struct emitter* em);
 void xcall(struct emitter* em, uint32_t n, char* out);
 /* A sys call pushed onto the ring without a doorbell. */
 void push_emit(struct emitter* em, uint32_t n);

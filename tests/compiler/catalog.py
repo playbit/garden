@@ -47,6 +47,9 @@ CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *CO
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 OBJECTS = ("obj_fields", "obj_field_split", "obj_fields_wide", "obj_field_runs")
 CASES.update(f"src.tests.{name}.main" for name in OBJECTS)
+BURST = "src.tests.kvr_burst.main"
+REPLICATOR = "src.sys.replicator.main"
+CASES.update((BURST, REPLICATOR))
 CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
@@ -63,6 +66,7 @@ def run(directory, control=False):
     objects(directory, versions)
     devices(directory, versions)
     vault.run(directory, versions)
+    backpressure(directory, versions)
     desktop_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
@@ -311,6 +315,16 @@ def objects(directory, versions):
             variant = versions[(first + step) % len(versions)]
             return directory / f"src.tests.{name}.main{variant}.bin"
         objfields.check(image)
+
+
+def backpressure(directory, versions):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import kvr
+    for variant in versions:
+        kvr.backpressure(gateway=directory / f"{vault.GATEWAY}{variant}.bin",
+                         burst=directory / f"{BURST}{variant}.bin",
+                         replicator=directory / f"{REPLICATOR}{variant}.bin",
+                         isolated=True)
 
 
 def funded(directory, versions):

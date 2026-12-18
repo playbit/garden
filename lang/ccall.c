@@ -696,7 +696,7 @@ static bool record_layout(
 
 /* The legacy KVR peer sends untagged attachments. Keep its layout checks
  * and event decoder, with the reader supplied like any other parameter. */
-static void replica_messages(struct emitter* em) {
+uint32_t replica_control(struct emitter* em) {
     uint32_t def = names_full(em->ck, "std.replica.Control");
     uint32_t control = def ? type_of_def(em->ck, def) : TY_ERR;
     uint32_t mailbox = type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_MAILBOX, 0), 0);
@@ -721,7 +721,13 @@ static void replica_messages(struct emitter* em) {
     };
     if (!record_layout(em, "std.replica.Boot", header, sizeof header / sizeof header[0])
         || !record_layout(em, "std.replica.Control", message, sizeof message / sizeof message[0]))
-    {
+        return TY_ERR;
+    return control;
+}
+
+static void replica_messages(struct emitter* em) {
+    uint32_t control = replica_control(em);
+    if (control == TY_ERR) {
         refuse(em, E_SCHEMA, "Schema", "expected the std.replica.Boot and Control layouts");
         return;
     }

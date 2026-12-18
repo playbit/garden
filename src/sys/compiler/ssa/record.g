@@ -70,3 +70,30 @@ fn replica f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   put s dst
   true
 }
+
+fn session f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let id = op.id
+  let symbol = p.builtin[id]
+  if id == input.KVTS_CANCEL || id == input.REPLICA_UNWATCH then return invoke f s symbol 0 input.UNIT
+  if id == input.REPLICA_ADAPT then return invoke f s symbol 1 input.CAP
+  if id == input.REPLICA_CHANGES then {
+    put s (aggregate.literal f s 0)
+    return invoke f s symbol 1 input.CAP
+  }
+  if id == input.REPLICA_IDENTIFY || id == input.REPLICA_RESTRICT || id == input.KVTS_NEXT then {
+    let item = p.table.types[op.ty]
+    let dst = aggregate.slot f s item.size
+    if !aggregate.transfer f s p op.ty dst 0 then return false
+    put s (aggregate.address f s dst p.table.fields[item.first + 1].offset)
+    if !invoke f s symbol 2 (if id == input.KVTS_NEXT then INT else BOOL) then return false
+    aggregate.store_value f s dst (take s)
+    put s dst
+    return true
+  }
+  if id == input.REPLICA_SELECTED || id == input.KVTS_SELECTED then {
+    let base = s.count - op.imm
+    s.stack[base] = aggregate.read f s s.stack[base] input.CAP
+    if id == input.KVTS_SELECTED && !holder.unpack f s p (base + 1) then return false
+  } else if id != input.KVTS_BEGIN && !holder.unpack f s p (s.count - op.imm) then return false
+  invoke f s symbol op.imm INT
+}

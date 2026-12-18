@@ -608,6 +608,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s dst
     return true
   }
+  if id >= input.KVTS_RESET && id <= input.KVTS_FEED || id >= input.KVTS_CANCEL && id <= input.REPLICA_CHANGES then return record.session f s p op
   if id >= input.OBJ_NEW && id <= input.OBJ_REF then return memory.child f s p op
   if id == input.INSTANCE_START then return tasks.admit f s p op
   if id == input.INSTANCE_SPACES then {
@@ -773,6 +774,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s (aggregate.literal f s 1)
       if !invoke f s p.builtin[id] 1 input.UNIT then return "device startup"
     }
+  }
+  if boot != 0 && p.builtin[input.REPLICA_CHANGES] != 0 then {
+    put s (aggregate.literal f s 1)
+    if !invoke f s p.builtin[input.REPLICA_CHANGES] 1 input.UNIT then return "replica startup"
   }
   if boot != 0 && p.assets != 0 then {
     put s boot
