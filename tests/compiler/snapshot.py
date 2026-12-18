@@ -337,6 +337,12 @@ fn main = {{ let _ = sourceof Job; let _ = N0; let _ = Job {{ }} }}
 fn main = {{ let _ = {constructor} N0 Job }}
 """)
             yield constructor + "_count_first", "probe.main", freeze(tree, "probe.main")
+            (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Warm = rec a arr N0 byte
+type Job T = rec data arr N63 byte, value T
+fn main = {{ let _ = {constructor} 1 (Job Warm) }}
+""")
+            yield constructor + "_apply_last", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}global key int = N63
 fn touch first (fn int), value int = first value
@@ -350,12 +356,13 @@ fn main = {{ print {{ N0 }} key }}
 """)
         yield "builtin_block_value", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("fn printbool x bool = { let _ = probe.N0 }\nfn printflush = { }\n")
-        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true"),
+        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true"), ("forward", "pass true"),
                             ("both", 'print "hi"; let _ = prog printbool')):
             (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job
 fn helper x T = {{ print x }}
+fn pass x T = helper x
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_" + label, "probe.main", freeze(tree, "probe.main")
@@ -473,6 +480,17 @@ fn pass x T = { helper x }
 fn forwarded = { pass true }
 type Wrap T = rec on T
 fn projected x Wrap bool = { print x.on }
+fn via x Wrap bool = projected x
+fn length x T = { print x.len }
+fn generic_size = length "hi"
+fn inspect x T = { print x.on }
+fn generic_field x Box = inspect x
+fn element x T = { print x[0] x.len }
+fn generic_index x arr 2 bool = element x
+fn show x T = { helper x.len; helper x[0] }
+fn forwarded_index xs arr 1 bool = { show xs }
+fn wrapped = { let x = Wrap { true }; print x.on }
+fn wrapped_named = { let x = Wrap { on = true }; print x.on }
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -490,10 +508,22 @@ fn contextual = { print (same 1) }
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
                       "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "via", "generic_size", "generic_field", "generic_index",
+                      "forwarded_index", "wrapped", "wrapped_named",
                       "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
+        # More than lex.MAX call/print pairs, but only one printer.
+        prints = "; ".join(["print x"] * 1536)
+        calls = "; ".join(["helper true"] * 1537)
+        (tree / "probe.g").write_text(f"""fn helper x T = {{ {prints} }}
+fn main = {{ {calls} }}
+fn draft = {{ let _ = sourceof main }}
+""")
+        for entry in ("main", "draft"):
+            name = "probe." + entry
+            yield "repeat_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
@@ -764,6 +794,7 @@ def bad_bindings(peer):
     main = b"\x01fn main = { let _ = @probe.doc }\n"
     doc = b"\x01persist doc @probe.Doc\n"
     for body, reason in (
+            (b"enum#u32 Empty#0 | Other#0", "duplicate enum tag"),
             (b"enum#byte Empty#0", "only u32 enum tags can persist"),
             (b"rec field " + b"opt " * 63 + b"int", "schema past 4096 bytes or 64 levels"),
             (b"rec\n  " + b",\n  ".join(f"field{i} byte".encode() for i in range(512)),

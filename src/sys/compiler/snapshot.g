@@ -33,7 +33,6 @@ type Definition = rec
   end_call u32,
   roles byte,
   deferred bool,
-  printed u32,
   first_arg u32,
   end_arg u32,
   ns int,
