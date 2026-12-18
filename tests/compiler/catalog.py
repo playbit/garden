@@ -1,5 +1,8 @@
 """Start program dependencies, typed peers and a filesystem client."""
+from contextlib import ExitStack
 import re
+import runpy
+import select
 import subprocess
 import sys
 import tempfile
@@ -52,6 +55,7 @@ CASES.update(f"src.tests.{name}.main" for name in OBJECTS)
 BURST = "src.tests.kvr_burst.main"
 REPLICATOR = "src.sys.replicator.main"
 CASES.update((BURST, REPLICATOR))
+CASES.update(("src.tests.funded_counter.main", "src.tests.funded_parent.main"))
 CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
@@ -62,6 +66,8 @@ CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
+DIRECT_LINK = "src.tests.direct_link.main"
+CASES.add(DIRECT_LINK)
 
 
 def run(directory, control=False):
@@ -78,6 +84,7 @@ def run(directory, control=False):
     offers(directory, versions)
     promotion(directory, versions)
     links(directory, versions)
+    direct(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
     starts(directory, versions)
@@ -391,15 +398,20 @@ def backpressure(directory, versions):
 def funded(directory, versions):
     # Mirror the isolated first-cell run of tests/funded/run.sh. A
     # refusal keeps the grants usable. An admission transfers them.
-    counter = "_build/tests/funded_counter.g.bin"
     for variant in versions:
+        def image(name):
+            return directory / f"src.tests.{name}.main{variant}.bin"
+
+        counter = image("funded_counter")
         log = subprocess.check_output(
-            ["./run.sh", "incognito=1", "first=5", "prog=" + counter,
-             "_build/tests/funded_parent.g.bin", counter, "_build/tests/entry_empty.g.bin",
-             "_build/tests/entry_note.g.bin", "_build/tests/entry_bytes.g.bin",
-             directory / f"{FUNDED}{variant}.bin"],
+            ["./run.sh", "incognito=1", "first=5", f"prog={counter}",
+             image("funded_parent"), counter, image("entry_empty"),
+             image("entry_note"), image("entry_bytes"), directory / f"{FUNDED}{variant}.bin"],
             text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "Instance alone" in log and "funded starts passed" in log and ": fault:" not in log, log[-2000:]
+        assert re.findall(r"^(\S+) visit (\d+) slot ", log, re.M) == [
+            ("#system", "1"), ("#system.home", "1"), ("#system.home", "2"),
+            ("other", "1"), ("#system", "2")], log[-2000:]
 
 
 def entries(directory, versions):
@@ -494,3 +506,43 @@ def scenes(directory, versions, names=SCENES):
                 continue
             pattern = re.escape("\n".join(expected)).replace("<n>", r"\d+")
             assert expected and re.fullmatch(pattern, "\n".join(lines)), (client, lines)
+
+
+def direct(directory, versions):
+    # The two-machine fixture starts with a one-byte role assignment.
+    # Relay its actual peer streams locally, without an external link.
+    start = runpy.run_path("tests/fs-peer.py")["start_peer"]
+    for pair in zip(versions, reversed(versions)):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
+            peers = []
+            for i, suffix in enumerate(pair):
+                path = Path(tmp) / str(i)
+                disk = path.with_suffix(".img")
+                with disk.open("xb") as f:
+                    f.truncate(256 << 20)
+                binary = (directory / f"{DIRECT_LINK}{suffix}.bin").resolve().relative_to(Path.cwd())
+                line = ("console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 first=1 "
+                        f"-- /garden/{binary} /garden/_build/apps/init.bin")
+                vm, wire, log = start(stack, path, disk, line)
+                wire.settimeout(20)
+                assert wire.recv(1) == b"R", log.read_text()[-1600:]
+                peers.append((vm, wire, log))
+            left, right = (p[1] for p in peers)
+            left.sendall(b"\x01")
+            right.sendall(b"\x02")
+            links = {left: right, right: left}
+            while links:
+                ready, _, _ = select.select(list(links), [], [], 25)
+                assert ready, [p[2].read_text()[-900:] for p in peers]
+                for wire in ready:
+                    packet = wire.recv(65536)
+                    if not packet:
+                        links.clear()
+                        break
+                    links[wire].sendall(packet)
+            for vm, _, log in peers:
+                status = vm.wait(timeout=10)
+                text = log.read_text()
+                assert not status and ": fault:" not in text and "cell 0: exit 0:" in text, text[-1600:]
+                assert "direct: idle" in text and "direct: ok" in text, text[-1600:]
+            print("direct peers", pair, flush=True)
