@@ -529,8 +529,10 @@ def scenes(directory, versions, names=SCENES):
                     for trial, count in (("the same", 0), ("one changed", 1)):
                         assert re.search(f"ui_demo: 2000 elements, {trial}, mean of 10: .* {count} records;", log), log[-1800:]
                 continue
+            # The host reports texture timings on stderr. A report can
+            # arrive between two writes of the same guest console line.
             log = subprocess.check_output(["./run.sh", "incognito=1", *args],
-                                          text=True, stderr=subprocess.STDOUT, timeout=150)
+                                          text=True, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
             if name == "embed":
                 for line in expected:
