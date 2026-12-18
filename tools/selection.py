@@ -15,10 +15,12 @@ def key(image):
     return trailer[8:40].hex(), trailer[40:72].hex()
 
 
-def selection(root, programs, fixtures=()):
+def selection(root, programs, fixtures, bindings):
     """Return the root first, then its requirements in discovery order."""
     todo = []
     indexes = {}
+    unused = set(bindings)
+    programs = {**programs, **bindings}
 
     def reserve(kind, identity, path):
         if identity in indexes:
@@ -65,12 +67,15 @@ def selection(root, programs, fixtures=()):
                     target, digest, name = line.split()
                     if target not in ("prog", "binary"):
                         raise ValueError(f"{path}: unknown edge {target}")
+                    unused.discard(name)
                     direct |= reserve(target, digest, programs.get(name))
         if not rows:
             for fixture in fixtures:
                 child = key(fixture.read_bytes())[0]
                 direct |= reserve("prog", child, fixture)
         rows.append((path, binary, direct, kind))
+    if unused:
+        raise ValueError(f"unused binding for {min(unused)}")
     # A fixture caller is just the scope owner unless another row
     # requires it as a program. Init still binds its own root resources.
     if fixtures and not any(row[2] & 1 for row in rows):
@@ -108,11 +113,7 @@ if __name__ == "__main__":
             if name in bound:
                 raise ValueError(f"duplicate binding for {name}")
             bound[name] = Path(path)
-        programs.update(bound)
-        rows = selection(args.root, programs, args.fixture)
-        for name, path in bound.items():
-            if not any(row[0] == path for row in rows):
-                raise ValueError(f"unused binding for {name}")
+        rows = selection(args.root, programs, args.fixture, bound)
         print(word(args.index, rows))
     except (ValueError, OSError) as error:
         parser.error(str(error))

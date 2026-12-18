@@ -131,6 +131,11 @@ fn main = {
           "--bind", f"tests.entry.worker={worker}")
     guest(tests / "prog_spawn.g.bin", "prog_spawn: boot type mismatch refused")
     guest(tests / "channel_boot.g.bin", "channel_boot: ok")
+    # Init supplies text's blobs. Its presence must not remove another
+    # root's checked worker.
+    mixed = run("./run.sh", "incognito=1", tests / "channel_boot.g.bin", tests / "text.g.bin")
+    assert "channel_boot: ok" in mixed and "cell 11: exit 0:" in mixed, mixed[-2500:]
+    print("entry: mixed asset and worker roots passed")
     grant = tests / "proggrant.bin"
     guest(grant, "proggrant: SEND alone", "--fixture", grant)
 

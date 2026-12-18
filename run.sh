@@ -117,19 +117,6 @@ for arg; do
 done
 vzrun_opts="$vzrun_opts $peer_ports"
 [ -n "$binaries" ] || _err "no binary to run"
-# Init supplies public resources to both initial cells and their program
-# catalog. An explicit boot owner or persistence diagnostic chooses its own path.
-if [ -z "$roles$raw" ]; then
-  for arg; do
-    case "$arg" in
-      prog[0-9]*=/garden/*) path=${arg#*/garden/} ;;
-      *=*) continue ;;
-      *) path=$arg ;;
-    esac
-    needs=$(_build/garden --binary-needs-resources "$path")
-    if [ "$needs" = 1 ]; then roles=1; break; fi
-  done
-fi
 # A bare G root brings its own checked dependencies. An explicit
 # selection can bind a non-main entry or a native test worker.
 if [ -z "$roles" ]; then
@@ -146,6 +133,19 @@ if [ -z "$roles" ]; then
         fi ;;
     esac
     index=$((index + 1))
+  done
+fi
+# Init supplies public resources to both initial cells and their program
+# catalog. An explicit boot owner or persistence diagnostic chooses its own path.
+if [ -z "$roles$raw" ]; then
+  for arg; do
+    case "$arg" in
+      prog[0-9]*=/garden/*) path=${arg#*/garden/} ;;
+      *=*) continue ;;
+      *) path=$arg ;;
+    esac
+    needs=$(_build/garden --binary-needs-resources "$path")
+    if [ "$needs" = 1 ]; then roles=1; break; fi
   done
 fi
 if [ -n "$roles" ]; then
