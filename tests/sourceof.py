@@ -38,6 +38,22 @@ def lang(*args):
 
 
 def host(tmp):
+    # Literal printing reaches the generic printer without checking its
+    # body. A nested prog in that draft must not leak a zero-hash pin.
+    printers = tmp / "printers"
+    printers.mkdir()
+    (printers / "prelude.g").write_text(
+        "fn child = { }\nfn printbool x T = { let _ = sourceof (prog child) }\n")
+    (printers / "app.g").write_text('fn main = { print "hi" }\n'
+                                    'fn explicit = { print "hi"; let _ = prog child }\n')
+    requirements = tmp / "requirements"
+    lang("build", printers, "app.main", requirements)
+    assert len(requirements.read_text().splitlines()) == 1
+    lang("build", printers, "app.explicit", requirements)
+    _, pin = requirements.read_text().splitlines()
+    kind, digest, target = pin.split()
+    assert (kind, target) == ("prog", "child") and int(digest, 16) != 0
+
     tree = tmp / "tree"
     tree.mkdir()
     source = tree / "draw.g"
