@@ -13,6 +13,8 @@ fn compatible t ref layout.Table, dst int, src int -> bool = {
   elem > 0 && elem == layout.element t src
 }
 
+-- A referenced record with a growable tail already owns its
+-- data stack. Clear the fixed fields and reset the tail length.
 fn check s ref Check, op Op, t ref layout.Table -> bool = {
   let id = op.id
   let ty = op.ty
@@ -20,7 +22,8 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
   if op.op == BEGIN_MAKE then {
     if !layout.dynamic t ty || t.types[ty].kind != layout.RECORD && t.types[ty].kind != layout.VARIANT then return false
     if id == 0 && base == 0 then {
-      if s.height <= s.scopes[s.depth].height || t.types[ty].shape != 2 then return false
+      let item = t.types[ty]
+      if s.height <= s.scopes[s.depth].height || item.shape != 2 && !(item.kind == layout.RECORD && item.shape == 4) then return false
       let ptr = s.stack[s.height - 1]
       if !layout.valid t ptr || !reference t ptr ty then return false
       s.height = s.height - 1

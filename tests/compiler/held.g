@@ -22,7 +22,17 @@ fn update keep bool = {
   if keep then assert saved.len == 1 && saved[0].count == 42 && saved[0].item.name.len == 8 else assert saved.len == 0
 }
 
+type Scratch = rec label int, count int, values buffer int
+
+fn reset scratch ref Scratch, label int = { scratch = Scratch { label = label } }
+
 fn main = {
+  var scratch = Scratch { count = 3 }
+  push scratch.values 4
+  reset scratch 9
+  assert scratch.label == 9 && scratch.count == 0 && scratch.values.len == 0
+  push scratch.values 6
+  assert scratch.values[0] == 6
   update false
   update true
   var box = make "short"

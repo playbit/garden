@@ -107,6 +107,11 @@ fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
     return x.ty == BOOL && layout.element t x.imm == BYTE && t.types[x.imm].kind == layout.SIZED && pop s x.imm && pop s CAP
   }
   if x.id == RECV_BYTES then {
+    if x.imm == 0 then {
+      if !layout.valid t x.ty || t.types[x.ty].kind != layout.SIZED || layout.element t x.ty != BYTE || !pop s UNIT then return false
+      let addr = s.stack[s.height]
+      return layout.valid t addr && reference t addr x.ty && pop s CAP
+    }
     if x.imm < 1 || x.imm > STACKS || !layout.valid t x.ty then return false
     let item = t.types[x.ty]
     if item.kind == layout.SIZED then return layout.element t x.ty == BYTE && pop s CAP

@@ -433,7 +433,7 @@ type Check = rec
   single bool,
   printing bool,
   remaining int,
-  scopes arr 34 Scope
+  scopes arr 66 Scope
 
 fn pop s ref Check, ty int -> bool = {
   if s.height <= s.scopes[s.depth].height then return false

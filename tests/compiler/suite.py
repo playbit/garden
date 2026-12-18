@@ -655,7 +655,7 @@ def run(compile):
                      "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
-    required.update(("src.tests.compiler.printers.main", "src.tests.compiler.maybe_pack.main"))
+    required.update(("src.tests.compiler.printers.main", "src.tests.compiler.guest.main", "src.tests.compiler.maybe_pack.main"))
     required.update(("src.tests.compiler.bytes.main", "lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
     required.update(("lang.build_blocks", "lang.build_generic_results", "lang.check_generic",
                      "lang.build_opt_reference", "lang.build_type_names",
@@ -674,6 +674,7 @@ def run(compile):
     required.update(("lang.build_slicefifo", "lang.build_slicelimit"))
     required.update(("lang.build_slicevalues", "lang.build_link_arr"))
     required.add("src.tests.sketch_stream.main")
+    required.update(("src.tests.compiler.ssa.main", "src.tests.compiler.main"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

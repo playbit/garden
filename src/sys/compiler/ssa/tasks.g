@@ -380,7 +380,7 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
     put s (aggregate.literal f s (op.imm / input.TYPE_RADIX))
     return invoke f s symbol 4 BOOL
   }
-  if !aggregate.stack f s p op.ty op.imm (-1) then return false
+  if op.imm != 0 && !aggregate.stack f s p op.ty op.imm (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = result.kind == layout.SIZED

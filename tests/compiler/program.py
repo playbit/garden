@@ -178,13 +178,17 @@ def holders(compile):
     data = path.read_bytes()
     # A fixed record containing a string must own its backing. A push
     # must close with its own buffer and a field must match its parent.
-    assert struct.unpack_from("<HHHHq", data, 8) == (51, 2, 1, 16, 48)
-    for op, pos, value, reason in ((51, 2, 1, "invalid layout"),
-                                   (77, 4, 65, "bad checked operation"),
-                                   (53, 4, 2, "bad checked operation"),
-                                   (80, 8, 16, "bad checked operation")):
+    rows = [(i, *struct.unpack_from("<HHHHq", data, i)) for i in range(8, len(data), 16)]
+    header, box = next((i, ty) for i, op, shape, kind, ty, size in rows
+                       if (op, shape, kind, size) == (51, 2, 1, 48))
+    make = next(i for i, op, _, _, ty, _ in rows if op == 77 and ty == box)
+    field = next(i for i, op, _, ordinal, _, parent in rows if op == 53 and ordinal == 1 and parent == box)
+    push = next(i for i, op, *_ in rows if op == 80)
+    for i, pos, value, reason in ((header, 2, 1, "invalid layout"),
+                                  (make, 4, 65, "bad checked operation"),
+                                  (field, 4, 2, "bad checked operation"),
+                                  (push, 8, box, "bad checked operation")):
         bad = bytearray(data)
-        i = next(i for i in range(8, len(data), 16) if data[i] == op)
         bad[i + pos] = value
         compile(bad, reason)
     assert compile(data) == compile(data)

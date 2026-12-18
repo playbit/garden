@@ -3706,9 +3706,31 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->program && (u->nodes[e->b].kind == N_CONS || u->nodes[e->b].kind == N_IF)
                 && ck->ntype[e->b] == type_through(ck, ck->ntype[e->a])
                 && (ck->types[ck->ntype[e->a]].kind == TY_REF || a->kind == N_INDEX
-                    || a->kind == N_FIELD)
-                && tinfo_get(w->st, ck->ntype[e->b], 0)->shape == SH_HELD)
-                return store_holder(w, e->a, e->b, destination(w, n));
+                    || a->kind == N_FIELD))
+            {
+                enum shape shape = tinfo_get(w->st, ck->ntype[e->b], 0)->shape;
+                if (shape == SH_HELD
+                    || (shape == SH_GROW && ck->types[ck->ntype[e->b]].kind == TY_REC))
+                    return store_holder(w, e->a, e->b, destination(w, n));
+            }
+            /* A sized tail of a named record already owns its stack.
+             * A direct try-receive borrows that stable destination. */
+            if (w->program && a->kind == N_FIELD && u->nodes[a->a].kind == N_NAME
+                && byte_message(ck, ck->ntype[e->a]) && !destination(w, n))
+            {
+                const struct node* rhs = &u->nodes[e->b];
+                if (rhs->kind == N_PREFIX && u->toks[rhs->tok].kind == T_TRY
+                    && u->nodes[rhs->a].kind == N_CALL)
+                {
+                    uint32_t b = builtin_of(ck, rhs->a);
+                    if (b && !strcmp(sys_at(b)->name, "recv")) {
+                        uint32_t ref = type_new(ck, TY_REF, ck->ntype[e->a], 0);
+                        return expression(w, u->nodes[rhs->a].b) && address(w, e->a, ref)
+                            && record(w, rhs, BUILTIN, wire_type(w, ck->ntype[e->a]), RECV_BYTES, 0)
+                            && record(w, e, DROP, UNIT, 0, 0);
+                    }
+                }
+            }
             /* Assigning an empty growable buffer keeps the place and
              * its mapped prefix. Only an explicit trim revokes pages. */
             if (w->program && ck->types[type_through(ck, ck->ntype[e->a])].kind == TY_VEC
