@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | EndCall#19
 
 type Task = rec op Op, id u32
 
@@ -45,6 +45,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if s.definitions[i].mark != r.current then {
     s.definitions[i].mark = r.current
     s.definitions[i].position = u16 r.reached
+    s.definitions[i].after = 0
     r.reached = r.reached + 1
     s.definitions[i].roles = 0
   }
@@ -464,6 +465,11 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
         } else push_task r TypeWord id
         continue
       }
+      EndCall => {
+        let owner = declaration b s p input n
+        if owner != 0 && s.definitions[int owner - 1].after == 0 then s.definitions[int owner - 1].after = u16 r.reached
+        continue
+      }
       Print => {
         select_printers r b s p input n.b
         continue
@@ -512,6 +518,7 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
           push_task r (if named then ProgramOperand else Visit) n.b
         } else {
           let head = p.nodes[int n.a]
+          if r.operand == Visit then push_task r EndCall n.a
           if head.kind == parse.Name then {
             let issue = reference r b s p input head Head false
             if issue.len != 0 then return issue
@@ -623,6 +630,7 @@ fn check r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.
       let target = int b.edges[int d.edge + j].target
       if s.definitions[target].mark != r.current then return "wrong source binding"
       b.edges[int d.edge + int s.definitions[target].position].written = u16 j
+      b.edges[int d.edge + j].after = s.definitions[target].after
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }

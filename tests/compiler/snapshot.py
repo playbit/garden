@@ -223,6 +223,7 @@ fn main x Queue = {{ let _ = N0 }}
 """)
         yield "deferred_body", "probe.main", freeze(tree, "probe.main")
         for label, defs, body in (
+                ("boolean", "const READY bool = N0 == 1", "let _ = READY"),
                 ("helper", "fn warm = { let _ = N0 }", "warm ()"),
                 ("transitive", "fn warm = { let _ = N0 }\nfn later = warm ()", "later ()"),
                 ("generic", "fn warm x T = { let _ = N0 }", "warm true"),
@@ -235,6 +236,13 @@ type Queue = wchan Job
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_body_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn warm -> int = N0
+fn cold x int = {{ let _ = key }}
+fn main = cold (warm ())
+""")
+        yield "nested_calls", "probe.main", freeze(tree, "probe.main")
         # A call needs the signature directly, after main's own
         # declaration has unwound. All 64 constants fit.
         (tree / "probe.g").write_text(f"""const N0 int = 1
