@@ -112,6 +112,24 @@ def tasks(compile):
         compile(bad, "bad checked operation")
     assert compile(data) == compile(data)
 
+    # Each optional handle needs a tag and a drop. The 65th entry
+    # must fail before the scheduler can be given a partial plan.
+    source = BUILD / "task_owners.g"
+    for extra in (False, True):
+        fields = ", ".join(f"f{i} opt wchan int" for i in range(32))
+        body = ""
+        if extra:
+            fields += ", extra wchan int"
+            body = "extra = tx"
+        source.write_text(f"type Result = rec {fields}\n"
+                          f"fn work tx wchan int -> Result = Result {{ {body} }}\n"
+                          "fn main = { let tx, rx = channel int; let t = spawn coro work tx; drop t; drop rx }\n")
+        subprocess.run([BUILD / "export", "--program", source, path], check=True)
+        if extra:
+            compile(path.read_bytes(), "bad checked operation")
+        else:
+            assert compile(path.read_bytes())
+
     subprocess.run([BUILD / "export", "--program", "tests/compiler/messages.g", path], check=True)
     data = path.read_bytes()
     i = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 110)

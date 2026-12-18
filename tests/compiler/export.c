@@ -492,10 +492,12 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
                 return CAP;
             if (item->kind == TY_ENUM)
                 return UNSUPPORTED;
+            if (item->kind == TY_OPT && ck->types[item->a].kind == TY_ARR && !info->has_handle
+                && !info->has_ref && !info->has_slice)
+                return CAP;
             if (slice_message(w->st, result) && !has_handle(w->st, result))
                 return CAP;
-            /* The scheduler retains at most eight owner words. The
-             * checked layout supplies each tag and handle position. */
+            /* The checked layout supplies each tag and handle position. */
             return info->shape == SH_FIXED && info->has_handle && !info->has_ref && !info->has_slice
                         && info->size
                      ? CAP
@@ -2798,6 +2800,9 @@ static bool spawn_task(struct writer* w, uint32_t n) {
                 const struct tinfo* info = tinfo_get(w->st, t, 0);
                 if (info->shape == SH_FIXED && !info->has_root && !info->has_slice && info->size)
                     continue;
+                if (info->shape == SH_SIZED && ck->types[t].kind == TY_REC && !info->has_ref
+                    && !info->has_slice && !info->any_link)
+                    continue;
             }
             if (arg != CAP && arg != BOOL && arg != BYTE && arg != I32 && !(arg >= I8 && arg <= U64)
                 && ck->types[t].kind != TY_ARR)
@@ -2842,13 +2847,19 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         w, fn, ck->gnodes[g].def, g, wire_type(w, ck->ntype[n]), cell ? SPAWN_CELL : SPAWN, shape);
 }
 
+static bool placed_result(struct writer* w, uint32_t t) {
+    struct checker* ck = w->ck;
+    return slice_message(w->st, t)
+        || (ck->types[t].kind == TY_OPT && ck->types[ck->types[t].a].kind == TY_ARR);
+}
+
 static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
     const struct type* task = &w->ck->types[w->ck->ntype[arg]];
     if (type_lendable(task))
         return type == UNIT && expression(w, arg) && record(w, e, BUILTIN, UNIT, WAIT_LOAN, 1);
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
-    if (task->kind == TY_TASK && slice_message(w->st, task->a)) {
+    if (task->kind == TY_TASK && placed_result(w, task->a)) {
         uint32_t dest = destination(w, e - w->ck->u->nodes);
         return dest && expression(w, arg)
             && record(w, e, BUILTIN, type, WAIT_TASK, dest * 65536u + wire_type(w, task->a));
@@ -4252,7 +4263,7 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         }
     }
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
-        && slice_message(w->st, ck->types[ck->ntype[a->a]].a))
+        && placed_result(w, ck->types[ck->ntype[a->a]].a))
     {
         enum kind payload = wire_type(w, ck->types[ck->ntype[a->a]].a);
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest * 65536u + payload);

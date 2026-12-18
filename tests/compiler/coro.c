@@ -38,6 +38,13 @@ struct offer {
     uint32_t stride;
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
+struct drops {
+    uint32_t count;
+    struct {
+        uint32_t offset, skip;
+    } item[];
+};
+
 struct task {
     struct context       regs;
     uintptr_t            top;
@@ -48,7 +55,7 @@ struct task {
     const struct layout* holder;
     uint64_t             header[8];
     uint32_t             strides[8];
-    uint32_t             owners;
+    const struct drops*  owners;
     enum state           state;
     uint32_t             awaiter, waiting;
     uint64_t             child, seq;
@@ -438,23 +445,16 @@ static void finish_task(struct task* t) {
      * retains them, whether cancellation came before or after DONE. */
     if (t->dropped && t->owners) {
         const uint64_t* words = task_result(t);
-        uint32_t        absent = 0;
-        for (uint32_t i = 0; i < 8; i++) {
-            uint32_t guard = (t->owners >> (4 * i)) & 15;
-            if (!guard)
+        for (uint32_t i = 0; i < t->owners->count;) {
+            uint32_t word = t->owners->item[i].offset / 8;
+            uint32_t skip = t->owners->item[i].skip;
+            if (!skip)
+                cell_assert(app_cap_drop((int64_t)words[word]));
+            else if (!(uint8_t)words[word]) {
+                i += skip;
                 continue;
-            /* Nested tags depend on earlier tags. Never read through
-             * an absent option, including when its storage was reused. */
-            bool tag = guard > 8;
-            if (tag)
-                guard -= 7;
-            cell_assert(guard <= i + 1);
-            bool live =
-                guard == 1 || (!(absent & (1u << (guard - 2))) && (uint8_t)words[guard - 2]);
-            if (tag && !live)
-                absent |= 1u << i;
-            if (!tag && live)
-                cell_assert(app_cap_drop((int64_t)words[i]));
+            }
+            i++;
         }
     }
     for (uint32_t k = t->base; k < t->base + t->need; k++) {
@@ -500,21 +500,26 @@ static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
 }
 
 int64_t app_coro_spawn(
-    uint64_t    entry,
-    uint32_t    plan,
-    const char* name,
-    int64_t     stride,
-    uint32_t    owners,
-    uint32_t    width,
-    uint32_t    bytes,
-    uint64_t    first) {
+    uint64_t            entry,
+    uint32_t            plan,
+    const char*         name,
+    int64_t             stride,
+    const struct drops* owners,
+    uint32_t            width,
+    uint32_t            bytes,
+    uint64_t            first) {
     cell_assert(bytes >= 64 * 1024 && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
     cell_assert(!task_bytes || task_bytes == bytes);
     task_bytes = bytes;
-    cell_assert(
-        stride < 0
-            ? width && width <= bytes && (width > 64 || owners < (UINT64_C(1) << (4 * (width / 8))))
-            : !width && (!owners || (!stride && owners == 1)));
+    cell_assert(stride < 0 ? width && width <= bytes : !width && (!owners || !stride));
+    if (owners) {
+        cell_assert(owners->count && owners->count <= 64);
+        for (uint32_t i = 0; i < owners->count; i++) {
+            uint32_t offset = owners->item[i].offset;
+            cell_assert(!(offset % 8) && offset / 8 < (width ? width / 8 : 1));
+            cell_assert(owners->item[i].skip <= owners->count - i);
+        }
+    }
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -610,6 +615,20 @@ static void save_parts(struct task* t) {
 
 void* app_place(const struct layout*, uint32_t, int64_t, const void*);
 void  app_assign(const struct layout*, uint32_t, void*, const void*);
+
+/* Copy the complete sized record, including its array tail, before
+ * the caller can resume. Only the destination owns moved handles. */
+void app_task_record(
+    int64_t              h,
+    uint32_t             index,
+    const void*          value,
+    uint32_t             slot,
+    const struct layout* table,
+    uint32_t             type) {
+    struct task* t = task_of(h);
+    cell_assert(t && t->state == READY && index < 8 && slot < t->need);
+    t->regs.x[index + 1] = (uintptr_t)app_place(table, type, t->base + slot, value);
+}
 
 /* The negative widths through 64 are fixed tuple headers. Keep
  * the holder type outside that range and match it at await. */

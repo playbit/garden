@@ -1,3 +1,32 @@
+-- Read-only pairs of byte offset and skip distance follow the count.
+-- A zero distance marks a handle. The scheduler never needs type data.
+fn drops f ref Func, s ref Builder, p ref input.Program, pool ref Pool, result int -> int = {
+  var list = input.tasks.Drops { }
+  let item = p.table.types[result]
+  if result == input.CAP then list.n = 1 else if item.pack == layout.PACK then {
+    for i in 0..item.count {
+      let field = p.table.fields[item.first + i]
+      if field.ty == input.CAP then {
+        list.items[list.n].offset = field.offset
+        list.n = list.n + 1
+      }
+    }
+  } else if !item.flat && item.kind == layout.RECORD && item.shape == 1 then {
+    if !input.tasks.owners p.table result list then return 0
+  }
+  if list.n == 0 then return aggregate.literal f s 0
+  let pos = layout.round pool.n 4
+  let end = pos + 4 + list.n * 8
+  extend pool (end - pool.n)
+  store pool.bytes pos (u32 list.n)
+  for i in 0..list.n {
+    store pool.bytes (pos + 4 + i * 8) (u32 list.items[i].offset)
+    store pool.bytes (pos + 8 + i * 8) (u32 list.items[i].skip)
+  }
+  pool.n = end
+  emit f s { op = DATA, ty = PTR, imm = pos }
+}
+
 -- Spawn copies the register arguments into the new context. Its
 -- entry address is a relocation against the actual private function.
 -- A result header has a hidden result pointer in the next free argument
@@ -6,30 +35,22 @@
 -- A single register argument fits in the last free argument
 -- register of the spawn helper. Other arguments need separate
 -- binding, including any copy into the new task's stack.
-fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input.Op -> bool = {
   let sig = ref p.functions[op.id]
   let result = sig.result
   var slots = sig.n
   for i in 0..sig.n { if sig.params[i] == input.STR then slots = slots + 1 }
-  var owners = if result == input.CAP then 1 else 0
+  let owners = drops f s p pool result
+  if owners == 0 then return false
   var stride = 0
   if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
-  if layout.aggregate p.table result then {
-    stride = -(slots + 1)
-    let item = p.table.types[result]
-    if item.pack == layout.PACK then {
-      for i in 0..item.count {
-        owners = owners * 16
-        if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
-      }
-    } else if !item.flat then owners = input.tasks.owners p.table result
-  }
-  let direct = sig.n == 1 && slots == 1 && p.table.types[sig.params[0]].kind != layout.SIZED && !layout.aggregate p.table sig.params[0]
+  if layout.aggregate p.table result then stride = -(slots + 1)
+  let direct = sig.n == 1 && slots == 1 && !layout.dynamic p.table sig.params[0] && !layout.aggregate p.table sig.params[0]
   let first = if direct then take s else aggregate.literal f s 0
   put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
   plan f s sig
   put s (aggregate.literal f s stride)
-  put s (aggregate.literal f s owners)
+  put s owners
   let header = p.table.types[result]
   put s (aggregate.literal f s (if stride < 0 then header.size else 0))
   let size = emit f s { op = DATA, ty = PTR, imm = p.task_bytes }
@@ -37,7 +58,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   put s first
   if !invoke f s p.newtask 8 input.CAP then return false
   let task = take s
-  if header.shape == 2 then {
+  if header.shape == 2 || header.shape == 3 && header.kind != layout.SIZED then {
     put s task
     holder.descriptor f s p result
     if !invoke f s p.taskholder 3 input.UNIT then return false
@@ -70,6 +91,12 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s task
     put s (aggregate.literal f s slots)
     put s value
+    if !array && layout.dynamic p.table ty then {
+      put s (aggregate.literal f s (sig.destinations[j] - 1))
+      holder.descriptor f s p ty
+      if !invoke f s p.taskrecord 6 input.UNIT then return false
+      continue
+    }
     put s (aggregate.literal f s (if array then sig.destinations[j] - 1 else 0))
     let width = if array then p.table.types[layout.element p.table ty].size else if layout.aggregate p.table ty then -p.table.types[ty].size else 0
     put s (aggregate.literal f s width)
@@ -413,7 +440,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s packet
     return true
   }
-  if op.id == input.WAIT_TASK && p.table.types[op.ty].shape == 2 then {
+  if op.id == input.WAIT_TASK && p.table.types[op.ty].shape >= 2 && op.imm >= input.TYPE_RADIX then {
     let ty = op.imm % input.TYPE_RADIX
     if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
     let dst = take s

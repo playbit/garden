@@ -7,7 +7,7 @@ fn wide a int, b byte, c bool, d i16, e int, f int, g int, h int -> int = {
 }
 
 type Session = rec worker task Holder, output opt wchan int
-type Reads = rec version int, session opt Session, bytes arr 2048 byte
+type Reads = rec version int, bytes arr 2048 byte, session opt Session
 fn open out wchan int, live bool -> Reads = {
   if !live then return Reads { version = 1 }
   let worker = spawn coro sink "nested" (clone out)

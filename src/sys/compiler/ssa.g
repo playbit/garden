@@ -931,7 +931,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.SPAWN_CELL || k == input.SPAWN_PROG then {
       if !tasks.forkcell f s p op then return "cell spawn"
     } else if k == input.SPAWN then {
-      if !tasks.start f s p op then return "coroutine spawn"
+      if !tasks.start f s p pool op then return "coroutine spawn"
     } else if k == input.CALL && p.functions[op.id].scrub then {
       if !scrub_call f s p op then return "scrub call capacity"
     } else if k == input.CALL then {

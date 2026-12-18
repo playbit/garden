@@ -15,7 +15,8 @@ fn words t ref layout.Table, id int -> bool = {
 fn fixed_result t ref layout.Table, id int -> bool = {
   let item = t.types[id]
   if item.flat then return (item.kind == layout.VARIANT || item.kind == layout.RECORD) && item.size > 0
-  owners t id > 0
+  var plan = Drops { }
+  owners t id plan && plan.n > 0
 }
 
 type OwnerPath = rec
@@ -24,21 +25,27 @@ type OwnerPath = rec
   base int,
   guard int
 
--- The scheduler can discard a completed task without awaiting it.
--- Each of the first eight words has a nibble. 0 is plain data, 1 owns a
--- handle, and 2 + tag word checks a preceding optional before drop.
--- A nested tag has its own dependency, stored as 9 + outer tag word.
-fn owners t ref layout.Table, id int -> int = {
+type Drop = rec offset int, skip int
+type Drops = rec n int, items arr 64 Drop
+
+-- A discarded result needs a drop for each handle. A tag skips its
+-- whole subtree when absent, so no inactive payload is ever read.
+fn owners t ref layout.Table, id int, plan ref Drops -> bool = {
   let item = t.types[id]
-  if item.kind != layout.RECORD || item.shape != 1 || item.pack != 0 then return 0
+  if item.kind != layout.RECORD || item.shape != 1 || item.pack != 0 then return false
   var path = arr 64 OwnerPath
-  path[0] = OwnerPath { item.first, item.first + item.count, 0, (if item.optional then 2 else 1) }
+  if item.optional then plan.n = 1
+  path[0] = OwnerPath { item.first, item.first + item.count, 0, plan.n }
   var depth = 1
-  var mask = 0
   while depth > 0 {
     let d = depth - 1
     let i = path[d].next
     if i == path[d].end then {
+      let tag = path[d].guard
+      if tag > 0 then {
+        if plan.n <= tag then return false
+        plan.items[tag - 1].skip = plan.n - tag + 1
+      }
       depth = d
       continue
     }
@@ -47,23 +54,17 @@ fn owners t ref layout.Table, id int -> int = {
     let child = t.types[field.ty]
     if child.flat then continue
     let offset = path[d].base + field.offset
-    var guard = path[d].guard
-    if offset % 8 != 0 || offset + child.size > item.size then return 0
-    if field.ty == CAP then {
-      if offset >= 64 then return 0
-      mask = mask + int (u64 guard << u64 (offset / 8 * 4))
-      continue
+    if offset % 8 != 0 || offset + child.size > item.size || plan.n == plan.items.len then return false
+    if field.ty == CAP || child.optional then {
+      plan.items[plan.n].offset = offset
+      plan.n = plan.n + 1
+      if field.ty == CAP then continue
     }
-    if child.kind != layout.RECORD || child.shape != 1 || child.pack != 0 || depth == path.len then return 0
-    if child.optional then {
-      if offset >= 56 then return 0
-      if guard != 1 then mask = mask + int (u64 (guard + 7) << u64 (offset / 8 * 4))
-      guard = 2 + offset / 8
-    }
-    path[depth] = OwnerPath { child.first, child.first + child.count, offset, guard }
+    if child.kind != layout.RECORD || child.shape != 1 || child.pack != 0 || depth == path.len then return false
+    path[depth] = OwnerPath { child.first, child.first + child.count, offset, (if child.optional then plan.n else 0) }
     depth = depth + 1
   }
-  mask
+  true
 }
 
 type FieldPath = rec next int, end int, base int
@@ -217,7 +218,7 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == RECV_ARRAY then {
     if t.types[x.ty].kind != layout.SIZED && t.types[x.ty].kind != layout.RECORD then return false
   } else if x.id == WAIT_TASK then {
-    if !packed t ty then return false
+    if !packed t ty && !sized t ty then return false
   } else if x.id == RECV_PACKED then {
     var slots = arr MESSAGE_FIELDS int
     let roles = x.imm / TYPE_RADIX / TYPE_RADIX
@@ -308,7 +309,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let result = t.types[x.ty]
     return result.kind == layout.RECORD && result.count == 2 && t.fields[result.first].ty == BOOL && t.fields[result.first + 1].ty == ty && pop s CAP
   }
-  if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape == 2 then return sized_call s t x
+  if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape >= 2 && x.imm >= TYPE_RADIX then return sized_call s t x
   if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape >= 3 then {
     let result = t.types[x.ty]
     if x.imm < 1 || x.imm > STACKS then return false

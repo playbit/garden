@@ -30,7 +30,24 @@ fn cached seed int, release bool -> int = {
   last.id
 }
 
+type Reader = rec rx rchan arr byte, offset int, bytes arr byte
+
+fn next reader Reader -> opt arr byte = {
+  yield ()
+  assert reader.offset == 1 && reader.bytes[reader.offset] == 98
+  recv reader.rx
+}
+
 fn main = {
+  let tx, rx = channel arr byte 1
+  let task = spawn coro next Reader { clone rx, 1, copy "abc" }
+  try send tx (copy "XYZ")
+  let first = try await task
+  let value = try first
+  assert value.len == 3 && value[1] == 89
+  drop tx
+  let last = spawn coro next Reader { rx, 1, copy "abc" }
+  if let _ = try await last then panic "closed reader"
   var name = copy "abc"
   let t = spawn coro upper name
   name[0] = 122

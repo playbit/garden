@@ -131,6 +131,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   p.newtask = object.symbol obj "app_coro_spawn"
   p.taskarg = object.symbol obj "app_coro_arg"
+  p.taskrecord = object.symbol obj "app_task_record"
   p.taskholder = object.symbol obj "app_task_holder"
   p.taskpart = object.symbol obj "app_task_part"
   p.awaitparts = object.symbol obj "app_await_parts"
