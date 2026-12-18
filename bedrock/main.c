@@ -325,6 +325,14 @@ void bedrock_unmap_now(void) {
     unmap_later_count = 0;
 }
 
+/* At most one deferred batch per thread. Publish before letting
+ * the next holder in. Only completions can race its read. */
+static uint32_t unmapping;
+
+bool bedrock_unmapping(void) {
+    return __atomic_load_n(&unmapping, __ATOMIC_RELAXED) != 0;
+}
+
 void bedrock_unlock(void) {
     if (!bedrock_locked()) {
         bedrock_die("bug: unlock by a thread that does not hold the lock");
@@ -337,11 +345,14 @@ void bedrock_unlock(void) {
     if (count != 0) {
         memcpy(gone, unmap_later, count * sizeof gone[0]);
         unmap_later_count = 0;
+        __atomic_fetch_add(&unmapping, 1, __ATOMIC_RELAXED);
     }
     lock_release();
     for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
         vm_extent_free(gone[i].mapping, gone[i].size);
     }
+    if (count != 0)
+        __atomic_fetch_sub(&unmapping, 1, __ATOMIC_RELEASE);
 }
 
 /* Between independent steps only. A registered contender cannot withdraw.
