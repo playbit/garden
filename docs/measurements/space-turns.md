@@ -29,10 +29,9 @@ in the initramfs. Their samples are separate from the comparisons.
 
 The scanner could repeatedly resume after a different peer acquired
 the lock. Even with no pool recounts during the wait, a timer peer in
-a diagnostic boot with a 3,750 MiB holder waited 10.29 ms across
-25 fills. The new turn counts registered contenders once. A late
-arrival can win without adding to that count. Allocation and residency
-checks are unchanged.
+a 3,750 MiB diagnostic boot waited 10.29 ms across 25 fills. The new
+turn counts registered contenders once. A late arrival can win but
+cannot lengthen the turn. Allocation and residency checks are unchanged.
 
 ## Extra pressure in the 8 GiB guest
 
@@ -41,6 +40,11 @@ the holder increased from 3,750 to 3,820 MiB. The driver checks blocks
 1–1,979 and still requests 3,750 MiB. Time in ms is median / maximum
 of each boot's worst sample. A NOP counts in full when it overlaps a
 scan. The timer counts when due inside a scan.
+
+All requests fit in the 3.4 s sampling window. Peers observed the
+whole final scan in 4/6 baseline and 3/6 changed boots. The least
+coverage by any peer was 40.2% and 83.0%, respectively. Partial
+scans contribute only observed samples.
 
 | During scans | Before → after |
 |---|---:|
@@ -56,6 +60,32 @@ The baseline refused pool growth in two boots and the change in
 three (116 → 194 refusals). A refusal can lead to reuse within a
 successful fill. The median of the six per-boot NOP peaks rose
 even as the worst delay fell.
+
+### Follow-up with the entire fourth scan in view
+
+Because the standard window could end early, we ran six more pairs
+with the same 3,820 MiB holder. The driver made exactly three
+3,750 MiB requests. Peers sampled for 6 s with space for twice as
+many observations. All four scans in every boot finished inside
+this window. Admissions 18/18 → 18/18. Times in ms are the median /
+maximum of each boot's measurement.
+
+| 8 GiB guest | Before → after |
+|---|---:|
+| Longest NOP over all scans | 1.88 / 30.06 → 1.05 / 6.63 |
+| Worst wake lateness over all scans | 17.10 / 25.20 → 2.35 / 7.69 |
+| Fourth scan duration | 581.86 / 1,249.65 → 575.07 / 1,229.34 |
+| Longest NOP during fourth scan | 0.89 / 24.29 → 0.45 / 6.63 |
+| Worst wake lateness during fourth scan | 4.53 / 18.24 → 2.04 / 7.69 |
+| At least two periods late / due during fourth scan | 3/496 → 0/491 |
+
+Over all 6 s, the longest NOP was 30.06 → 7.98 ms and worst
+wake lateness 25.20 → 7.69 ms. Deadlines at least one period
+late 108/4320 → 0/4320. Refusals to grow the pool totaled
+210 → 262. Two boots per build accounted for all the refusals.
+The slowest fourth scans came in different rounds, so the maxima
+compare the two series. The follow-up is separate from the original
+56 pairs.
 
 ## Same workloads and sampling windows
 
@@ -119,7 +149,7 @@ Times in ms are median / maximum across boots.
 | Worst wake lateness | 7.33 / 8.45 → 3.29 / 3.39 |
 | Deadlines at least two periods late / due | 0/352 → 0/346 |
 
-## All 56 pairs
+## Original 56 pairs
 
 Over the four series, all requests succeeded (519/519 → 520/520).
 Of 23,376 deadlines per build, 228 → 0 were at least one period
