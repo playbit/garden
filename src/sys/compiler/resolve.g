@@ -106,6 +106,12 @@ fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 
+fn variable input ref parse.Input, n parse.Node -> bool = {
+  if n.kind != parse.NamedType || n.a != 0 || n.token == 0 || input.tokens[int n.token - 1].kind == lex.Full then return false
+  let word = parse.spelling input (int n.token)
+  word.len == 1 && lex.upper word[0]
+}
+
 -- A bare type variable in a result takes its type from the
 -- corresponding argument. Leave concrete result types intact.
 fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node, index int -> u32 = {
@@ -116,13 +122,13 @@ fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inpu
   var out = f.b
   for _ in 0..index { out = p.nodes[int out].next }
   let ty = p.nodes[int out]
-  if ty.kind != parse.NamedType || ty.a != 0 then return out
+  if !variable input ty then return out
   let name = parse.spelling input (int ty.token)
   var param = f.a
   var arg = call.b
   while param != 0 && arg != 0 {
     let t = p.nodes[int p.nodes[int param].a]
-    if t.kind == parse.NamedType && t.a == 0 && lex.same name (parse.spelling input (int t.token)) then return arg
+    if variable input t && lex.same name (parse.spelling input (int t.token)) then return arg
     param = p.nodes[int param].next
     arg = p.nodes[int arg].next
   }
@@ -171,8 +177,12 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           } else return types.scalar name
         } else id = result b s p input n 0
       }
-      parse.Index | parse.Field => {
-        if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then return if depth == 0 then types.Slice else types.Int
+      parse.For | parse.Index | parse.Field => {
+        if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
+          if depth == 0 then return types.Slice
+          id = n.a
+          continue
+        }
         if n.kind == parse.Field && r.refs[token] != 0 then {
           let member = declaration b s p input n
           if member == 0 then return types.Invalid
@@ -251,7 +261,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, s re
   var bit = u32 1
   while param != 0 && arg != 0 && bit != 0 {
     let ty = p.nodes[int p.nodes[int param].a]
-    if ty.kind == parse.Missing || ty.kind == parse.NamedType && ty.a == 0 && ty.token != 0 && input.tokens[int ty.token - 1].kind != lex.Full then {
+    if ty.kind == parse.Missing || variable input ty then {
       let name = printer (value_kind r b s p input arg)
       if name.len != 0 then {
         let target = (bind.lookup b s input name).owner
@@ -638,7 +648,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, s ref s
       Local => {
         if r.count == r.locals.len then return "too many visible bindings"
         r.locals[r.count] = id
-        r.values[r.count] = if n.kind == parse.Parameter || n.kind == parse.IfLet || n.kind == parse.For then n.a else 0
+        r.values[r.count] = if n.kind == parse.For then id else if n.kind == parse.Parameter || n.kind == parse.IfLet then n.a else 0
         r.count = r.count + 1
         continue
       }
