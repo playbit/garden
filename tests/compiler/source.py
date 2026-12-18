@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+import dependencies
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 MAC = BUILD / "native/guest"
@@ -164,10 +166,10 @@ def identities(runtime, build, profile):
             def jobs():
                 return re.findall(rb"native: build ([a-f0-9]{64}) ([a-f0-9]{64})", console.read_bytes())
 
-            def job(action, tool, miss):
+            def job(action, tool, miss, key=code):
                 before = jobs()
                 answer = action()
-                after = before + ([(code.encode(), tool.hex().encode())] if miss else [])
+                after = before + ([(key.encode(), tool.hex().encode())] if miss else [])
                 assert jobs() == after, (jobs(), after)
                 return answer
 
@@ -204,6 +206,31 @@ def identities(runtime, build, profile):
                 binary = job(run, linked, not hit)
                 assert job(run, linked, False) == binary
             assert len(selected) == 2 and profiles.setdefault(sdk, selected) == selected
+            # Exercise both value boot and a one-way channel with a
+            # bound namespace. Compare their exact program and boot keys
+            # against an independent traversal of the checked source.
+            for name, named, direction in (("tests.entry_bytes.main", 0, 1), ("tests.prog_writer.main", 1, 4)):
+                root, = dependencies.closure(name, tree)
+                key = re.findall(runtime["HASH"], garden("src", "hash", "main", name))[1]
+                assert root.digest.hex() == key
+
+                def build_case():
+                    return Path(garden("src", "build", name).splitlines()[-1]).read_bytes()
+
+                artifact = job(build_case, toolchain, not hit, key)
+                assert job(build_case, toolchain, False, key) == artifact
+                dependencies.verify(root, artifact)
+                assert struct.unpack_from("<HH", artifact, -68) == (named, direction)
+                flags, = struct.unpack_from("<I", artifact, 4)
+                if named:
+                    # Two namespaces, one entry. Read both and write
+                    # only the default one. The binding name is shared.
+                    offset = flags - 0x40000000
+                    assert 64 <= offset <= len(artifact) - 140 - 81 and offset % 4 == 0
+                    assert struct.unpack_from("<IIII", artifact, offset) == (2, 1, 3, 1)
+                    assert artifact[offset + 16:offset + 81] == b"shared".ljust(65, b"\0")
+                else:
+                    assert flags == 0
             garden("halt")
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
@@ -212,7 +239,7 @@ def identities(runtime, build, profile):
 
 
 def main():
-    subprocess.run([*MAKE, "guest-input"], check=True)
+    subprocess.run([*MAKE, "_build/native/export", "guest-input"], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
     subprocess.run([*MAKE, "guest-compiler"], check=True)
     sys.path.insert(0, str(ROOT / "tests"))

@@ -20,23 +20,24 @@ fn runtime target sys.compiler.input.Target, data str, dst view byte -> int, str
 
 fn compile data str, dst view byte -> int, str = {
   use sys.compiler.linker sys.compiler
-  if data.len < 244 then return 0, "short request"
+  if data.len < 104 then return 0, "short request"
   let target = compiler.input.Target { int (load u32 data 0), int (load u32 data 4), int (load u32 data 8), int (load u32 data 12), data[16..34] }
-  let end = 244 + int (load u32 data 36)
+  let end = 104 + int (load u32 data 36)
   let limit = end + int (load u32 data 40)
   let extra = limit + int (load u32 data 44)
   if extra > data.len || data[34] > 2 || data[35] > 1 then return 0, "invalid request"
-  let checked = data[244..end]
+  let checked = data[104..end]
   if data[34] == 0 then return runtime target checked dst
   var obj = compiler.arm64.object.create false
   var pool = compiler.ssa.Pool { }
   let why = compiler.program.encode obj pool checked
   if why.len != 0 then return 0, why
   var l = linker.Link { }
-  let meta = linker.Metadata { writer = data[35] == 1, program = data[48..188] }
+  if obj.catalog[0] == 0 || obj.writer != (data[35] == 1) then return 0, "bad program interface"
+  let meta = linker.Metadata { writer = obj.writer }
   let literals = pool.bytes[0..pool.n]
   let sdk = data[limit..extra]
-  let err = if data[34] == 1 then linker.flat l dst sdk obj literals target data[end..limit] meta else linker.linked l dst sdk obj literals target data[188..212] data[212..244] meta
+  let err = if data[34] == 1 then linker.flat l dst sdk obj literals target data[end..limit] meta else linker.linked l dst sdk obj literals target data[48..72] data[72..104] meta
   return l.size, err
 }
 

@@ -20,11 +20,10 @@ void __wrap_cell_main(const struct sys_boot_info* boot) {
 struct native_request {
     uint8_t            target[34], kind, writer;
     uint32_t           size, runtime, objects;
-    struct sys_program program;
     struct build_link  link;
     uint8_t            digest[32];
 } __attribute__((packed));
-_Static_assert(sizeof(struct native_request) == 244, "tests.compiler.guest request");
+_Static_assert(sizeof(struct native_request) == 104, "tests.compiler.guest request");
 
 int export_program(struct checker*, char*, struct out*, struct out*, bool, bool, const char*);
 
@@ -35,36 +34,18 @@ static int native_checked(
     int status = export_program(ck, g->passes, sink, NULL, false, !runtime, name);
     if (status || runtime)
         return status;
-    struct stacks*  st = (void*)g->passes;
-    struct co*      co = (void*)(st + 1);
-    struct emitter* em = (void*)(co + 1);
-    if (ck->storage_count != 1 || ck->raw_store || program_arg(ck, ck->root) != TY_UNIT) {
-        out_put(g->err, "unsupported native program interface\n");
+    /* The checked program carries its own boot type, program key,
+     * access rows and asset list. The G driver checks and links them.
+     * A raw store has a separate writer grant from persistent roots. */
+    if (ck->raw_store) {
+        out_put(g->err, "unsupported native raw store\n");
         return 1;
     }
     r->kind = 1;
-    r->program.named = em->named[inst_of_def(em, ck->root)];
-    for (uint32_t i = 0; i < ck->prog_count; i++)
-        if (ck->defs[ck->prog[i]].kind == D_PERSIST)
-            r->writer = 1;
-    /* Checked input is complete. Reuse the pass arena for the same
-     * identity checks and trailer data as the installed emitter. */
-    struct hasher* hs = (void*)g->passes;
-    if (!ck->executable && hash_code(hs, ck, ck->root, ck->program_hash[ck->root]) != HASH_OK)
-        return 2;
-    if (hash_boot_type(hs, ck, TY_UNIT, r->program.key.boot) != HASH_OK)
-        return 2;
-    memcpy(r->program.key.code, ck->program_hash[ck->root], 32);
-    memcpy(r->program.magic, SYS_PROGRAM_MAGIC, 8);
-    char full[DEF_STR_MAX];
-    def_str(ck, ck->root, full);
-    char* end = strrchr(full, '.');
-    if (end) {
-        *end = 0;
-        const char* parent = strrchr(full, '.');
-        const char* word = parent ? parent + 1 : full;
-        if (strlen(word) < sizeof r->program.word)
-            strcpy(r->program.word, word);
+    if (ck->storage_count == 1) {
+        for (uint32_t i = 0; i < ck->prog_count; i++)
+            if (ck->defs[ck->prog[i]].kind == D_PERSIST)
+                r->writer = 1;
     }
     return 0;
 }
