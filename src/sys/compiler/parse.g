@@ -965,7 +965,7 @@ fn file p ref Parser, input ref Input = {
     if kind p input == lex.Comment then {
       var beside = true
       for b in input.source[int semi.offset..int input.tokens[p.pos].offset] {
-        if b == 10 || b == 13 then beside = false
+        if b == 10 then beside = false
       }
       if beside then {
         let c = add p Comment (u32 p.pos)
