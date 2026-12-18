@@ -5,6 +5,7 @@ from pathlib import Path
 
 import dependencies
 import hello
+import vault
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
@@ -35,6 +36,7 @@ DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
 CASES = DEPENDENCIES | {FRAMEBUFFER, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
+CASES.update(vault.CASES)
 
 
 def run(directory, control=False):
@@ -58,6 +60,7 @@ def run(directory, control=False):
     versions = ("", ".control") if control else ("",)
     entries(directory, versions)
     devices(directory, versions)
+    vault.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
     services(directory, versions)
