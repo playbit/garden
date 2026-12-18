@@ -90,6 +90,33 @@ fn declaration s ref types.Source, n parse.Node -> int = {
   types.member s.definitions (ref_token - 1)
 }
 
+-- A scalar used by a count can be reached before its declaration.
+-- Check the same restrictions on named types on either path.
+fn check_alias t ref types.Table, s ref types.Source, d parse.Node, body parse.Node = {
+  if d.b != 0 then {
+    types.fail t "a named type takes no parameters"
+    return
+  }
+  if body.kind == parse.NamedType then {
+    types.fail t "a named type is no second name"
+    return
+  }
+  if body.kind != parse.Constructor || !lex.same (types.spelling s body) "point" then return
+  let span = s.nodes[int body.a]
+  if span.kind == parse.NamedType && span.b == 0 then {
+    let index = declaration s span
+    if index >= 0 then {
+      let def = s.nodes[int s.definitions[index].node]
+      let base = s.nodes[int def.a]
+      if def.kind == parse.Type && def.b == 0 && base.kind == parse.Primitive then {
+        let k = types.scalar (types.spelling s base)
+        if maximum k != 0 || k == types.F32 || k == types.Float then return
+      }
+    }
+  }
+  types.fail t "a point needs a named numeric span"
+}
+
 -- An integer point has the scalar representation of its named span.
 fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -> types.Kind = {
   var n = s.nodes[int ty]
@@ -99,14 +126,17 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
     if index < 0 then return types.Invalid
     let d = s.nodes[int s.definitions[index].node]
     if d.kind != parse.Type then return types.Invalid
+    n = s.nodes[int d.a]
+    if n.kind == parse.Record || n.kind == parse.Enumeration then return types.Invalid
     if t.values[index].state == NEW then {
+      check_alias t s d n
+      if t.error.len != 0 then return types.Invalid
       if active + level >= 64 then {
         types.fail t "definitions nest deeper than 64"
         return types.Invalid
       }
       t.values[index].state = VISITED
     }
-    n = s.nodes[int d.a]
     if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then {
       if unit then {
         types.fail t "a point is not a unit"
@@ -340,7 +370,7 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
           if nominal then {
             t.values[index].next = t.pending
             t.pending = u16 (index + 1)
-          }
+          } else check_alias t s n body
           t.values[index].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
