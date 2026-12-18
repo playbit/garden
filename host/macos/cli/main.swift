@@ -259,14 +259,16 @@ func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: B
 
 // A started cell, for a client its first frame, and with -w its end if it
 // comes within the seconds.
-func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool) throws {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String) throws {
     if client {
         if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
     }
-    // START and TREE print unsolicited exits as they arrive.
-    if watchSeconds > 0 && c.startEnd == nil,
-       let x = try watchExited(c, seconds: watchSeconds, cell: cell, incarnation: incarnation) {
-        say("garden: " + x.line)
+    if watchSeconds > 0 {
+        if let x = try waitCompleted(c, seconds: watchSeconds, cell: cell, incarnation: incarnation, name: name) {
+            say("garden: " + x.line)
+        } else {
+            say("garden: cell \(cell), incarnation \(incarnation): outcome unknown")
+        }
     }
 }
 
@@ -277,9 +279,9 @@ func loadCommand(_ instance: Instance) throws {
     let w = try startWords(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB)
+    let r = try load(c, binary: path, client: w.client, discard: w.discard, clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, watch: watchSeconds > 0)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client, name: r.name)
 }
 
 // With an explicit runtime the gateway links the named G app and starts
@@ -302,10 +304,10 @@ func startCommand(_ instance: Instance) throws {
     let c = try connect(instance, probe: selection == nil)
     defer { close(c.fd) }
     let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard,
-                      clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection)
+                      clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection, watch: watchSeconds > 0)
     if selection != nil { say("garden: linked \(r.hash)") }
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
+    try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client, name: r.label)
 }
 
 func stopCommand(_ instance: Instance) throws {
@@ -317,9 +319,6 @@ func stopCommand(_ instance: Instance) throws {
         guard let id = UInt64(rest[1]), id != 0 else { throw Failure("expected a positive incarnation") }
         incarnation = id
     }
-    // Unsolicited exits during the probe, STOP or inspection can describe
-    // any cell, including the next occupant of this slot.
-    exitedHandler = { _, _ in }
     try withConnection(instance) { c in
         let result = try stop(c, cell: cell, incarnation: incarnation, seconds: max(watchSeconds, 2))
         say("garden: " + result.line)
@@ -496,9 +495,6 @@ func srcCommand(_ instance: Instance) -> Never {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))
         }
-        if plan.isBuild {
-            exitedHandler = { _, x in FileHandle.standardError.write(Data(("garden: " + x.line + "\n").utf8)) }
-        }
         let c = try connect(instance, probe: !plan.isBuild)
         let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
         close(c.fd)
@@ -514,51 +510,18 @@ func srcCommand(_ instance: Instance) -> Never {
 
 // ---- The link (docs/kvts.md 1, 5) ------------------------------------------
 
-// Bytes between the peer ports of two instances, each way: without -w,
-// until a cell of each has exited, which their gateways say on the agent
-// sockets the link holds meanwhile, or 60 seconds pass; with -w, for that
-// many seconds, the agent sockets left to other commands, so that a
-// garden load may run beside the link. Then how many bytes went.
+// Forward peer traffic for the requested duration, defaulting to 60 seconds.
 func linkCommand() throws {
     guard rest.count == 2 else { throw Failure("garden link <a> <b>") }
     let a = try Instance(rest[0]), b = try Instance(rest[1])
     let link = try PeerLink(a.peerSocketPath, b.peerSocketPath)
     defer { link.end() }
-    let timed = watchSeconds > 0
-    var gateways: [Connection] = []
-    if !timed {
-        for x in [a, b] {
-            guard let fd = try connectSocket(x) else { throw Failure("\(x.name) is not running: no agent socket") }
-            gateways.append(Connection(instance: x, fd: fd))
-        }
-    }
     let start = DispatchTime.now().uptimeNanoseconds
     say("garden: \(a.name) and \(b.name) are linked")
-    let seconds = timed ? watchSeconds : 60
-    let deadline = start + UInt64(seconds * 1_000_000_000)
-    var exited = [false, false]
-    while !timed && !(exited[0] && exited[1]) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now >= deadline { break }
-        var fds = gateways.map { pollfd(fd: $0.fd, events: Int16(POLLIN), revents: 0) }
-        if poll(&fds, nfds_t(fds.count), Int32((deadline - now) / 1_000_000 + 1)) <= 0 { continue }
-        for i in 0..<2 where fds[i].revents != 0 {
-            let who = gateways[i].instance.name
-            guard let r = try recvRecord(gateways[i], timeoutMs: 2000) else { throw Failure("the connection to \(who) closed") }
-            if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) from \(who) while linked") }
-            say("garden: \(who): " + (try parseExited(r.payload)).line)
-            exited[i] = true
-        }
-    }
-    // one sample of the clock for both, as watchExited's
-    if timed, case let now = DispatchTime.now().uptimeNanoseconds, now < deadline {
-        usleep(UInt32((deadline - now) / 1000))
-    }
+    Thread.sleep(forTimeInterval: watchSeconds > 0 ? watchSeconds : 60)
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     let sent = link.progress.bytes
-    for c in gateways { close(c.fd) }
-    say("garden: \(a.name) to \(b.name): \(sent[0]) bytes; \(b.name) to \(a.name): \(sent[1]) bytes; \(ms) ms"
-        + (timed || (exited[0] && exited[1]) ? "" : "; the time ran out"))
+    say("garden: \(a.name) to \(b.name): \(sent[0]) bytes; \(b.name) to \(a.name): \(sent[1]) bytes; \(ms) ms")
 }
 
 do {
@@ -629,10 +592,10 @@ do {
         if words.count == 1, let hash = try? parseHash(words[0]) {
             try fetchSource(c, hashHex(hash[...]), peer: nil, onDemand: true)
         }
-        let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
+        let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client, watch: watchSeconds > 0)
         say("garden: linked " + r.hash)
         say("garden: " + r.line)
-        try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client)
+        try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label)
     case "stop": try stopCommand(instance)
     case "pause": try pauseCommand(instance, resume: false)
     case "resume": try pauseCommand(instance, resume: true)

@@ -1,4 +1,4 @@
-"""Give the real MCP client an exit before STARTED without relying on VM timing."""
+"""Give the real MCP client a completion after DONE or during TREE without relying on VM timing."""
 import json
 from pathlib import Path
 import socket
@@ -8,7 +8,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
-PING, START, PONG, EXITED, DONE, STARTED = 1, 11, 101, 106, 107, 126
+PING, START, PONG, COMPLETED, DONE, STARTED = 1, 11, 101, 129, 107, 126
 
 
 def record(kind, payload):
@@ -21,10 +21,10 @@ def receive(stream, expected):
     return stream.read(length)
 
 
-def check(listener, name, startup, early):
+def check(listener, name, startup, frame):
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": "garden_start", "arguments": {
-                   "instance": name, "hash": "ab" * 32, "label": "quick", "wait": 1}}}
+                   "instance": name, "hash": "ab" * 32, "label": "quick", "wait": 1, "client": frame}}}
     with subprocess.Popen([BUILD / "garden", "mcp"], cwd=ROOT, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
         try:
@@ -34,15 +34,17 @@ def check(listener, name, startup, early):
             with conn, conn.makefile("rb") as stream:
                 conn.settimeout(5)
                 conn.sendall(record(PONG, receive(stream, PING)))
-                receive(stream, START)
-                # Same slot and low 32 bits. A late end from the previous
-                # occupant cannot satisfy this wait or supply its phase.
-                old, current = 9, (1 << 32) + 9
-                previous = record(EXITED, struct.pack("<IIq232sQ", 4, 0, 7, b"quick", old))
-                fault = record(EXITED, struct.pack("<IIq232sQ", 4, 3 if startup else 1, -2, b"quick", current))
-                started = record(STARTED, struct.pack("<IIQ", 4, 0, current))
-                done = record(DONE, struct.pack("<IIq", START, 0, 4))
-                conn.sendall(previous + (fault + started + done if early else started + done + fault))
+                start = receive(stream, START)
+                assert struct.unpack_from("<I", start, 32)[0] == 64 + int(frame)
+                current = (1 << 32) + 9
+                target = struct.pack("<IIQ", 4, 0, current)
+                fault = record(COMPLETED, target + struct.pack("<qQ", -2, not startup))
+                conn.sendall(record(STARTED, target) + record(DONE, struct.pack("<IIq", START, 0, 4)))
+                if frame:
+                    assert receive(stream, 7) == b""  # TREE is already in flight.
+                    conn.sendall(record(104, bytes(128)) + fault + record(DONE, struct.pack("<IIq", 7, 0, 0)))
+                else:
+                    conn.sendall(fault)
                 output, _ = mcp.communicate(timeout=5)
             reply = next(r for r in map(json.loads, output.splitlines()) if r.get("id") == 1)
             end = reply["result"]["structuredContent"]
@@ -63,8 +65,8 @@ if __name__ == "__main__":
             listener.listen()
             listener.settimeout(5)
             for startup in (True, False):
-                check(listener, name, startup, early=True)
-                check(listener, name, startup, early=False)
-            print("both fault phases before STARTED after slot reuse passed")
+                check(listener, name, startup, frame=True)
+                check(listener, name, startup, frame=False)
+            print("both fault phases after DONE and during TREE passed")
         finally:
             path.unlink()

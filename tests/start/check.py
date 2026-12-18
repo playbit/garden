@@ -50,10 +50,12 @@ def build(directory, name):
 
 
 def run(directory, args):
-    for name in ("init", "worker", "owned", "tree", "recovered", "orphan", "admission"):
+    for name in ("init", "worker", "owned", "tree", "recovered", "orphan", "admission", "completion"):
         build(directory, name)
     disk = directory / "test.img"
     fresh(disk)
+
+    boot(directory, disk, "first=1 -- /tests/wait.bin /garden/completion.bin", "completion: stalled reader passed")
 
     def self_edge(name):
         return "select0=p1:" + hashlib.sha256((directory / name).read_bytes()).hexdigest()

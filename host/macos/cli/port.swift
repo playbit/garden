@@ -7,8 +7,7 @@
 // instances.
 // main.swift prints the results and mcp.swift puts them in JSON. Nothing
 // here writes to stdout but say(), which is MCP's channel while garden
-// serves it; a cell's end, which comes unasked, goes to exitedHandler, which
-// the subcommands leave printing and the server points at a notification.
+// serves it.
 // What cannot be done is thrown as a Failure: the subcommand prints it and
 // exits 1, the server answers the tool call with it.
 import Foundation
@@ -22,7 +21,7 @@ let AGENT_STAGE_SOURCE: UInt32 = 35, AGENT_CHOOSE: UInt32 = 37
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_STARTED: UInt32 = 126, AGENT_INSTALLATION: UInt32 = 128
-let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
+let AGENT_NODE: UInt32 = 105, AGENT_COMPLETED: UInt32 = 129, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 
 let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
@@ -159,34 +158,18 @@ struct Instance {
 // A connection to an instance's socket. vzrun takes any number at once and
 // puts their requests to the gateway in turns (host/macos/agentport.swift):
 // a subcommand connects for its requests and closes, garden mcp holds one
-// per instance while it serves, so that EXITED records reach it, and so does
+// per instance while it serves, as does
 // garden agent (docs/m6.md 7).
 final class Connection {
     let instance: Instance
     let fd: Int32
 
-    // EXITED is unsolicited. Remember this start's end even if it arrives
-    // during START or TREE. Before STARTED there is at most one latest
-    // init-owned exit per slot; the gateway serializes start requests.
-    var earlyEnds: [UInt32: Exited]?
-    var started: (cell: UInt32, incarnation: UInt64)?
-    var startEnd: Exited?
+    // Only TREE can overlap the wait following a watched START.
+    var completion: [UInt8]?
 
     init(instance: Instance, fd: Int32) {
         self.instance = instance
         self.fd = fd
-    }
-
-    func receivedExit(_ bytes: [UInt8]) throws -> Exited {
-        let end = try parseExited(bytes)
-        if end.incarnation != 0 {
-            if let started, started.cell == end.cell && started.incarnation == end.incarnation {
-                startEnd = end
-            } else if earlyEnds != nil {
-                earlyEnds?[end.cell] = end
-            }
-        }
-        return end
     }
 }
 
@@ -359,35 +342,17 @@ func recvRecord(_ c: Connection, timeoutMs: Int, until: UInt64 = .max) throws ->
     }
 }
 
-// A cell's end, as the gateway reports it unasked (docs/m6.md 5), and
-// whether it came in the cell's start, before its program's entry ran
-// (cell/agent.h, AGENT_EXITED_START).
-struct Exited {
+struct Completion {
     let cell: UInt32
-    let incarnation: UInt64
-    let fault: Bool
     let start: Bool
     let code: Int64
     let name: String
     var how: String {
-        let end = fault ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)"
+        let end = code == EXIT_FAULTED ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)"
         return start ? end + " in its start" : end
     }
     var line: String { "cell \(cell) (\(name)) \(how)" }
 }
-
-let AGENT_EXITED_FAULT: UInt32 = 1, AGENT_EXITED_START: UInt32 = 2
-
-func parseExited(_ p: [UInt8]) throws -> Exited {
-    if p.count != 256 { throw Failure("an EXITED record of \(p.count) bytes") }
-    let flags = u32(p[4..<8])
-    return Exited(cell: u32(p[0..<4]), incarnation: u64(p[248..<256]), fault: flags & AGENT_EXITED_FAULT != 0, start: flags & AGENT_EXITED_START != 0,
-                  code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16..<248]))
-}
-
-// The default CLI exit notice. src build writes notices to stderr to keep
-// its path alone on stdout. The MCP server sends notifications.
-var exitedHandler: (Instance, Exited) -> Void = { _, x in say("garden: " + x.line) }
 
 func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
     let reason = payload.count == 16 ? u32(payload[8..<12]) : 0
@@ -406,7 +371,7 @@ func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
     return Failure(message, agentError: payload)
 }
 
-// The reply to a request: its DONE, with any EXITED on the way handled; nil
+// The reply to a request: its DONE, or nil
 // when none comes in time.
 func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, until: UInt64 = .max, onRecord: ((UInt32, [UInt8]) throws -> Void)? = nil) throws -> Int64? {
     let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
@@ -415,7 +380,6 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, until
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1, until: until) else { return nil }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_DONE:
             if r.payload.count != 16 { throw Failure("a DONE of \(r.payload.count) bytes", lost: true) }
             if let request, u32(r.payload[0..<4]) != request {
@@ -451,7 +415,7 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
         }
         guard let r = try recvRecord(c, timeoutMs: wait) else { throw Failure("no DONE from \(c.instance.name) within \((10000 + othersMs) / 1000) s", lost: true) }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
+        case AGENT_COMPLETED where type == AGENT_TREE && c.completion == nil: c.completion = r.payload
         case AGENT_DONE:
             if r.payload.count != 16 { throw Failure("a DONE of \(r.payload.count) bytes", lost: true) }
             return (records, Int64(bitPattern: u64(r.payload[8..<16])))
@@ -461,28 +425,24 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
     }
 }
 
-// Only the exit of this exact launch answers its wait.
-func watchExited(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64) throws -> Exited? {
-    if let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
-    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
-    // One sample of the clock for the comparison and the subtraction: with
-    // two, the deadline can pass between them and the unsigned difference
-    // traps.
-    while case let now = DispatchTime.now().uptimeNanoseconds, now < deadline {
-        let left = Int((deadline - now) / 1_000_000) + 1
-        guard let r = try recvRecord(c, timeoutMs: left) else { return nil }
-        if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) while watching for a cell's end", lost: true) }
-        let x = try c.receivedExit(r.payload)
-        if x.cell == cell && x.incarnation == incarnation { return x }
-        exitedHandler(c.instance, x)
+func waitCompleted(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64, name: String) throws -> Completion? {
+    let p: [UInt8]
+    if let saved = c.completion {
+        c.completion = nil
+        p = saved
+    } else {
+        let ms = Int(min(seconds * 1000, Double(Int32.max - 1)).rounded(.up))
+        guard let r = try recvRecord(c, timeoutMs: ms, until: DispatchTime.now().uptimeNanoseconds + UInt64(ms) * 1_000_000) else { return nil }
+        guard r.type == AGENT_COMPLETED else { throw Failure("expected COMPLETED", lost: true) }
+        p = r.payload
     }
-    return nil
+    guard p.count == 32, p.starts(with: target(cell, incarnation)), u64(p[24..<32]) <= 1 else {
+        throw Failure("invalid COMPLETED for cell \(cell), incarnation \(incarnation)", lost: true)
+    }
+    return Completion(cell: cell, start: p[24] == 0, code: Int64(bitPattern: u64(p[16..<24])), name: name)
 }
 
 // One ping: the round trip in microseconds, or nil without a pong in time.
-// Any other record on the way is passed over: an EXITED to the handler,
-// the rest the replies to a client that died before reading them, which a
-// fresh connection gets first; the ping is what puts it in step.
 func ping(_ c: Connection, timeoutMs: Int) throws -> UInt64? {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_PING, le64(start))
@@ -491,9 +451,7 @@ func ping(_ c: Connection, timeoutMs: Int) throws -> UInt64? {
         let now = portNow()
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
-        if r.type == AGENT_EXITED {
-            exitedHandler(c.instance, try c.receivedExit(r.payload))
-        } else if r.type == AGENT_PONG && r.payload.count == 8 && u64(r.payload[0..<8]) == start {
+        if r.type == AGENT_PONG && r.payload.count == 8 && u64(r.payload[0..<8]) == start {
             return (DispatchTime.now().uptimeNanoseconds - start) / 1000
         }
     }
@@ -1580,7 +1538,6 @@ func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_ROOT: list.append(try parseRoot(r.payload))
         case AGENT_DONE:
             let p = r.payload
@@ -1887,7 +1844,7 @@ func entryHashes(_ c: Connection, _ program: String, at revision: String) throws
 }
 
 // Init replaces the cell at label and pins the requested identity after wiring.
-func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil) throws -> StartResult {
+func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil, watch: Bool = false) throws -> StartResult {
     let h = selection == nil ? try startHash(c, program) : [UInt8](repeating: 0, count: 32)
     let hash = selection == nil ? hashHex(h[...]) : program
     var linked: String?
@@ -1895,14 +1852,11 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
-    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0) | (vault ? 16 : 0)
+    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0) | (vault ? 16 : 0) | (watch ? 64 : 0)
     var payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     if let selection { payload += try sourcePayload(selection) }
     let start = DispatchTime.now().uptimeNanoseconds
-    c.started = nil
-    c.startEnd = nil
-    c.earlyEnds = [:]
-    defer { c.earlyEnds = nil }
+    var started: (cell: UInt32, incarnation: UInt64)?
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var diagnostic: [UInt8] = []
@@ -1913,13 +1867,11 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
         } else if type == AGENT_SOURCE_ERR {
             diagnostic += bytes
         } else {
-            guard c.started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
+            guard started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
             }
             let cell = u32(bytes[0..<4]), incarnation = u64(bytes[8..<16])
-            c.started = (cell, incarnation)
-            if let end = c.earlyEnds?[cell], end.incarnation == incarnation { c.startEnd = end }
-            c.earlyEnds = nil
+            started = (cell, incarnation)
         }
     }) else { throw Failure("no DONE for the start within 270 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
@@ -1941,7 +1893,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with incompatible flags, ISA or runtime digest, is -1)")
     default:
-        guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
+        guard let started = started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
         return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us)
     }
@@ -2039,12 +1991,12 @@ struct LoadResult {
 // A push and a start under the name a boot would give the binary,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // binary made; the cell's index comes back.
-func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0) throws -> LoadResult {
+func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, watch: Bool = false) throws -> LoadResult {
     let cellName = "/garden/" + (try repoPath(binary))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, binary: binary)
-    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, vault: vault, ramMiB: ramMiB)
+    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, vault: vault, ramMiB: ramMiB, watch: watch)
     return LoadResult(cell: s.cell, incarnation: s.incarnation, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 
@@ -2074,7 +2026,7 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UIn
         let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
         if t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation && $0.shown }) { return FirstFrame(frame: t.header.frame, us: us, shown: true) }
         if hidden == nil && t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation }) { hidden = FirstFrame(frame: t.header.frame, us: us, shown: false) }
-        if let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { break }
+        if c.completion != nil { break }
         usleep(2000)
     }
     return hidden
@@ -2126,7 +2078,7 @@ func stop(_ c: Connection, cell: UInt32, incarnation: UInt64?, seconds: Double) 
     }
 
     // DONE acknowledges the request. A slot in state DONE can still be
-    // tearing down. EXITED can be early, unrelated or missing altogether.
+    // tearing down.
     var answer = StopResult(cell: cell, incarnation: id)
     // Include the whole inspection in the budget, even if the runner is
     // sending WAITING or only part of a record. Discard a partial turn.
@@ -2273,7 +2225,7 @@ func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
 // the request, then its answers as they come: OUT's bytes to out and ERR's
 // to err, each FILE's path and bytes to file (a file longer than a record
 // holds comes in several of one path, in order, to be appended), the
-// BASE's 32 bytes to base, every EXITED to the handler, until the DONE:
+// BASE's 32 bytes to base, until the DONE:
 // a graph status, SOURCE_CONTINUE for a nonfinal import piece, or SYS_E_INVALID for no source
 // cell or a request the cell refused. A record that is not one of these
 // is refused once the DONE came, so that the stream stays in step; a
@@ -2302,7 +2254,6 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
             }
         case AGENT_SOURCE_BASE:
             if p.count == 32 { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
-        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(p))
         case AGENT_DONE:
             if p.count != 16 || u32(p[0..<4]) != AGENT_SOURCE {
                 throw Failure("a DONE of \(p.count) bytes for type \(p.count >= 4 ? u32(p[0..<4]) : 0) in a source answer", lost: true)

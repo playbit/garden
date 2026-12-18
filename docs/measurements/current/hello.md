@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+[Dec 18, watched START](../launch-completion.md#hello-control) on the
+M5 Max with other builds active, one smoke boot per image. Synchronous
+NOPs measured 5,062 → 2,867 ns and batched NOPs 8 → 14 ns per operation.
+
 M4 Pro, six alternating pairs. Synchronous 1,169 → 1,162.5 ns and batched
 6 → 6 ns per operation, medians. CI was present in 5/6 pairs.
 

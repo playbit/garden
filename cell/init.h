@@ -143,7 +143,9 @@ _Static_assert(
 
 /* CHOOSE: trial binding in hash, SHA-256 of installation, running binding, hash,
  * current and trial headers in expected. Commit current without restart. */
-#define INIT_CHOOSE 17
+#define INIT_CHOOSE      17
+#define INIT_COMPLETIONS 18 /* u32 notice, then one request for all ready agent_completed rows */
+#define INIT_FORGET      19 /* stop watching this exact launch */
 
 /* ROOTS: no slot holds the running build. */
 #define INIT_ROOTS_NONE SYS_BOOT_SLOTS

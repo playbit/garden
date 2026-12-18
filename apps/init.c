@@ -131,10 +131,11 @@ struct cell {
  * the cell's record and drops it once it has handled that EXITED, or at
  * once where the cell could not be wired. */
 struct started {
-    uint64_t incarnation;
-    int64_t  handle;
-    int64_t  owner_error; /* a refused OWNER after a successful spawn */
-    bool     prepared_pin;
+    struct agent_completed* watch; /* optional, retained across a parked START */
+    uint64_t                incarnation;
+    int64_t                 handle;
+    int64_t                 owner_error; /* a refused OWNER after a successful spawn */
+    bool                    prepared_pin;
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -6104,6 +6105,58 @@ static void tell_or_say(
     }
 }
 
+/* One ordinary reply and at most one notice can be queued to the gateway.
+ * The results stay here until the gateway asks for the batch. A watch
+ * owns no Cell and survives reuse of its slot. */
+#define WATCH_MAX 32
+static struct agent_completed watches[WATCH_MAX];
+static bool                   notified;
+#define WATCH_PENDING UINT64_MAX
+_Static_assert(sizeof watches <= SYS_MSG_MAX, "all watched results fit one message");
+
+static struct agent_completed* watch_for(uint64_t cell, uint64_t incarnation) {
+    for (unsigned i = 0; i < WATCH_MAX; i++) {
+        struct agent_target t = watches[i].target;
+        if (t.cell == cell && t.incarnation == incarnation)
+            return &watches[i];
+    }
+    return NULL;
+}
+
+static void complete_launch(uint32_t cell, uint64_t incarnation, struct sys_ended end) {
+    struct agent_completed* w = watch_for(cell, incarnation);
+    if (!w)
+        return;
+    cell_assert(w->end.flags == WATCH_PENDING);
+    w->end = end;
+    if (!notified) {
+        uint32_t kind = INIT_COMPLETIONS;
+        int64_t  sent = cell_msg_send(requests, &kind, sizeof kind, NULL, 0, SYS_MSG_NOW);
+        if (sent == SYS_E_CLOSED)
+            return; /* role_ended releases this gateway's waits */
+        if (sent < 0)
+            fail("gateway completion notice");
+        notified = true;
+    }
+}
+
+static void completions(void) {
+    struct agent_completed batch[WATCH_MAX];
+    unsigned               n = 0;
+    for (unsigned i = 0; i < WATCH_MAX; i++) {
+        struct agent_completed* w = &watches[i];
+        if (w->target.incarnation && w->end.flags != WATCH_PENDING) {
+            batch[n++] = *w;
+            *w = (struct agent_completed){ 0 };
+        }
+    }
+    cell_assert(n && notified);
+    notified = false;
+    int64_t sent = cell_msg_send(requests, batch, n * sizeof *batch, NULL, 0, SYS_MSG_NOW);
+    if (sent < 0 && sent != SYS_E_CLOSED)
+        fail("gateway completion batch");
+}
+
 /* A role cell ended, or a root's home: badly, and the run ends; else its
  * role is gone. The home is watched as a role is: a root whose home ends
  * badly has nothing on screen, which is a root that failed, to fall back
@@ -6139,6 +6192,8 @@ static void role_ended(int64_t k, int64_t code) {
     } else if (k == gateway) {
         drop(to_gateway);
         drop(requests);
+        memset(watches, 0, sizeof watches);
+        notified = false;
         to_gateway = requests = 0;
         gateway = NONE;
     } else if (k == gpu_cell) {
@@ -6216,6 +6271,9 @@ static int64_t finish_start(
         c->handle = 0;
         return r;
     }
+    if (made->watch)
+        made->watch->target =
+            (struct agent_target){ .cell = c->index, .incarnation = made->incarnation };
     return c->index;
 }
 
@@ -6618,6 +6676,11 @@ static void exited(const struct sys_boot_message* m) {
         }
         return; /* a cell init did not start, or one whose slot was reused */
     }
+    complete_launch(
+        m->cell,
+        c->incarnation,
+        (struct sys_ended){
+            .code = m->code, .flags = (m->flags & SYS_BOOT_EXITED_START) ? 0 : SYS_ENDED_READY });
     if (k == display_owner) {
         if (display_clipboard_reply > 0)
             drop(display_clipboard_reply);
@@ -6882,6 +6945,19 @@ static int holds_role(uint64_t cell) {
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
 static int64_t start_request(struct init_request* q, int* later, uint64_t* incarnation) {
+    /* Only one START can be in flight on the gateway channel, including
+     * while parked. Claim a free row before start_prepare can replace an
+     * app. Only successful wiring commits the exact target to the row. */
+    struct agent_completed* watch = NULL;
+    if (q->flags & AGENT_START_WATCH) {
+        if (q->incarnation || (q->flags & INIT_START_PREVIEW))
+            return SYS_E_INVALID;
+        q->flags &= ~(uint32_t)AGENT_START_WATCH;
+        watch = watch_for(0, 0);
+        if (!watch)
+            return SYS_E_FULL;
+        watch->end.flags = WATCH_PENDING;
+    }
     /* Reserve the display record before the first CLIENT. */
     if (desktop_count || (system_root.replies && !to_display))
         return SYS_E_BUSY;
@@ -6937,6 +7013,7 @@ static int64_t start_request(struct init_request* q, int* later, uint64_t* incar
         drop(e1);
         return made.prepared_pin ? cache_settle(r) : r;
     }
+    made.watch = watch;
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
         int64_t parked = park(c, q->flags, &made, e0, q->name, q->hash, (uint32_t)o, q->size);
@@ -6966,7 +7043,8 @@ static int request_fields(const struct init_request* q) {
             || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
             || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
-            || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
+            || ((k == INIT_START || k == INIT_FORGET) && q->incarnation)
+            || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
         && (conditional || k == INIT_STAGE || k == INIT_CHOOSE
@@ -7011,6 +7089,18 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
             kind = 0;
     } else if (kind == INIT_CHOOSE || (kind == INIT_STAGE_SOURCE && q.flags))
         kind = 0;
+    if (kind == INIT_COMPLETIONS && notified) {
+        completions();
+        return 1;
+    }
+    if (kind == INIT_FORGET && q.incarnation) {
+        struct agent_completed* w = watch_for(q.cell, q.incarnation);
+        /* A queued result already belongs to the next batch. */
+        if (w && w->end.flags == WATCH_PENDING)
+            *w = (struct agent_completed){ 0 };
+        reply(kind, 0, NULL, 0);
+        return 1;
+    }
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {
             reply(q.kind, SYS_E_INVALID, NULL, 0);

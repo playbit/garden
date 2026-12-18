@@ -2,14 +2,13 @@
 // (docs/m6.md 7): JSON-RPC 2.0, one message per line, Foundation's JSON and
 // nothing else. The subcommands are tools, each with an instance, and the
 // one-app build is one without; the console's tail and the
-// compositor's tree are resources; a cell's end is a logging notification.
+// compositor's tree are resources.
 // MCP's schemas and its protocol version live in this file and nowhere in
 // Garden (docs/m6.md decision 1).
 //
 // One thread. The loop polls stdin and the connection held to every
 // instance it has spoken to: a line on stdin is a request, served whole
-// before the next, and a record on a connection between requests is an
-// EXITED, or the connection's end. vzrun takes many connections at once and
+// before the next. vzrun takes many connections at once and
 // puts their requests in turns, so a subcommand, the agent service and other
 // servers run beside it. The server ends when its client closes stdin or the host sends SIGTERM,
 // SIGHUP or SIGINT, and the instances it booted end with it, halted as
@@ -86,12 +85,6 @@ func log(_ level: String, _ data: [String: Any]) {
     notify("notifications/message", ["level": level, "logger": "garden", "data": data])
 }
 
-func noteExited(_ instance: Instance, _ x: Exited) {
-    let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
-    log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
-                "fault": x.fault, "start": x.start, "incarnation": x.incarnation, "text": "\(instance.name): " + x.line])
-}
-
 // ---- The connections ---------------------------------------------------------
 
 func connection(_ name: String, probe: Bool = true) throws -> Connection {
@@ -105,28 +98,6 @@ func drop(_ name: String, _ why: String) {
     guard let c = held.removeValue(forKey: name) else { return }
     close(c.fd)
     log("warning", ["instance": name, "text": "\(name): \(why)"])
-}
-
-// A record on a held connection between requests: an EXITED, or the end.
-func unsolicited(_ c: Connection) {
-    var peek: UInt8 = 0
-    if recv(c.fd, &peek, 1, MSG_PEEK) <= 0 {
-        drop(c.instance.name, "the connection closed; vzrun ended?")
-        return
-    }
-    do {
-        guard let r = try recvRecord(c, timeoutMs: 2000) else {
-            drop(c.instance.name, "an unfinished record on the connection")
-            return
-        }
-        if r.type == AGENT_EXITED {
-            noteExited(c.instance, try parseExited(r.payload))
-        } else {
-            log("warning", ["instance": c.instance.name, "text": "\(c.instance.name): a record of type \(r.type) unasked"])
-        }
-    } catch let e as Failure {
-        drop(c.instance.name, e.message)
-    } catch {}
 }
 
 // ---- The tools ---------------------------------------------------------------
@@ -258,8 +229,8 @@ let tools: [Tool] = [
              + "garden_start of its hash under the label /garden/<path>, so that a reloaded program finds the heap its earlier runs "
              + "made. client true makes it a client of the compositor, with a tile to draw in, and the result then also names the "
              + "first frame that drew it, so that garden_input and garden_tree after it see the cell. The result is the cell's index. "
-             + "wait is seconds to wait for the cell's end, which is then in the result; otherwise the end comes later as a "
-             + "notification. A loaded cell runs until it exits, another start replaces it, or garden_stop ends it; the test apps that end on their own are "
+             + "wait is seconds to wait for the cell's end, which is then in the result. "
+             + "A loaded cell runs until it exits, another start replaces it, or garden_stop ends it; the test apps that end on their own are "
              + "named in the instructions. discard true is a development start, for a program whose persistent roots' types "
              + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
              + "ends the cell. Loading under the same label replaces its previous cell and retains its heap and default store.",
@@ -720,7 +691,7 @@ func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
 }
 
 // Keep resolution, checked build and label replacement in one gateway turn.
-func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> StartResult {
+func runAt(_ c: Connection, program: String, at: String, client: Bool, watch: Bool) throws -> StartResult {
     let root = try pinnedRoot(program, at: at)
     let label = root.map { "source-" + $0 } ?? (program + "@" + at)
     // The label names the program and the ref to whoever reads the cells (Home's run rows), so it
@@ -735,7 +706,7 @@ func runAt(_ c: Connection, program: String, at: String, client: Bool) throws ->
     } else {
         selection.name = program
     }
-    return try start(c, hash: program, label: label, client: client, discard: false, selection: selection)
+    return try start(c, hash: program, label: label, client: client, discard: false, selection: selection, watch: watch)
 }
 
 // Export the mirror and binary from the same immutable graph snapshot.
@@ -1009,7 +980,15 @@ func graphSystemMain(_ c: Connection, at: String, root: [UInt8], leaf: String) t
 
 // A started cell's first frame, for a client, and its end within wait
 // seconds, added to the start's result.
-func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
+    // An abandoned wait cannot be reused on this held socket.
+    var outstanding = wait > 0
+    defer {
+        if outstanding {
+            held.removeValue(forKey: c.instance.name)
+            close(c.fd)
+        }
+    }
     var lines = lines
     var structured = structured
     if client {
@@ -1023,13 +1002,14 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
         }
     }
     if wait > 0 {
-        if let x = try watchExited(c, seconds: wait, cell: cell, incarnation: incarnation) {
+        if let x = try waitCompleted(c, seconds: wait, cell: cell, incarnation: incarnation, name: name) {
+            outstanding = false
             lines.append(x.line)
             structured["how"] = x.how
             structured["code"] = Int(x.code)
             structured["start"] = x.start
         } else {
-            lines.append("no exit notice for cell \(cell), incarnation \(incarnation), within \(wait) s")
+            lines.append("outcome unknown for cell \(cell), incarnation \(incarnation), within \(wait) s")
         }
     }
     return ToolResult(lines: lines, structured: structured)
@@ -1098,18 +1078,20 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_run":
         guard let program = try a.string("program") else { throw RPCError(-32602, "program: a function name or installed source hash") }
         let c = try connection(try a.instance, probe: false)
+        let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
         let at = try a.string("where") ?? "main"
-        let r = try runAt(c, program: program, at: at, client: client)
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0,
+        let r = try runAt(c, program: program, at: at, client: client, watch: wait > 0)
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait,
                                lines: [r.line],
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
+        let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
-        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a), watch: wait > 0)
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.name, wait: wait, lines: [r.line],
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
@@ -1119,9 +1101,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let c = try connection(try a.instance)
         guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: a digest or full program name") }
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
+        let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
-        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a), watch: wait > 0)
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: [r.line],
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
@@ -1490,8 +1473,8 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "A load is a garden_push of the binary into the instance's "
     + "binary cache, which outlives a boot and names a binary by the SHA-256 of its bytes, and a garden_start of that hash "
     + "under a label; garden_binaries lists the cache and its pins, and garden_collect deletes what no pin or running cell "
-    + "keeps. A "
-    + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
+    + "keeps. "
+    + "Use wait for a launch result. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
     + "Which test apps stay: tests/inputbench stays until a key, with 12 boxes of 40x40 at (37i, 53i) that toggle to 3c00338a38173058 on a "
     + "click (1,000 boxes after Enter, key 28), and tests/list stays through its wheel's 25 moves; tests/clicker and tests/typer exit four "
@@ -1519,7 +1502,7 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "work not committed included, and starts it in one call. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
     + "whatever else was put in it: change the source through garden_src, not there. garden_binaries lists the binary cache, which outlives a boot and names a binary "
     + "by the SHA-256 of its bytes, garden_start starts one of its binaries under a label, and garden_push adds a binary file of "
-    + "this Mac to it. A cell's end arrives as a log notification."
+    + "this Mac to it. Use wait for a launch result."
 
 func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
     switch method {
@@ -1585,7 +1568,6 @@ func endServer() -> Never {
 func serveMCP(graph: Bool, instance: Instance?) -> Never {
     graphOnly = graph
     servedInstance = instance?.name
-    exitedHandler = noteExited
     // The host's signal sets the flag and interrupts the poll (no SA_RESTART),
     // and the loop ends the server between requests, never inside one.
     var action = sigaction()
@@ -1606,7 +1588,7 @@ func serveMCP(graph: Bool, instance: Instance?) -> Never {
             exit(1)
         }
         for (i, n) in names.enumerated() where fds[i + 1].revents != 0 {
-            if let c = held[n] { unsolicited(c) }
+            drop(n, "connection closed or sent an unexpected record")
         }
         if fds[0].revents == 0 { continue }
         let got = read(0, &chunk, chunk.count)
