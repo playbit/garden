@@ -60,24 +60,18 @@ is a separate change to when the expanded image exists.
 
 ### Reuse between revisions
 
-**Experiment only.** A 28-byte change to a text reader fit in the
-padded group's slack. At the same offsets 440 of Home's 469 immutable
-pages and 112 of Sketch's 135 stayed identical. The corresponding
-stock counts were two and zero. One edit cannot predict typical reuse.
+**Keep ordinary flat placement.** The [revision replay](measurements/revision-layout.md)
+reproduced the effect of the [small reader edit](measurements/flat-text.md#revisions)
+with a 3% padding cap. Two fixes to Home's source viewer each kept
+474 of 488 immutable pages. A Sketch fix grew by 80 bytes with only
+60 spare. It kept none. Across 12 merged updates that changed the
+executable, neither layout kept a single page at an equal offset.
+Three other updates kept the whole Sketch binary.
 
-Try deterministic placement with a small, explicit padding budget.
-Build each revision independently. Require byte-identical output for
-identical inputs regardless of build order, installed programs and
-previous revisions. Preserve specialization, dead code elimination,
-function addresses, diagnostics, asset order and relocation checks.
-
-Compare stock and experimental links across real Home and Sketch edits,
-including an added function, a changed shared callee, a large literal
-and an edit that exhausts the slack. Run each version alone and both
-together. Report matching pages at equal offsets, contiguous runs,
-new padding, full and compressed bytes, build cost and execution time.
-Separate opportunities for storage, transfer and live sharing. Keep
-the same offline selection and full verification of B in every case.
+Keep using B over the complete executable, including the ordered
+asset list. Retain the same offline selection. Reconsider padding
+only with evidence that enough updates fit and that a consumer can
+use the matches after paying for larger complete files.
 
 Revisit physical sharing only if repeatable gains survive the smaller
 builds, actual allocation granularity and extra mappings in both
