@@ -21,10 +21,16 @@ static void digest(const uint8_t hash[32]) {
 static void malformed(struct sys_boot_slot h) {
     struct prepared_selection s;
     /* Both siblings still reachable. Both graphs are valid, but only one is approved. */
+    cell_assert(!boot_selection(&h, &s));
+    cell_assert(s.count == ROWS && s.entries[ROOT].direct == ((1 << FIRST) | (1 << SECOND)));
+    cell_assert(s.entries[FIRST].direct == ((1 << SECOND) | (1 << WORKER)));
+    cell_assert(s.entries[SECOND].direct == ((1 << FIRST) | (1 << WORKER)));
+    cell_assert(s.entries[WORKER].direct == (1 << WORKER));
     h.direct[FIRST] ^= 1 << SECOND;
     cell_assert(boot_graph(&h) && boot_selection(&h, &s) < 0);
     boot_binding(&h, h.binding);
     cell_assert(!boot_selection(&h, &s));
+    cell_assert(s.entries[FIRST].direct == (1 << WORKER));
     h.direct[SECOND] |= 1 << ROWS;
     cell_assert(!boot_graph(&h));
     h.direct[SECOND] = 1 << FIRST;

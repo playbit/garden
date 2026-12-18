@@ -3,9 +3,9 @@
 #include "bedrock/host.h"
 
 static uint64_t reads, writes;
-void __real_ostore_host_read(void*, uint64_t, void*, uint64_t);
-void __real_ostore_host_write(void*, uint64_t, const void*, uint64_t);
-void __real_store_report(void);
+void            __real_ostore_host_read(void*, uint64_t, void*, uint64_t);
+void            __real_ostore_host_write(void*, uint64_t, const void*, uint64_t);
+void            __real_store_report(void);
 
 void __wrap_ostore_host_read(void* dev, uint64_t page, void* dst, uint64_t pages) {
     __real_ostore_host_read(dev, page, dst, pages);
