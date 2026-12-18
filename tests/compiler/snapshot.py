@@ -85,6 +85,30 @@ fn load bytes str, off int -> T
 """)
         yield "declaration", "probe.main", freeze(tree, "probe.main")
         for label, source in (
+                ("signature", """type Box T = rec v T
+fn helper = { let _, _ = channel (Box (cap prog cap Memory)) 1 }
+fn main = helper ()"""),
+                ("count", """fn helper n int = { let _ = arr n cap Memory }
+fn main = { let _ = sourceof helper }"""),
+                ("count_shadow", """fn helper n int, int int = arr n int
+fn main = { let _ = sourceof helper }"""),
+                ("not_count", """fn helper n int, x int = arr n x
+fn main = { let _ = sourceof helper }"""),
+                ("hidden_constructor", """fn cap = 0
+fn helper cap int, int int = channel cap int 1
+fn main = { let _ = sourceof helper; let _ = sourceof cap }"""),
+                ("hidden", """fn int = 0
+fn helper int int = arr 1 int
+fn main = { let _ = sourceof helper; let _ = sourceof int }""")):
+            (tree / "probe.g").write_text(source + "\n")
+            yield label, "probe.main", freeze(tree, "probe.main")
+        (tree / "load.g").write_text("fn x -> int = 1\nfn y -> int = x ()\n")
+        (tree / "probe.g").write_text("""type Local = rec x int
+fn helper load Local -> int = load.x
+fn main = { let _ = load.y () + helper (Local { 1 }) }
+""")
+        yield "field", "probe.main", freeze(tree, "probe.main")
+        for label, source in (
                 ("recursive", "type Job = rec next wchan Job, id int\nfn main rx rchan Job = { }"),
                 ("alias_cycle", """type Back = prog Node
 type Node = rec back prog Back
@@ -92,7 +116,7 @@ fn main x prog prog Node = { }"""),
                 ("alias_instance", """type Px = int
 type Loop T = rec next wchan Loop int, value T
 fn main rx rchan Loop Px = { }"""),
-                ("signature", "fn main x prog (fn int) = { }"),
+                ("boot_signature", "fn main x prog (fn int) = { }"),
                 ("signature_lists", "fn main x prog (fn byte, int -> bool, u16) = { }"),
                 ("phantom", "type Handle K = rec id u32\nfn main x Handle (fn int) = { }"),
                 ("mutual", """type One = rec next wchan Two, id int
@@ -316,6 +340,17 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
+    xgroup = group(member(b"load.x", x))
+    ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
+    relative = b"\x01fn main = { let _ = @load.y () + load.x () }\n"
+    entry = group(member(b"app.main", relative, (b"load.y", digest(ygroup))))
+    reject("expected an absolute source reference", entry, relative, ygroup, y, xgroup, x)
+    params = b"\x01fn f " + b", ".join(f"a{i} int".encode() for i in range(8000)) + b" = 0\n"
+    callee = group(member(b"f", params))
+    args = b"\x01fn main = @f" + b" { }" * 8000 + b"\n"
+    entry = group(member(b"main", args, (b"f", digest(callee))))
+    reject("too many visible bindings", entry, args, callee, params)
     shadow = b"\x01fn nop = nop ()\n"
     reject("expected an absolute source reference", group(member(b"nop", shadow)), shadow)
     decl = b"\x01fn nop -> int\n"
