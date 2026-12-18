@@ -61,8 +61,7 @@ global latinfield u32
 
 fn main = {
   use std.ui
-  var name = arr 32 byte
-  ui.start { kind = std.scene.MsgInfo, w = 400, h = 100 } name
+  ui.start { kind = std.scene.MsgInfo, w = 400, h = 100 }
   frame ()
   assert button != 0 && fielda != 0 && fieldb != 0
   for _ in 0..3 { click button }

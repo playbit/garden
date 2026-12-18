@@ -94,8 +94,7 @@ const KEY_Z u32 = 122
 const KEY_TAB u32 = std.scene.KEY_NAMED + 15
 
 fn main = {
-  var name = arr 32 byte
-  std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
   std.scene.store.make 0
   coord = std.ui.latin.medium ()
   keys ()

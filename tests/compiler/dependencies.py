@@ -33,7 +33,7 @@ def closure(root, tree="src", export=Path("_build/native/export"), binaries=()):
             kind, value, child = row.split()
             digest = bytes.fromhex(value)
             if (kind, digest) in edges:
-                continue
+                raise ValueError(f"{name} repeats requirement {row}")
             edges.add((kind, digest))
             if len(edges) > 64:
                 raise ValueError(f"{name} exceeds BUILD_EDGES_MAX")
@@ -48,3 +48,48 @@ def verify(program, image):
     trailer = image[-140:]
     if trailer[:72] != b"GRNPRG4\0" + program.digest + program.boot:
         raise ValueError(f"{program.name} program or boot key mismatch")
+
+
+def check(directory):
+    tree = directory / "src"
+    tree.mkdir()
+    file = tree / "app.g"
+    deps = directory / "deps"
+    source = """fn worker = { }
+fn helper = { let _ = prog worker }
+fn main = helper ()
+fn observer = { let _ = sourceof worker }
+fn received child cap prog int = { let _ = child }
+"""
+
+    def rows(name):
+        subprocess.run(["_build/lang", "build", tree, name, deps], stdout=subprocess.DEVNULL, check=True)
+        probe = subprocess.check_output(["_build/native/export", "--dependencies", tree, name])
+        assert probe == deps.read_bytes(), (name, probe, deps.read_bytes())
+        return probe.decode().splitlines()
+
+    file.write_text(source)
+    worker, = rows("app.worker")
+    code, _ = worker.split()
+    main, edge = rows("app.main")
+    assert edge == f"prog {code} app.worker"
+    assert len(rows("app.received")) == 1
+    observer, = rows("app.observer")
+    file.write_text("-- edited\n" + source)
+    assert rows("app.main") == [main, edge]
+    changed, = rows("app.observer")
+    assert changed.split()[0] != observer.split()[0]
+
+    # Two distinct definitions pin identical bytes. Keep both kinds of
+    # requirement, even when the code digest has those same bytes.
+    file.write_text(source + f"""const A str = "{code}"
+const B str = "{code}"
+fn mixed = {{
+  helper ()
+  let _ = binary A
+  let _ = binary B
+}}
+""")
+    _, program, pin = rows("app.mixed")
+    assert program == edge and pin == f"binary {code} app.A"
+    print("host and native probe agree on direct program and binary requirements")

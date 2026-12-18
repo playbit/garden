@@ -24,7 +24,7 @@ fn main resources Resources = {
   try send r.window.out host.Up { kind = u32 scene.MsgRing, object = Some (clone ring) }
   try send r.window.out host.Up { kind = u32 scene.MsgInfo }
   let info = try decode scene.Info (try recv r.window.inbox)
-  ui.start info (arr 32 byte)
+  ui.start info
   second = r.second
   if second then client.ink = 2
   other = try recv r.status

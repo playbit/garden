@@ -597,8 +597,7 @@ global endduring u32 = 0
 const INK u64 = 0x3C00000000000000
 
 fn main = {
-  var name = arr 32 byte
-  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 }
   std.scene.store.make 0
   shares ()
   lists ()
@@ -1910,7 +1909,7 @@ fn styled = {
 }
 
 -- The compositor says surface id was ended.
-fn ends id u32 = std.ui.handle (encode std.scene.Ended { kind = std.scene.MsgEnded, node = id })
+fn ends id u32 = std.ui.message (encode std.scene.Ended { kind = std.scene.MsgEnded, node = id })
 
 -- How many surfaces the last description's records put.
 fn surfacesput -> int = {

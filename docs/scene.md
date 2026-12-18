@@ -234,6 +234,11 @@ bytes holds 3,072 instances.
 A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
+A borderless color box with `NODE_PIXEL_SHADOW` holds horizontal offset,
+vertical offset and nonnegative spread in the first three fields of
+`source`. These are whole device pixels. The compositor snaps the box
+edges first, then applies the offsets and spread. The spread also
+grows each rounded corner. The blur stays in scene units.
 
 Inter and Noto CJK glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
 instance passes the first word of its curves and winding bands from
@@ -335,7 +340,9 @@ corners' radii, and shows them at its opacity as one thing.
 ```mermaid
 flowchart TB
   G["group with opacity, clipping or blending"] --> Q{"needs a target?"}
-  Q -- "visible non-normal blend" --> T
+  Q -- "visible non-normal blend" --> D{"single hard pixel shadow,<br/>direct blend available?"}
+  D -- "yes" --> B
+  D -- "no" --> T
   Q -- "normal at opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
   Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
@@ -376,7 +383,11 @@ Inside another isolated group that means the earlier children of that
 group. A blend mode changes neither input nor layout.
 
 Normal uses premultiplied source-over. A visible group with any other
-mode requires a picture even for one draw. A top-level blend uses the
+mode normally requires a picture even for one draw. For a group containing
+only an unblurred pixel shadow, the blend shader can draw the box directly.
+Up to eight such blends per frame can skip the group target, each within
+the same 64 MiB size limit. Further blends and groups that need a picture
+for nested rounded clips use the usual target budget. A top-level blend uses the
 same readable frame texture as backdrop blur. At the group's place in
 the draw order the painter finishes earlier draws, copies the affected
 rectangle to a temporary texture, and replaces those destination pixels
@@ -889,27 +900,92 @@ the protocol library so clients need no host implementation.
 
 ### Icons on first use
 
-Today [`windowon`](../src/std/ui.g) expands, hashes and sends the
-[icon atlas](../src/std/ui/icons.g) on every remote window open.
-Home constructs it locally. The black and white tiles occupy 2.5 MiB
-of RGBA8 pixels. The [scene store](../src/std/scene/store.g) can
-reuse a matching resource after verification. That still leaves the
-client's work and the host's hash check on the opening path.
+The first [`ui.icon`](../src/std/ui.g) in a window description builds
+the [atlas](../src/std/ui/icons.g) as one ordinary image. The kit keeps
+its name for the connection. Repeating the description, changing ink
+or removing and restoring an icon uses that same name. A program with
+no reachable icon call omits the builder and its data. A reachable
+call that never runs costs no atlas allocation or transfer.
 
-**Target.** Let the first use of `ui.icon` acquire the ordinary image
-resource. Make it available before the first referencing frame, once
-per connection, including when layout repeats or the ring fills.
-A program with no reachable `ui.icon` call should omit the atlas
-builder and its [compressed blob](shared-code.md#generated-data).
-Check compiled dependencies separately from observed resource traffic.
+For example, a File icon first described in frame five needs its
+64×64 tile even if the ring fills halfway through that frame.
 
-Keep the public icon call and scene protocol. Use the same ownership
-rule for local Home and remote clients. Remove the startup hash argument
-and special handoff when their callers move. Exercise an icon-free window,
-a first icon after several frames, repeated use, replacement and release.
-Compare pixels at several scales, first frame time, allocation and bytes
-sent. A [vector icon](../src/tests/ui_assets.g) can already use outline
-coverage when the original artwork supplies a path.
+```mermaid
+flowchart LR
+    I[File icon] -->|First use| A[RGBA8 image and hash]
+    A -->|Remote| S[Send resource before writing the ring]
+    A -->|Local Home| H[Install resource before applying nodes]
+    S --> P[Image paint names the hash]
+    H --> P
+    I -->|Later uses| P
+```
+
+The remote scene receives the resource before any present that can
+drain the ring. Home's display coroutine takes the image from the same
+description as the nodes. The kit drops its Memory handle when the
+final frame is acknowledged. The scene holds the image until the
+client goes away. [First-frame and first-icon measurements](measurements/ui-icons.md)
+
+### Outline collections
+
+**M4 production design.** Draw [stock and application icons](home.md#icons-as-outlines)
+through the same [contour painter](../src/std/paint.g) and coverage shader
+as text. Give each immutable collection its own texture. Leave shaping,
+weight, metrics and the dynamic glyph cache alone. The [collection study](measurements/outline-collections.md)
+found no consistent frame saving from grouping alternating icons and
+labels. Preserve paint order. Revisit bindings only on evidence from
+a target GPU.
+
+**One scene representation.** A single drawing is a collection of one.
+The [vector sender](../src/std/ui/vector.g) prepares it at word 2 and
+selects index 0. The [generator](shared-code.md#generated-data) packs a
+whole set the same way. Text and canvas can still use raw prepared paths
+internally.
+
+- Start the 256-texel-wide RGBA8Unorm texture with N + 1 little-endian
+  u32 offsets in words from its start. The first is N + 1, so it also
+  gives the count. Consecutive offsets delimit one shape. A singleton
+  starts with `[2, end]`.
+- Pack the exact words from [outline.prepare](../src/std/outline.g)
+  back to back. Band and curve addresses stay relative to their own
+  shape. The last offset excludes padding. Zero-pad only the final
+  texture row and hash the entire padded image. Keep names, design
+  boxes and placement metadata in the kit.
+- Reuse the 192-byte node's `rowfirst` word for the zero-based OUTLINE
+  index. Keep its GLYPH_RUN meaning and require zero elsewhere.
+  The node supplies rectangle and ink. The 56-byte descriptor, painter
+  and shader need no icon fields. [Protocol cutover](m4.md#outline-and-state-changes)
+
+**Admission and lifetime.** Follow the [first-use order](#icons-on-first-use)
+for one collection per connection. Install locally or send before the
+first referring put, even across a partial present. Keep the name when
+a frame omits the icons. Release the sender's pending handle at final
+acknowledgement. A reachable but unused set costs no allocation or traffic.
+
+1. Validate dimensions and byte limits before mapping. Snapshot remote
+   bytes and check every sender's hash. Bound both count and total work.
+   Start with the tested 1–256 shapes and per-path limits. Check directory
+   fit before reading offsets, strictly increasing ranges, exact band
+   consumption within each slice and canonical final padding. Reject
+   cross-shape references, extra rows and out-of-range indices.
+2. Validate geometry once per immutable entry. Share one binding and
+   upload for identical content and descriptor. Keep independent sender
+   holds, slot and byte charges. Check ownership, kind and index before
+   replacing a node. Drop the temporary geometry mapping after upload.
+3. Resolve the offset when placing a row. Snapshot the binding and offset
+   together so an old frame survives sender departure and slot reuse.
+   Retire through ordinary last release and last use. The study fit the
+   directory in existing resource metadata and the offset beside a
+   narrowed resource index without growing either snapshot buffer.
+
+**Acceptance.** Compare complete artwork against [today's atlas](measurements/ui-icons.md)
+in local Home and remote clients. Include a dense file list, a mixed
+desktop, no icons, late first use, repeated descriptions, size and ink
+changes, two senders, release in either order, reacquisition and a stale
+snapshot. Check identical pixels against individual outlines. Report
+slot use, mapped and uploaded bytes, binds, draws, first submission,
+acknowledgement and warm frame time separately. The [41-shape trial](measurements/outline-collections.md)
+used placeholders in Home and cannot establish full-set quality or cost.
 
 ## 4) What it costs
 
