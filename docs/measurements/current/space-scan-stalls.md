@@ -1,7 +1,11 @@
-# Peer stalls during a Space scan, M4 Pro, 2 GiB guest
+# Peer stalls during a Space scan, M4 Pro, 2–8 GiB guests
 
-Across four fully observed final scans per build, longest peer NOP 555.10 →
-5.85 ms and worst 120 Hz wake lateness 762.25 → 13.18 ms. Median scan 762.01 →
-754.16 ms.
+In six 8 GiB pairs with a 3,820 MiB holder, longest NOP during scans
+29.51 → 6.22 ms and worst 120 Hz wake lateness 58.95 → 7.59 ms.
+In six more pairs with full coverage of the fourth scan, longest NOP
+during that scan 24.29 → 6.63 ms and wake lateness 18.24 → 7.69 ms.
+In four fully observed 2 GiB final scans per build, longest overlapping
+NOP 4.82 → 1.61 ms and wake lateness 8.45 → 3.39 ms.
 
+- [Dec 18, waiting threads](../space-turns.md)
 - [Dec 17, Space scans](../space-scan.md)
