@@ -1435,6 +1435,11 @@ Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
 Both builds of the reader check object hashes against the supplied root
 and locate the canonical texts, names and direct references. This checks
 record structure. Checking each binding against the source needs resolution.
+Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
+with `lang/parse.c` before resolution. The first fixtures cover the stock
+and edited runtime, Hello and a generic function. The comparison follows
+tree edges and token positions and checks the first diagnostic and site
+on malformed text and at the nesting and file limits.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
