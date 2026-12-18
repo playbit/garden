@@ -1461,7 +1461,9 @@ the most recent successful private trial is available alongside Original,
 the current default and installed revisions. **Make Default for New
 Drawings** confirms an exact tested hash. The branch name is a caption.
 Home retains that revision on demand and remembers the choice in the local
-Garden. **Revert Default** returns to the launcher's choice.
+Garden. **Revert Default** follows the launcher's choice again, including
+future updates. It remains available even when the launcher ships the
+same revision as the pin.
 
 ```mermaid
 flowchart LR

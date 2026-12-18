@@ -123,6 +123,7 @@ fn available -> bool = if requests then data.live else opening && data.live
 type Prepared = rec program opt cap prog std.open_file.OpenFile
 
 global creating arr 32 byte
+global pinned bool
 global preparation opt task bool
 global preparing opt rchan Prepared
 global prepared Prepared
@@ -153,7 +154,7 @@ fn retained result int, text str = {
   if pending == StartTrial then {
     busy = false
     trial.prepare ()
-  } else if pending == Create && !std.ap.equal creating source then {
+  } else if pending == Create && pinned then {
     let tx, rx = channel Prepared 1
     preparing = Some rx
     preparation = Some (spawn coro prepare creating tx)
@@ -264,7 +265,10 @@ fn ask pane ref Browser, action Action = {
       return
     }
   }
-  if action == Create then creating = (programs.current ()).hash
+  if action == Create then {
+    creating = (programs.current ()).hash
+    pinned = programs.custom ()
+  }
   if action == Create || action == Duplicate then {
     let hash = if action == Duplicate then sheets[working].entry else creating
     if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
@@ -382,7 +386,7 @@ fn error pane ref Browser -> str = {
   if unsaved pane && status == fs.Busy then return "Finish the stroke before saving."
   if unsaved pane then return "Changes are still in memory. Retry the save before closing."
   if committed then return "File saved. Could not open the drawing."
-  if pending == Create && status == fs.Unavailable && !std.ap.equal creating source then return "Could not prepare the default Sketch version. Retry or revert to Original. No drawing was created."
+  if pending == Create && status == fs.Unavailable && pinned then return "Could not prepare the default Sketch version. Retry or revert to Original. No drawing was created."
   match status {
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."

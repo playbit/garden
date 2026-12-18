@@ -105,7 +105,6 @@ fn current -> Version = if custom () then preferred else original ()
 fn title item Version -> buffer 64 byte = if item.branch.len == 0 then look.words "Original" else pretty item.branch
 
 fn remember = {
-  if std.ap.equal trial.hash files.source then return
   tested = Version { trial.hash, trial.branch }
   commit tested
 }
@@ -172,7 +171,7 @@ fn dialog = {
           }
         }
         ui.para (std.base58.encode target.hash) look.BLACK
-        ui.para (if revert then "New drawings will use the Sketch version that comes with Garden. Existing drawings and open views keep their versions." else "Only new Sketch drawings will use this exact program. Existing drawings and open views keep their versions.") look.BLACK
+        ui.para (if revert then "New drawings will follow the Sketch version that comes with Garden, including future updates. Existing drawings and open views keep their versions." else "Only new Sketch drawings will use this exact program. Existing drawings and open views keep their versions.") look.BLACK
         if failed then ui.para "This version is unavailable. Your default is unchanged. Check its source and try again." look.BLACK
         ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End, across = ui.Center } {
           if checking then ui.text "Checking version..." look.GREY
@@ -197,19 +196,23 @@ fn dialog = {
   }
 }
 
+-- A launcher update can ship the pinned revision. It is still a pin.
 fn version pane ref files.Browser, key int, item Version = {
   use std.ui std.ap
   let chosen = ap.equal item.hash (selected pane).hash
   let active = ap.equal item.hash (current ()).hash
   let initial = ap.equal item.hash files.source
+  var local = initial && kept
+  for hash in installed { if ap.equal hash item.hash then local = true }
   let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.PAPER else look.WHITE), hover = look.HOVER } {
     ui.icon (if initial then ui.icons.PencilLine else ui.icons.Branch) false
     ui.box { w = ui.FILL, gap = 5 } {
       ui.cuttitle (title item) look.BLACK ui.Start
       ui.cutat (std.base58.encode item.hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if initial && kept then ui.label "Installed" look.GREY 11 false
-    if active then ui.icon ui.icons.Checkmark false else if files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
+    if local then ui.label "Installed" look.GREY 11 false
+    if active then ui.icon ui.icons.Checkmark false
+    if (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
       pane.version = item.hash
       review item
     }
@@ -237,7 +240,7 @@ fn sketch pane ref files.Browser = {
       ui.label "·   Your default" look.GREY 11 false
     }
     version pane 901 (original ())
-    if custom () && !ap.equal preferred.hash tested.hash then version pane 902 preferred
+    if custom () && !ap.equal preferred.hash files.source && !ap.equal preferred.hash tested.hash then version pane 902 preferred
     if candidate () then version pane 903 tested
     for i in 0..installed.len {
       let hash = installed[i]

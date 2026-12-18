@@ -380,7 +380,7 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
   }
   let managed = if preparer.tx then true else false
   if requested == files.Create && !ap.equal selected.entry files.creating then return fs.Conflict
-  let program = if tested then take (ref preparer) else if requested == files.Create && !ap.equal files.creating files.source then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
+  let program = if tested then take (ref preparer) else if requested == files.Create && files.pinned then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
   let prepared = if program then true else false
   if !prepared && (managed || tested) then return fs.Unavailable
   let count = if testing && trial.origin.id != 0 then 2 else 1
