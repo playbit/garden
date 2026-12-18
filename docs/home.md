@@ -1429,6 +1429,39 @@ Closing a [window](../src/sys/home/frame.g) drains that view's input
 and checks the save before releasing its owner. Other windows remain
 available from the Window menu even when fully covered.
 
+**Devices and offline access.** In the Drawings workspace, choose
+**Go → Devices → Offline Drawings**. The list counts each local drawing
+once. Aliases follow the target. **Keep Offline** on an on-demand drawing
+asks Source to install the saved revision and its assets. This applies to
+every drawing using that hash. It gives the program no file grant and
+opens no window. **Open** still checks the selected file and revision.
+
+```mermaid
+flowchart LR
+  F["Personal · Cypress Cove"] -->|Saved program hash| S[Source status]
+  S -->|On demand| K[Keep Offline]
+  K -->|Install exact revision| S
+  S -->|Installed| D[Verify OpenFile declaration]
+  D -->|Matches and file usable| O[Available offline]
+  D -->|Different declaration| I[Incompatible program]
+  A[Account presence] --> I[Instances]
+```
+
+Availability describes the last saved file on this local volume. Home
+checks that the installed program accepts the exact OpenFile declaration.
+An on-demand program may still need data on first use. A cached executable
+alone is insufficient. A failed check, unreadable file or unresolved
+conflict does not count as available. Source changes invalidate the check
+even when a reply is in flight. **Check Again** rereads program status.
+
+The local workspace has no device enrollment service. [Account presence](../src/std/instances.g)
+describes boots and can change without changing Personal. It supplies
+neither permission nor a sync receipt. [Link](concurrency.md#across-two-instances)
+reachability, [filesystem membership and retained bodies](file_system_plan.md#offline-founding)
+and [unlocked enrollment credentials](vault_plan.md#offline-space-credentials)
+remain distinct inputs for a paired Space. Home has no remote copy to
+report for this volume.
+
 **Offline saves.** A listing checks the [filesystem](file_system.md#5-offline-facts-and-the-visible-namespace)
 for competing body assignments. The private volume can read both saved
 bodies and the latest body assignment their authors both observed.

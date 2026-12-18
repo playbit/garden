@@ -1,0 +1,54 @@
+GUEST := $(B)/native/guest
+ifeq ($(TARGET),web)
+COMPILERS := browser
+COMPILER_SDK := $(GUEST)
+else
+COMPILERS := normal small
+COMPILER_SDK := $(GUEST) _build/web/native/guest
+endif
+.PHONY: guest-input guest-compiler
+guest-input: linker-input $(B)/native/target.bin
+	@mkdir -p $(GUEST)
+	@python3 tests/compiler/source.py sdk $(GUEST)
+	@$(APP_CC) -c $(GUEST)/sdk.S -o $(GUEST)/sdk.o
+
+# The Mac runner also cross-links the web profile. A second build of
+# the compiler checks T invalidation. Chromium uses only the web ISA.
+guest-compiler: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
+	@mkdir -p $(GUEST)
+	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.main > $(GUEST)/guest.c
+	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c apps/source.c -o $(GUEST)/source.o
+	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
+	@$(APP_CC) $(SOURCE_INCLUDE) -c tests/compiler/late.c -o $(GUEST)/late.o
+	@set -eu; d=$(GUEST); \
+	for version in $(COMPILERS); do \
+	  flag=; if test "$$version" = small; then flag=-Os; fi; \
+	  $(APP_CC) $$flag -Dcell_starts_itself=native_starts_itself -Dcell_main=native_main -c $$d/guest.c -o $$d/guest.o; \
+	  $(OBJCOPY) --remove-section=.garden.program $$d/guest.o; \
+	  for sdk in $(COMPILER_SDK); do \
+	    if test "$$sdk" != $(GUEST) && test "$$version" = small; then continue; fi; \
+	    $(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $$d/guest.o $$d/export.o $$d/late.o $$d/source.o $$sdk/sdk.o -o $$sdk/$$version.elf; \
+	    $(OBJCOPY) -O binary $$sdk/$$version.elf $$sdk/$$version.bin; \
+	  done; \
+	done
+
+# Build the same grant service as the web image with its existing musl
+# sysroot. No compiler or linker from Linux is needed for this test.
+ifeq ($(TARGET),web)
+.PHONY: guest-browser
+guest-browser: guest-compiler $(B)/bedrock $(B)/cell-launcher $(B)/obj/apps/init.o
+	@$(APP_LANG) build $(APP_SRC) sys.gateway.main > $(GUEST)/gateway.c
+	@$(APP_CC) -c $(GUEST)/gateway.c -o $(GUEST)/gateway.o
+	@$(APP_LD) $(APP_OBJS) $(GUEST)/gateway.o -o $(GUEST)/gateway.elf
+	@$(OBJCOPY) -O binary $(GUEST)/gateway.elf $(GUEST)/gateway.bin
+	@$(APP_LD) $(APP_OBJS) $(B)/obj/apps/init.o -o $(GUEST)/init.elf
+	@$(OBJCOPY) -O binary $(GUEST)/init.elf $(GUEST)/init.bin
+	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
+	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections \
+	  -B$(MUSL_CROSS_ROOT)/../phony $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
+	  -Wl,--gc-sections linux/compiler/service.c linux/compiler/confine.c lib/sha256.c -o $(GUEST)/cc-service
+endif
+
+# Record the high water mark of each compiler child in the private image.
+_build/native/measure-bedrock: tests/compiler/rss.c tests/compiler/source.mk $(BEDROCK_OBJS)
+	@$(CC) $(BEDROCK_FLAGS) -I$(B) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $< $(filter-out $(B)/obj/bedrock/task.o,$(BEDROCK_OBJS)) -o $@

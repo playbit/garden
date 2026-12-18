@@ -1,3 +1,4 @@
+-- run: co_tail: ok
 -- A small invocation of the same coroutine must leave room for both a
 -- Memory object and another large stack while it waits on its live prefix.
 const BIG int = 3 * 1024 * 1024

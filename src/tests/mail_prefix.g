@@ -1,3 +1,4 @@
+-- run: mailprefix: exactly two record sizes, zero extension and checked attachments
 -- A counted C-wire receiver can choose two exact sizes for a fixed record.
 -- Its zero extension still goes through the ordinary type and grant checks.
 type Record = rec value u64, reply opt wchan int, tail u64

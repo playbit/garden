@@ -1,7 +1,7 @@
 -- expect: ok
 -- run: 3
 -- run: 3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true
--- run: 30 4 2 -3 255
+-- run: 30 4 2 -3 255 0
 -- Everything fixed-size that A4 emits (docs/lang_plan.md A4): rec, enum
 -- with match, opt narrowed by if, assert, if let and match, two results,
 -- globals with and without an initializer, arr n T with indexing, a slice and

@@ -1,6 +1,6 @@
 #!/bin/sh
-# tools/build-app.sh <app>: one app's binary from its source, and nothing
-# else (AGENTS.md section 4). An app is a C source relative to the
+# tools/build-app.sh <app>: build one app and, for G, its direct requirements
+# (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
 # names it, <namespace>.main (docs/lang.md 2); its
@@ -187,14 +187,27 @@ trap 'exit 1' HUP INT TERM
 
 if [ -n "$program" ]; then
   source=$tmp/$name.g.c
-  "$APP_LANG" build "$tree" "$program" > "$source"
+  "$APP_LANG" build "$tree" "$program" "$tmp/app.deps" > "$source"
 fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
 if [ -z "$program" ]; then
   python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
 else
-  mv -f "$tmp/app.bin" "$binary"
+  # Serialize the two renames across concurrent builds of the same app.
+  python3 - "$tmp" "$binary" <<'PYTHON'
+from fcntl import flock, LOCK_EX
+from pathlib import Path
+import os
+import sys
+
+work, target = map(Path, sys.argv[1:])
+directory = os.open(target.parent, os.O_RDONLY)
+flock(directory, LOCK_EX)
+(work / "app.deps").replace(target.with_suffix(".deps"))
+(work / "app.bin").replace(target)
+os.close(directory)
+PYTHON
 fi
 # The whole build made this binary from an executable it keeps, and takes
 # a binary newer than that for done. This binary is newer and may be of a

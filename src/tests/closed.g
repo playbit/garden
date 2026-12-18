@@ -4,6 +4,7 @@
 -- failed check, then the fault record; the run ends.
 -- run: closed: sending on a closed channel
 -- run: main:4 send on a closed channel
+-- run: (a fault record)
 
 fn main = {
   let tx, rx = channel int 1

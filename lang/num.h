@@ -19,6 +19,9 @@
  * first point, as strtod's does. */
 double num_parse(const char* s, uint32_t len);
 
+/* As num_parse, rounded directly to binary32. */
+float num_parse32(const char* s, uint32_t len);
+
 /* v as the bytes snprintf(out, NUM_G17_MAX, "%.17g", v) writes on the Mac,
  * NUL-terminated in out, which holds NUM_G17_MAX bytes; the length without
  * the NUL. The 17 digits are the exact value's, rounded half to even. Every

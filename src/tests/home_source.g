@@ -1,3 +1,7 @@
+-- run: home_source: concluded thread withdrew only the unsent source request
+-- run: home_source: a thread query survived a 35-message save
+-- run: home_source: old and current AP source links resolved
+
 -- Show Source for an installed cell across old and current source graphs.
 
 -- The AP header straddles two records after both ordinary Home buffers would fill.
@@ -66,6 +70,7 @@ fn main = {
   reusedslot ()
   runtimebuilt ()
   launches ()
+  availability ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -321,4 +326,56 @@ fn fragmented = {
   assert complete && home.requests == 0
   home.close port
   print "home_source: a thread query survived a 35-message save\n"
+}
+
+-- Presence changes cannot create a replica. A completed status read
+-- belongs to the exact program and the catalog it was requested for.
+fn availability = {
+  use sys.home sys.home.devices sys.home.real sys.home.files sys.home.data sys.fs.shared
+  let a = sha256 "Sketch"
+  let b = sha256 "other revision"
+  real.nasks = 0
+  files.listed = true
+  push files.rows files.Entry { id = 1, program = a }
+  push files.rows files.Entry { id = 2, program = a }
+  push files.rows files.Entry { id = 3, program = b }
+  push files.rows files.Entry { id = 4, program = a, conflict = true }
+  push files.rows files.Entry { id = 5, desktop = true, target = 2 }
+  let tx, _ = channel files.Action 1
+  files.requests = Some tx
+  devices.refresh ()
+  devices.advance ()
+  let old = real.asks[0]
+  assert real.nasks == 1 && old.kind == real.AskStatus
+  real.told std.gateway.ShareChanged
+  devices.checked old 0 "installed 0 objects"
+  assert devices.state 0 == devices.Checking
+  real.nasks = 0
+  devices.advance ()
+  devices.checked real.asks[0] 0 "on-demand 0 objects"
+  assert devices.state (files.original 5) == devices.OnDemand
+  devices.advance ()
+  assert real.nasks == 2 && data.same real.asks[1].where (shared.hex b)
+  devices.checked real.asks[1] 0 "installed 0 objects"
+  assert devices.state 2 == devices.Verifying
+  devices.advance ()
+  assert real.nasks == 3 && real.asks[2].kind == real.AskOpener && data.same real.asks[2].where (shared.hex b)
+  var reply = buffer 512 byte
+  data.addtext (ref reply) (shared.hex b)
+  push reply 32
+  data.addtext (ref reply) (shared.hex (sourceof std.open_file.OpenFile))
+  push reply 10
+  devices.checked real.asks[2] 0 reply
+  assert data.same (devices.summary ()) "1 of 4 available offline"
+  var peers = std.instances.View { online = 1, count = 3 }
+  peers.ids[1][0] = 1
+  peers.ids[2][0] = 2
+  home.members peers
+  assert data.nmachines == 3
+  home.members { }
+  assert data.nmachines == 1 && data.same (devices.summary ()) "1 of 4 available offline"
+  assert data.same (devices.label 3) "Needs review"
+  assert devices.retention 0 "published 0 objects" == devices.Missing
+  assert devices.retention (-1) "installed 0 objects" == devices.Unknown
+  print "home_source: presence, retained revisions and review state are independent\n"
 }

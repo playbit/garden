@@ -106,6 +106,13 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `sys.quic.main` build to `_build/apps/gardenap.g.bin` and
 `_build/apps/quicprovider.g.bin`.
 
+The host build also writes a sibling `.g.deps` file. For a separate
+build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
+The first line gives the program and structural boot hashes. Each subsequent
+line names a direct requirement as `prog <code hash> <name>` or
+`binary <content hash> <name>`. These are build outputs for host preparation.
+The executable and its trailer stay unchanged.
+
 With a running instance whose source graph contains the program,
 `_build/garden src build tests.hello.main` writes the checked binary to
 `_build/source/<sha256>.bin` and prints its absolute path. An installed
@@ -395,9 +402,48 @@ and a thread query during a 35-message namespace save.
 
 ## Keep a development Garden on this Mac
 
-For a disposable installation that boots the editable desktop, follow
-[Boot Home from a local G root](#boot-home-from-a-local-g-root).
-Keep existing development profiles on the binary boot.
+### Use an installed development desktop
+
+After `gmake`, run `./run.sh dev installed`. Start with `GARDEN_PROFILE`
+unset for a separate profile in `~/.garden-dev-installed`, or set it to a
+new directory outside the checkout. Keep existing profiles on their
+current boot. This command does not import a previous development disk.
+
+The first launch imports a copy of `src/`, starts `main` and `upstream`
+together, stages `sys.garden.main` and activates it. Setup waits for the
+desktop to confirm and the temporary VM to stop before publishing
+`disk.img`. Keep its private `build-cache.key` with it. The temporary
+installation reuses an existing key.
+
+Run the same command after a compatible rebuild. The installed system
+chooses what runs. Neither checkout changes nor edits to `main` or a
+draft select a new desktop. Use the [review and choice
+workflow](#boot-home-from-a-local-g-root) to change it. The shipped
+composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
+is a choice in the installed source. Both boots of this profile use 4096 MiB.
+
+```sh
+_build/garden roots -n dev-installed
+_build/garden halt -n dev-installed
+./run.sh dev installed checkout    # checkout binaries on the same disk
+_build/garden halt -n dev-installed
+./run.sh dev installed             # back to the selected system
+```
+
+Both commands accept `background=1`. Leave part of the window visible
+for Home to present its first frame, or use `offscreen=1` for tests.
+Wait for shutdown before restarting.
+An offline or fallback desktop can open without management access. If
+verification fails, check `_build/dev-installed.console`, halt any running
+instance, and restore the matching key and compatible build. The launcher
+never reinstalls over an existing disk. Only the link
+`_build/dev-installed.store.img` lives in the checkout.
+
+`python3 tests/dev-installed.py` exercises first launch, failure and
+retry, key reuse, unavailable compiler access and returning from the
+checkout. It uses a private copy of the runner and a disposable profile.
+
+### Use the checkout desktop
 
 After `gmake`, run `./run.sh dev`. Open Source in Home to edit a program.
 The first launch imports a copy of this checkout's `src/` before opening
@@ -1221,6 +1267,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
+| Experimental native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Runtime measurements](measurements/native-runtime.md) · [App measurements and coverage](measurements/native-qualification.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
@@ -1297,6 +1344,47 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
 
+### Native G compiler
+
+After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
+at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
+Run from the root on Apple silicon. The scripts share build artifacts.
+Run each after the previous one succeeds.
+
+```sh
+python3 -Bu tests/compiler/test.py
+python3 -Bu tests/compiler/runtime.py
+python3 -Bu tests/compiler/program.py
+python3 -Bu tests/compiler/linker.py
+python3 -Bu tests/compiler/source.py
+python3 -Bu tests/source-runtime.py
+```
+
+1. Exercise the SSA evaluator, both runtime revisions and both ISA
+   profiles. Check a native G entry and a C caller. Inspect the linked
+   objects in `_build/native/app/{main,checked}.map`.
+2. Execute the C and native runtime pages and check replacement,
+   rollback and offline restart.
+3. Compare G Hello and its observed ring counts, then the language
+   fixtures and source programs. Check `_build/native/suite/results.json`
+   for each diagnostic, checked input, link, run and resource refusal.
+   Any unsupported operation fails the suite. Only the test parent
+   gets the peer port. The compiler receives read-only Memory and
+   a reply Channel.
+4. Link the same inputs for Mac and web in G. Compare each image with
+   host LLD, check its header and run the Mac scenarios on disposable
+   stores. The [browser test](web.md#compiling-in-the-browser) exercises
+   the web compiler in Chromium.
+5. Exercise the isolated Source build protocol with the native compiler,
+   then compare the installed compiler on the same runtime edit.
+   Both tests use disposable profiles.
+
+Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
+verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
+compares Hello, Home startup and opening Sketch. Both scripts alternate
+the order and print ten pairs after warm-up. Use
+`python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
+
 ### Sketch
 
 In Home, open **Source**, choose **sketch** on **main** and press
@@ -1355,8 +1443,15 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. To use it
-yourself, choose a fresh instance name. Seed Source once from this
+for a keyboard and pointer walkthrough with screenshots. The ordinary
+offline guest has no font origin. **Keep Offline** must report the missing
+assets and leave the open drawing alone. To test successful installation
+through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
+with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
+to the same script. Both runs check that removing the program updates
+all drawings using that revision.
+
+To use it yourself, choose a fresh instance name. Seed Source once from this
 checkout and keep the same instance disk.
 
 ```sh
@@ -1398,7 +1493,7 @@ Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
 window root. **Up** (⌘↑) widens the root by one level. Click the title
 to choose any ancestor. Both keep the same selection. **Go** offers
-Back, Forward and shortcuts to My Garden, Drawings and Desktop.
+Back, Forward and shortcuts to My Garden, Drawings, Desktop and Devices.
 **View** can hide the sidebar or refresh the listing.
 
 Select a drawing and choose **Open in New Window** to inspect it in

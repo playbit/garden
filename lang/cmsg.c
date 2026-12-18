@@ -203,13 +203,10 @@ static uint8_t cross_why(struct emitter* em, uint32_t t, uint32_t* bad) {
     return why;
 }
 
-int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report) {
-    const struct type* x = ty(em, t);
-    char               cb[CX_MAX];
-    char               buf[TYPE_STR_MAX];
-    char               sb[TYPE_STR_MAX];
-    uint32_t           bad = 0;
-    elem[0] = 0;
+int transferable(struct emitter* em, uint32_t t, int report) {
+    char     buf[TYPE_STR_MAX];
+    char     sb[TYPE_STR_MAX];
+    uint32_t bad = 0;
     if (t == TY_ERR) {
         return 0;
     }
@@ -235,6 +232,15 @@ int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report) {
     if (why != 0) {
         return 0;
     }
+    return 1;
+}
+
+int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report) {
+    const struct type* x = ty(em, t);
+    char               cb[CX_MAX];
+    elem[0] = 0;
+    if (!transferable(em, t, report))
+        return 0;
     if (x->kind == TY_ARR) {
         snprintf(elem, CX_MAX, "(int64_t)sizeof(%s)", ctype(em, x->a, cb));
     }
@@ -1129,21 +1135,10 @@ static void view_arg(struct emitter* em, uint32_t a, char* out) {
  * holds it with WRITE, which can change a tag between a check of the
  * bytes and a copy of them. A size that is not the type's is no value and
  * copies nothing. */
-void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
-    uint32_t t = ntype(em, n);
-    uint32_t a = at(em, n)->b;
-    char     v[CX_MAX];
-    char     fn[CX_MAX];
-    char     buf[TYPE_STR_MAX];
-    if (out != NULL) {
-        strcpy(out, "0");
-    }
-    if (t == TY_ERR || ty(em, t)->kind != TY_OPT) {
-        return;
-    }
-    uint32_t elem = ty(em, t)->a;
+bool decode_type(struct emitter* em, uint32_t elem) {
+    char buf[TYPE_STR_MAX];
     if (type_refused(em, elem)) {
-        return;
+        return false;
     }
     if (has_handle(em->st, elem)) {
         refuse(
@@ -1152,7 +1147,7 @@ void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
             "Schema",
             "%s holds a handle, which bytes cannot carry",
             type_str(em->ck, elem, buf));
-        return;
+        return false;
     }
     if (varsize(em, elem) && !slice_message(em->st, elem)) {
         refuse(
@@ -1161,8 +1156,25 @@ void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
             "Actor",
             "decode of a variable-size type, %s",
             type_str(em->ck, elem, buf));
+        return false;
+    }
+    return true;
+}
+
+void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
+    uint32_t t = ntype(em, n);
+    uint32_t a = at(em, n)->b;
+    char     v[CX_MAX];
+    char     fn[CX_MAX];
+    if (out != NULL) {
+        strcpy(out, "0");
+    }
+    if (t == TY_ERR || ty(em, t)->kind != TY_OPT) {
         return;
     }
+    uint32_t elem = ty(em, t)->a;
+    if (!decode_type(em, elem))
+        return;
     while (a != 0 && at(em, a)->next != 0) { /* the type's words, then the bytes */
         a = at(em, a)->next;
     }
@@ -1241,20 +1253,18 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
  * (lang/crtbedrock.c g_events_start) and no event before the first use of the
  * word is lost; the record is the cell's for its life, so a second use
  * does not make another and the drops of its handles reach nothing. */
-void xevents(struct emitter* em, uint32_t n, char* out) {
+bool event_type(struct emitter* em, uint32_t n) {
     uint32_t    t = ntype(em, n);
     int         input = sys_at(builtin_of(em->ck, n))->special == SB_INPUTS;
     const char* word = sys_at(builtin_of(em->ck, n))->name;
     uint32_t*   tag = input ? &em->inputs_tag : &em->frames_tag;
     uint32_t*   type = input ? &em->inputs_type : &em->frames_type;
-    char        cb[CX_MAX];
-    strcpy(out, "0");
     if (t == TY_ERR || ty(em, t)->kind != TY_RCHAN) {
-        return;
+        return false;
     }
     uint32_t msg = ty(em, t)->a;
     if (!sys_record_ok(em, msg, word)) {
-        return;
+        return false;
     }
     if (*tag == 0) {
         *tag = msg_tag(em, msg);
@@ -1271,8 +1281,18 @@ void xevents(struct emitter* em, uint32_t n, char* out) {
             type_str(em->ck, msg, got),
             input ? "input" : "frame",
             type_str(em->ck, *type, want));
-        return;
+        return false;
     }
+    return true;
+}
+
+void xevents(struct emitter* em, uint32_t n, char* out) {
+    strcpy(out, "0");
+    if (!event_type(em, n))
+        return;
+    uint32_t msg = ty(em, ntype(em, n))->a;
+    int      input = sys_at(builtin_of(em->ck, n))->special == SB_INPUTS;
+    char     cb[CX_MAX];
     if (input) {
         eline(
             em,

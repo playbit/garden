@@ -1,3 +1,5 @@
+-- run: clipboard commit: rejected native replacements preserve the previous promise; timeout and release retire matching reads
+
 -- The native adapter can reject a fully staged publication. Use the actual
 -- session dispatcher and its channel messages to drive that boundary.
 fn publish bus ref clipboard_snapshots.Bus, peer int, request u32, id u64 = {

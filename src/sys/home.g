@@ -226,6 +226,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       h.clipboard = Some port
     } else clip.unavailable ()
     sharing.advance ()
+    devices.advance ()
     llm.pump ()
     real.pump g
     if std.ui.due () then {

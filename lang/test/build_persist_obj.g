@@ -1,4 +1,5 @@
 -- expect: ok
+-- run: garden
 -- Roots that are objects of their own (lang.md 3, "Persistent roots";
 -- lang_plan.md A8b): a buffer, a rec holding one with links between its
 -- elements, an arr, a packed enum, an enum one of whose variants holds an

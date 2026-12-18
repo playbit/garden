@@ -25,10 +25,10 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
-def cell_records(name):
+def cell_records(name, build=BUILD):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
-        sock.connect(str(BUILD / (name + ".sock")))
+        sock.connect(str(build / (name + ".sock")))
         sock.sendall(struct.pack("<II", 5, 0))  # AGENT_CELLS
         with sock.makefile("rb") as f:
             result = {}

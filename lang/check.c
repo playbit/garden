@@ -1132,6 +1132,27 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     return ck->errors;
 }
 
+/* Executable reach stops at each prog reference. Its target has its
+ * own checked run. Different names can denote the same code or pin. */
+uint32_t program_requirements(const struct checker* ck, uint32_t* out, uint32_t capacity) {
+    uint32_t count = 0;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (!ck->defs[d].named && !ck->defs[d].binary)
+            continue;
+        uint32_t i = 0;
+        while (i < count
+               && (ck->defs[out[i]].binary != ck->defs[d].binary
+                   || memcmp(ck->program_hash[out[i]], ck->program_hash[d], 32)))
+            i++;
+        if (i < count)
+            continue;
+        if (count == capacity)
+            return UINT32_MAX;
+        out[count++] = d;
+    }
+    return count;
+}
+
 uint32_t check_begin(struct checker* ck, struct unit* u) {
     return begin(ck, u, 0);
 }
