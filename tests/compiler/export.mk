@@ -13,3 +13,7 @@ _build/native/%/control.bin: _build/native/%/control.c _build/guest.ld
 	@$(APP_CC) $(CELL_ISA_FLAG) -c $< -o $(@D)/control.o
 	@$(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T _build/guest.ld $(@D)/control.o -o $(@D)/control.elf
 	@$(OBJCOPY) -O binary $(@D)/control.elf $@
+
+_build/native/lex: tests/compiler/lex.c lang/lex.c lang/lex.h lang/ast.h tests/compiler/export.mk Makefile
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) tests/compiler/lex.c lang/lex.c -o $@
