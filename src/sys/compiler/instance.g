@@ -613,11 +613,14 @@ fn read_type t ref types.Table, ty u32 -> u32 = {
 -- A generic x.len can select a record field or a collection length.
 -- Keep the first decision in the syntax slot. Only differing instances
 -- need an override, even when many aliases reach a large body.
+-- A field contributes five hash bytes. A length contributes one
+-- plus its base, which cannot itself be a length. Allow two words
+-- per two hash bytes, plus one body before duplicate elimination.
 fn selection q ref Queue, t ref types.Table, tree ref types.Source, calls ref buffer u32, node u32, value u32 = {
   if calls.len == 0 then return
   let common = calls[int node]
   if common == 0 then calls[int node] = value else if common != value then {
-    if q.used - tree.nodes.len == 2 * lex.MAX then {
+    if q.used - tree.nodes.len == hash.MAX_BYTES + 2 * lex.MAX then {
       types.fail t "too many field selections"
       return
     }
