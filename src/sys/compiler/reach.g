@@ -5,93 +5,15 @@ type Seen = rec
   first u32,
   origin u32,
   elements u32,
-  start u32,
-  count u32,
   previous u32
-
-type Argument = rec node u32, level int
-type Comparison = rec left Argument, right Argument
-
--- A type letter is a one-based parameter slot. Resolve it at
--- the application that supplied it. A construction instead infers
--- its arguments from values, so it retains its syntax identity.
-fn follow p ref parse.Parser, r ref resolve.Scope, path slice u32, cursor Argument -> Argument = {
-  var pos = cursor
-  while pos.level > 0 {
-    let n = p.nodes[int pos.node]
-    let slot = r.refs[int n.token]
-    if n.kind != parse.NamedType || slot <= 0x80000000 then break
-    let parent = resolve.application p p.nodes[int path[pos.level - 1]]
-    if parent.kind != parse.NamedType then break
-    pos.level = pos.level - 1
-    pos.node = parent.b
-    var i = slot - 0x80000001
-    while i != 0 && pos.node != 0 {
-      pos.node = p.nodes[int pos.node].next
-      i = i - 1
-    }
-  }
-  pos
-}
-
--- A type like Trio T T T can expand the same subtree three
--- times per level. Compare each pair of argument lists once.
-fn compare work ref buffer Comparison, a u32, i int, b u32, j int = {
-  if a == 0 && b == 0 then return
-  for pair in work {
-    if pair.left.node == a && pair.left.level == i && pair.right.node == b && pair.right.level == j then return
-  }
-  push work Comparison { Argument { a, i }, Argument { b, j } }
-}
-
--- A diamond of generic calls can reorder or replace earlier
--- arguments. Compare the arguments still used by the terminal
--- type. Siblings stay at their original level even when a
--- letter leads into an enclosing application.
-fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left slice u32, right slice u32 -> bool = {
-  if left.len == 0 || right.len == 0 then return left.len == right.len
-  if left[0] != right[0] && (p.nodes[int left[0]].kind == parse.Construct || p.nodes[int right[0]].kind == parse.Construct) then return false
-  let x = left[left.len - 1]
-  let y = right[right.len - 1]
-  let a = resolve.application p p.nodes[int x]
-  let b = resolve.application p p.nodes[int y]
-  if a.kind != parse.NamedType || b.kind != parse.NamedType then return x == y
-  if r.refs[int a.token] == 0 || r.refs[int a.token] != r.refs[int b.token] then return false
-  var work = buffer Comparison
-  compare work a.b (left.len - 1) b.b (right.len - 1)
-  var i = 0
-  while i < work.len {
-    var pair = work[i]
-    i = i + 1
-    while pair.left.node != 0 && pair.right.node != 0 {
-      let first = follow p r left pair.left
-      let second = follow p r right pair.right
-      if first.node == 0 || second.node == 0 then return false
-      let u = p.nodes[int first.node]
-      let v = p.nodes[int second.node]
-      if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
-      if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
-      compare work u.a first.level v.a second.level
-      compare work u.b first.level v.b second.level
-      pair.left.node = p.nodes[int pair.left.node].next
-      pair.right.node = p.nodes[int pair.right.node].next
-    }
-    if pair.left.node != pair.right.node then return false
-  }
-  true
-}
 
 -- Scalars of a given kind always select the same printer.
 -- A tuple is identified by its ordered inputs. Each entry extends
 -- a prefix by one input. The first child position also distinguishes
 -- shared nested inputs from separate ones.
-fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind, prefix u32, first u32 -> u32 = {
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, r ref resolve.Scope, kind types.Kind, prefix u32, first u32 -> u32 = {
   var key = r.origin
-  var count = r.levels
-  if kind != types.Invalid && byte kind <= byte types.Cell || kind == types.Prog && p.nodes[int key].kind != parse.Constructor then {
-    key = 0x80000000 | u32 (byte kind)
-    count = 0
-  }
+  if kind != types.Invalid then key = 0x80000000 | u32 (byte kind)
   let i = int arg.callee - 1
   let head = s.definitions[i].mark
   var old = head
@@ -100,11 +22,9 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
     let entry = seen[int id - 1]
     old = entry.previous
     if entry.parameter != arg.parameter || entry.prefix != prefix || entry.first != first || entry.origin != key || entry.elements != r.elements then continue
-    let start = int entry.start
-    if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return id
+    return id
   }
-  push seen Seen { arg.callee, arg.parameter, prefix, first, key, r.elements, u32 paths.len, u32 count, head }
-  for j in 0..count { push paths r.applications[j] }
+  push seen Seen { arg.callee, arg.parameter, prefix, first, key, r.elements, head }
   s.definitions[i].mark = u32 seen.len
   u32 seen.len
 }
@@ -113,17 +33,20 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
 -- can reach different result positions at two sites in one caller.
 fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
   var inputs = buffer resolve.Input
+  trim paths
+  var levels = 0
   let before = u32 seen.len
   var prefix = u32 0
   var node = arg
   var depth = chain.len
   var i = 0
   loop {
-    let kind = resolve.value_kind r b s p input node args chain[0..depth] true
-    let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs
-    prefix = remember s p input seen paths arg r kind prefix first
+    let kind = resolve.value_kind r b s p input node args chain[0..depth] true levels
+    let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs paths
+    prefix = remember s seen arg r kind prefix first
     if i == inputs.len then return prefix > before
-    node = bind.Argument { value = inputs[i].node, application = inputs[i].application }
+    node = resolve.resume r inputs[i] paths[0..paths.len]
+    levels = inputs[i].count
     depth = inputs[i].depth
     i = i + 1
   }
@@ -163,7 +86,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth] false)
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth] false 0)
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue

@@ -10,7 +10,11 @@ type Task = rec op Op, id u32
 -- a projection reaches a specific formal parameter.
 type Cursor = rec first u32, end u32, next u32
 
-type Input = rec node u32, depth int, application u32
+type Input = rec
+  node u32,
+  depth int,
+  start int,
+  count int
 
 const LOCALS int = 4096
 
@@ -30,7 +34,6 @@ type Scope = rec
   origin u32,
   elements u32,
   whole u32,
-  supplier u32,
   remaining int,
   applications arr 64 u32,
   levels int,
@@ -192,7 +195,9 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
   }
   if depth == 0 && p.nodes[int out].next != 0 then {
     r.whole = out
-    r.supplier = site
+    if r.levels == r.applications.len then return 0, top
+    r.applications[r.levels] = site
+    r.levels = r.levels + 1
     r.origin = 0
     return 0, top
   }
@@ -366,23 +371,19 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   0, depth
 }
 
--- A later caller can still select a field or index an element.
--- Compare the result arguments, substituted at this call, so
--- equivalent wrappers do not contribute paths of their own.
+-- Visit the arguments of the terminal type with the enclosing
+-- substitutions still in effect. An inferred construction supplies
+-- the bindings for its own parameters. An explicit application
+-- supplies the arguments as written in its parent.
 fn delayed r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, remaining int = {
   if r.levels == 0 then return
-  let site = p.nodes[int r.applications[0]]
-  if (site.kind == parse.Call || site.kind == parse.Construct) && r.levels == 2 && p.nodes[int r.applications[1]].kind == parse.NamedType then {
-    r.whole = p.nodes[int r.applications[1]].b
-    r.supplier = r.applications[0]
-    r.levels = 0
-  } else if site.kind == parse.Call then r.whole = site.b else if site.kind == parse.Construct then {
+  let site = p.nodes[int r.applications[r.levels - 1]]
+  if site.kind == parse.Construct then {
     let member = declaration b s p input site
-    if member != 0 && r.levels == 1 then {
-      r.whole = p.nodes[int s.definitions[int member - 1].node].b
-      r.supplier = r.applications[0]
-      r.levels = 0
-    } else r.whole = site.a
+    if member != 0 then r.whole = p.nodes[int s.definitions[int member - 1].node].b
+  } else {
+    r.whole = site.b
+    r.levels = r.levels - 1
   }
   r.remaining = remaining
 }
@@ -432,17 +433,16 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
 -- nonliteral arm. Keep it if every other arm jumps.
 -- A forwarded sequence is identified by its dimensions
 -- and projected element, independent of wrapper call sites.
-fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool -> types.Kind = {
+fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameter = 0
   r.origin = 0
   r.elements = 0
   r.whole = 0
-  r.supplier = 0
   var selectors = arr 64 u32
   var alternatives = buffer u32
   var pending = 0
   var remaining = chain.len
-  r.levels = 0
+  r.levels = levels
   if start.application != 0 then {
     r.applications[0] = start.application
     r.levels = 1
@@ -626,7 +626,8 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
-          if depth == 0 && replay && !lex.same word "cap" then {
+          if depth == 0 && replay then {
+            if lex.same word "cap" then return types.Cap
             r.elements = r.elements + 1
             id = if n.kind == parse.Fixed then n.b else n.a
             continue
@@ -705,34 +706,50 @@ fn printer kind types.Kind -> str = match kind {
   _ => ""
 }
 
--- A whole tuple has no selector yet. Trace its inputs in the
--- caller that supplied it. A repeated local can lead to the same
--- tuple twice. Visit each input once at a given caller depth.
-fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input -> u32 = {
+-- Identical inputs inside one argument can share a subtree.
+-- Keep their substitution paths only until the argument has been
+-- visited. The replay key itself contains just the projected types.
+fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input, paths ref buffer u32 -> u32 = {
   for i in 0..inputs.len {
-    if inputs[i].node == r.whole && inputs[i].depth == r.remaining && inputs[i].application == r.supplier then return u32 (i + 1)
+    let old = inputs[i]
+    if old.node != r.whole || old.depth != r.remaining || old.count != r.levels then continue
+    var j = 0
+    while j < old.count && paths[old.start + j] == r.applications[j] { j = j + 1 }
+    if j == old.count then return u32 (i + 1)
   }
   let first = u32 inputs.len + 1
+  let start = paths.len
+  for j in 0..r.levels { push paths r.applications[j] }
   var node = r.whole
   while node != 0 {
-    push inputs Input { node, r.remaining, r.supplier }
+    push inputs Input { node, r.remaining, start, r.levels }
     node = p.nodes[int node].next
   }
   first
+}
+
+fn resume r ref Scope, item Input, paths slice u32 -> bind.Argument = {
+  for j in 0..item.count { r.applications[j] = paths[item.start + j] }
+  bind.Argument { value = item.node }
 }
 
 fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, value bind.Argument -> u64 = {
   var args = buffer bind.Argument
   var empty = buffer Cursor
   var inputs = buffer Input
+  var paths = buffer u32
+  var levels = 0
   var mask = u64 0
   var i = 0
   var node = value
   loop {
-    let _ = value_kind r b s p input node args[0..0] empty[0..0] true
-    if r.whole != 0 then { let _ = expand r p inputs } else mask = mask | u64 1 << u64 r.parameter
+    let _ = value_kind r b s p input node args[0..0] empty[0..0] true levels
+    if r.whole != 0 then {
+      let _ = expand r p inputs paths
+    } else mask = mask | u64 1 << u64 r.parameter
     if i == inputs.len then return mask
-    node = bind.Argument { value = inputs[i].node, application = inputs[i].application }
+    node = resume r inputs[i] paths[0..paths.len]
+    levels = inputs[i].count
     i = i + 1
   }
 }
@@ -794,7 +811,7 @@ fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindin
   if first != 0 && id == 0 then return
   id = first
   while id != 0 {
-    let name = printer (value_kind r b s p input { value = id } args[0..0] empty[0..0] false)
+    let name = printer (value_kind r b s p input { value = id } args[0..0] empty[0..0] false 0)
     if name.len != 0 then {
       let target = (bind.lookup b s input name).owner
       reach r s target Head
