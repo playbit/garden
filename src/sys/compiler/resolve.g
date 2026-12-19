@@ -95,11 +95,9 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
   reach r s sym.owner Visit
 }
 
-fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
-  var n = p.nodes[int id]
-  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
-    n = p.nodes[int n.a]
-  }
+fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
+  var n = nodes[int id]
+  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus { n = nodes[int n.a] }
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 
@@ -174,10 +172,14 @@ fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
+-- A returning arm supplies no value. Follow the other arm,
+-- including through nested blocks, before selecting a printer.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
   r.origin = 0
   var selectors = arr 64 u32
+  var alternatives = buffer u32
+  var pending = 0
   var remaining = chain.len
   var params = u32 0
   var actual = u32 0
@@ -204,7 +206,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
-        id = if n.kind == parse.Binary && literal p input n.a && !literal p input n.b then n.b else n.a
+        id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
       }
       parse.Call => {
         let head = p.nodes[int n.a]
@@ -308,7 +310,20 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           id = if n.kind == parse.Fixed then n.b else n.a
         }
       }
-      parse.If | parse.IfLet | parse.Match | parse.Arm => id = n.b
+      parse.If | parse.IfLet => {
+        if n.c == 0 then return types.Invalid
+        let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
+        let other = if reverse then n.b else n.c
+        if pending == alternatives.len then push alternatives other else alternatives[pending] = other
+        pending = pending + 1
+        id = if reverse then n.c else n.b
+      }
+      parse.Return => {
+        if pending == 0 then return types.Never
+        pending = pending - 1
+        id = alternatives[pending]
+      }
+      parse.Match | parse.Arm => id = n.b
       parse.Block => {
         id = n.b
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
@@ -324,7 +339,7 @@ fn printer kind types.Kind -> str = match kind {
   types.Byte | types.U16 | types.U32 | types.U64 => "printuint"
   types.Float | types.F32 => "printfloat"
   types.Bool => "printbool"
-  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View => "printbytes"
+  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View | types.Never => "printbytes"
   _ => ""
 }
 

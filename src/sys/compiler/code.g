@@ -64,6 +64,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
   while top != 0 && t.error.len == 0 && !g.overflow {
     top = top - 1
     let step = work[top]
+    if step.id == 0 then {
+      hash.put g 0
+      continue
+    }
     let n = tree.nodes[int step.id]
     if step.siblings && n.next != 0 then top = instance.save work top Step { n.next, true }
     match n.kind {
@@ -89,6 +93,23 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       parse.Boolean => {
         hash.put g 5
         hash.put g (if tree.input.tokens[int n.token].kind == lex.True then 1 else 0)
+      }
+      parse.If => {
+        hash.put g 27
+        top = instance.save work top Step { n.c, false }
+        top = instance.save work top Step { n.b, false }
+        top = instance.save work top Step { n.a, false }
+      }
+      parse.Return => {
+        hash.put g 38
+        top = instance.save work top Step { 0, false }
+        top = instance.save work top Step { n.a, false }
+      }
+      parse.Unary | parse.Binary => {
+        hash.put g (if n.kind == parse.Unary then 20 else 21)
+        token g (types.spelling tree n)
+        if n.kind == parse.Binary then top = instance.save work top Step { n.b, false }
+        top = instance.save work top Step { n.a, false }
       }
       parse.Field => {
         if calls[int step.id] == 0 then {
