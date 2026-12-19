@@ -1,0 +1,16 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -63,5 +63,5 @@
+ -- The nodes of every scene, NODES a scene at k * NODES, there once the
+ -- scene is made (make).
+-global nodes buffer 28672 Node = buffer 28672 Node
++global nodes buffer 28672 Node
+
+ -- The first of each scene's roots, 0 for none.
+@@ -1298,5 +1298,5 @@
+ type Style = rec fields u32, color u64, source arr 4 f32
+
+-global styles arr 57344 Style = arr 57344 Style
++global styles arr 57344 Style
+
+ -- The node of a scene the pointer is on, and the one a button holds,

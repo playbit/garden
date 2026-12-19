@@ -1,0 +1,23 @@
+--- a/bedrock/cell.c
++++ b/bedrock/cell.c
+@@ -60,6 +60,20 @@
+     }
+     if (c->output_len > sizeof c->output || n > sizeof c->output - c->output_len) {
+         bedrock_die("bug: a bounded WRITE overflowed its output queue");
++    }
++    /* Study image only. Include RAM obtained after startup for G data
++     * stacks, excluding block zero and the separate boot block. */
++    if (n >= 4 && (memcmp(bytes, "payl", 4) == 0 || memcmp(bytes, "ink ", 4) == 0
++                  || (n >= 19 && memcmp(bytes, "compositor: frame ", 18) == 0))) {
++        uint64_t present = 0;
++        for (uint32_t u = 1; u < c->ram_next && u < SYS_RAM_BLOCKS_MAX; u++) {
++            present += SYS_BLOCK_SIZE - room_shared_absent(c->ram + u * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
++        }
++        say(c, "resident pages ");
++        print_u64(BEDROCK_STDERR, present / SYS_PAGE_SIZE);
++        print_str(BEDROCK_STDERR, " RAM blocks ");
++        print_u64(BEDROCK_STDERR, c->ram_next);
++        print_str(BEDROCK_STDERR, "\n");
+     }
+     log_chunk(c, bytes, n, false);
+     memcpy(c->output + c->output_len, bytes, n);
