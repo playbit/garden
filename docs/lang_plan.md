@@ -111,9 +111,10 @@ and sharing is invisible to the program.
 
 I want to change how my window manager arranges windows. I edit its
 source in Garden, build it and replace it while two clients keep running.
-I can also extend the scene protocol by changing the G definitions its
-participants use. Neither edit should require a new SDK or invalidate
-the build of an unrelated filesystem. The same freedom should extend
+I can [extend the scene protocol](m4.md#outline-and-state-changes) in G
+and keep using a client built before the extension. Neither edit should
+require a new SDK or invalidate the build of an unrelated filesystem.
+The same freedom should extend
 to building my own filesystem, database, network protocol or editor.
 
 #### Move the behavior to its owner
