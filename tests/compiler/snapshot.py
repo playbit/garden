@@ -2066,6 +2066,7 @@ def bad_bindings(peer):
             (b"f (fn -> ref T) = { }", b" = {\n  var x = 1\n  @take { return x }\n}", "wrong return type"),
             (b"f (fn int) = f 1", b" = @take { a b => }", "wrong number of block parameters"),
             (b"f (fn int) = f 1", b" = @take { a => }", "unused binding"),
+            (b"f (fn int) = f 1", b" = @take { a => true }", "discarded result"),
             (b"f (fn int) = f 1", b" it int = @take { }", "name already bound"),
             (b"f (fn T) = { }", b" = @take { }", "unknown block parameter type"),
             (b"f (fn) = f ()", b" = @take { return from take }", "not the enclosing function"),
@@ -2108,6 +2109,16 @@ def bad_bindings(peer):
     # A generic parameter may acquire a function type at specialization.
     fake = b"\x01fn fake -> (fn) = loop { }\n"
     factory = group(member(b"fake", fake))
+    # Only f consumes a literal, regardless of its position after substitution.
+    for params, args in ((b"x T, f (fn)", b"(@fake ()) { @main () }"),
+                         (b"f (fn), x T", b"{ @main () } (@fake ())")):
+        helper = b"\x01fn take " + params + b" = f ()\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main = @take " + args + b"\n"
+        entry = group(member(b"main", source, (b"fake", digest(factory)), (b"main", bytes(32)),
+                             (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper, factory, fake)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "recursive call")
     helper = b"\x01fn take x T, a (fn), b (fn), c (fn), d (fn) = d ()\n"
     callee = group(member(b"take", helper))
     source = b"\x01fn main = @take (@fake ()) { } { } { } { }\n"
@@ -2727,6 +2738,8 @@ def instances(peer):
     hashes = {}
     runtime_rows = {}
     hashed_instances = 0
+    deep = "const N0 int = 1\n" + "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+    deep += "type Job = rec data arr N63 byte\ntype Queue = wchan Job\n"
     # A shared tuple can have more paths than tokens. None feeds a printer.
     quiet = "let x0 = Some (loop { }); "
     quiet += "".join(f"let x{i}, _ = {{ {{ x{i-1}, x{i-1} }}, 0 }}; " for i in range(1, 18))
@@ -3822,6 +3835,13 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_it", deep + "fn invoke f (fn bool) = f true\nfn main x Queue = invoke { print it }"),
+                ("callback_name", deep + "fn invoke f (fn int, bool) = f 1 true\nfn main x Queue = invoke { _ flag => print flag }"),
+                ("callback_alias", deep + "type Show = (fn bool)\nfn invoke f Show = f true\nfn main x Queue = invoke { print it }"),
+                ("callback_input", deep + "fn invoke f (fn T), y T = f y\nfn main x Queue = invoke { print it } true"),
+                ("callback_result", deep + "fn invoke f (fn -> bool) = print (f ())\nfn main x Queue = invoke { true }"),
+                ("callback_replay", deep + "fn invoke f (fn -> T) = print (f ())\nfn main x Queue = invoke { true }"),
+                ("callback_output", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { true })"),
                 ("print_forward_letter", "fn main = print true"),
                 ("print_cell_draft", 'type Item = rec a int\nfn work x Item = { }\nfn main = print "literal"'),
                 ("print_lower_unit", 'fn main = print "literal"'),
@@ -3876,6 +3896,9 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
+            elif label.startswith("callback_"):
+                # Only the selected printer warms N0 before Queue hits the depth limit.
+                prelude.write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
             elif label == "print_cell_draft":
@@ -3909,7 +3932,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
+            compare_code = label.startswith("callback_") or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
                                      "ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",

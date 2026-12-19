@@ -1845,10 +1845,14 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, pla
 -- letter even when two bindings have the same type.
 -- A printer letter in a type expression can stand for none even
 -- though its parameter stays symbolic. Reserve zero for missing names.
+-- Only a block in the declared signature consumed a literal.
 fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse.Node, locals ref arr resolve.LOCALS Local, ordinals ref arr 26 u32 -> int = {
   var formal = decl.a
   var count = 0
   var blocks = 0
+  var bound = 0
+  let signature = if fnc.arity == 0 then fnc.signature else types.declared t tree decl
+  var written = t.items[int signature].a
   var param = t.items[int fnc.signature].a
   while param != 0 {
     let item = t.items[int param]
@@ -1859,16 +1863,19 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
         types.fail t "more than 4 block parameters"
         return 0
       }
-      locals[count].block = fnc.blocks[blocks]
       blocks = blocks + 1
+      if (outer t t.items[int written].a).kind == types.Function then {
+        locals[count].block = fnc.blocks[bound]
+        bound = bound + 1
+      }
     }
+    written = t.items[int written].b
     formal = p.next
     count = count + 1
     param = item.b
   }
   for i in 0..t.letters.len { t.letters[i] = 0 }
   if fnc.arity != 0 then {
-    let _ = types.declared t tree decl
     for i in 0..t.variables.len {
       let name = parse.spelling tree.input (int t.variables[i])
       if name.len == 1 && lex.upper name[0] then {
@@ -2032,7 +2039,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     let output = result t (unnamed t item.a)
     var returned = access
     returned.writable = false
-    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value returned then types.fail t "wrong block result"
+    if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.fail t "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
     if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
@@ -2931,6 +2938,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
+          if depth != 0 && stack[depth - 1].callbacks && t.items[int frame.param].kind == types.Unit then discard t tree value
           for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
