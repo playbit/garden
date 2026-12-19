@@ -2652,6 +2652,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       continue
     }
     let f = q.functions[i]
+    if tree.definitions[int f.member].unresolved then {
+      types.fail t "unresolved source name"
+      return
+    }
     q.functions[i].first = sites.len
     let start_slot = q.used
     body q t tree f b s sites calls pins None
