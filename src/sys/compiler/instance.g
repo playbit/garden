@@ -23,11 +23,17 @@ const BUCKETS int = 4096
 -- Function instances and their literal blocks share one call graph.
 -- Only functions have code identities. A block belongs to the syntax
 -- of its enclosing function, but its calls originate at its own vertex.
-type Vertex = rec last u32, color byte
+-- A function points to its first block argument. Sibling blocks
+-- share the call site and the vertex where they were written.
+type Vertex = rec
+  site u32,
+  parent u16,
+  first u16,
+  last u32,
+  color byte
 
 type Queue = rec
   clock u32,
-  current u32,
   active u32,
   count int,
   edge_count int,
@@ -110,10 +116,10 @@ fn call q ref Queue, t ref types.Table, edges ref buffer Call, node u32, f Funct
 -- instance worklist for the edge cursors (lang/check.c check_cycles).
 type Visit = rec index u32, end u32
 
-fn cycles q ref Queue, t ref types.Table, tree ref types.Source, edges slice Call = {
+-- A repeated literal in an unused callback can point back
+-- to itself. Only a cycle through a function is recursion.
+fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges slice Call = {
   var stack = buffer Visit
-  var graph = buffer Vertex
-  for _ in 0..q.count { push graph Vertex { } }
   var previous = buffer u32
   for edge in edges {
     if edge.caller == 0 then push previous 0 else {
@@ -122,7 +128,7 @@ fn cycles q ref Queue, t ref types.Table, tree ref types.Source, edges slice Cal
       v.last = u32 previous.len
     }
   }
-  for root in 0..q.count {
+  for root in 0..graph.len {
     if graph[root].color != 0 then continue
     var depth = save stack 0 Visit { u32 root, graph[root].last }
     while depth != 0 {
@@ -141,8 +147,16 @@ fn cycles q ref Queue, t ref types.Table, tree ref types.Source, edges slice Cal
       let dest = u32 edge.destination - 1
       let color = graph[int dest].color
       if color == 1 then {
-        types.fail t "recursive call"
-        return
+        var i = depth
+        while i > 0 {
+          i = i - 1
+          let v = stack[i].index
+          if graph[int v].site == 0 then {
+            types.fail t "recursive call"
+            return
+          }
+          if v == dest then break
+        }
       }
       if color == 0 then {
         if depth == 32768 then {
@@ -1985,6 +1999,8 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
 
 -- A parameter call has a signature but no independently named body.
 -- The caller keeps the written block and its captures.
+-- A function-typed parameter of an uncalled literal has a
+-- signature to check but no block bound to it.
 fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, owner Function = {
   let index = local_slot tree scope tree.nodes[int n.a]
   if index < 0 || (outer t scope[index].ty).kind != types.Function then {
@@ -1992,14 +2008,12 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return
   }
   scope[index].used = true
-  if owner.first_block == 0 || index >= int (types.count t t.items[int owner.signature].a) then {
-    types.fail t "unbound block parameter"
-    return
-  }
   frame.local_call = true
-  var block = owner.first_block
-  for i in 0..index { if (outer t scope[i].ty).kind == types.Function then block = block + 1 }
-  frame.call.vertex = block
+  if owner.first_block != 0 && index < int (types.count t t.items[int owner.signature].a) then {
+    var block = owner.first_block
+    for i in 0..index { if (outer t scope[i].ty).kind == types.Function then block = block + 1 }
+    frame.call.vertex = block
+  }
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -2030,7 +2044,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
 -- all the literal blocks supplied by a call.
 -- Re-entering this literal through its own enclosing instances
 -- closes a cycle. Reuse its first environment for cycle checking.
-fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
+fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
       types.fail t "wrong number of arguments"
@@ -2040,7 +2054,15 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
       if frame.callbacks then q.active = frame.caller
       if frame.call.site == 0 || frame.callbacks then return 0
       frame.caller = q.active
-      if frame.call.first_block == 0 then frame.call.first_block = vertices q t frame.heads
+      if frame.call.first_block == 0 then {
+        let first = vertices q t frame.heads
+        if first == 0 then return 0
+        while graph.len < int first - 1 { push graph Vertex { } }
+        for _ in 0..frame.heads {
+          push graph Vertex { site = frame.node, parent = u16 q.active, first = u16 first }
+        }
+        frame.call.first_block = first
+      }
       frame.heads = 0
       frame.callbacks = true
       frame.param = t.items[int frame.call.signature].a
@@ -2069,16 +2091,16 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
     if block && frame.call.site == 0 then {
       if start then types.fail t "spawn with a block argument"
       frame.call.site = frame.node
-      frame.call.parent = q.current
-      var parent = q.current
+      frame.call.parent = q.active
+      var parent = q.active
       while parent != 0 {
-        let enclosing = q.functions[int parent - 1]
+        let enclosing = graph[int parent - 1]
         if enclosing.site == frame.node then {
-          frame.call.parent = enclosing.parent
-          frame.call.first_block = enclosing.first_block
+          frame.call.parent = u32 enclosing.parent
+          frame.call.first_block = u32 enclosing.first
           break
         }
-        parent = enclosing.parent
+        parent = u32 enclosing.parent
       }
     }
     frame.arg = tree.nodes[int frame.arg].next
@@ -2109,7 +2131,9 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     types.fail t "atomic operation takes an integer"
     return 0
   }
-  if frame.local_call then connect q t edges 0 0 frame.call.vertex else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+  if frame.local_call then {
+    if frame.call.vertex != 0 then connect q t edges 0 0 frame.call.vertex
+  } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
@@ -2179,7 +2203,7 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
 -- A reference already denotes the borrowed value.
 -- The old value determines the integer restriction, even
 -- when only the replacement binds T. Check both operands first.
-fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
+fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -3035,7 +3059,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           continue
         }
         if value != 0 then accept_argument t tree frame value access
-        let wanted = next_argument q t tree frame n start
+        let wanted = next_argument q graph t tree frame n start
         if t.error.len != 0 then return
         if frame.arg != 0 then {
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
@@ -3069,7 +3093,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 -- Discovery order selects the final instance after name erasure.
 -- Hashing needs the full program before separating named children.
 -- Only the executable instance probe filters by the final live set.
-fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int -> bool = {
+fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int -> bool = {
   while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
@@ -3087,7 +3111,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
         if !has_zero t tree (field_type t tree n 0) true then types.fail t "global has no zero value"
       } else {
         let first = sites.len
-        body q t tree { member = member } b s sites calls pins None
+        body q graph t tree { member = member } b s sites calls pins None
         for edge in sites[first..sites.len] {
           if edge.target == 0 then continue
           if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
@@ -3149,10 +3173,10 @@ fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites 
 -- Arithmetic folding establishes the magnitude, not whether the
 -- initializer has the declared type. Check each folded declaration
 -- once, including dependencies already cached by an array bound.
-fn constants q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   for i in 0..tree.definitions.len {
     if t.error.len != 0 then return
-    if t.values[i].state == fold.FOLDED then body q t tree { member = u32 i } b s sites calls pins None
+    if t.values[i].state == fold.FOLDED then body q graph t tree { member = u32 i } b s sites calls pins None
   }
 }
 
@@ -3222,11 +3246,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       return
     }
   }
+  var graph = buffer Vertex
   q.used = calls.len
   var i = 0
   var cursor = 0
   while t.error.len == 0 {
-    if !pending q t tree b s sites calls pins i then {
+    if !pending q graph t tree b s sites calls pins i then {
       if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
       let d = s.definitions[cursor]
       if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then { let _ = program q t tree s cursor }
@@ -3238,20 +3263,20 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       types.fail t "unresolved source name"
       return
     }
-    q.current = u32 (i + 1)
     q.active = f.vertex
+    while graph.len < int f.vertex { push graph Vertex { } }
+    graph[int f.vertex - 1].parent = u16 f.first_block
     q.functions[i].first = sites.len
     let start_slot = q.used
-    body q t tree f b s sites calls pins None
-    q.current = 0
+    body q graph t tree f b s sites calls pins None
     q.active = 0
     q.functions[i].end = sites.len
     selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1
   }
-  constants q t tree b s sites calls pins
+  constants q graph t tree b s sites calls pins
   trim t.variables
-  if t.error.len == 0 then cycles q t tree sites[0..sites.len]
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
   types.normalize t tree start
 }

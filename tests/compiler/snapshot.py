@@ -2742,6 +2742,14 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("block_local", """fn ignore f (fn (fn)) = { }
+fn main = ignore { it () }"""),
+                ("block_enclosing", """fn ignore f (fn) = { }
+fn again f (fn) = ignore { again { } }
+fn main = again { }"""),
+                ("block_self", """fn ignore f (fn) = { }
+fn again f (fn) = ignore { again { f () } }
+fn main = again { }"""),
                 ("ignored_block", """fn ignore f (fn) = { }
 fn main = ignore { main () }"""),
                 ("named_block", """type Unary = (fn int -> int)
@@ -3885,7 +3893,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
+            compare_code = label in ("block_local", "block_enclosing", "block_self",
+                                     "ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
