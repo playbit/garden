@@ -1384,17 +1384,14 @@ static void walk(struct resolver* rs, uint32_t n) {
             bind_names(rs, e->a); /* to the end of the block it is written in */
             break;
         case N_IF:
-            walk(rs, e->a);
-            walk(rs, e->b);
-            rs->local_count = mark;
-            walk(rs, e->c);
-            break;
         case N_IFLET:
             walk(rs, e->a);
-            bind(rs, n);
+            if (e->kind == N_IFLET)
+                bind(rs, n);
             walk(rs, e->b);
             rs->local_count = mark;
             walk(rs, e->c);
+            rs->local_count = mark;
             break;
         case N_MATCH:
             walk(rs, e->a);

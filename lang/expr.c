@@ -709,6 +709,7 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     if (e->c != 0 && !stmt && is_literal(ck, e->b) && !is_literal(ck, e->c)) {
         scope_pop(ck, mark); /* the literal arm last (above) */
         uint32_t et = check_expr(ck, e->c, expected, arms, NULL);
+        scope_pop(ck, mark);
         uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), arms, NULL);
         int      lit = 1;
         return join_arm(ck, join_arm(ck, TY_NONE, &lit, et, e->c), &lit, tt, e->b);
@@ -719,7 +720,8 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
         return TY_UNIT;
     }
     uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), arms, NULL);
-    int      lit = 1;
+    scope_pop(ck, mark); /* an unbraced else can itself be an assert */
+    int lit = 1;
     return stmt ? TY_UNIT : join_arm(ck, join_arm(ck, TY_NONE, &lit, tt, e->b), &lit, et, e->c);
 }
 

@@ -1378,15 +1378,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           if !frame.read || !access.range then lend t frame.expected value access
           access = Access { }
           place = Temporary
-          if frame.arg == n.c then {
-            if frame.narrowed != 0 then {
-              if frame.narrowed > 0 then locals[frame.narrowed - 1].ty = frame.fields
-              frame.narrowed = 0
-              narrowed = narrowed - 1
-            }
-            for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
-            count = frame.mark - 1
+          if frame.narrowed != 0 then {
+            if frame.narrowed > 0 then locals[frame.narrowed - 1].ty = frame.fields
+            frame.narrowed = 0
+            narrowed = narrowed - 1
           }
+          for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
+          count = frame.mark - 1
           if statement then discard t tree value
           if frame.arg != 0 then {
             id = frame.arg
