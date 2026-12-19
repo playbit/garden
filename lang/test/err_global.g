@@ -1,5 +1,6 @@
 -- expect: E020 init:1 Flow a global's initializer suspends
 -- expect: E020 cell:1 Flow a global's initializer suspends
+-- expect: E020 converted:1 Flow a global's initializer suspends
 -- expect: E020 later:1 Flow a global's initializer calls get, which suspends
 -- A global's initializer runs before main, outside every coroutine, so it
 -- may not suspend (lang.md 4, 5): reported by the coroutine pass on a
@@ -16,3 +17,4 @@ global cell int = { let _ = try spawn cell idle; 1; }
 global task int = { let _ = spawn coro get; 1; }
 fn start -> task int = spawn coro get
 global bg task int = start ()
+global converted int = int { yield (); 1 }

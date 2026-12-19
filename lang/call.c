@@ -467,10 +467,10 @@ static uint32_t call_fn(
     } else {
         spawn_add(ck, ck->gnode, g);
     }
-    if (g != 0 && ck->gnode == 0 && ck->def != 0 && ck->defs[ck->def].kind == D_GLOBAL
-        && ck->gnodes[g].init == 0)
-    {
-        ck->gnodes[g].init = ck->def; /* a call no edge records: every cell runs it */
+    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL) {
+        ck->gnodes[g].init = 1;
+        if (!start && !ck->gnodes[g].init_call)
+            ck->gnodes[g].init_call = ck->def;
     }
     return r;
 }
@@ -563,8 +563,11 @@ static void print_edge(struct checker* ck, const char* name) {
     uint32_t none[FN_VARS_MAX] = { 0 };
     uint32_t g = instance_get(ck, d, none, NULL, 0);
     edge_add(ck, ck->gnode, g, 0);
-    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL && !ck->gnodes[g].init)
-        ck->gnodes[g].init = ck->def;
+    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL) {
+        ck->gnodes[g].init = 1;
+        if (!ck->gnodes[g].init_call)
+            ck->gnodes[g].init_call = ck->def;
+    }
 }
 
 /* The gift of sendraw is a Memory capability, which crosses as a READ clone
