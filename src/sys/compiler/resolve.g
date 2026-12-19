@@ -218,6 +218,8 @@ fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first
 -- A generic construction infers the field from its initializer.
 -- A divergent arm supplies no value. Follow the other arm,
 -- including through nested blocks, before selecting a printer.
+-- A leading literal takes its type from the first producing
+-- nonliteral arm. Keep it if every other arm jumps.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
   r.origin = 0
@@ -310,6 +312,26 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         } else if target >= 0x80000000 then {
           id = r.refs[input.tokens.len + token]
           let origin = p.nodes[int id]
+          if origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
+            let arm = p.nodes[int r.refs[input.tokens.len + int origin.token]]
+            if arm.kind != parse.Arm then return types.Invalid
+            if !lex.same (parse.spelling input (int arm.token)) "Some" || p.nodes[int arm.c].a != 0 then {
+              if depth == selectors.len then return types.Invalid
+              selectors[depth] = id
+              depth = depth + 1
+            }
+            id = r.refs[input.tokens.len + int arm.token]
+            continue
+          }
+          if origin.kind == parse.Case then {
+            if origin.b != 0 then return types.Bool
+            if input.tokens[int origin.token].kind == lex.Await then return types.Int
+            if depth == selectors.len then return types.Invalid
+            selectors[depth] = id
+            depth = depth + 1
+            id = origin.a
+            continue
+          }
           if origin.kind == parse.Parameter && (origin.a == 0 || variable input p.nodes[int origin.a]) then {
             if remaining != 0 then {
               remaining = remaining - 1
@@ -328,6 +350,24 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             actual = n.b
             applied = actual
           }
+        }
+      }
+      parse.Enumeration => {
+        if depth == 0 then return types.Invalid
+        depth = depth - 1
+        let binder = selectors[depth]
+        let arm = p.nodes[int r.refs[input.tokens.len + int p.nodes[int binder].token]]
+        if arm.kind != parse.Arm then return types.Invalid
+        let tag = parse.spelling input (int arm.token)
+        var variant = n.a
+        while variant != 0 && !lex.same tag (parse.spelling input (int p.nodes[int variant].token)) {
+          variant = p.nodes[int variant].next
+        }
+        id = p.nodes[int variant].a
+        var name = arm.a
+        while id != 0 && name != 0 && name != binder {
+          id = p.nodes[int id].next
+          name = p.nodes[int name].next
         }
       }
       parse.Record => {
@@ -366,7 +406,22 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         pending = pending - 1
         id = alternatives[pending]
       }
-      parse.Match => id = n.b
+      parse.Match => {
+        id = n.b
+        let first = p.nodes[int id].b
+        if literal p.nodes[0..p.nodes.len] input first then {
+          id = first
+          var arm = n.b
+          while arm != 0 {
+            let value = p.nodes[int arm].b
+            if !literal p.nodes[0..p.nodes.len] input value && supplies p value then {
+              id = value
+              break
+            }
+            arm = p.nodes[int arm].next
+          }
+        }
+      }
       parse.Select => id = n.a
       parse.Arm | parse.Case => {
         if n.next != 0 then pending = instance.save alternatives pending n.next
@@ -745,6 +800,8 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- exactly the bindings introduced inside one lexical scope.
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
+-- Retain the subject and field position for uses after
+-- the pattern leaves scope, including generic payloads.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   while r.top != 0 {
     r.top = r.top - 1
@@ -854,7 +911,14 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       Local => {
         if r.count == r.locals.len then return "too many visible bindings"
         r.locals[r.count] = id
-        r.values[r.count] = if n.kind == parse.For || n.kind == parse.Parameter then id else if n.kind == parse.IfLet then n.a else 0
+        var source = u32 0
+        if n.kind == parse.For || n.kind == parse.Parameter then source = id
+        if n.kind == parse.IfLet then source = n.a
+        if n.kind == parse.Name then {
+          source = r.refs[input.tokens.len + int n.token]
+          if p.nodes[int source].kind == parse.Arm then source = id
+        }
+        r.values[r.count] = source
         r.count = r.count + 1
         continue
       }
@@ -944,6 +1008,17 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         push_task r Visit n.a
       }
       parse.Match => {
+        var arm = n.b
+        while arm != 0 {
+          let item = p.nodes[int arm]
+          if item.a != 0 then r.refs[input.tokens.len + int item.token] = n.a
+          var name = item.a
+          while name != 0 {
+            r.refs[input.tokens.len + int p.nodes[int name].token] = arm
+            name = p.nodes[int name].next
+          }
+          arm = item.next
+        }
         push_task r List n.b
         push_task r Visit n.a
       }
@@ -954,6 +1029,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         push_task r List n.c
       }
       parse.Case => {
+        if n.d != 0 then r.refs[input.tokens.len + int p.nodes[int n.d].token] = id
         push_task r Restore mark
         push_task r Visit n.c
         push_task r Locals n.d

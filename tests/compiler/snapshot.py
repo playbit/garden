@@ -477,6 +477,13 @@ fn stop x bool = loop { print (if x then break else true); break }
 fn skip x bool = loop { print (if x then continue else true); break }
 fn spin x bool = print (if x then loop { continue } else true)
 fn jumps x bool = loop { print (if x then break else continue) }
+fn some_jump x opt bool = loop { print (match x { None => break; Some y => y }); break }
+fn send_jump x wchan int = loop { print (select { default => break; send x 1 ok => ok }); break }
+fn via_jump x opt bool = loop { helper (match x { None => break; Some y => y }); break }
+fn hint_jump x u32 = loop { print (match x { 1 => 1; 2 => break; _ => x }); break }
+fn literal_jump x u32 = loop { print (match x { 1 => 1; _ => break }); break }
+type Switch T = enum Disabled | Enabled on T
+fn tag_jump x Switch bool = loop { print (match x { Disabled => break; Enabled y => y }); break }
 fn matched_jump x int = loop { print (match x { 1 => break; _ => true }); break }
 fn selected_jump x rchan int = loop { print (select { recv x _ => continue; default => true }); break }
 fn match_arg x int = loop { second (match x { 1 => break; _ => continue }) true }
@@ -535,7 +542,8 @@ fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
-                      "stop", "skip", "spin", "jumps", "matched_jump", "selected_jump", "match_arg",
+                      "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
+                      "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
                       "copied", "forwarded", "projected",
