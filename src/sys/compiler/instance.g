@@ -403,6 +403,7 @@ type Frame = rec
   device bool,
   explicit bool,
   atomic bool,
+  raw_send bool,
   order ArmOrder,
   blank bool,
   deadline bool,
@@ -860,6 +861,70 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
+fn mailbox name str -> bool = name.len > 12 && lex.same name[0..12] "std.mailbox."
+
+-- Packet is the declaration in std.mailbox, even if another record
+-- has exactly the same fields. Check the name before using its type.
+fn mailbox_signature t ref types.Table, tree ref types.Source, word str, signature u32 -> u32 = {
+  let letter = types.intern t types.Variable 0 0
+  let boolean = types.intern t types.Bool 0 0
+  let integer = types.intern t types.Int 0 0
+  let octet = types.intern t types.Byte 0 0
+  let bytes = types.intern t types.Array octet 0
+  var args = buffer 4 u32
+  var results = buffer 2 u32
+  if lex.same word "post" then {
+    push args (types.intern t types.Send letter 0)
+    push args letter
+    push results boolean
+  } else if lex.same word "valid" then {
+    push args (types.intern t types.Ref (types.intern t types.Receive letter 0) 0)
+    push results boolean
+  } else if lex.same word "prefetch" then {
+    push args (types.intern t types.Ref (types.intern t types.Receive bytes 0) 0)
+    push args integer
+    push results boolean
+  } else if lex.same word "packets" then {
+    let first = t.items[int signature].b
+    let second = t.items[int first].b
+    let endpoint = t.items[int t.items[int second].a]
+    if endpoint.kind != types.Receive then return 0
+    let packet = t.items[int endpoint.a]
+    if packet.kind != types.Named && packet.kind != types.Alias || packet.b != 0 then return 0
+    let d = tree.definitions[types.member tree.definitions tree.nodes[int packet.a].token]
+    if !lex.same tree.input.source[d.name..d.end] "std.mailbox.Packet" then return 0
+    push args (types.intern t types.Cap (types.capability "Mailbox") 0)
+    push results (types.intern t types.Send bytes 0)
+    push results (types.intern t types.Receive endpoint.a 0)
+  } else {
+    let item = if lex.same word "share" then letter else bytes
+    push args (types.intern t types.Ref (types.intern t types.Send item 0) 0)
+    push args (types.intern t types.Slice octet 0)
+    if lex.same word "submit_many" then {
+      push args integer
+      push args (types.intern t types.View integer 0)
+      push results boolean
+    } else {
+      push results integer
+      if lex.same word "offer" then push results (types.intern t types.Optional (types.intern t types.Cap (types.capability "Mailbox") 0) 0) else if lex.same word "share" then {
+        push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Memory") 0) 0)
+      } else if !lex.same word "submit" then return 0
+    }
+  }
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
+}
+
+-- sendraw accepts only a Memory capability or a sending handle
+-- as a gift. The opt cap Any signature supplies the hint for None.
+fn check_gift t ref types.Table, tree ref types.Source, arg u32, value u32 = {
+  let gift = tree.nodes[int arg]
+  if gift.kind == parse.Name && lex.same (types.spelling tree gift) "None" then return
+  var ty = outer t value
+  if ty.kind == types.Optional then ty = outer t ty.a
+  if ty.kind == types.Send || ty.kind == types.Cap && ty.a == types.capability "Memory" then return
+  types.fail t "expected a Memory or sending handle gift"
+}
+
 -- Ordinary builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
@@ -873,7 +938,12 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
     let bytes = types.intern t types.Slice elem 0
     let dst = types.intern t types.View elem 0
     let boolean = types.intern t types.Bool 0 0
-    if lex.same word "write" then push args bytes else if lex.same word "sha256" then {
+    if lex.same word "sendraw" then {
+      push args (types.intern t types.Cap (types.capability "Channel") 0)
+      push args bytes
+      push args (types.intern t types.Optional (types.intern t types.Cap (types.capability "Any") 0) 0)
+      output = boolean
+    } else if lex.same word "write" then push args bytes else if lex.same word "sha256" then {
       push args bytes
       output = types.intern t types.Fixed elem 32
     } else if lex.same word "std.blit" then {
@@ -961,6 +1031,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
+    frame.raw_send = lex.same word "sendraw"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
@@ -988,7 +1059,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.explicit = resolve.typed_device name
       if frame.explicit then {
         let _ = typed_signature q t tree frame n name ordinals calls
-      } else if !frame.atomic && !lex.same name "std.blit" then types.fail t "expected a direct function call"
+      } else if !frame.atomic && !lex.same name "std.blit" && !mailbox name then types.fail t "expected a direct function call"
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
@@ -2610,6 +2681,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "incompatible argument"
             return
           }
+          if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
           frame.param = item.b
           frame.arg = tree.nodes[int frame.arg].next
         }
@@ -2828,9 +2900,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
     let typed = resolve.typed_device name
-    if !typed && !atomic name && !lex.same name "std.blit" then continue
-    let expected = if typed then device_signature t name else system_signature t q.clock name
-    if types.declared t tree decl != expected then {
+    if !typed && !atomic name && !lex.same name "std.blit" && !mailbox name then continue
+    let sig = types.declared t tree decl
+    if t.error.len != 0 then return
+    let expected = if typed then device_signature t name else if mailbox name then mailbox_signature t tree name[12..name.len] sig else system_signature t q.clock name
+    if sig != expected then {
       types.fail t "wrong builtin signature"
       return
     }
