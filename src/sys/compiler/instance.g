@@ -1250,20 +1250,20 @@ fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 -- A foundation digest belongs to the first statement of a program.
 -- It contributes to the body hash but never selects a binary pin.
-fn foundation t ref types.Table, tree ref types.Source, f Function, decl parse.Node, site u32, args u32 = {
+fn foundation_site t ref types.Table, tree ref types.Source, f Function, decl parse.Node, site u32, args u32 = {
   let sig = t.items[int f.signature]
   let body = tree.nodes[int decl.c]
   let input = t.items[int sig.a]
   if decl.kind != parse.Function || f.arity != 0 || sig.b != 0 || input.b != 0 || !boot.transferable (outer t input.a).kind || body.kind != parse.Block || body.b != site || args == 0 || tree.nodes[int args].next != 0 then {
     types.fail t "bedrock takes one digest as a root function's first statement"
-    return
   }
+}
+
+fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
   var literal = types.operand tree args
   if string_constant tree literal then {
     let d = tree.definitions[fold.declaration tree literal]
     let constant = tree.nodes[int d.node]
-    if !lex.upper (types.spelling tree constant)[0] then types.fail t "a unit must follow a number"
-    let _ = string_type t tree constant
     literal = tree.nodes[int constant.b]
   }
   if literal.kind == parse.String then {
@@ -1278,7 +1278,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
-    types.fail t "expected one declaration name"
+    types.fail t (if lex.same word "binary" then "binary needs a named string constant" else "expected one declaration name")
     return 0
   }
   let node = tree.definitions[index].node
@@ -2538,8 +2538,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
           if head.kind == parse.Name && token == 0 && lex.same word "bedrock" then {
-            foundation t tree fnc decl frame.node n.b
-            value = types.intern t types.Unit 0 0
+            foundation_site t tree fnc decl frame.node n.b
+            if t.error.len != 0 then return
+            id = n.b
+            context = 0
+            depth = save stack depth frame
+            continue
           } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "binary" || lex.same word "sourceof") then {
             value = operand pins s t tree word n.b
             if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
@@ -3077,6 +3081,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               if !fits t frame.param value true then types.fail t "incompatible buffer element"
               value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
             }
+            access = Access { }
+            continue
+          }
+          if lex.same word "bedrock" then {
+            foundation_digest t tree n.b
+            value = types.intern t types.Unit 0 0
             access = Access { }
             continue
           }
