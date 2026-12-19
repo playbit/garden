@@ -813,6 +813,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
     }
   }
+  var captures = arr SLOTS bool
   var first_initializer = f.nb
   for j in i..n {
     let op = input.read data j
@@ -879,6 +880,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if prev == input.MAKE || prev == input.ZERO then continue
       let value = take s
       let dstaddr = aggregate.slot f s p.table.types[op.ty].size
+      captures[dstaddr] = resultaddr != 0 && op.ty == f.result
       if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE || k == input.LEAVE then {
@@ -1027,7 +1029,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if s.failed == 4 then return "operand underflow"
   }
   if s.top != 0 || s.path.current != 0 then return "missing terminator"
-  if f.storage > 0 then aggregate.clears f p
+  if f.storage > 0 then aggregate.copies f p captures resultaddr
   simplify f
   verify f
 }
