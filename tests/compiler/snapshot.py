@@ -432,6 +432,8 @@ fn main = relay (arr 1 bool)""")):
         for label, printer, source in (
                 ("array", "bytes", "fn main = { let rx = std.input.events arr 4 byte; for msg in rx { print msg } }"),
                 ("index", "uint", "fn main m cap Mailbox = { let _, rx = std.mailbox.split arr byte m; for msg in rx { print msg[0] } }"),
+                ("relay", "bool", "fn show rx rchan T = { for msg in rx { print msg } }\n"
+                                  "fn read x T = show (std.input.events T)\nfn main = read true"),
                 ("letter", "bool", "fn read x T = { let rx = std.input.events T; for msg in rx { print msg } }\nfn main = read true")):
             (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                             f"fn print{printer} x T = {{ let _ = binary PIN }}\nfn printflush = {{ }}\n")

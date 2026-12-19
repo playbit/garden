@@ -177,6 +177,7 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
 
 -- Follow the selected result before substituting its letters.
 -- Indexing an arr 1 T result can demand T after leaving the call.
+-- A forwarded channel also depends on its explicit element type.
 fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref arr 64 u32, depth int -> u32, int = {
   let call = p.nodes[int site]
   let member = declaration b s p input p.nodes[int call.a]
@@ -192,7 +193,8 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
       for _ in 0..index { out = p.nodes[int out].next }
     }
   }
-  if depth == 0 && p.nodes[int out].next != 0 then {
+  let d = s.definitions[int member - 1]
+  if depth == 0 && p.nodes[int out].next != 0 || top == 0 && f.c == 0 && typed_device input.source[d.name..d.end] then {
     r.whole = call.b
     return 0, top
   }
