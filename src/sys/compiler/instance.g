@@ -14,6 +14,7 @@ type Function = rec
   previous u32,
   vertex u32,
   live bool,
+  started bool,
   next u32
 
 const BUCKETS int = 4096
@@ -29,8 +30,11 @@ type Vertex = rec
   next u16,
   last u32,
   initializer u16,
-  suspends bool,
+  effects byte,
   color byte
+
+const SUSPENDS byte = 1
+const STARTS byte = 2
 
 type Queue = rec
   clock u32,
@@ -193,7 +197,10 @@ fn earlier s ref snapshot.Snapshot, member u32, prior u32 -> bool = prior == 0 |
 -- until type and cycle checks finish. A literal block has its own
 -- vertex even when written in an initializer.
 fn suspend q ref Queue, graph ref buffer Vertex, t ref types.Table, s ref snapshot.Snapshot = {
-  if q.active != 0 then graph[int q.active - 1].suspends = true else if s.definitions[int t.member].roles & resolve.LIVE != 0 && earlier s t.member q.suspending_global then q.suspending_global = t.member + 1
+  if q.active != 0 then {
+    let v = ref graph[int q.active - 1]
+    v.effects = v.effects | SUSPENDS
+  } else if s.definitions[int t.member].roles & resolve.LIVE != 0 && earlier s t.member q.suspending_global then q.suspending_global = t.member + 1
 }
 
 -- The checker visits the last call first and reserves half the
@@ -206,7 +213,7 @@ type Visit = rec index u32, end u32
 -- coroutine suspends on its own stack.
 -- First-use order is known. Reuse each call's read cursor
 -- for its predecessor in the caller's reverse list.
-fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, q ref Queue, order slice u16 = {
+fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, q ref Queue, scrubbed ref buffer u16, order slice u16 = {
   var initializer = q.suspending_global
   var stack = buffer Visit
   for i in 0..graph.len {
@@ -217,6 +224,7 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
     let edge = edges[i]
     if edge.caller != 0 then {
       let v = ref graph[int edge.caller - 1]
+      if tree.nodes[int edge.node].kind == parse.Prefix then v.effects = v.effects | STARTS
       edges[i].before = v.last
       v.last = u32 (i + 1)
     }
@@ -230,6 +238,11 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
       let end = stack[depth - 1].end
       if end == 0 then {
         graph[id].color = 2
+        if graph[id].site == 0 then {
+          let index = graph[id].parent - 1
+          let f = q.functions[int index]
+          if tree.nodes[int tree.definitions[int f.member].node].flags == 2 then push scrubbed index
+        }
         depth = depth - 1
         continue
       }
@@ -258,11 +271,11 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
         }
         if n.kind != parse.Prefix then stack[depth - 1].end = end
         depth = save stack depth Visit { dest, graph[int dest].last }
-      } else if n.kind != parse.Prefix && graph[int dest].suspends then {
-        graph[id].suspends = true
+      } else if n.kind != parse.Prefix then {
+        graph[id].effects = graph[id].effects | graph[int dest].effects
       }
     }
-    if initializer == 0 && graph[root].suspends then initializer = u32 graph[root].initializer
+    if initializer == 0 && graph[root].effects & SUSPENDS != 0 then initializer = u32 graph[root].initializer
   }
   if initializer != 0 then {
     t.member = initializer - 1
@@ -3541,16 +3554,20 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
       let callee = ref graph[int edge.destination - 1]
       if earlier s member (u32 callee.initializer) then callee.initializer = u16 (member + 1)
     }
-    if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
+    if d.roles & resolve.LIVE != 0 then {
+      let target = ref q.functions[int edge.target - 1]
+      target.live = true
+      if tree.nodes[int edge.node].kind == parse.Prefix then target.started = true
+    }
     if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
   }
 }
 
--- Only an instance in this executable selects a binary pin. A
+-- Only an instance in this executable selects a pin or starts a coroutine. A
 -- child can use the same generic helper with a different printer.
 -- Start with concrete roots and calls from live global initializers,
 -- then follow the checked calls, including implicit printer calls.
-fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites slice Call = {
+fn select_live q ref Queue, s ref snapshot.Snapshot, tree ref types.Source, sites slice Call = {
   var work = buffer int
   for i in 0..q.functions.len {
     let f = q.functions[i]
@@ -3568,11 +3585,15 @@ fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites 
     for i in f.first..f.end {
       if sites[i].target == 0 then continue
       let target = int sites[i].target - 1
+      if tree.nodes[int sites[i].node].kind == parse.Prefix then q.functions[target].started = true
       if q.functions[target].live then continue
       q.functions[target].live = true
       push work target
     }
   }
+}
+
+fn select_pins s ref snapshot.Snapshot, b ref bind.Bindings = {
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.CALLED)
   }
@@ -3583,6 +3604,37 @@ fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites 
       if e.roles & resolve.BINARY == 0 then continue
       let target = int e.target
       s.definitions[target].roles = s.definitions[target].roles | resolve.BINARY
+    }
+  }
+}
+
+-- A scrubbed call erases native frames on return. Its caller
+-- must enter normally and every callee must return on that stack.
+fn scrub q ref Queue, t ref types.Table, graph slice Vertex, order slice u16 = {
+  for index in order {
+    let f = q.functions[int index]
+    if !f.live then continue
+    t.member = f.member
+    t.statement = 0
+    if f.started || f.blocks[0] != 0 || graph[int f.vertex - 1].effects != 0 then {
+      types.reject t 20 "scrub fn requires ordinary calls and native stack storage"
+      return
+    }
+    let sig = t.items[int t.items[int f.signature].plain]
+    var param = sig.a
+    let results = t.items[int sig.b]
+    if param == 0 || results.b != 0 || t.items[int results.a].kind != types.Bool then {
+      types.reject t 8 "scrub fn takes borrowed inputs and returns bool"
+      return
+    }
+    while param != 0 {
+      let item = t.items[int param]
+      let k = t.items[int item.a].kind
+      if k != types.Ref && k != types.View && k != types.Slice then {
+        types.reject t 8 "scrub fn parameters must be refs, views or slices"
+        return
+      }
+      param = item.b
     }
   }
 }
@@ -4013,7 +4065,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
-  if t.error.len == 0 && (pins.len != 0 || executable.len != 0) then select_pins q s b sites[0..sites.len]
+  var scrubbed = buffer u16
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q scrubbed order[0..order.len]
   types.normalize t tree start
+  if t.error.len == 0 && (scrubbed.len != 0 || pins.len != 0 || executable.len != 0) then {
+    select_live q s tree sites[0..sites.len]
+    if scrubbed.len != 0 then scrub q t graph[0..graph.len] scrubbed[0..scrubbed.len]
+    if pins.len != 0 then select_pins s b
+  }
 }

@@ -1348,8 +1348,8 @@ def bad_bindings(peer):
     # G and C can use different wording. Compare the first diagnostic
     # code, definition and outer statement on identical source.
     def compare_site(source, helper=b"", reason=None, dependency=b""):
-        name = helper.split()[1] if helper else b""
-        target = dependency.split()[1] if dependency else b""
+        name = helper.removeprefix(b"scrub ").split()[1] if helper else b""
+        target = dependency.removeprefix(b"scrub ").split()[1] if dependency else b""
         # A variant names its owner in the edge, itself in the text.
         plain = (helper + source).replace(b"@", b"") if helper else source
         control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
@@ -1502,6 +1502,24 @@ def bad_bindings(peer):
     compare_order(one, two, b"global b int = @two ()", a, b"fn printflush = { }",
                   b"fn printint x T = { let _ = @a }",
                   b'fn main = {\n  print "hi"\n  let _ = sourceof @printint\n}')
+
+    nested = (b"scrub fn one x int -> bool = true", b"scrub fn two x int -> bool = true",
+              b"global b bool = @two 1", b"global a bool = {\n  let _ = @b\n  @one 1\n}")
+    compare_order(*nested, main)
+    compare_order(*nested, b"fn printflush = { }", b"fn printint x T = { let _ = @a }",
+                  b'fn main = {\n  print "hi"\n  let _ = sourceof @printint\n}')
+    compare_site(b'fn main = { let _ = @outer "x" }', b'scrub fn outer x str -> bool = @inner x\n',
+                 dependency=b'scrub fn inner x str -> bool = {\n  yield ()\n  true\n}\n')
+    for call, callee, dependency in (
+            (b'@wipe "x"', b'x str -> bool = @wait ()', b'fn wait -> bool = {\n  yield ()\n  true\n}\n'),
+            (b'@wipe "x"', b'x str -> bool = {\n  let _ = spawn coro @idle\n  true\n}', b'fn idle = { }\n'),
+            (b'spawn coro @wipe "x"', b'x str -> bool = true', b''),
+            (b'@wipe { true }', b'f (fn -> bool) -> bool = f ()', b''),
+            (b'@wipe ()', b'-> bool = true', b''),
+            (b'@wipe "x"', b'x str -> int = 1', b''),
+            (b'@wipe 1', b'x T -> bool = true', b'')):
+        compare_site(b"fn main = { let _ = " + call + b" }", b"scrub fn wipe " + callee + b"\n",
+                     dependency=dependency)
 
     for initializer, dependency in (
             (b"{\n  yield ()\n  1\n}", b""),
@@ -3952,6 +3970,13 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("scrub_alias", """type Text = str
+type OK = bool
+scrub fn wipe x Text -> OK = true
+fn main = { let _ = wipe "x" }"""),
+                ("scrub_call", """scrub fn wipe x ref T -> bool = true
+scrub fn relay dst view byte -> bool = wipe (ref dst[0])
+fn main = { var dst = arr 1 byte; assert relay dst }"""),
                 ("global_coro", """fn work -> int = { yield (); 1 }
 fn launch -> task int = spawn coro work
 global bg task int = launch ()
