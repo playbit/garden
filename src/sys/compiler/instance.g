@@ -1671,6 +1671,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       parse.If | parse.IfLet | parse.Assert => {
         let statement = n.c == 0 || t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
+          lend t 0 value access
           let condition = outer t value
           frame.mark = count + 1
           if n.kind == parse.IfLet then {

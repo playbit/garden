@@ -132,7 +132,7 @@ fn variable input ref parse.Input, n parse.Node -> bool = {
 
 -- A jump supplies no type argument. Follow the tails of both arms
 -- before letting a later argument bind the same signature letter.
-fn supplies p ref parse.Parser, start u32 -> bool = {
+fn supplies p ref parse.Parser, input ref parse.Input, start u32 -> bool = {
   var other = buffer u32
   var top = 0
   var id = start
@@ -143,6 +143,11 @@ fn supplies p ref parse.Parser, start u32 -> bool = {
         if top == 0 then return false
         top = top - 1
         id = other[top]
+      }
+      parse.Call => {
+        let head = p.nodes[int n.a]
+        if head.kind != parse.Name || !lex.same (parse.spelling input (int head.token)) "Some" then return true
+        id = n.b
       }
       parse.If | parse.IfLet => {
         if n.c == 0 then return true
@@ -332,7 +337,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     var param = decl.a
     var arg = site.b
     while param != 0 && arg != 0 {
-      if supplies p arg then {
+      if supplies p input arg then {
         let value, next = infer b s p input p.nodes[int param].a word arg selectors depth
         if value != 0 then return value, next
       }
@@ -367,7 +372,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     let id = p.nodes[int field].a
     field = p.nodes[int field].next
     init = item.next
-    if !supplies p value then continue
+    if !supplies p input value then continue
     let source, top = infer b s p input id word value selectors depth
     if source != 0 then return source, top
   }
@@ -592,7 +597,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             id = origin.a
             continue
           }
-          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then slot = target - 0x80000000
+          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then slot = r.refs[input.tokens.len + int origin.token]
           if slot != 0 then {
             if remaining != 0 then {
               remaining = remaining - 1
@@ -677,7 +682,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           var arm = n.b
           while arm != 0 {
             let value = p.nodes[int arm].b
-            if !literal p.nodes[0..p.nodes.len] input value && supplies p value then {
+            if !literal p.nodes[0..p.nodes.len] input value && supplies p input value then {
               id = value
               break
             }
@@ -775,6 +780,8 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- later literal must take the element type rather than its own.
 -- Only the whole-program check queues a named child's body. The
 -- signature is required at first use, the body at this exact site.
+-- A payload literal takes its type from an earlier binding
+-- of the same letter, just like a standalone argument.
 fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32 = {
   let call = p.nodes[int site]
   let head = p.nodes[int call.a]
@@ -797,7 +804,11 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
     let ty = p.nodes[int p.nodes[int param].a]
     if ty.kind == parse.Missing || mentions p input p.nodes[int param].a "" false then {
       var item = bind.Argument { callee = member, parameter = position, value = arg }
-      if variable input ty || ty.kind != parse.Missing && !supplies p arg then {
+      var payload = ty
+      while payload.kind == parse.Constructor && lex.same (parse.spelling input (int payload.token)) "opt" {
+        payload = p.nodes[int payload.a]
+      }
+      if variable input payload || ty.kind != parse.Missing && !supplies p input arg then {
         item.value = p.nodes[int param].a
         item.application = site
       }
@@ -1203,7 +1214,9 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         r.locals[r.count] = id
         var source = u32 0
         if n.kind == parse.For || n.kind == parse.Parameter then source = id
+        if n.kind == parse.Parameter then r.refs[input.tokens.len + int n.token] = u32 (r.count + 1)
         if n.kind == parse.IfLet then source = n.a
+        if n.kind == parse.Block then source = r.refs[input.tokens.len + int n.token]
         if n.kind == parse.Name then {
           source = r.refs[input.tokens.len + int n.token]
           if p.nodes[int source].kind == parse.Arm then source = id
@@ -1259,6 +1272,10 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
               let word = parse.spelling input (int head.token)
               let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
               let operand = p.nodes[int n.b]
+              if lex.same word "Some" && operand.kind == parse.Block then {
+                let outer = local r p input "it"
+                if outer != 0 then r.refs[input.tokens.len + int operand.token] = r.values[int (outer & 0x7fffffff) - 1]
+              }
               if op != Visit && operand.next == 0 && (operand.kind == parse.Name || operand.kind == parse.Field) then {
                 push_task r op n.b
                 continue

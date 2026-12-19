@@ -407,6 +407,11 @@ fn forward a A, b B = relay (pair a b)
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("some_literal", "uint", """fn show x T, y opt T = { if let v = y then print v }
+fn main x Queue = show (byte 1) (Some 2)"""),
+                ("some_jump", "bool", """fn show x opt T, y T = print y
+fn main x Queue = show (Some (loop { })) true"""),
+                ("some_outer", "bool", """fn main x Queue = { let it = true; if let y = Some ({ it }) then print y }"""),
                 ("later_index", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
 fn show ys T = print ys[0]
 fn relay xs arr 1 T = { let ys, _ = pair xs; show ys }
@@ -1740,6 +1745,11 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
+    for condition in (b"if let _ = ", b"if "):
+        source = b"\x01fn main b @Bag = { " + condition + b"b.old[0..2] then { } }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
