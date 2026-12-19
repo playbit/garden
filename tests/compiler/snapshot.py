@@ -735,6 +735,16 @@ fn tick = helper (monotime ())
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        # A terminal value cannot distinguish two paths by syntax alone.
+        for label, left, right in (("digest", "sourceof draft", "binary PIN"),
+                                   ("program", "prog draft", "prog second"),
+                                   ("typed_program", "prog first", "prog other")):
+            forwarders = "".join(f"fn f{i} x T = {{ let a, _ = {{ {{ x, {left}, true }}, 0 }}; "
+                                 f"let b, _ = {{ {{ x, {right}, true }}, 0 }}; f{i+1} a; f{i+1} b }}\n" for i in range(16))
+            (tree / "probe.g").write_text('const PIN str = "' + "1" * 64 + '"\nfn draft = { }\nfn second = { }\n'
+                                          "fn first x bool = { }\nfn other x bool = { }\n" + forwarders
+                                          + "fn f16 x T = { let _, _, y = x; print y }\nfn main = f0 true\n")
+            yield "shared_terminal_" + label, "probe.main", freeze(tree, "probe.main")
         # Sharing a subtuple does not change its type. Selecting a
         # concrete field drops the other fields' type arguments.
         forwarders = "".join(f"fn f{i} x T = {{ let z, _ = {{ {{ true, true }}, 0 }}; let w, _ = {{ {{ true, true }}, 0 }}; "

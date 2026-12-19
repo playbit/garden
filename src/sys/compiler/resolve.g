@@ -31,7 +31,7 @@ type Scope = rec
   reached int,
   used int,
   parameter u32,
-  origin u32,
+  nominal u32,
   elements u32,
   whole u32,
   remaining int,
@@ -198,7 +198,6 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
     if r.levels == r.applications.len then return 0, top
     r.applications[r.levels] = site
     r.levels = r.levels + 1
-    r.origin = 0
     return 0, top
   }
   if out != 0 && mentions p input out "" false then {
@@ -436,7 +435,7 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
 -- A closed field type has no free letters from its owner.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameter = 0
-  r.origin = 0
+  r.nominal = 0
   r.elements = 0
   r.whole = 0
   var selectors = arr 64 u32
@@ -453,7 +452,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var steps = 0
   while id != 0 && steps < 4096 {
     steps = steps + 1
-    r.origin = id
     var n = p.nodes[int id]
     if n.kind == parse.Call && (depth != 0 || replay) then {
       let owner = declaration b s p input p.nodes[int n.a]
@@ -464,7 +462,16 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
-        if parse.constructor name then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
+        if n.kind == parse.Call && (lex.same name "sourceof" || lex.same name "binary") then n.kind = parse.Blob else if n.kind == parse.Call && lex.same name "prog" then {
+          let member = declaration b s p input p.nodes[int n.b]
+          if member == 0 then return types.Invalid
+          let f = p.nodes[int s.definitions[int member - 1].node]
+          if f.kind != parse.Function then return types.Invalid
+          if f.a == 0 then return types.Prog
+          n = head
+          n.kind = parse.Constructor
+          n.a = p.nodes[int f.a].a
+        } else if parse.constructor name then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
       }
     }
     let token = int n.token
@@ -506,7 +513,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Multi => {
         if depth == 0 then {
-          r.origin = 0
           r.whole = n.a
           r.remaining = remaining
           return types.Invalid
@@ -617,6 +623,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Record | parse.Enumeration => {
         if depth == 0 then {
+          r.nominal = id
           delayed r b s p input remaining
           return types.Invalid
         }
