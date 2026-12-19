@@ -1780,6 +1780,29 @@ def bad_bindings(peer):
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
+    state = b"\x01type State = enum A | B x int, y byte\n"
+    owner = group(member(b"State", state))
+    for arms, reason in (
+            (b"@A => return", "incomplete enum match"),
+            (b"@A | @A => return", "duplicate pattern"),
+            (b"@B _ => return", "wrong number of pattern bindings"),
+            (b"@B x => return", "wrong number of pattern bindings"),
+            (b"@B _ unused => return", "unused binding"),
+            (b"1 => return", "expected a variant of the matched enum"),
+            (b"@A => return\n    @B _ _ => return\n    _ => return", "duplicate pattern")):
+        if b"\n" in arms:
+            text = b"\x01fn main x @State = {\n  match x {\n    " + arms + b"\n  }\n}\n"
+        else:
+            text = b"\x01fn main x @State = { match x { " + arms + b" } }\n"
+        entry = group(member(b"main", text, (b"State", digest(owner))))
+        packet = lex.unit(entry, text, owner, state)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    other = b"\x01type State = enum A\n"
+    foreign = group(member(b"other.State", other))
+    text = b"\x01fn main x @State = { match x { @other.A => return } }\n"
+    entry = group(member(b"main", text, (b"State", digest(owner)), (b"other.State", digest(foreign))))
+    packet = lex.unit(entry, text, owner, state, foreign, other)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected a variant of the matched enum")
     for body, op in ((b"enum A | B", b"=="), (b"enum#byte A#0 x int | B#1", b"!="),
                      (b"enum#byte A#0 | B#1", b"<")):
         state = b"\x01type State = " + body + b"\n"
@@ -1874,7 +1897,7 @@ def bad_bindings(peer):
             (b'fn main x int = {\n  let _ = match x {\n    1 | 1 => 2\n    _ => 0\n  }\n}', "duplicate pattern"),
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
-            (b'fn main x bool = { match x { _ => { } } }', "expected an integer or option match"),
+            (b'fn main x bool = { match x { _ => { } } }', "expected an integer, option or enum match"),
             (b'fn main x opt int = { match x { None => { } } }', "incomplete option match"),
             (b'fn main x opt int = { match x { Some => { } } }', "wrong number of pattern bindings"),
             (b'fn main x opt int = { match x { None _ => { } } }', "wrong number of pattern bindings"),
@@ -2259,7 +2282,7 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
-    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1"):
+    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1", b"match b.old[0..2] { _ => return }"):
         source = b"\x01fn main b @Bag = { " + call + b" }\n"
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
@@ -2520,6 +2543,9 @@ fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
         compare_rows("print_unwrap", "fn main x opt bool = print (try x)", "B")
         compare_rows("print_option_arm", """fn show x opt T = match x { Some v => print v; None => { } }
 fn main = show (Some true)""", "B")
+        compare_rows("print_enum_arm", """type Event A = enum Idle | Data n int, value A
+fn show x Event T = match x { Data _ v => print v; Idle => { } }
+fn main = show (Data { 1, true })""", "B")
         compare_rows("print_option_result", """fn wrap x T -> opt T = Some x
 fn main = { if let v = wrap true then print v }""", "B")
         compare_rows("print_option_argument", """fn show x opt T = { if let v = x then print v }
@@ -3179,6 +3205,21 @@ fn main = { take (-1.5); take (negative ()) }"""),
                 ("convert_tag", """type Kind = enum#byte A#0 | B#1
 fn take x T = { }
 fn main x Kind = take (byte x)"""),
+                ("match_enum", """type Event = enum Stop | Idle | Data n byte, flag bool
+fn read x Event -> byte = match x { Stop | Idle => 0; Data n flag => if flag then n else 1 }
+fn main x Event = { let _ = read x }"""),
+                ("match_enum_generic", """type Value A = enum Num x A | Missing
+fn get x Value T, fallback T -> T = match x { Num n => n; Missing => fallback }
+fn main a Value byte = { let _ = get a 0; assert get (Num { true }) true }"""),
+                ("match_enum_packed", """type Item A = enum Pair x A, y A | End
+type Packet = rec item packed Item int
+fn read p ref Packet -> int = match p.item { Pair a b => a + b; _ => 0 }
+fn main = { var x = Packet { Pair { 3, 4 } }; let _ = read x }"""),
+                ("match_enum_ref", """type Status = enum#byte Idle#5 | Done#0
+fn check x ref Status = match x { Idle => { }; Done => { } }
+fn main x Status = { var y = x; check y }"""),
+                ("match_enum_many", "type Status = enum " + " | ".join(f"V{i}" for i in range(256))
+                 + "\nfn main x Status = { match x { V0 | V64 | V255 => return; _ => { } } }"),
                 ("match_option", """fn get x opt T, fallback T -> T = match x { None => fallback; Some v => v }
 fn main = { assert get (Some true) false; let _ = get (Some 1) 2 }"""),
                 ("match_default", "fn main x opt bool = { match x { Some yes => assert yes; _ => { } } }"),
@@ -3773,6 +3814,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "option_block_narrow", "option_block", "convert_block", "option_block_write",
                                      "option_jump", "option_later", "option_some", "option_none", "option_scope", "option_nested", "option_reverse",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
+                                     "match_enum", "match_enum_generic", "match_enum_packed", "match_enum_ref", "match_enum_many",
                                      "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
