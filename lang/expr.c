@@ -96,7 +96,7 @@ void field_write(struct checker* ck, const struct place* pl) {
  * through a block or a branch; a context whose type has variables expects
  * none and asks it of the type unification found (check_arg, cons_field). */
 void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl) {
-    if ((!pl->dep && !pl->slice) || t == TY_ERR) {
+    if ((!pl->dep && !pl->slice) || t == TY_ERR || t == TY_NEVER) {
         return;
     }
     uint32_t v = want;

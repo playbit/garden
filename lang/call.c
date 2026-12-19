@@ -234,6 +234,9 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
         unify_error(ck, pat, t, bindings);
         return;
     }
+    if (t == TY_ERR || t == TY_NEVER) {
+        return; /* no value to borrow */
+    }
     /* Unification can wrap the argument in several Some values. The
      * implicit reference inside them still needs a writable place
      * (lang.md 2, "References are read-write"). */
@@ -241,11 +244,9 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     while (ck->types[pr].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
         pr = ck->types[pr].a;
     }
-    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
-    {
-        immutable_error(ck, &pl);
-    }
-    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF) {
+        if (!pl.writable)
+            immutable_error(ck, &pl);
         field_write(ck, &pl);
     }
     /* An array or a buffer lent at a view parameter is written through it:
