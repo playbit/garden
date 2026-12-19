@@ -1,6 +1,7 @@
--- Integer constants used as array and buffer counts. Keep a sign and
--- an unsigned magnitude so both -2^63 and 2^64-1 fit without a cast.
-type Integer = rec magnitude u64, negative u32
+-- Integers keep a separate sign so both -2^63 and 2^64-1 fit.
+-- Floating constants keep all 64 bits together, including signed zero.
+-- The declaration type determines which representation to use.
+type Number = rec magnitude u64, negative u32
 
 const NEW u16 = 0
 const EVALUATING u16 = 1
@@ -29,18 +30,42 @@ fn maximum kind types.Kind -> u64 = match kind {
 }
 
 fn signed kind types.Kind -> bool = kind == types.Int || kind == types.I8 || kind == types.I16 || kind == types.I32
+fn floating kind types.Kind -> bool = kind == types.Float || kind == types.F32
 
-fn valid value Integer, kind types.Kind -> bool = {
+fn valid value Number, kind types.Kind -> bool = {
+  if floating kind then return true
   let limit = maximum kind
   if value.negative == 0 then return value.magnitude <= limit
   signed kind && value.magnitude <= limit + 1
 }
 
-fn number value u64, negative u32 -> Integer = Integer { value, (if value == 0 then u32 0 else negative) }
+fn number value u64, negative u32 -> Number = Number { value, (if value == 0 then u32 0 else negative) }
 
-fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer -> Integer = {
+fn calculate t ref types.Table, op lex.Kind, a float, b float -> Number = {
+  if (op == lex.Slash || op == lex.Percent) && b == 0 then {
+    types.fail t "division by zero"
+    return Number { }
+  }
+  let result = match op {
+    lex.Plus => a + b
+    lex.Minus => a - b
+    lex.Star => a * b
+    lex.Slash => a / b
+    lex.Percent => decimal.remainder a b
+    _ => {
+      types.fail t "expected a floating point operator"
+      return Number { }
+    }
+  }
+  let bits = decimal.bits result
+  if bits & 0x7fffffffffffffff == 0x7ff0000000000000 then types.fail t "floating constant overflow"
+  Number { bits, 0 }
+}
+
+fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Number, y Number -> Number = {
   let a = x.magnitude
   let b = y.magnitude
+  if floating kind then return calculate t op (decimal.value a) (decimal.value b)
   let negative = x.negative ^ y.negative
   match op {
     lex.Plus | lex.Minus => {
@@ -53,11 +78,11 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
     lex.Slash | lex.Percent => {
       if b == 0 then {
         types.fail t "division by zero"
-        return Integer { }
+        return Number { }
       }
       if x.negative != 0 && y.negative != 0 && a == 0x8000000000000000 && b == 1 then {
         types.fail t "integer constant overflow"
-        return Integer { }
+        return Number { }
       }
       if op == lex.Slash then return number (a / b) negative
       return number (a % b) x.negative
@@ -65,7 +90,7 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
     lex.Bar | lex.Amp | lex.Caret | lex.Shl | lex.Shr => {
       if signed kind then {
         types.fail t "expected an unsigned integer"
-        return Integer { }
+        return Number { }
       }
       if op == lex.Bar then return number (a | b) 0
       if op == lex.Amp then return number (a & b) 0
@@ -73,7 +98,7 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
       let width = if kind == types.Byte then u64 8 else if kind == types.U16 then u64 16 else if kind == types.U32 then u64 32 else u64 64
       if b >= width then {
         types.fail t "shift exceeds integer width"
-        return Integer { }
+        return Number { }
       }
       if op == lex.Shl then return number (a << b & maximum kind) 0
       return number (a >> b) 0
@@ -81,7 +106,7 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
     _ => types.fail t "expected an integer operator"
   }
   types.fail t "integer constant overflow"
-  Integer { }
+  Number { }
 }
 
 fn declaration s ref types.Source, n parse.Node -> int = {
@@ -151,7 +176,8 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
 
 -- Cancel each decimal place before multiplying. An exact integer
 -- result may fit even if the unreduced product would overflow.
-fn scale t ref types.Table, text str, unit Integer -> Integer = {
+fn scale t ref types.Table, text str, unit Number, kind types.Kind -> Number = {
+  if floating kind then return calculate t lex.Star (decimal.value unit.magnitude) (decimal.value (decimal.read text))
   var end = text.len
   for i in 0..text.len {
     if text[i] == 46 then {
@@ -169,7 +195,7 @@ fn scale t ref types.Table, text str, unit Integer -> Integer = {
     let d = u64 (text[i] - 48)
     if digits > (0xffffffffffffffff - d) / 10 || places > 18 then {
       types.fail t "too many digits in unit literal"
-      return Integer { }
+      return Number { }
     }
     digits = digits * 10 + d
   }
@@ -179,13 +205,13 @@ fn scale t ref types.Table, text str, unit Integer -> Integer = {
       let divisor = if i == 0 then u64 2 else u64 5
       if factor % divisor == 0 then factor = factor / divisor else if digits % divisor == 0 then digits = digits / divisor else {
         types.fail t "unit literal is not whole"
-        return Integer { }
+        return Number { }
       }
     }
   }
   if factor != 0 && digits > 0xffffffffffffffff / factor then {
     types.fail t "integer constant overflow"
-    return Integer { }
+    return Number { }
   }
   number (digits * factor) unit.negative
 }
@@ -196,7 +222,7 @@ type Frame = rec
   member int,
   right bool,
   negate bool,
-  left Integer
+  left Number
 
 -- A constant can be referenced from both sides of a long expression.
 -- Each declaration is evaluated once. A second visit while evaluating
@@ -213,7 +239,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
   var active = enclosing
   var id = start
   var kind = types.U32
-  var result = Integer { }
+  var result = Number { }
   while t.error.len == 0 {
     if id != 0 then {
       let n = s.nodes[int id]
@@ -231,8 +257,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           }
           if literal.kind == parse.Integer && literal.a == 0 then {
             let value, ok = parse.unsigned (types.spelling s literal) 0xffffffffffffffff
-            result = number value minus
-            if !ok || minus != 0 && !signed kind || !valid result kind then types.fail t "integer constant overflow"
+            if !ok then types.fail t "integer constant overflow"
+            if floating kind then {
+              result = Number { decimal.bits (float value) | u64 minus << 63, 0 }
+            } else {
+              result = number value minus
+              if minus != 0 && !signed kind || !valid result kind then types.fail t "integer constant overflow"
+            }
+          } else if literal.kind == parse.Decimal && literal.a == 0 && floating kind then {
+            result = Number { decimal.read (types.spelling s literal) | u64 minus << 63, 0 }
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner
@@ -252,11 +285,20 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
             return 0
           }
           let item = t.values[index]
-          if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Integer { item.magnitude, item.negative } else {
-            let decl = s.nodes[int s.definitions[index].node]
-            kind = scalar t s decl.a (active + 1) false
-            if n.kind == parse.Constant && maximum kind == 0 then return 0
-            if decl.kind != parse.Constant || maximum kind == 0 then {
+          let decl = s.nodes[int s.definitions[index].node]
+          if decl.kind != parse.Constant then {
+            types.fail t "expected an integer constant"
+            return 0
+          }
+          let declared = scalar t s decl.a (active + 1) false
+          if n.kind == parse.Name && floating declared != floating kind then {
+            types.fail t "incompatible constant initializer"
+            return 0
+          }
+          if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
+            kind = declared
+            if maximum kind == 0 && !floating kind then {
+              if n.kind == parse.Constant then return 0
               types.fail t "expected an integer constant"
               return 0
             }
@@ -307,11 +349,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       }
       let unit = scalar t s s.nodes[int s.definitions[index].node].a active true
       if t.error.len != 0 then return 0
-      result = scale t (types.spelling s n) result
+      result = scale t (types.spelling s n) result unit
       if !valid result unit || !valid result kind then types.fail t "integer constant overflow"
       continue
     }
     if n.kind == parse.Unary then {
+      if floating kind then {
+        if frame.negate then result.magnitude = result.magnitude ^ 0x8000000000000000
+        continue
+      }
       let negated = number result.magnitude (1 - result.negative)
       if !valid negated kind then types.fail t "integer constant overflow"
       if frame.negate then result = negated

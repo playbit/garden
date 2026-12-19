@@ -757,7 +757,7 @@ fn result t ref types.Table, signature u32 -> u32 = {
 
 -- A unit supplies both the scale and the nominal type. The runtime
 -- leaf path can reach its declaration before the ordinary constant walk.
-fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.Integer = {
+fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.Number = {
   let index = fold.declaration tree tree.nodes[int n.a]
   if index >= 0 then {
     let node = tree.definitions[index].node
@@ -768,14 +768,14 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
       if unit.state == fold.FOLDED then {
         let ty = field_type t tree decl 0
         if span t ty != 0 then types.fail t "a point is not a unit"
-        let value = fold.scale t (types.spelling tree n) fold.Integer { unit.magnitude, unit.negative }
+        let value = fold.scale t (types.spelling tree n) fold.Number { unit.magnitude, unit.negative } (outer t ty).kind
         if !fold.valid value (outer t ty).kind then types.fail t "integer constant overflow"
         return ty, value
       }
     }
   }
-  types.fail t "expected an integer unit"
-  return 0, fold.Integer { }
+  types.fail t "expected a numeric unit"
+  return 0, fold.Number { }
 }
 
 fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32, negative bool -> u32 = {
