@@ -170,6 +170,9 @@ def source_pages():
         assert test.export(Path(tmp), aliases)
     wrong = request(test.STOCK.replace(test.COPY, "fn memcpy = { }"))
     unsupported = request(test.STOCK.replace("src[i]", "src[i + 1]"))
+    # A minus no longer implies a numeric token. The literal parser
+    # previously interpreted the loop variable i as the digit 18.
+    negate = request(test.STOCK.replace("-1 else", "-i else"))
     # A discarded expression must not replace a pending operand. Use
     # the same branch shape on both sides so the pages must be identical.
     def guarded(body):
@@ -207,7 +210,8 @@ def source_pages():
     def check(peer):
         target = targets["native"]
         test.exchange(peer, wrong + target, 0, "invalid runtime signature")
-        test.exchange(peer, unsupported + target, 0, "invalid runtime body")
+        test.exchange(peer, unsupported + target, 0, "unsupported runtime arithmetic")
+        test.exchange(peer, negate + target, 0, "unsupported runtime negation")
         test.exchange(peer, cases["stock"] + bytes(34), 0, "invalid runtime target")
         for equivalent in (signed, named):
             assert test.exchange(peer, equivalent + target, 4096 + 67) == (NATIVE / "stock/native.bin").read_bytes()

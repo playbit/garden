@@ -75,6 +75,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           continue
         }
         let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
+        if atom.kind != parse.Integer then return "unsupported runtime negation"
         let bits, ok = parse.unsigned (types.spelling tree atom) 0x8000000000000000
         if !ok || ty != INT && ty != BYTE then return "invalid runtime literal"
         let value = if negative && bits != 0 then -1 - int (bits - 1) else int bits
@@ -117,7 +118,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           let right = take s
           let left = take s
           let op = EQ + int (byte token.kind) - int (byte lex.Eq)
-          if op < EQ || op > GE then return "unsupported runtime comparison"
+          if op < EQ || op > GE then return "unsupported runtime arithmetic"
           put s (emit f s { op = op, ty = BOOL, a = left, b = right })
         } else if phase == 1 then {
           if ty < 0 then return "unsupported runtime branch result"

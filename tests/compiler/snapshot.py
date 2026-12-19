@@ -1188,6 +1188,16 @@ def bad_bindings(peer):
     group_tick = group(member(b"Tick", tick))
     beat = b"\x01type Beat = point @Tick\n"
     group_beat = group(member(b"Beat", beat, (b"Tick", digest(group_tick))))
+    for expr, reason in ((b"x + x", "incompatible point operands"),
+                         (b"1 - x", "incompatible point operands"),
+                         (b"x == y", "incompatible point operands"),
+                         (b"-x", "expected a numeric operand"),
+                         (b"y * y", "cannot multiply two quantities"),
+                         (b"2 / y", "cannot divide a scalar by a quantity")):
+        text = b"\x01fn main x @Beat = {\n  let y = x - x\n  let _ = y\n  let _ = " + expr + b"\n}\n"
+        entry = group(member(b"main", text, (b"Beat", digest(group_beat))))
+        packet = lex.unit(entry, text, group_beat, beat, group_tick, tick)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     for actual, target in ((b"Beat", b"Tick"), (b"Tick", b"Beat")):
         text = b"\x01fn main n @" + actual + b" = {\n  var dst = arr 2 @" + target + b"\n  dst[0] = n\n}\n"
         entry = group(member(b"main", text, (b"Beat", digest(group_beat)), (b"Tick", digest(group_tick))))
@@ -1231,6 +1241,10 @@ def bad_bindings(peer):
             (b'fn main x opt wchan int = {\n  var dst = arr 1 opt cap Channel\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt rchan int = {\n  var dst = arr 1 opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt opt cap Memory = {\n  var dst = arr 1 opt opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
+            (b'fn main x int = { let _ = x << 1 }', "expected unsigned operands"),
+            (b'fn main x u32 = {\n  let a = arr 1 byte\n  let _ = x & a[0]\n}', "incompatible operands"),
+            (b'fn main x bool = { let _ = -x }', "expected a numeric operand"),
+            (b'fn main x bool = { let _ = x + x }', "expected numeric operands"),
             (b'fn main = { break }', "break outside a loop"),
             (b'fn main = {\n  loop { break }\n  continue\n}', "continue outside a loop"),
             (b'fn main x opt bool = { while x { } }', "expected a boolean condition"),
@@ -1766,6 +1780,28 @@ fn main x Pos = { var a = arr 2 opt int; store a x }"""),
                 ("loop_named", """type Pos = int
 fn update dst view int, n Pos = { for i in 0..n { dst[i] = n } }
 fn main n Pos = { var dst = arr 2 int; update dst n }"""),
+                ("arithmetic", """fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq
+fn mask x u32 -> u32 = (x << 2 | x >> 3) & 255 ^ 1
+fn main x int = {
+  let _ = ns (-x) 2
+  let _ = mask (1 + 2)
+}"""),
+                ("quantities", """type Length = int
+fn area x Length -> int = (2 * x + x * 3) / x
+fn total x Length, n int -> Length = (x / n + (1 + 2)) % x
+fn literal -> Length = 2 * (3 + 4)
+fn main x Length = { let _ = total (literal ()) (area x) }"""),
+                ("points", """type Tick = int
+type Moment = point Tick
+fn gap a Moment, b Moment -> Tick = a - b
+fn offset a Moment, b Tick -> Moment = b + a - 1
+fn epoch -> Moment = 1 + 2
+fn main a Moment = {
+  let b = offset a (gap a (epoch ()))
+  let _ = a >= b
+  let _ = (1 + 2) < b
+  let _ = b + (1 + 2)
+}"""),
                 ("loop_exit", """fn main x bool = {
   loop { if x then continue else break }
   while x { for _ in 0..2 { break }; continue }
@@ -2207,6 +2243,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "literal_arms", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
+                                     "arithmetic", "quantities", "points",
                                      "range_binding", "loop_exit", "loop_never", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
