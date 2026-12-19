@@ -428,6 +428,15 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
         (tree / "std/input.g").write_text("fn events -> rchan T\n")
+        (tree / "std/mailbox.g").write_text("fn split port cap Mailbox -> wchan T, rchan T\n")
+        for label, printer, source in (
+                ("array", "bytes", "fn main = { let rx = std.input.events arr 4 byte; for msg in rx { print msg } }"),
+                ("index", "uint", "fn main m cap Mailbox = { let _, rx = std.mailbox.split arr byte m; for msg in rx { print msg[0] } }"),
+                ("letter", "bool", "fn read x T = { let rx = std.input.events T; for msg in rx { print msg } }\nfn main = read true")):
+            (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
+                                            f"fn print{printer} x T = {{ let _ = binary PIN }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(source + "\n")
+            yield "device_pin_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, body in (
                 ("input", "bool", "let rx = std.input.events bool; for flag in rx { print flag }"),
                 ("optional", "bool", 'print (try try decode opt bool "x")'),

@@ -386,6 +386,40 @@ fn mapped b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inpu
   first
 }
 
+fn sequence b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> parse.Node = {
+  var n = head
+  n.kind = parse.Constructor
+  n.a = first
+  let word = parse.spelling input (int head.token)
+  if lex.same word "arr" || lex.same word "buffer" then {
+    let count = p.nodes[int first]
+    let member = declaration b s p input count
+    if count.kind == parse.Integer || member != 0 && p.nodes[int s.definitions[int member - 1].node].kind == parse.Constant then {
+      n.kind = parse.Fixed
+      n.b = count.next
+    }
+  }
+  n
+}
+
+-- A letter in an expression like arr 1 T belongs to the enclosing
+-- function. Find the formal and project its actual argument just
+-- as for a letter in the result of a generic call.
+fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, token u32, word str, selectors ref arr 64 u32, depth int -> u32, int = {
+  let index = types.member s.definitions[0..s.definitions.len] token
+  let decl = p.nodes[int s.definitions[index].node]
+  if decl.kind != parse.Function then return 0, depth
+  var param = decl.a
+  var slot = u32 1
+  while param != 0 && slot <= 32 {
+    let value, top = infer b s p input p.nodes[int param].a word slot selectors depth
+    if value != 0 then return value, top
+    param = p.nodes[int param].next
+    slot = slot + 1
+  }
+  0, depth
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -444,9 +478,8 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let token = int n.token
     let op = input.tokens[token].kind
     let word = parse.spelling input token
-    if n.kind == parse.Name && r.refs[token] == 0 && lex.same word "opt" then {
-      id = n.next
-      continue
+    if n.kind == parse.Name && r.refs[token] == 0 then {
+      if parse.primitive word then n.kind = parse.Primitive else if parse.constructor word then n = sequence b s p input n n.next
     }
     match n.kind {
       parse.Boolean => return types.Bool
@@ -522,14 +555,20 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Construct | parse.Name | parse.NamedType => {
         let target = r.refs[token]
+        var slot = u32 0
+        if n.kind == parse.Name && target == 0 && word.len == 1 && lex.upper word[0] then {
+          let position, top = binding b s p input n.token word selectors depth
+          slot = position
+          depth = top
+        }
         if r.levels != 0 && variable input n then {
           r.levels = r.levels - 1
           let site = p.nodes[int r.applications[r.levels]]
           let arg, top = actual_type b s p input site word selectors depth
           id = arg
           depth = top
-        } else if target >= 0x80000000 then {
-          id = r.refs[input.tokens.len + token]
+        } else if target >= 0x80000000 || slot != 0 then {
+          id = if slot == 0 then r.refs[input.tokens.len + token] else 0
           let origin = p.nodes[int id]
           if origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
             let arm = p.nodes[int r.refs[input.tokens.len + int origin.token]]
@@ -558,17 +597,18 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             id = origin.a
             continue
           }
-          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then {
+          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then slot = target - 0x80000000
+          if slot != 0 then {
             if remaining != 0 then {
               remaining = remaining - 1
               let frame = chain[remaining]
               var a = int frame.first
-              while a < int frame.end && args[a].parameter != target - 0x80000000 { a = a + 1 }
+              while a < int frame.end && args[a].parameter != slot { a = a + 1 }
               if a == int frame.end then return types.Invalid
               id = args[a].value
               continue
             }
-            if target <= 0x80000020 then r.parameter = target - 0x80000000
+            if slot <= 32 then r.parameter = slot
             return types.Invalid
           }
         } else {
