@@ -172,8 +172,11 @@ forwarding them. The remaining boot fixtures still use the stream.
 | [Watched launches](m6.md#targeted-completion-and-live-inspection) | Implemented. Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
 | [Live inspection](m6.md#observing-the-live-cell-list) | Implemented. Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
 
-**Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c),
-[start failure](../tests/start/init.c) and [display contention](../tests/desktop/contention.c).
+[Display contention](../tests/desktop/contention.c) observes the original
+display owner through armed CELLS inspection.
+
+**Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c)
+and [start failure](../tests/start/init.c).
 Remove `SYS_BOOT_EXITED`, its flags, the global dispatcher and the
 [list of undelivered exits](../bedrock/main.c) with its checks and counters. Remove
 `exit_owed`, `exit_next` and the long-lived done state. Keep a transient

@@ -14,14 +14,30 @@ static int64_t open_id(const char* name, size_t len) {
     return h;
 }
 
-const struct sys_event* __wrap_cell_event_next(void) {
-    const struct sys_event* e = __real_cell_event_next();
-    if (!e || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof(struct sys_boot_message))
-        return e;
-    struct sys_boot_message m;
-    memcpy(&m, e->payload, sizeof m);
-    if (m.kind != SYS_BOOT_EXITED || m.cell != 0 || m.code != SYS_EXIT_FAULTED)
-        return e;
+/* recovery.py starts the display owner in slot zero. Remember the first
+ * incarnation and contend once it disappears, even if the slot is reused. */
+static uint64_t instance, owner;
+
+static void inspect_owner(void) {
+    struct sys_inspect_cell row;
+    cell_assert(
+        hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance,
+            (uintptr_t)&row,
+            sizeof row,
+            SYS_INSPECT_CELLS,
+            0,
+            SYS_INSPECT_ARM_CELLS)
+        == 1);
+    if (row.index != 0)
+        return;
+    if (!owner)
+        owner = row.incarnation;
+    if (row.incarnation == owner && row.state != SYS_CELL_STATE_DONE
+        && row.state != SYS_CELL_STATE_FREE)
+        return;
+    instance = 0;
 
     static const char heap[] = "garden heap\0" CONTENDED;
     static const char store[] = "garden store\0" CONTENDED;
@@ -31,7 +47,7 @@ const struct sys_event* __wrap_cell_event_next(void) {
         cell_assert(va && !cell_space_snapshot_at(h, 0, 1, va, NULL));
         static const char msg[] = "test: replicator kept its watch across restart\n";
         cell_write(msg, sizeof msg - 1);
-        return e; /* keep the watch live after the replacement presents */
+        return; /* keep the watch live after the replacement presents */
     }
     uint64_t until = cell_ticks() + cell_ticks_per_second();
     while (!cell_space_map(h, 0, 1))
@@ -50,5 +66,28 @@ const struct sys_event* __wrap_cell_event_next(void) {
         cell_write(msg, sizeof msg - 1);
     }
     cell_assert(!cell_space_close(h));
+}
+
+const struct sys_event* __wrap_cell_event_next(void) {
+    const struct sys_event* e = __real_cell_event_next();
+    if (e && e->kind == SYS_EVENT_MESSAGE && e->size == sizeof(struct sys_boot_message)) {
+        struct sys_boot_message m;
+        memcpy(&m, e->payload, sizeof m);
+        if (m.kind == SYS_BOOT_INSTANCE) {
+            cell_assert(e->ncaps == 1);
+            instance = e->caps[0];
+            inspect_owner();
+        }
+    }
     return e;
+}
+
+/* The G runtime can take notices out of order, past queued messages. */
+void __real_cell_event_remove(uint32_t k);
+
+void __wrap_cell_event_remove(uint32_t k) {
+    bool changed = cell_event_peek(k)->kind == SYS_EVENT_CELLS;
+    __real_cell_event_remove(k);
+    if (instance && changed)
+        inspect_owner();
 }
