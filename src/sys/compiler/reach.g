@@ -6,10 +6,32 @@ type Seen = rec
   count u32,
   previous u32
 
+-- Sibling fields can pass the same type arguments on different
+-- paths. A new syntax site for each copy would double the work at
+-- every forwarding layer. Only share equal names and simple arguments.
+fn same_site p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left u32, right u32 -> bool = {
+  if left == right then return true
+  let x = p.nodes[int left]
+  let y = p.nodes[int right]
+  if x.kind != parse.NamedType || y.kind != parse.NamedType then return false
+  if r.refs[int x.token] == 0 || r.refs[int x.token] != r.refs[int y.token] then return false
+  var a = x.b
+  var b = y.b
+  while a != 0 && b != 0 {
+    let u = p.nodes[int a]
+    let v = p.nodes[int b]
+    if u.kind != v.kind || u.kind != parse.Primitive && u.kind != parse.NamedType || u.b != 0 || v.b != 0 then return false
+    if r.refs[int u.token] != r.refs[int v.token] || !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
+    a = u.next
+    b = v.next
+  }
+  a == b
+}
+
 -- Two projections may reach the same field declaration through
 -- different type arguments. Compare the full path for aggregates.
 -- Scalars of a given kind always select the same printer.
-fn remember s ref snapshot.Snapshot, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
+fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
   var key = r.origin
   var count = r.levels
   if kind != types.Invalid && byte kind <= byte types.Cell then {
@@ -24,7 +46,9 @@ fn remember s ref snapshot.Snapshot, seen ref buffer Seen, paths ref buffer u32,
     old = entry.previous
     if entry.parameter != arg.parameter || entry.origin != key || int entry.count != count then continue
     var j = 0
-    while j < count && paths[int entry.start + j] == r.applications[j] { j = j + 1 }
+    while j < count && same_site p input r paths[int entry.start + j] r.applications[j] {
+      j = j + 1
+    }
     if j == count then return false
   }
   push seen Seen { arg.callee, arg.parameter, key, u32 paths.len, u32 count, head }
@@ -59,7 +83,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       if cycle then continue
       let i = int use_arg.callee - 1
       let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
-      if !remember s seen paths use_arg r kind then continue
+      if !remember s p input seen paths use_arg r kind then continue
       let next = s.definitions[i].first_arg
       let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
       if depth == chain.len then push chain more else chain[depth] = more

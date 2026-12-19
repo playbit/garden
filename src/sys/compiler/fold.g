@@ -478,7 +478,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             let arg = args[a]
             if !trace path bodies[0..bodies.len] sites args job.parent arg.source then continue
             let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
-            if reach.remember snapshot_data seen_args applications arg r kind then replay = true
+            if reach.remember snapshot_data p input seen_args applications arg r kind then replay = true
             if seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
               return
