@@ -1,105 +1,83 @@
 type Seen = rec
   callee u32,
   parameter u32,
+  child u32,
+  next u32,
   origin u32,
-  start u32,
-  count u32,
+  elements u32,
   previous u32
 
-type Argument = rec node u32, level int
-type Comparison = rec left Argument, right Argument
+-- The same tuple can contain a repeated local or several different
+-- locals of its type. The input positions are only for this walk.
+-- Intern each list from the tail, after its children, so both tuples
+-- get the same key. Only roots carry a parameter number.
+type Part = rec
+  child u32,
+  next u32,
+  origin u32,
+  elements u32,
+  parent int,
+  key u32
 
--- A type letter is a one-based parameter slot. Resolve it at
--- the application that supplied it. A construction instead infers
--- its arguments from values, so it retains its syntax identity.
-fn follow p ref parse.Parser, r ref resolve.Scope, path slice u32, cursor Argument -> Argument = {
-  var pos = cursor
-  while pos.level > 0 {
-    let n = p.nodes[int pos.node]
-    let slot = r.refs[int n.token]
-    if n.kind != parse.NamedType || slot <= 0x80000000 then break
-    let parent = resolve.application p p.nodes[int path[pos.level - 1]]
-    if parent.kind != parse.NamedType then break
-    pos.level = pos.level - 1
-    pos.node = parent.b
-    var i = slot - 0x80000001
-    while i != 0 && pos.node != 0 {
-      pos.node = p.nodes[int pos.node].next
-      i = i - 1
-    }
-  }
-  pos
-}
-
--- A type like Trio T T T can expand the same subtree three
--- times per level. Compare each pair of argument lists once.
-fn compare work ref buffer Comparison, a u32, i int, b u32, j int = {
-  if a == 0 && b == 0 then return
-  for pair in work {
-    if pair.left.node == a && pair.left.level == i && pair.right.node == b && pair.right.level == j then return
-  }
-  push work Comparison { Argument { a, i }, Argument { b, j } }
-}
-
--- A diamond of generic calls can reorder or replace earlier
--- arguments. Compare the arguments still used by the terminal
--- type. Siblings stay at their original level even when a
--- letter leads into an enclosing application.
-fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left slice u32, right slice u32 -> bool = {
-  if left.len == 0 || right.len == 0 then return left.len == right.len
-  if left[0] != right[0] && (p.nodes[int left[0]].kind == parse.Construct || p.nodes[int right[0]].kind == parse.Construct) then return false
-  let x = left[left.len - 1]
-  let y = right[right.len - 1]
-  let a = resolve.application p p.nodes[int x]
-  let b = resolve.application p p.nodes[int y]
-  if a.kind != parse.NamedType || b.kind != parse.NamedType then return x == y
-  if r.refs[int a.token] == 0 || r.refs[int a.token] != r.refs[int b.token] then return false
-  var work = buffer Comparison
-  compare work a.b (left.len - 1) b.b (right.len - 1)
+-- An unfinished edge back to an active input terminates a cycle.
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, parts ref buffer Part -> bool = {
+  let before = u32 seen.len
+  let member = int arg.callee - 1
   var i = 0
-  while i < work.len {
-    var pair = work[i]
-    i = i + 1
-    while pair.left.node != 0 && pair.right.node != 0 {
-      let first = follow p r left pair.left
-      let second = follow p r right pair.right
-      if first.node == 0 || second.node == 0 then return false
-      let u = p.nodes[int first.node]
-      let v = p.nodes[int second.node]
-      if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
-      if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
-      compare work u.a first.level v.a second.level
-      compare work u.b first.level v.b second.level
-      pair.left.node = p.nodes[int pair.left.node].next
-      pair.right.node = p.nodes[int pair.right.node].next
+  loop {
+    let part = parts[i]
+    parts[i].key = 0xffffffff
+    let child = if part.child == 0 then u32 0 else parts[int part.child].key
+    let next = if part.next == 0 then u32 0 else parts[int part.next].key
+    if part.child != 0 && child == 0 || part.next != 0 && next == 0 then {
+      let target = if part.child != 0 && child == 0 then part.child else part.next
+      parts[int target].parent = i
+      i = int target
+      continue
     }
-    if pair.left.node != pair.right.node then return false
+    let parameter = if i == 0 then arg.parameter else u32 0
+    let head = s.definitions[member].mark
+    var key = head
+    while key != 0 {
+      let old = seen[int key - 1]
+      if old.parameter == parameter && old.child == child && old.next == next && old.origin == part.origin && old.elements == part.elements then break
+      key = old.previous
+    }
+    if key == 0 then {
+      push seen Seen { arg.callee, parameter, child, next, part.origin, part.elements, head }
+      key = u32 seen.len
+      s.definitions[member].mark = key
+    }
+    if i == 0 then return key > before
+    parts[i].key = key
+    i = part.parent
   }
-  true
 }
 
--- Scalars of a given kind always select the same printer.
-fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
-  var key = r.origin
-  var count = r.levels
-  if kind != types.Invalid && byte kind <= byte types.Cell then {
-    key = 0x80000000 | u32 (byte kind)
-    count = 0
+-- Decide replay once for the whole argument. A changing input
+-- can reach different result positions at two sites in one caller.
+-- Only a nominal type can distinguish a later field projection.
+-- An unknown leaf cannot select a printer by its syntax position.
+fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
+  var inputs = buffer resolve.Input
+  trim paths
+  var levels = 0
+  var parts = buffer Part
+  var node = arg
+  var depth = chain.len
+  var i = 0
+  loop {
+    let kind = resolve.value_kind r b s p input node args chain[0..depth] true levels
+    let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs paths
+    let next = if i != 0 && p.nodes[int inputs[i - 1].node].next != 0 then u32 (i + 1) else u32 0
+    let origin = if kind == types.Invalid then r.nominal else 0x80000000 | u32 (byte kind)
+    push parts Part { child = first, next = next, origin = origin, elements = r.elements }
+    if i == inputs.len then return remember s seen arg parts
+    node = resolve.resume r inputs[i] paths[0..paths.len]
+    levels = inputs[i].count
+    depth = inputs[i].depth
+    i = i + 1
   }
-  let i = int arg.callee - 1
-  let head = s.definitions[i].mark
-  var old = head
-  while old != 0 {
-    let entry = seen[int old - 1]
-    old = entry.previous
-    if entry.parameter != arg.parameter || entry.origin != key then continue
-    let start = int entry.start
-    if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return false
-  }
-  push seen Seen { arg.callee, arg.parameter, key, u32 paths.len, u32 count, head }
-  for j in 0..count { push paths r.applications[j] }
-  s.definitions[i].mark = u32 seen.len
-  true
 }
 
 -- Follow a concrete argument through forwarded calls only when
@@ -107,35 +85,36 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
 -- A recursive call to the same parameter closes that path.
 -- A diamond of unchanged arguments reaches the same parameter
 -- once. A projection starts a new value for its descendants.
-fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, paths ref buffer u32, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first int, seen ref buffer Seen, paths ref buffer u32, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
   trim chain
-  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
+  push chain resolve.Cursor { u32 first, u32 (first + 1), s.definitions[int args[first].callee - 1].first_arg }
   var depth = 1
   while depth != 0 {
     let frame = chain[depth - 1]
-    if frame.next == s.definitions[int frame.callee - 1].end_arg then {
+    let current = args[int frame.first]
+    if frame.next == s.definitions[int current.callee - 1].end_arg then {
       depth = depth - 1
       continue
     }
     chain[depth - 1].next = frame.next + 1
     let use_arg = args[int frame.next]
-    if use_arg.source != frame.parameter then continue
+    if use_arg.sources & u64 1 << u64 current.parameter == 0 then continue
     if use_arg.callee != 0 then {
       var cycle = false
       for j in 0..depth {
-        if chain[j].callee == use_arg.callee && chain[j].parameter == use_arg.parameter then cycle = true
+        let prior = args[int chain[j].first]
+        if prior.callee == use_arg.callee && prior.parameter == use_arg.parameter then cycle = true
       }
       if cycle then continue
       let i = int use_arg.callee - 1
-      let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
-      if !remember s p input seen paths use_arg r kind then continue
+      if !observe s b p r input args use_arg chain[0..depth] seen paths then continue
       let next = s.definitions[i].first_arg
-      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
+      let more = resolve.Cursor { frame.next, frame.next + 1, next }
       if depth == chain.len then push chain more else chain[depth] = more
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value chain[0..depth])
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth] false 0)
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue
@@ -175,8 +154,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     if active then {
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
-        if arg.source != 0 then continue
-        printers s b p r input args arg seen paths chain queue
+        if arg.sources & 1 == 0 then continue
+        printers s b p r input args i seen paths chain queue
       }
     }
     for i in 0..d.count {
