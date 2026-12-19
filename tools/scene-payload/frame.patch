@@ -180,3 +180,12 @@
 +        shown.data[int shown.rows[packet].first + bytepos] = old
        }
        if groups == 3 then {
+--- a/tests/scene_capacity.g
++++ b/tests/scene_capacity.g
+@@ -31,5 +31,5 @@
+     assert store.pick f 1 1 (-1) == total - 1
+     for i in 0..total {
+-      let row = f.rows[i].tree
++      let row = store.inspect f i
+       assert load u32 row.text 252 == u32 (generation * total + i + 1)
+     }

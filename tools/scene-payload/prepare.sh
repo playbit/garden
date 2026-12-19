@@ -15,7 +15,7 @@ for variant in "$@"; do
   mkdir -p _build/study
   mkdir "$d"
   cp -R src/ "$d/"
-  cp "$tools/scene_payload.g" tools/scene-ink/scene_ink.g "$d/tests/"
+  cp "$tools/scene_capacity.g" "$tools/scene_payload.g" tools/scene-ink/scene_ink.g "$d/tests/"
   for change in $series; do
     git apply --directory="$d" "$tools/$change.patch"
   done

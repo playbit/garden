@@ -1,8 +1,9 @@
 # gmake -f Makefile -f tools/scene-payload/study.mk study V=base -j6
 D := _build/study/$(V)
-PROGRAMS := tests.latin_field sys.home sys.compositor tests.scene_ink tests.scene_payload tests.scene_states tests.ui_selection tests.scene_pick tests.scene_pixels tests.scene_list tests.scene_motion tests.scene_bars tests.ui_library
+PROGRAMS := tests.scene_capacity tests.latin_field sys.home sys.compositor tests.scene_ink tests.scene_payload tests.scene_states tests.ui_selection tests.scene_pick tests.scene_pixels tests.scene_list tests.scene_motion tests.scene_bars tests.ui_library
 .PHONY: study
 study: $(PROGRAMS:%=$(D)/%.bin)
+$(D)/tests.scene_capacity.bin: $(D)/tests/scene_capacity.g
 $(D)/%.bin: $(D)/std/scene/store.g $(D)/std/scene/selection.g $(D)/sys/desktop.g $(D)/tests/scene_payload.g $(D)/tests/scene_list.g
 	$(APP_LANG) build $(D) $*.main > $(D)/$*.c
 	@$(APP_CC) -c $(D)/$*.c -o $(D)/$*.o

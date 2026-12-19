@@ -1,4 +1,4 @@
-# M4 retained node storage and frozen frames, 2026-12-18
+# 2026-12-18, M4 retained nodes and frozen frames, bytes and frame costs
 
 **Delete the explicit initializers on the node and style globals first.**
 This [two-line change](../../tools/scene-payload/zero.patch) saved
@@ -308,6 +308,10 @@ including all 30 expected refusals per boot.
   the first slot and inspected both ends of the previous frame. It
   checked transparent black, clearing a held press, two different
   crops, paint changes, kind replacement and precedence.
+- A separate [capacity test](../../tools/scene-payload/scene_capacity.g)
+  marks all 57,344 packets across the two frames with distinct last
+  words. It checks oversize and id refusals, empties the store after
+  each frame, picks the last row and reads every marker back.
 - The [state tests](../../src/tests/scene_states.g) cover interrupted
   motion, group ownership, invalid records and crop bounds after image
   replacement. I ran those on zero, mask, typed, split, direct, frame,
@@ -337,9 +341,9 @@ prepared and built on its own.
 ```sh
 gmake -j8
 ./run.sh incognito=1 _build/tests/hello.bin
-layouts='base zero mask typed arena split direct frame cold lazy grow'
-sh tools/scene-payload/prepare.sh $layouts
-for v in $layouts; do
+set -- base zero mask typed arena split direct frame cold lazy grow
+sh tools/scene-payload/prepare.sh "$@"
+for v in "$@"; do
   gmake -j6 -f Makefile -f tools/scene-payload/study.mk V=$v study
   gmake -f Makefile -f tools/scene-payload/study.mk V=$v layout
 done
@@ -361,7 +365,7 @@ for t in scene_payload scene_ink; do
   sed 's|_build/initramfs.cpio|_build/study/pages.cpio|' run.sh |
     sh -s -- incognito=1 $d/tests.$t.bin
 done
-for t in scene_states scene_motion scene_bars scene_pick ui_selection ui_library latin_field; do
+for t in scene_capacity scene_states scene_motion scene_bars scene_pick ui_selection ui_library latin_field; do
   ./run.sh incognito=1 $d/tests.$t.bin
 done
 for t in scene_pixels scene_list; do
