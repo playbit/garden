@@ -21,6 +21,8 @@ type Type = rec
   first u32,
   count u32
 
+-- Owned object checks also cover fields queued by fold.require
+-- before validation has interned the fields of a nominal type.
 type Table = rec
   memory cap Memory,
   values view fold.Entry in memory,
@@ -28,6 +30,7 @@ type Table = rec
   error buffer 128 byte,
   variables buffer 8 u32,
   pattern bool,
+  objects bool,
   letters arr 26 u32,
   pending u16,
   items buffer Type
@@ -55,6 +58,7 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
     fail t "more than 65536 types"
     return 0
   }
+  if kind == Object then t.objects = true
   id = u32 t.items.len
   var generic = kind == Variable
   if kind == Named || kind == Alias then generic = t.items[int b].variable else if kind != Cap && kind != Variable then {

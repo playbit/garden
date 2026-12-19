@@ -56,6 +56,8 @@ fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, pa
 
 -- Decide replay once for the whole argument. A changing input
 -- can reach different result positions at two sites in one caller.
+-- Only a nominal type can distinguish a later field projection.
+-- An unknown leaf cannot select a printer by its syntax position.
 fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
   var inputs = buffer resolve.Input
   trim paths
@@ -68,7 +70,7 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
     let kind = resolve.value_kind r b s p input node args chain[0..depth] true levels
     let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs paths
     let next = if i != 0 && p.nodes[int inputs[i - 1].node].next != 0 then u32 (i + 1) else u32 0
-    let origin = if kind == types.Invalid then r.origin else 0x80000000 | u32 (byte kind)
+    let origin = if kind == types.Invalid then r.nominal else 0x80000000 | u32 (byte kind)
     push parts Part { child = first, next = next, origin = origin, elements = r.elements }
     if i == inputs.len then return remember s seen arg parts
     node = resolve.resume r inputs[i] paths[0..paths.len]
