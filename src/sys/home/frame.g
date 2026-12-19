@@ -83,6 +83,7 @@ fn close id int = {
       files.offer = None
       files.status = std.fs.Ok
     }
+    if isbrowser id then updates.close (files.bywindow id)
     closing = id
     std.ui.again ()
   }

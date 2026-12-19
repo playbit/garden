@@ -199,12 +199,14 @@ fn dialog = {
 -- A launcher update can ship the pinned revision. It is still a pin.
 fn version pane ref files.Browser, key int, item Version = {
   use std.ui std.ap
-  let chosen = ap.equal item.hash (selected pane).hash
+  let plan = updates.get pane
+  let frozen = plan.phase != updates.Closed
+  let chosen = ap.equal item.hash (if frozen then plan.target.hash else (selected pane).hash)
   let active = ap.equal item.hash (current ()).hash
   let initial = ap.equal item.hash files.source
   var local = initial && kept
   for hash in installed { if ap.equal hash item.hash then local = true }
-  let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.PAPER else look.WHITE), hover = look.HOVER } {
+  let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.PAPER else look.WHITE), hover = (if frozen then 0 else look.HOVER) } {
     ui.icon (if initial then ui.icons.PencilLine else ui.icons.Branch) false
     ui.box { w = ui.FILL, gap = 5 } {
       ui.cuttitle (title item) look.BLACK ui.Start
@@ -212,12 +214,12 @@ fn version pane ref files.Browser, key int, item Version = {
     }
     if local then ui.label "Installed" look.GREY 11 false
     if active then ui.icon ui.icons.Checkmark false
-    if (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
+    if !frozen && (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
       pane.version = item.hash
       review item
     }
   }
-  if p.clicked then {
+  if p.clicked && !frozen then {
     pane.version = item.hash
     ui.again ()
   }
@@ -230,10 +232,18 @@ fn footer pane ref files.Browser, w int = {
   if std.ap.equal item.hash (current ()).hash then files.newdrawing pane else if !checking && look.button 59 (if std.ap.equal item.hash files.source then "Revert Default..." else "Make Default for New Drawings...") true then review item
 }
 
-fn sketch pane ref files.Browser = {
-  use std.ui std.ap
-  load ()
+fn saved hash arr 32 byte = {
+  var label = look.words "Saved   "
+  if std.ap.equal hash files.source then data.add (ref label) "Original" else if std.ap.equal hash preferred.hash then data.add (ref label) (title preferred) else if std.ap.equal hash tested.hash then data.add (ref label) (title tested) else data.add (ref label) "Sketch"
+  data.add (ref label) "   ·   "
+  data.add (ref label) (look.short (std.base58.encode hash))
+  files.caption label look.GREY
+}
+
+fn versions pane ref files.Browser, reviewing bool = {
+  use std.ui
   ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
+    use std.ap
     ui.box { row = true, w = ui.FILL, h = 28, across = ui.Center, gap = 8 } {
       ui.title "New drawings" look.BLACK
       ui.cutat (title (current ())) look.GREY ui.End (ui.latin.medium ()) (11 * 64)
@@ -242,39 +252,52 @@ fn sketch pane ref files.Browser = {
     version pane 901 (original ())
     if custom () && !ap.equal preferred.hash files.source && !ap.equal preferred.hash tested.hash then version pane 902 preferred
     if candidate () then version pane 903 tested
-    for i in 0..installed.len {
-      let hash = installed[i]
-      if !ap.equal hash preferred.hash && !ap.equal hash tested.hash then installedrow (1000 + i) hash "Sketch" "Installed"
+    if !reviewing then {
+      for i in 0..installed.len {
+        let hash = installed[i]
+        if !ap.equal hash preferred.hash && !ap.equal hash tested.hash then installedrow (1000 + i) hash "Sketch" "Installed"
+      }
+      if !candidate () && !custom () then ui.para "Try a private Sketch revision to make it available here." look.GREY
     }
-    if !candidate () && !custom () then ui.para "Try a private Sketch revision to make it available here." look.GREY
   }
+}
+
+fn sketch pane ref files.Browser = {
+  use std.ui
+  load ()
+  versions pane false
   files.rule ()
   ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
-    ui.title "Existing drawings" look.BLACK
-    ui.para "Each drawing keeps its saved program. An open view can still be using an earlier revision." look.GREY
     let n = files.split ()
-    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else ui.list 904 { w = ui.FILL, h = ui.min 384 (n * 64) } n 64 { i =>
-      let row = ref files.rows[i]
-      let j = files.attached row.id
-      let p = ui.press (700 + i) { row = true, h = 56, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER } {
-        ui.icon ui.icons.File false
-        ui.box { w = ui.FILL, gap = 4 } {
-          files.filename i look.BLACK
-          if row.conflict || ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else {
-            var note = look.words "Saved   "
-            data.add (ref note) (look.short (std.base58.encode row.program))
-            if ap.equal row.program (current ()).hash then data.add (ref note) "   ·   Default"
+    ui.box { w = ui.FILL, row = true, across = ui.Center } {
+      ui.title "Existing drawings" look.BLACK
+      ui.rect { w = ui.FILL }
+      if files.ready () && n > 0 && pane.editing == files.Browse then {
+        if look.button 954 "Review Existing Drawings..." false then updates.begin pane (selected pane) 0
+      }
+    }
+    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else {
+      ui.list 904 { w = ui.FILL, h = ui.min 328 (n * 82) } n 82 { i =>
+        let row = ref files.rows[i]
+        let j = files.attached row.id
+        let p = ui.press (700 + i) { row = true, h = 78, w = ui.FILL, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = look.HOVER } {
+          pictures.show row.id row.revision 64
+          ui.box { w = ui.FILL, gap = 6 } {
+            files.filename i look.BLACK
+            if row.conflict || std.ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else saved row.program
+            var note = look.words (files.info row.id)
+            if j >= 0 then {
+              data.add (ref note) "   ·   "
+              data.add (ref note) (look.short (std.base58.encode files.sheets[j].entry))
+            }
             files.caption note look.GREY
           }
+          if j < 0 && !row.conflict && known row.program && !std.ap.equal row.program files.source && files.ready () && pane.editing == files.Browse then {
+            if look.button (1300 + i) "Revert..." false then updates.begin pane (original ()) row.id
+          } else ui.icon ui.icons.ChevronRight false
         }
-        if j < 0 then ui.label "Closed" look.GREY 11 false else {
-          var live = look.words "Open   "
-          data.add (ref live) (look.short (std.base58.encode files.sheets[j].entry))
-          ui.label live look.GREY 11 false
-        }
-        ui.icon ui.icons.ChevronRight false
+        if p.clicked then files.reveal pane row.id
       }
-      if p.clicked then files.reveal pane row.id
     }
   }
   files.rule ()

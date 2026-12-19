@@ -1620,6 +1620,16 @@ uses radius 3. Choose **Revert Default...** beside Original and create
 another drawing. It uses radius 3. Reopen the first new drawing and
 check that its pen is still radius 5.
 
+**Review existing drawings**
+
+Leave the new drawing open. In **Programs → Sketch**, select **Pen width**
+and choose **Review Existing Drawings...**. Check the hash. Select only the
+closed original and choose **Update 1 Drawing**. Reopen it through its alias
+if you made one. Check that the line is still there and the pen uses radius 5.
+Add a stroke, close the drawing and use **Revert...** beside it in Sketch.
+Confirm **Revert Drawing**. Both strokes should remain with radius 3 selected.
+New drawings should still use the default you chose earlier.
+
 Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.
 Open a second one to draw side by side.
