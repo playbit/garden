@@ -180,7 +180,9 @@ type Active = rec
   feeding opt wchan bool,
   relay opt task int
 
-global nextscene u32 = 0x80000000
+const FIRST_VIEW u32 = 0x80000000
+
+global nextscene u32 = FIRST_VIEW
 
 fn sceneid -> u32 = {
   let id = nextscene
@@ -254,14 +256,20 @@ fn stop active ref Active, i int = {
   files.sheets[i] = files.Sheet { }
 }
 
--- A regular desktop client also takes a scene. The compositor drains
--- departing clients before it admits the next one in boot order.
+-- Count Home's own views from their slots, including any BootClient
+-- queued behind a departing client. Other clients use ordinary cell IDs.
 fn room -> bool = {
-  for i in 0..std.scene.host.CLIENTS {
-    let c = ref std.scene.host.clients[i]
-    if !c.used || c.gone || c.leaving then return true
+  use std.scene.host
+  var used = 0
+  for i in 0..host.CLIENTS {
+    let c = ref host.clients[i]
+    if c.used && !c.gone && !c.leaving && c.cell < FIRST_VIEW then used = used + 1
   }
-  false
+  for i in 0..files.VIEWS {
+    if files.sheets[i].scene != 0 then used = used + 1
+    if home.launch.windows[i].scene != 0 then used = used + 1
+  }
+  used < host.CLIENTS
 }
 
 -- The wire protocol has a byte sender (std.ui.windowon) and a
@@ -298,10 +306,13 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
     let keep, stop = channel bool
     active.relay = Some (spawn coro input feed down stop)
     let id = sceneid ()
-    if !send control host.Boot { kind = u32 BootClient, cell = id, send = Some deliver, recv = Some up } then return fs.Offline
+    files.sheets[i].scene = id
+    if !send control host.Boot { kind = u32 BootClient, cell = id, send = Some deliver, recv = Some up } then {
+      files.sheets[i].scene = 0
+      return fs.Offline
+    }
     active.feeding = Some keep
     active.window = Some child
-    files.sheets[i].scene = id
     return fs.Ok
   }
   fs.Full

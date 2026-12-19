@@ -79,6 +79,7 @@ fn main = {
   launches ()
   availability ()
   discovery ()
+  admission ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -497,4 +498,27 @@ fn discovery = {
   sharing.answer old 0 "installed 0 objects" ""
   assert sharing.phase == sharing.Closed && home.launch.owner == 0 && real.nasks == 3
   print "home_source: program selection and cancelled requests keep their revisions separate\n"
+}
+
+-- A drawing and a standalone program may finish startup before the
+-- compositor takes either BootClient. The last slot belongs to one view.
+fn admission = {
+  use sys.home sys.home.launch std.scene.host sys.home.drawings sys.home.frame
+  for i in 0..host.CLIENTS - 2 { host.clients[i] = host.Client { used = true, cell = u32 i } }
+  launch.windows[0].scene = drawings.sceneid ()
+  assert drawings.room ()
+  host.clients[host.CLIENTS - 2] = host.Client { used = true, cell = launch.windows[0].scene }
+  assert drawings.room ()
+  home.files.sheets[0].scene = drawings.sceneid ()
+  assert !drawings.room ()
+  launch.owner = frame.FILES
+  launch.open (Some launch.starter.Started { })
+  assert launch.windows[1].scene == 0 && launch.owner == 0
+  assert home.real.starts (home.finder.page frame.FILES).message "Close a window"
+  home.files.sheets[0].scene = 0
+  assert drawings.room ()
+  launch.owner = frame.FILES
+  launch.open None
+  assert launch.owner == 0 && home.real.starts (home.finder.page frame.FILES).message "The program could not start"
+  print "home_source: startup failures and pending scenes preserve other windows\n"
 }

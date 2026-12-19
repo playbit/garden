@@ -245,6 +245,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
+        recv launch.started child => launch.open child
         await launch.windows[0].child _ => launch.close 0
         await launch.windows[1].child _ => launch.close 1
         await launch.windows[2].child _ => launch.close 2

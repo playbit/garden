@@ -1345,6 +1345,7 @@ sequenceDiagram
     participant H as Home
     participant S as Source
     participant P as Preparation service
+    participant L as Starter cell
     participant W as Tide clock
     H->>S: Resolve tide_clock.main on main
     S-->>H: Exact source hash H
@@ -1354,7 +1355,14 @@ sequenceDiagram
         H->>H: Drop the pending reply
     else Ready
         P-->>H: Prepared entry
-        H->>W: Start with a new scene channel pair
+        H->>L: Hand off prepared entry
+        L->>W: Start with a new scene channel pair
+        alt Startup succeeds
+            L-->>H: Child handle and scene endpoints
+            H->>H: Recheck space before showing the window
+        else Startup fails
+            L-->>H: Reply closes without a handle
+        end
     end
 ```
 
@@ -1362,8 +1370,12 @@ sequenceDiagram
 checks the argument declaration before launch. The window receives only
 scene channels. It gets no file, clipboard or Vault grant. Preparation
 leaves other windows usable. Cancelling drops the pending launch, and
-a fetch already in progress may finish. **Show Source** opens the exact
-revision. **Keep Offline** retains it independently of opening a window.
+a fetch already in progress may finish. A short-lived starter cell waits
+for the program to initialize. If an initializer fails, Home keeps the
+other windows running and reports the failure in Find a Program.
+
+**Show Source** opens the exact revision. **Keep Offline** retains it
+independently of opening a window.
 After a restart, choose the installed entry in Programs.
 
 Closing a standalone window ends that window program. A drawing
