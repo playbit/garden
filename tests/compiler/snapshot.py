@@ -1346,84 +1346,85 @@ def bad_bindings(peer):
 
     # G and C can use different wording. Compare the first diagnostic
     # code, definition and outer statement on identical source.
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "site.g"
-        def compare_site(source, helper=b"", name=b"helper"):
-            path.write_bytes(helper + source.replace(b"@" + name, name) + b"\n")
-            control = subprocess.run(["_build/lang", "check", path], capture_output=True)
-            assert control.returncode and control.stderr.startswith(b"E"), (source, control.stderr)
-            site = b" ".join(control.stderr.split()[:2]) + b" "
-            text = b"\x01" + source + b"\n"
-            if helper:
-                decl = b"\x01" + helper
-                callee = group(member(name, decl))
-                root = group(member(b"main", text, (name, digest(callee))))
-                data = lex.unit(root, text, callee, decl)
-            else:
-                root = group(member(b"main", text))
-                data = lex.unit(root, text)
-            packet = struct.pack("<I", 0xfffffffc) + digest(root) + data
-            actual = test.exchange(peer, packet, 0, site)
-            assert actual.startswith(site), (source, actual, control.stderr)
+    def compare_site(source, helper=b"", reason=None):
+        name = helper.split()[1] if helper else b""
+        plain = source.replace(b"@" + name, name) if helper else source
+        control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
+                                 input=helper + plain + b"\n", capture_output=True)
+        assert control.returncode == 1 and control.stderr.startswith(b"E"), (source, control.stderr)
+        site = b" ".join(control.stderr.split()[:2]) + b" "
+        text = b"\x01" + source + b"\n"
+        if helper:
+            decl = b"\x01" + helper
+            callee = group(member(name, decl))
+            root = group(member(b"main", text, (name, digest(callee))))
+            data = lex.unit(root, text, callee, decl)
+        else:
+            root = group(member(b"main", text))
+            data = lex.unit(root, text)
+        packet = struct.pack("<I", 0xfffffffc) + digest(root) + data
+        actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
+        assert actual.startswith(site), (helper, source, actual, control.stderr)
 
-        for source in (
-                b"fn main = { true }",
-                b"fn main x str = { x[0] = 1 }",
-                b'fn main = { bedrock "x" }',
-                b'fn main = {\n  let _ = 1\n  bedrock "x"\n}',
-                b'fn main = { bedrock (1 + true) }',
-                b'fn main = { bedrock (binary "x") }',
-                b"fn main = { let _ = objref 1 }",
-                b"fn main = {\n  let _ = 1\n  let _ = openobj 1\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = try 1\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = copy 1\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = ref 1\n}",
-                b"fn main = {\n  let _ = 1\n  break\n}",
-                b"fn main = {\n  let _ = 1\n  continue\n}",
-                b"fn main = {\n  let _ = 1\n  return 1\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = 2\n  if 1 then { }\n}",
-                b"fn main = {\n  let _ = 1\n  true\n  let _ = 2\n}",
-                b"fn main = {\n  let _ = 1\n  if true then {\n    let _ = 2\n    true\n  }\n}",
-                b"fn main = {\n  let x = 1\n  true\n}",
-                b"fn main = {\n  let _ = 1\n  let x = 2\n  let _ = 3\n}",
-                b"fn main = {\n  let x = 1\n  let x = 2\n  let _ = x\n}",
-                b"fn main = {\n  let _ = 1\n  for i in 0..2 { }\n}",
-                b"fn main x int = {\n  let _ = x\n  x = 2\n}",
-                b"fn main = {\n  var x = 1\n  x = true\n  let _ = x\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = memsize 0\n}",
-                b"fn main = {\n  let _ = 1\n  let _ = memsize ()\n}"):
-            compare_site(source)
-        compare_site(b"fn main = @helper { }", b"fn helper f (fn) = { f = 1 }\n")
-        compare_site(b"fn main = @helper None", b"fn helper f opt (fn) = { if f then f = 1 }\n")
-        compare_site(b"fn main x @Bag = { for i in x.old[0..1]..2 { let _ = i } }",
-                     b"type Bag = rec old arr 3 int deprecated\n", b"Bag")
-        compare_site(b'fn main x @Bag = { let _ = "a"[x.old[0..1]] }',
-                     b"type Bag = rec old arr 3 int deprecated\n", b"Bag")
-        compare_site(b"fn main x int = { x = 1 }")
-        compare_site(b"fn main = { let _ = @Bag { 1 + true, 0 } }",
-                     b"type Bag = rec fresh int, old int deprecated\n", b"Bag")
-        compare_site(b"fn main x str = { let _ = x[true..ref 1] }")
-        compare_site(b"fn main x str = { let _ = x[true..1] }")
-        compare_site(b"fn main = { for i in true..ref 1 { let _ = i } }")
-        compare_site(b"fn main = @helper { }", b"fn helper x (fn) = { let _ = binary x }\n")
-        compare_site(b"fn main = { let _ = binary None }")
-        compare_site(b"fn main = { let _ = binary memsize }")
-        compare_site(b"fn main x str = { let _ = binary x.len }")
-        compare_site(b"fn main x str = { let _ = binary x.memsize }")
-        compare_site(b"fn main x str = { let _ = binary x }")
-        compare_site(b'fn main = { let _ = binary "x" }')
-        compare_site(b"fn main = {\n  if true then {\n    let x = 1\n    true\n  }\n}")
-        compare_site(b"fn main = { for i in 0..1 { true } }")
-        compare_site(b"fn main x u32 = @helper true x", b"fn helper x T, y T = { }\n")
-        compare_site(b"fn main x arr u32 = @helper true x", b"fn helper x T, y arr T = { }\n")
-        compare_site(b"fn main = @helper true { x => true }",
-                     b"fn helper x T, f (fn T -> int) = { let _ = f x }\n")
-        compare_site(b"fn main = @helper 1", b"fn helper x T = {\n  let _ = x\n  true\n}\n")
-        compare_site(b"fn main = {\n  let _ = 1\n  @helper 1 { let y = 1 }\n}",
-                     b"fn helper x T, f (fn) = {\n  let _ = x\n  f ()\n}\n")
-        compare_site(b"fn main = {\n  let _ = 1\n  @helper true { x => true }\n}",
-                     b"fn helper x T, f (fn T) = f x\n")
-
+    for source in (
+            b"fn main = { true }",
+            b"fn main x str = { x[0] = 1 }",
+            b'fn main = { bedrock "x" }',
+            b'fn main = {\n  let _ = 1\n  bedrock "x"\n}',
+            b'fn main = { bedrock (1 + true) }',
+            b'fn main = { bedrock (binary "x") }',
+            b"fn main = { let _ = objref 1 }",
+            b"fn main = {\n  let _ = 1\n  let _ = openobj 1\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = try 1\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = copy 1\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = ref 1\n}",
+            b"fn main = {\n  let _ = 1\n  break\n}",
+            b"fn main = {\n  let _ = 1\n  continue\n}",
+            b"fn main = {\n  let _ = 1\n  return 1\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = 2\n  if 1 then { }\n}",
+            b"fn main = {\n  let _ = 1\n  true\n  let _ = 2\n}",
+            b"fn main = {\n  let _ = 1\n  if true then {\n    let _ = 2\n    true\n  }\n}",
+            b"fn main = {\n  let x = 1\n  true\n}",
+            b"fn main = {\n  let _ = 1\n  let x = 2\n  let _ = 3\n}",
+            b"fn main = {\n  let x = 1\n  let x = 2\n  let _ = x\n}",
+            b"fn main = {\n  let _ = 1\n  for i in 0..2 { }\n}",
+            b"fn main x int = {\n  let _ = x\n  x = 2\n}",
+            b"fn main = {\n  var x = 1\n  x = true\n  let _ = x\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = memsize 0\n}",
+            b"fn main = {\n  let _ = 1\n  let _ = memsize ()\n}"):
+        compare_site(source)
+    compare_site(b"fn main = @helper { }", b"fn helper f (fn) = { f = 1 }\n")
+    compare_site(b"fn main = @helper None", b"fn helper f opt (fn) = { if f then f = 1 }\n")
+    compare_site(b"fn main x @Bag = { for i in x.old[0..1]..2 { let _ = i } }",
+                 b"type Bag = rec old arr 3 int deprecated\n")
+    compare_site(b'fn main x @Bag = { let _ = "a"[x.old[0..1]] }',
+                 b"type Bag = rec old arr 3 int deprecated\n")
+    compare_site(b"fn main x int = { x = 1 }")
+    compare_site(b"fn main = { let _ = @Bag { 1 + true, 0 } }",
+                 b"type Bag = rec fresh int, old int deprecated\n")
+    compare_site(b"fn main x str = { let _ = x[true..ref 1] }")
+    compare_site(b"fn main x str = { let _ = x[true..1] }")
+    compare_site(b"fn main = { for i in true..ref 1 { let _ = i } }")
+    compare_site(b"fn main = @helper { }", b"fn helper x (fn) = { let _ = binary x }\n")
+    compare_site(b"fn main = { let _ = bool 1 }")
+    compare_site(b"fn main = { let _ = str 1 }")
+    compare_site(b"fn main = { let _ = binary None }")
+    compare_site(b"fn main = { let _ = binary memsize }")
+    compare_site(b"fn main x str = { let _ = binary x.len }")
+    compare_site(b"fn main x str = { let _ = binary x.memsize }")
+    compare_site(b"fn main x str = { let _ = binary x }")
+    compare_site(b'fn main = { let _ = binary "x" }')
+    compare_site(b"fn main = {\n  if true then {\n    let x = 1\n    true\n  }\n}")
+    compare_site(b"fn main = { for i in 0..1 { true } }")
+    compare_site(b"fn main x u32 = @helper true x", b"fn helper x T, y T = { }\n")
+    compare_site(b"fn main x arr u32 = @helper true x", b"fn helper x T, y arr T = { }\n")
+    compare_site(b"fn main = @helper true { x => true }",
+                 b"fn helper x T, f (fn T -> int) = { let _ = f x }\n")
+    compare_site(b"fn main = @helper 1", b"fn helper x T = {\n  let _ = x\n  true\n}\n")
+    compare_site(b"fn main = {\n  let _ = 1\n  @helper 1 { let y = 1 }\n}",
+                 b"fn helper x T, f (fn) = {\n  let _ = x\n  f ()\n}\n")
+    compare_site(b"fn main = {\n  let _ = 1\n  @helper true { x => true }\n}",
+                 b"fn helper x T, f (fn T) = f x\n")
     keep = b"\x01fn keep xs arr 1 T -> arr 1 T = xs\n"
     wrapper = group(member(b"keep", keep))
     again = b"\x01fn again x T = @again (@keep x)\n"
@@ -2218,12 +2219,7 @@ def bad_bindings(peer):
             (b"x T, y T", b"1 x", "incompatible argument"),
             (b"x T, y T", b"true x", "incompatible argument"),
             (b"x T", b"x x", "wrong number of arguments")):
-        helper = b"\x01fn take " + signature + b" = { }\n"
-        callee = group(member(b"take", helper))
-        source = b"\x01fn main x u32 = @take " + call + b"\n"
-        entry = group(member(b"main", source, (b"take", digest(callee))))
-        packet = lex.unit(entry, source, callee, helper)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(b"fn main x u32 = @take " + call, b"fn take " + signature + b" = { }\n", reason)
     for signature, main, reason in (
             (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
             (b"x T = { }", b" = { x => @take 1 }", "parameterized block outside call"),
@@ -2271,12 +2267,7 @@ def bad_bindings(peer):
             (b"x opt opt ref T = { }", b" x int = @take x", "immutable binding"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
-        helper = b"\x01fn take " + signature + b"\n"
-        callee = group(member(b"take", helper))
-        source = b"\x01fn main" + main + b"\n"
-        entry = group(member(b"main", source, (b"take", digest(callee))))
-        packet = lex.unit(entry, source, callee, helper)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(b"fn main" + main, b"fn take " + signature + b"\n", reason)
     # A generic parameter may acquire a function type at specialization.
     fake = b"\x01fn fake -> (fn) = loop { }\n"
     factory = group(member(b"fake", fake))

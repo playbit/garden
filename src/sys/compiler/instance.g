@@ -380,7 +380,7 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
     formal = outer t formal.a
   }
   if formal.kind == types.View && (through t actual).kind != types.View && fits t target actual true then {
-    if access.readonly then types.fail t "cannot write through a slice" else types.reject t 37 "deprecated field"
+    if access.readonly then types.reject t 14 "cannot write through a slice" else types.reject t 37 "deprecated field"
   }
 }
 
@@ -828,7 +828,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
     limit = limit + 1
   }
   let _, ok = parse.unsigned (types.spelling tree n) limit
-  if !ok then types.fail t "integer literal out of range"
+  if !ok then types.reject t 10 "integer literal out of range"
   target
 }
 
@@ -1166,11 +1166,14 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
+    } else if parse.primitive word || parse.constructor word then {
+      types.reject t 7 "unresolved function"
+      return
     } else frame.call.signature = system_signature t q.clock word
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-      types.fail t "expected a direct function call"
+      types.reject t 8 "expected a direct function call"
       return
     }
     let i = types.member tree.definitions (token - 1)
@@ -1411,7 +1414,7 @@ fn check_used t ref types.Table, local Local, message str = {
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
-    types.fail t "binding has no value"
+    types.reject t 8 "binding has no value"
     return count
   }
   if t.items[int value].kind == types.Range then {
@@ -1811,7 +1814,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
     var bits = u64 0
     if n.kind == parse.Integer then {
       let v, ok = parse.unsigned (types.spelling tree n) limit
-      if !ok then types.fail t "integer literal out of range"
+      if !ok then types.reject t 10 "integer literal out of range"
       bits = v
     } else {
       let index = fold.declaration tree n
@@ -2279,10 +2282,10 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       let arg = tree.nodes[int frame.arg]
       let wanted = subst t frame.call item.a
       if !block then {
-        if arg.kind == parse.Block && !frame.explicit then types.fail t "expected a value argument"
+        if arg.kind == parse.Block && !frame.explicit then types.reject t 8 "expected a value argument"
         return wanted
       }
-      if arg.kind != parse.Block then types.fail t "expected a block argument"
+      if arg.kind != parse.Block then types.reject t 8 "expected a block argument"
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.fail t "more than 4 block parameters"
       if t.error.len != 0 then return 0
@@ -2290,7 +2293,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
       frame.fields = (outer t wanted).a
-      if t.items[int frame.fields].variable then types.fail t "unknown block parameter type"
+      if t.items[int frame.fields].variable then types.reject t 11 "unknown block parameter type"
       frame.subject = result t (unnamed t wanted)
       return frame.subject
     }
@@ -2312,13 +2315,13 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   let sig = subst t frame.call frame.call.signature
   var value = result t sig
   if t.items[int value].variable then {
-    types.fail t "unbound type variable"
+    types.reject t 11 "unbound type variable"
     return 0
   }
   frame.call.signature = sig
   for i in 0..frame.call.arity {
     if frame.call.bindings[i] == 0 then {
-      types.fail t "unbound type variable"
+      types.reject t 11 "unbound type variable"
       return 0
     }
   }
@@ -2341,7 +2344,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
 fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, params u32 -> int = {
   let implicit = n.a == 0 && params != 0 && t.items[int params].b == 0
   if !implicit && boot.count tree n.a != types.count t params then {
-    types.fail t "wrong number of block parameters"
+    types.reject t 9 "wrong number of block parameters"
     return count
   }
   var name = n.a
@@ -2369,7 +2372,7 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
     return stack[i - 1].subject
   }
   if decl.kind != parse.Function then types.fail t "return outside function" else if n.b != 0 then {
-    if i == 0 then types.fail t "return from outside a block" else if !lex.same (types.spelling tree tree.nodes[int n.b]) (types.spelling tree decl) then types.fail t "not the enclosing function"
+    if i == 0 then types.reject t 16 "return from outside a block" else if !lex.same (types.spelling tree tree.nodes[int n.b]) (types.spelling tree decl) then types.reject t 16 "not the enclosing function"
   }
   output
 }
@@ -2615,7 +2618,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Return => {
           let expected = return_target t tree frame n decl body_result stack[0..depth]
           if n.a == 0 then {
-            if t.items[int expected].kind != types.Unit then types.fail t "missing return value"
+            if t.items[int expected].kind != types.Unit then types.reject t 8 "missing return value"
             value = types.intern t types.Never 0 0
           } else {
             frame.param = expected
@@ -2734,7 +2737,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1].fields
             frame.mark = count
           } else if n.a != 0 then {
-            types.fail t "parameterized block outside call"
+            types.reject t 15 "parameterized block outside call"
             return
           }
           value = types.intern t types.Unit 0 0
