@@ -1039,6 +1039,27 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, binding, device)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
 
+    for name, decl, call, reason in (
+            (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
+            (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = @std.atomic.load u32 1', "wrong number of arguments"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
+            (b"std.atomic.store", b"fn store bytes view byte, off int, v T",
+             b'@std.atomic.store (arr 8 byte) 0 true', "atomic operation takes an integer"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 true (u32 1)', "incompatible argument"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 (loop { }) (u32 1)', "atomic operation takes an integer"),
+            (b"std.atomic.fence", b"fn fence -> int", b"@std.atomic.fence ()", "wrong builtin signature")):
+        fn = b"\x01" + decl + b"\n"
+        binding = group(member(name, fn))
+        main = b"\x01fn main = { " + call + b" }\n"
+        root = group(member(b"main", main, (name, digest(binding))))
+        packet = lex.unit(root, main, binding, fn)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))
@@ -2117,7 +2138,8 @@ def instances(peer):
         tree = Path(tmp)
         (tree / "sys").mkdir()
         (tree / "std").mkdir()
-        for device in ("mailbox", "input", "display"):
+        (tree / "std.g").write_text("fn blit dst view byte, src str\n")
+        for device in ("mailbox", "input", "display", "atomic"):
             path = Path("std", device + ".g")
             (tree / path).write_bytes((Path("src") / path).read_bytes())
         runtime = """fn main data arr 31 byte = {
@@ -2214,6 +2236,19 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
   write bytes
 }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("atomic_bytes", """fn main = {
+  var buf = arr 8 byte
+  std.blit buf "abcdefgh"
+  std.atomic.store buf 0 (u32 1)
+  let old = std.atomic.add buf 0 (u32 2)
+  assert std.atomic.cas buf 0 old 5
+  std.atomic.fence ()
+  let _ = std.atomic.swap buf 0 old
+  assert std.atomic.load u32 buf 0 == old
+}"""),
+                ("atomic_letter", """type Count = u32
+fn read xs str, x T -> T = std.atomic.load T xs 0
+fn main x Count = { let _ = read "abcd" x }"""),
                 ("device_split", """type Notice = rec value byte
 fn take x T = { }
 fn main m cap Mailbox = {
@@ -3077,6 +3112,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "atomic_bytes", "atomic_letter",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",

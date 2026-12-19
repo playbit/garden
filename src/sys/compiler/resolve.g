@@ -1075,7 +1075,7 @@ fn typed name str, next u32 -> bool = {
 }
 
 fn typed_device name str -> bool = {
-  lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events"
+  lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load"
 }
 
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
@@ -1098,7 +1098,7 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     let decl = p.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then return first
     let name = input.source[d.name..d.end]
-    if typed_device name || lex.same name "std.atomic.load" then {
+    if typed_device name then {
       let rest = type_run r b s p input first false
       r.refs[input.tokens.len + tok] = rest
       return rest
