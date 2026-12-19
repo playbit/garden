@@ -1116,7 +1116,7 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
           output = boolean
         } else if lex.same word "std.atomic.add" || lex.same word "std.atomic.swap" then output = ty
       } else {
-        types.reject t 8 "expected a direct function call"
+        types.fail t "expected a direct function call"
         return 0
       }
     }
@@ -1166,6 +1166,9 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
+    } else if parse.primitive word || parse.constructor word then {
+      types.reject t 7 "unresolved function"
+      return
     } else frame.call.signature = system_signature t q.clock word
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
