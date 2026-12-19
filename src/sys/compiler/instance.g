@@ -2227,6 +2227,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
           if !lex.same word "print" then {
+            lend t 0 value access
             value = handle_value t tree locals[0..count] word n.b value
             access = Access { }
             continue

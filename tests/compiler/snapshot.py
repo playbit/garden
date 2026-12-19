@@ -420,6 +420,8 @@ fn pair x T -> int, T = 0, x
 fn show ys T = print ys[0].flag
 fn relay x T = { let _, ys = pair (arr 1 (Item T)); show ys }
 fn main x Queue = { relay 1; relay true }"""),
+                ("cap_argument", "bool", """fn show xs arr 1 opt cap prog T = { let ys = arr 1 T; print ys[0] }
+fn main x Queue = { show (arr 1 opt cap prog int); show (arr 1 opt cap prog bool) }"""),
                 ("bound_element", "bool", """fn pair x T -> int, T = 0, x
 fn show ys T = print ys[0]
 fn relay x T = { let _, ys = pair (arr 1 T); show ys }
@@ -773,14 +775,15 @@ fn tick = helper (monotime ())
                              f"let b, _ = {{ {{ x, arr 1 prog0 }}, 0 }}; f{i+1} a; f{i+1} b }}\n" for i in range(16))
         (tree / "probe.g").write_text(forwarders + "fn f16 x T = { }\nfn main = f0 true\n")
         yield "shared_programs", "probe.main", freeze(tree, "probe.main")
-        for element in ("opt bool", "prog int"):
-            source = forwarders.replace("prog0", element)
+        for element in ("opt bool", "prog int", "opt cap Memory"):
+            source = "".join(f"fn f{i} x T = {{ if true then {{ let a, _ = {{ {{ x, arr 1 {element} }}, 0 }}; f{i+1} a }} "
+                             f"else {{ let b, _ = {{ {{ x, arr 1 {element} }}, 0 }}; f{i+1} b }} }}\n" for i in range(16))
             (tree / "probe.g").write_text(source + "fn f16 x T = { let _, a = x; print a.len }\nfn main = f0 true\n")
             yield "shared_" + element, "probe.main", freeze(tree, "probe.main")
-        forwarders = "".join(f"fn f{i} x T = {{ let a = Wrap {{ Item {{ x }} }}; let b = Wrap {{ Item {{ x }} }}; "
-                             f"f{i+1} a.child; f{i+1} b.child }}\n" for i in range(16))
+        forwarders = "".join(f"fn f{i} x T = {{ let a = Box {{ Wrap {{ Item {{ x }} }} }}; let b = Box {{ Wrap {{ Item {{ x }} }} }}; "
+                             f"f{i+1} a.mid.child; f{i+1} b.mid.child }}\n" for i in range(16))
         for label, body in (("unused", "{ }"), ("read", "print x" + ".flag" * 16)):
-            (tree / "probe.g").write_text("type Item T = rec flag T\ntype Wrap T = rec child Item T\n"
+            (tree / "probe.g").write_text("type Item T = rec flag T\ntype Wrap T = rec child Item T\ntype Box T = rec mid Wrap T\n"
                                           + forwarders + f"fn f16 x T = {body}\nfn main = f0 true\n")
             yield "shared_child_" + label, "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} (Item {{ x }}); f{i+1} (Item {{ flag = x }}) }}\n"
@@ -1846,10 +1849,11 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
-    source = b"\x01fn main b @Bag = { try b.old[0..2] }\n"
-    entry = group(member(b"main", source, (b"Bag", digest(bag))))
-    packet = lex.unit(entry, source, bag, record)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for op in (b"try", b"clone", b"lend", b"drop"):
+        source = b"\x01fn main b @Bag = { " + op + b" b.old[0..2] }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)

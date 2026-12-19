@@ -546,7 +546,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           var target = call.target
           if call.expression != 0 then {
             trace path bodies[0..bodies.len] sites caller
-            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false)
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false 0)
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
             if sym.owner == 0 then continue
