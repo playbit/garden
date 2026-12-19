@@ -96,6 +96,7 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
       push files.rows files.Entry { id = r.id, desktop = r.desktop, name = r.name }
     }
   }
+  home.launch.control = Some (clone out)
   let _ = spawn coro work actions notify out
   local boot messages ready display model
 }
@@ -181,6 +182,12 @@ type Active = rec
 
 global nextscene u32 = 0x80000000
 
+fn sceneid -> u32 = {
+  let id = nextscene
+  nextscene = nextscene + 1
+  id
+}
+
 -- Give the input stream its own end. The compositor keeps accepting
 -- redraws until the view has finished the pointer messages preceding
 -- Close. A buffered receive takes priority over the stop signal.
@@ -260,16 +267,20 @@ fn room -> bool = {
 -- The wire protocol has a byte sender (std.ui.windowon) and a
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
-fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
-  use std.fs std.scene
-  if !room () then return fs.Full
-  let down, inbox = channel scene.Msg 16
-  let out, up = channel scene.host.Up 16
-  let put, take = channel opt wchan scene.Msg 1
+fn output out wchan std.scene.host.Up -> opt wchan std.scene.Msg = {
+  let put, take = channel opt wchan std.scene.Msg 1
   var slot = arr 16 byte
   slot[0] = 1
-  if !sendraw put slot out then return fs.Unavailable
-  let output = try recv take
+  if !sendraw put slot out then return None
+  try recv take
+}
+
+fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
+  use std.fs std.scene.host
+  if !room () then return fs.Full
+  let down, inbox = channel std.scene.Msg 16
+  let out, up = channel host.Up 16
+  let output = output out
   let reply, result = channel std.open_file.Result 1
   let deadline = monotime () + 15sec
   select {
@@ -283,14 +294,14 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   if response.status != fs.Ok then return response.status
   if !room () then return fs.Full
   if let child = response.child then {
-    let deliver, feed = channel scene.Msg 16
+    let deliver, feed = channel std.scene.Msg 16
     let keep, stop = channel bool
     active.relay = Some (spawn coro input feed down stop)
-    if !send control scene.host.Boot { kind = u32 BootClient, cell = nextscene, send = Some deliver, recv = Some up } then return fs.Offline
+    let id = sceneid ()
+    if !send control host.Boot { kind = u32 BootClient, cell = id, send = Some deliver, recv = Some up } then return fs.Offline
     active.feeding = Some keep
     active.window = Some child
-    files.sheets[i].scene = nextscene
-    nextscene = nextscene + 1
+    files.sheets[i].scene = id
     return fs.Ok
   }
   fs.Full

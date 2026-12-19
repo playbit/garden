@@ -5,9 +5,11 @@ const HOME int = -1
 
 const FILES int = -2
 const CODE int = FILES - files.BROWSERS
-const NONE int = CODE - revision.WINDOWS
+const APP int = CODE - revision.WINDOWS
+const NONE int = APP - files.VIEWS
 
-fn iscode id int -> bool = id <= CODE && id > NONE
+fn iscode id int -> bool = id <= CODE && id > APP
+fn isapp id int -> bool = id <= APP && id > NONE
 fn isbrowser id int -> bool = id <= FILES && id > CODE
 
 -- Each drawing keeps its own key across changes to the stacking order.
@@ -36,7 +38,7 @@ type Window = rec
   area Rect,
   zoom bool
 
-const WINDOWS int = 65 + files.BROWSERS + files.VIEWS + revision.WINDOWS
+const WINDOWS int = 65 + files.BROWSERS + 2 * files.VIEWS + revision.WINDOWS
 
 global stack arr WINDOWS Window
 global count int
@@ -70,6 +72,11 @@ fn open id int = {
 }
 
 fn close id int = {
+  if isapp id then {
+    launch.closing = APP - id
+    std.ui.again ()
+    return
+  }
   if iscode id && !revision.canclose id then return
   if id <= SHEET then {
     if trial.owns (SHEET - id) then return trial.discard ()
@@ -83,7 +90,10 @@ fn close id int = {
       files.offer = None
       files.status = std.fs.Ok
     }
-    if isbrowser id then updates.close (files.bywindow id)
+    if isbrowser id then {
+      finder.leave id
+      updates.close (files.bywindow id)
+    }
     closing = id
     std.ui.again ()
   }
@@ -96,6 +106,7 @@ fn zoom id int = {
 
 -- Count by slot so switching focus never renumbers like titles.
 fn label id int -> buffer 64 byte = {
+  if isapp id then return launch.windows[APP - id].title
   if iscode id then return revision.title id
   if isbrowser id then {
     let root = (files.bywindow id).place.root
@@ -130,6 +141,12 @@ fn bounds id int -> Rect = {
     let w = ui.min 1192 (width - gap * 2)
     let h = ui.min 796 available
     return area ((width - w) / 2) (BAR + (height - h) / 2) w h
+  }
+  if isapp id then {
+    let w = ui.min 444 (width - gap * 2)
+    let h = ui.min 359 available
+    let step = (APP - id) * 22
+    return fit (area ((width - w) / 2 + step) (BAR + (height - h) / 3 + step) w h)
   }
   let h = ui.min 750 available
   if iscode id then {
@@ -169,6 +186,7 @@ fn fit a Rect -> Rect = {
 }
 
 fn bring id int = {
+  if isapp id && launch.windows[APP - id].scene == 0 then return
   if id <= SHEET && files.sheets[SHEET - id].scene == 0 then return
   var next = Window { id = id, area = bounds id }
   let i = index id
@@ -193,6 +211,7 @@ fn activate scene u32 = {
   var id = int scene
   if scene != 0 then for i in 0..files.VIEWS {
     if files.sheets[i].scene == scene then id = SHEET - i
+    if launch.windows[i].scene == scene then id = APP - i
   }
   if index id >= 0 && (front () != id || opening != NONE) then {
     open id
@@ -217,6 +236,7 @@ fn sync = {
       let c = data.cellindex w.id
       if c < 0 || data.cells[c].incarnation != w.inc || !data.cells[c].client then remove i
     }
+    if isapp w.id && launch.windows[APP - w.id].scene == 0 then remove i
     if w.id <= SHEET && files.sheets[SHEET - w.id].scene == 0 then remove i
   }
   if data.live then for c in 0..data.ncells {
@@ -253,6 +273,7 @@ fn focus id int = {
     let c = data.cellindex id
     if c >= 0 && data.cells[c].state != data.Paused then keywish = id
   }
+  if isapp id then keywish = int launch.windows[APP - id].scene
   if id <= SHEET then keywish = int files.sheets[SHEET - id].scene
 }
 
@@ -356,8 +377,8 @@ fn roottitle pane ref files.Browser, title str = {
 }
 
 fn contents id int, w int, h int = {
-  if id == HOME then browser w else if iscode id then revision.view (revision.page id) w h else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET then {
-    let scene = files.sheets[SHEET - id].scene
+  if id == HOME then browser w else if iscode id then revision.view (revision.page id) w h else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET || isapp id then {
+    let scene = if isapp id then launch.windows[APP - id].scene else files.sheets[SHEET - id].scene
     if scene != 0 then std.ui.show scene false { w = std.ui.FILL, h = std.ui.FILL }
   } else {
     let c = data.cellindex id
@@ -422,7 +443,7 @@ fn window i int = {
     ui.fieldbefore = previous
     if opening == id then clickedfield = clicked
   }
-  if (!active || id >= 0 || id <= SHEET) && press != 0 && opening == NONE && closing == NONE then {
+  if (!active || id >= 0 || id <= SHEET || isapp id) && press != 0 && opening == NONE && closing == NONE then {
     for j in first..ui.count {
       if ui.els[j].key == press then {
         open id
@@ -454,6 +475,7 @@ fn commands which int, id int = {
   if which == 0 then {
     if command 1 "Show Home" then open HOME
     if files.available () then if command 2 "Drawings" then open FILES
+    if isapp id && command 5 "Show Source" then revision.show launch.windows[APP - id].hash 0
     if id >= 0 && command 3 "Inspect Cell" then {
       selectcell id
       open HOME
@@ -498,7 +520,8 @@ fn commands which int, id int = {
     if command 5 "Drawings" then files.reveal pane files.DRAWINGS
     if command 6 "Desktop" then files.reveal pane files.DESKTOP
     if command 7 "Devices" then files.reveal pane files.DEVICES
-    if command 8 "Programs" then files.reveal pane files.SKETCH
+    if command 8 "Programs" then files.reveal pane files.PROGRAMS
+    if command 9 "Find a Program..." then files.reveal pane files.FIND
   } else if which == 1 then {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
@@ -520,6 +543,7 @@ fn commands which int, id int = {
       if index target >= 0 && command (30 + i) (label target) then open target
     }
     for i in 0..files.VIEWS {
+      if launch.windows[i].scene != 0 && command (40 + i) launch.windows[i].title then open (APP - i)
       if files.sheets[i].scene != 0 && command (3 + i) (files.sheetname i) then open (SHEET - i)
     }
     for i in 0..data.ncells {
@@ -560,7 +584,7 @@ fn desktop = {
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
-      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
+      if id >= 0 || isapp id then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
       if isbrowser id then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
       if isbrowser id then heading 4 "Go" id
@@ -571,5 +595,5 @@ fn desktop = {
       }
     }
   }
-  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id <= SHEET) then focus id
+  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id <= SHEET || isapp id) then focus id
 }
