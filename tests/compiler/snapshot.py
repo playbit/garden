@@ -1419,6 +1419,8 @@ def bad_bindings(peer):
             (b'fn main x arr 1 obj int = { let _ = copy x[0] }', "cannot copy an owned object"),
             (b'fn main x slice obj int = { let _ = copy x }', "cannot copy an owned object"),
             (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
+            (b'fn main = {\n  var x = 1\n  let _ = ref (0..x)\n}', "ref needs a place"),
+            (b'fn main = {\n  var x = 1\n  ref x = ref x\n}', "expected an assignment target"),
             (b'fn main = { let _ = ref 1 }', "ref needs a place"),
             (b'fn main x int = { let _ = ref x }', "element is read-only"),
             (b'fn main x str = { let _ = ref x[0] }', "element is read-only"),
@@ -2174,6 +2176,7 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
                 ("ref_local", """fn set x ref T, value T = { x = value }
 fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
+                ("ref_retarget", "fn main = { var x = 1; var y = 2; var r = ref x; (ref r) = ref y }"),
                 ("ref_index", """type Page = rec cells arr 2 byte
 global pages arr 2 Page
 fn get -> ref byte = ref pages[0].cells[1]
@@ -3020,7 +3023,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
-                                     "ref_local", "ref_index", "print_ref_view", "ref_select",
+                                     "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_alias", "alias_plain", "alias_fixed", "alias_handles", "alias_callback",
                                      "typed_record", "typed_enum", "typed_box", "typed_reused",

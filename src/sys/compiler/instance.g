@@ -1593,7 +1593,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Assign => {
           let target = types.operand tree n.a
-          if target.kind == parse.Field || target.kind == parse.Index && tree.nodes[int target.b].kind != parse.Range then {
+          if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then {
             depth = save stack depth frame
             id = n.a
             context = 0
@@ -2123,7 +2123,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
           id = n.b
           context = frame.param
-        } else value = types.intern t types.Range 0 0
+        } else {
+          access = Access { }
+          value = types.intern t types.Range 0 0
+        }
       }
       parse.Loop | parse.While => {
         if n.kind == parse.While && frame.param == 0 then {
