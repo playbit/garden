@@ -427,24 +427,9 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
   0, depth
 }
 
--- An explicit slice is the result of map. Any other type
--- operand describes one element of the returned view.
-fn mapped b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 -> u32 = {
-  var id = first
-  for _ in 0..64 {
-    let n = p.nodes[int id]
-    let word = parse.spelling input (int n.token)
-    if lex.same word "str" then return 0
-    if lex.same word "slice" then return if n.kind == parse.Name then n.next else n.a
-    let member = declaration b s p input n
-    if member == 0 then break
-    let decl = p.nodes[int s.definitions[int member - 1].node]
-    if decl.kind != parse.Type || decl.b != 0 then break
-    id = decl.a
-  }
-  first
-}
-
+-- A zero selector defers indexing a typed map until its operand
+-- is concrete. A slice is already the result, so it consumes that
+-- index itself. Other operands are the element of a new view.
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -500,12 +485,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if depth == 0 then {
             if !replay then return types.View
             r.elements = r.elements + 1
-          } else {
-            depth = depth - 1
-            if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
-          }
-          id = mapped b s p input n.b
-          if id == 0 then return types.Byte
+            depth = 1
+          } else if p.nodes[int selectors[depth - 1]].kind == parse.Field then return types.Int
+          selectors[depth - 1] = 0
+          id = n.b
           continue
         }
       }
@@ -525,6 +508,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let token = int n.token
     let op = input.tokens[token].kind
     let word = parse.spelling input token
+    if depth != 0 && selectors[depth - 1] == 0 then {
+      if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
+    }
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -587,6 +573,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.For | parse.Index | parse.Field => {
         if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
           if depth == 0 && !replay then return types.Slice
+          if depth != 0 && selectors[depth - 1] == 0 then selectors[depth - 1] = id
           id = n.a
           continue
         }

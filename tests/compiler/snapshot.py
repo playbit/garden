@@ -505,6 +505,7 @@ fn main = relay (arr 1 bool)""")):
                 ("nested", "uint", "if let m = memcreate 32 then { if let v = map arr 4 byte m then print v[0][0] }"),
                 ("letter", "uint", "show (byte 0)"),
                 ("relay_rx", "bool", "relay 1; relay true"),
+                ("slice_letter", "uint", 'relay "a"'),
                 ("relay_map", "uint", "relay 1; relay (byte 1)"),
                 ("optional", "bool", 'print (try try decode opt bool "x")'),
                 ("channel_pair", "bool", "let _, outer = channel rchan bool 1; for inner in outer { for v in inner { print v } }"),
@@ -530,6 +531,9 @@ fn main = relay (arr 1 bool)""")):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn show rx rchan T = { for v in rx { print v } }\n'
                               'fn relay x T = { let _ = x; let _, rx = channel T 1; show rx }\n')
+            if label == "slice_letter":
+                with (tree / "probe.g").open("a") as out:
+                    out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { let v = map T m; print v[0] } }\n')
             if label == "relay_map":
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn show xs view T = { print xs[0] }\n'
