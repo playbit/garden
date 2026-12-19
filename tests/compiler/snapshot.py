@@ -434,6 +434,8 @@ fn main = relay (arr 1 bool)""")):
                 ("array", "bytes", "fn main = { let rx = std.input.events arr 4 byte; for msg in rx { print msg } }"),
                 ("index", "uint", "fn main m cap Mailbox = { let _, rx = std.mailbox.split arr byte m; for msg in rx { print msg[0] } }"),
                 ("info", "bytes", "fn main d cap Display = { if let report = std.display.info arr 40 byte d then print report }"),
+                ("nested", "bool", "type Box T = rec value T\nfn show rx rchan T = { for msg in rx { print msg.value[0] } }\n"
+                                   "fn read x T = show (std.input.events (Box (arr 4 T)))\nfn main = read true"),
                 ("box", "bool", "type Box T = rec value T\nfn show rx rchan T = { for msg in rx { print msg.value } }\n"
                                 "fn read x T = show (std.input.events (Box T))\nfn main = read true"),
                 ("relay", "bool", "fn show rx rchan T = { for msg in rx { print msg } }\n"

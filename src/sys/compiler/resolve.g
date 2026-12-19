@@ -472,6 +472,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if id == 0 then return types.Byte
           continue
         }
+        if parse.constructor name && !lex.same name "prog" then {
+          if depth == 0 then {
+            r.whole = n.b
+            r.remaining = remaining
+          }
+          n = sequence b s p input head n.b
+        }
       }
     }
     if n.kind == parse.Call then {
@@ -479,6 +486,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then {
         if depth == 0 then {
           r.whole = n.b
+          r.remaining = remaining
           return types.Invalid
         }
         n = application p n
@@ -517,15 +525,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             selectors[depth] = id
             depth = depth + 1
             id = n.b
-          } else if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
-            if depth == 0 then return types.Array
-            depth = depth - 1
-            if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
-            let first = p.nodes[int n.b]
-            let count = declaration b s p input first
-            let named = count != 0 && p.nodes[int s.definitions[int count - 1].node].kind == parse.Constant
-            id = if first.next != 0 && (first.kind == parse.Integer || named) then first.next else n.b
-          } else if bind.integer_query name then return types.Int else return types.scalar name
+          } else if lex.same name "Some" || lex.same name "clone" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
