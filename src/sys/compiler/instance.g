@@ -738,21 +738,59 @@ fn clock_type t ref types.Table, tree ref types.Source, b ref bind.Bindings, s r
   0
 }
 
--- These calls have ordinary signatures but no function body or concrete instance.
+-- Ordinary root builtins use the same argument and result checker
+-- as a G function. A generic builtin has exactly one signature letter
+-- and never enters the queue of function bodies.
 fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   let integer = types.intern t types.Int 0 0
-  var arg = u32 0
+  var args = buffer 3 u32
   var output = u32 0
-  if lex.same word "write" then {
+  if lex.same word "yield" then return types.intern t types.Function 0 0
+  if lex.same word "exit" then push args integer else if lex.same word "monotime" then output = clock else if bind.integer_query word then output = integer else {
     let elem = types.intern t types.Byte 0 0
-    arg = types.intern t types.Slice elem 0
-  } else if lex.same word "exit" then arg = integer else if lex.same word "monotime" then output = clock else if bind.integer_query word then output = integer else {
-    types.fail t "expected a direct function call"
-    return 0
+    let bytes = types.intern t types.Slice elem 0
+    let dst = types.intern t types.View elem 0
+    let boolean = types.intern t types.Bool 0 0
+    if lex.same word "write" then push args bytes else if lex.same word "sha256" then {
+      push args bytes
+      output = types.intern t types.Fixed elem 32
+    } else if lex.same word "randombytes" || lex.same word "erasebytes" then {
+      push args dst
+      if lex.same word "randombytes" then output = boolean
+    } else if lex.same word "memcreate" then {
+      push args integer
+      output = types.intern t types.Optional (types.intern t types.Cap (types.capability "Memory") 0) 0
+    } else if lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" then {
+      push args (types.intern t types.Cap (types.capability "Memory") 0)
+      if lex.same word "memsize" then output = integer else if lex.same word "map" then output = types.intern t types.Optional dst 0 else {
+        push args integer
+        push args (if lex.same word "memread" then dst else bytes)
+        output = boolean
+      }
+    } else {
+      let ty = types.intern t types.Variable 0 0
+      if lex.same word "send" then {
+        push args (types.intern t types.Send ty 0)
+        push args ty
+        output = boolean
+      } else if lex.same word "recv" then {
+        push args (types.intern t types.Receive ty 0)
+        output = types.intern t types.Optional ty 0
+      } else if lex.same word "encode" then {
+        push args ty
+        output = types.intern t types.Array elem 0
+      } else if lex.same word "store" then {
+        push args dst
+        push args integer
+        push args ty
+      } else {
+        types.fail t "expected a direct function call"
+        return 0
+      }
+    }
   }
-  if arg != 0 then arg = types.intern t types.List arg 0
   if output != 0 then output = types.intern t types.List output 0
-  types.intern t types.Function arg output
+  types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
 -- A print expands after all its arguments have been checked. Its
@@ -1571,6 +1609,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           } else {
             if head.kind == parse.Name && token == 0 then {
               frame.call.signature = system_signature t q.clock word
+              if t.items[int frame.call.signature].variable then frame.call.arity = 1
             } else {
               if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
                 types.fail t "expected a direct function call"

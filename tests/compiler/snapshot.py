@@ -1361,6 +1361,13 @@ def bad_bindings(peer):
             (b'fn main = { 1, 2 }', "discarded values after a comma"),
             (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
             (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
+            (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
+            (b'fn main = { let _ = randombytes "abc" }', "incompatible argument"),
+            (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
+            (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
+            (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = { let _ = encode (yield ()) }', "incompatible argument"),
+            (b'fn main = { let _ = encode (loop { }) }', "unbound type variable"),
             (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
             (b'fn main = {\n  var n = 0\n  n = 1.25\n  let _ = n\n}', "decimal needs a floating point type"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
@@ -2062,6 +2069,26 @@ fn main = { var x = arr 2 byte; edit x[0] }"""),
   dst[0] = 1
 }
 fn main = { var x = arr 2 byte; pick x }"""),
+                ("sys_memory", """fn main m cap Memory = {
+  var dst = arr 8 byte
+  assert memsize m >= 8
+  assert memread m 0 dst
+  assert memwrite m 0 dst
+  if let bytes = map m then assert bytes.len >= 8
+}"""),
+                ("sys_bytes", """fn main = {
+  var bytes = arr 64 byte
+  assert randombytes bytes
+  let digest = sha256 bytes
+  erasebytes bytes
+  write digest
+  yield ()
+}"""),
+                ("sys_create", "fn main = { if let m = memcreate 4096 then assert memsize m == 4096 }"),
+                ("sys_encode", """fn save x T -> arr byte = encode x
+fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); write (save 1) }"""),
+                ("sys_send", "fn main tx wchan byte = { assert send tx 255 }"),
+                ("sys_recv", "fn main rx rchan bool = { if let v = recv rx then assert v }"),
                 ("system", """fn main = {
   write "hello"
   let hz = cpuHz ()
@@ -2699,6 +2726,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
