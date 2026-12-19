@@ -849,6 +849,50 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
+fn begin_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, clock u32, context u32, generic bool, ordinals slice u32, calls ref buffer u32 = {
+  let head = tree.nodes[int n.a]
+  let token = tree.refs[int head.token]
+  let word = types.spelling tree head
+  frame.arg = n.b
+  if head.kind == parse.Name && token == 0 then {
+    if resolve.typed word tree.nodes[int n.b].next then {
+      frame.call.signature = typed_signature t tree frame n word
+      if generic then type_letters tree ordinals calls n.b frame.arg
+    } else frame.call.signature = system_signature t clock word
+    if t.items[int frame.call.signature].variable then frame.call.arity = 1
+  } else {
+    if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
+      types.fail t "expected a direct function call"
+      return
+    }
+    let i = types.member tree.definitions (token - 1)
+    let callee = tree.nodes[int tree.definitions[i].node]
+    if callee.kind != parse.Function || callee.c == 0 then {
+      types.fail t "expected a function body"
+      return
+    }
+    frame.call.member = u32 i
+    frame.call.signature = types.declared t tree callee
+    frame.call.arity = t.variables.len
+  }
+  frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
+  frame.param = t.items[int frame.call.signature].a
+}
+
+-- Check the receiver before giving the new element its context.
+-- A reference grants write access even when the binding is a let.
+fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
+  let xs = through t value
+  if xs.kind != types.Buffer && xs.kind != types.Bound then {
+    types.fail t "expected a buffer"
+    return 0
+  }
+  if (outer t value).kind != types.Ref && !access.writable then types.fail t "buffer is not writable"
+  if access.deprecated then types.fail t "deprecated field"
+  if access.made then types.fail t "field only set at construction"
+  xs.a
+}
+
 -- A print expands after all its arguments have been checked. Its
 -- implicit calls have no written arguments, including when a user
 -- supplies a generic replacement for a prelude printer.
@@ -1688,6 +1732,16 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               let member = fold.declaration tree tree.nodes[int n.b]
               calls[int frame.node] = program q t tree s member
             }
+          } else if head.kind == parse.Name && token == 0 && (lex.same word "push" || lex.same word "trim") then {
+            let expected = if lex.same word "push" then 2 else 1
+            if boot.count tree n.b != u32 expected then {
+              types.fail t "wrong number of arguments"
+              return
+            }
+            id = n.b
+            context = 0
+            depth = save stack depth frame
+            continue
           } else if head.kind == parse.Name && token == 0 && (lex.same word "drop" || lex.same word "clone" || lex.same word "lend") then {
             if n.b == 0 || tree.nodes[int n.b].next != 0 then {
               types.fail t "expected one handle argument"
@@ -1736,30 +1790,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = empty t tree frame.node
             if fnc.arity != 0 then type_letters tree ordinals[0..26] calls n.b 0
           } else {
-            frame.arg = n.b
-            if head.kind == parse.Name && token == 0 then {
-              if resolve.typed word tree.nodes[int n.b].next then {
-                frame.call.signature = typed_signature t tree frame n word
-                if fnc.arity != 0 then type_letters tree ordinals[0..26] calls n.b frame.arg
-              } else frame.call.signature = system_signature t q.clock word
-              if t.items[int frame.call.signature].variable then frame.call.arity = 1
-            } else {
-              if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-                types.fail t "expected a direct function call"
-                return
-              }
-              let i = types.member tree.definitions (token - 1)
-              let callee = tree.nodes[int tree.definitions[i].node]
-              if callee.kind != parse.Function || callee.c == 0 then {
-                types.fail t "expected a function body"
-                return
-              }
-              frame.call.member = u32 i
-              frame.call.signature = types.declared t tree callee
-              frame.call.arity = t.variables.len
-            }
-            frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
-            frame.param = t.items[int frame.call.signature].a
+            begin_call t tree frame n q.clock context (fnc.arity != 0) ordinals[0..26] calls
             depth = save stack depth frame
             value = 0
           }
@@ -2177,6 +2208,23 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         if frame.call.signature == 0 then {
           let word = types.spelling tree tree.nodes[int n.a]
+          if lex.same word "push" || lex.same word "trim" then {
+            if frame.param == 0 then {
+              frame.param = buffer_element t value access
+              if lex.same word "push" then {
+                id = tree.nodes[int n.b].next
+                context = frame.param
+                depth = save stack depth frame
+                continue
+              }
+              value = types.intern t types.Unit 0 0
+            } else {
+              if !fits t frame.param value false then types.fail t "incompatible buffer element"
+              value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
+            }
+            access = Access { }
+            continue
+          }
           if !lex.same word "print" then {
             value = handle_value t tree locals[0..count] word n.b value
             access = Access { }

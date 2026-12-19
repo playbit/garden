@@ -468,7 +468,12 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
+          if lex.same name "push" then {
+            if depth == selectors.len then return types.Invalid
+            selectors[depth] = id
+            depth = depth + 1
+            id = n.b
+          } else if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
             if depth == 0 then return types.Array
             depth = depth - 1
             if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int

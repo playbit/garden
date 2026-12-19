@@ -397,6 +397,7 @@ fn main x Queue = forward 1 true
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("push", "fn main = { var xs = buffer bool; let v = push xs true; print v }"),
                 ("clone", "fn main rx rchan bool = { let reader = clone rx; for flag in reader { print flag } }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
@@ -1404,6 +1405,13 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = {\n  let xs = buffer int\n  push xs 1\n}', "buffer is not writable"),
+            (b'fn main = {\n  let xs = buffer int\n  trim xs\n}', "buffer is not writable"),
+            (b'fn main = {\n  var xs = arr 1 int\n  trim xs\n}', "expected a buffer"),
+            (b'fn main = {\n  var xs = buffer byte\n  push xs 256\n}', "integer literal out of range"),
+            (b'fn main = {\n  var xs = buffer int\n  push xs true\n}', "incompatible buffer element"),
+            (b'fn main = {\n  var xs = buffer int\n  push xs\n}', "wrong number of arguments"),
+            (b'fn main = {\n  var xs = buffer int\n  trim xs 1\n}', "wrong number of arguments"),
             (b'fn main = drop 1', "drop needs a handle"),
             (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
             (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
@@ -2150,6 +2158,18 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("push_byte", """fn main = {
+  var xs = buffer byte
+  let x = push xs 255
+  x = 1
+}"""),
+                ("push_ref", """fn append xs ref buffer int = { push xs 1; trim xs }
+fn main = { var xs = buffer int; append xs }"""),
+                ("push_bound", """fn main = { var xs = buffer 8 bool; push xs true; trim xs }"""),
+                ("push_slice", """fn main = { var xs = buffer slice byte; let v = push xs "yes"; write v }"""),
+                ("push_block", """fn main = { var xs = buffer int; push xs ({ let n = 1; n }) }"""),
+                ("push_generic", """fn insert xs ref buffer T, x T = { push xs x }
+fn main = { var xs = buffer int; insert xs 3 }"""),
                 ("clone_memory", """fn main m cap Memory = {
   let twin = clone m
   drop twin
@@ -2861,6 +2881,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
