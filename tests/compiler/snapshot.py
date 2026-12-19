@@ -407,6 +407,39 @@ fn forward a A, b B = relay (pair a b)
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("some_join", "bool", """fn main x Queue = {
+  let z = if false then Some (loop { }) else Some true
+  if let y = z then print y
+}"""),
+                ("some_return", "bytes", """fn wrap x T -> opt T = Some x
+fn show x opt T, z T = { if let y = x then { if let v = y then print v } }
+fn main x Queue = show (wrap (Some (loop { }))) None"""),
+                ("some_whole_again", "bytes", """fn show x opt T, z T = { if let y = x then { if let v = y then print v } }
+fn main x Queue = show (Some (Some (loop { }))) (loop { })"""),
+                ("some_field", "bool", """type Item T = rec a opt T, b T
+fn main x Queue = { let v = Item { a = Some (loop { }), b = true }; print v.b }"""),
+                ("some_shared", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { let z0 = Some (loop { }); "
+                 + "".join(f"let z{i+1} = if true then z{i} else z{i}; " for i in range(16)) + "show z16 true }"),
+                ("some_whole_nested", "bytes", """fn show x opt T, z int = { if let y = x then { if let v = y then print v } }
+fn main x Queue = show (Some (Some (loop { }))) 0"""),
+                ("some_array", "bool", """fn show x opt arr 1 T, y T = { if let ys = x then print ys[0] }
+fn main x Queue = show (Some (loop { })) true"""),
+                ("some_relay", "bool", """fn show x opt T, y T = print y
+fn relay x A, y B = show x y
+fn main x Queue = { relay (Some (loop { })) 1; relay (Some (loop { })) true }"""),
+                ("some_whole", "bytes", """fn show x T = { if let y = x then print y }
+fn main x Queue = show (Some (loop { }))"""),
+                ("some_local", "bool", """fn show x opt T, y T = print y
+fn main x Queue = { let z = Some (loop { }); show z true }"""),
+                ("some_generic", "bool", """fn id x T -> T = x
+fn show x opt T, y T = print y
+fn main x Queue = show (id (Some (loop { }))) true"""),
+                ("some_nested", "bool", """fn main x Queue = { let it = true; print ({ if let y = Some ({ it }) then y else false }) }"""),
+                ("some_literal", "uint", """fn show x T, y opt T = { if let v = y then print v }
+fn main x Queue = show (byte 1) (Some 2)"""),
+                ("some_jump", "bool", """fn show x opt T, y T = print y
+fn main x Queue = show (Some (loop { })) true"""),
+                ("some_outer", "bool", """fn main x Queue = { let it = true; if let y = Some ({ it }) then print y }"""),
                 ("later_index", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
 fn show ys T = print ys[0]
 fn relay xs arr 1 T = { let ys, _ = pair xs; show ys }
@@ -1881,6 +1914,11 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1"):
         source = b"\x01fn main b @Bag = { " + call + b" }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for condition in (b"if let _ = ", b"if "):
+        source = b"\x01fn main b @Bag = { " + condition + b"b.old[0..2] then { } }\n"
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
