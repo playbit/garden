@@ -1377,9 +1377,37 @@ def bad_bindings(peer):
 
 
 def instances(peer):
+    from itertools import product
+    calls = "; ".join("wrap " + " ".join(row) for row in product(("x", "1"), repeat=6))
+    hashes = {}
+    hashed_instances = 0
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         for label, source in (
+                ("erased_limit", f"""type Count = int
+fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
+fn wrap a, b, c, d, e, f = save a b c d e f
+fn main x Count = {{ {calls} }}"""),
+                ("mixed_alias", """type Count = int
+fn save x T = { }
+fn wrap x T = save x
+fn helper = save 1
+fn main x Count = { wrap x; helper () }"""),
+                ("forward_alias", """type Count = int
+fn save x T = { }
+fn wrap x T = save x
+fn main x Count = { wrap x; wrap 1 }"""),
+                ("direct_alias", """type Count = int
+fn save x T = { }
+fn main x Count = { save x; save 1 }"""),
+                ("source_a", """-- first
+fn draft = { }
+fn main = { let _ = sourceof draft }"""),
+                ("source_b", """-- second
+fn draft = { }
+fn main = { let _ = sourceof draft }"""),
+                ("local_a", "fn main x int = { let a = x; let _ = a }"),
+                ("local_b", "fn main y int = { let b = y; let _ = b }"),
                 ("packed_field", """type Mode = enum#byte Idle#0 | Busy#1
 type Box = rec state packed Mode, other Mode
 fn main = Box { other = (Box { state = Idle }).state }"""),
@@ -1666,8 +1694,17 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                     for name, ty in params))
             elif prelude.exists():
                 prelude.unlink()
-            output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--instances"])
+            compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
+                                     "source_a", "source_b", "local_a", "local_b", "context", "forward",
+                                     "array", "slice", "optional", "return_option", "discard_int",
+                                     "float_hint", "subranges", "named_index", "point_index", "named_hint",
+                                     "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
+            flag = "--hashes" if compare_code else "--instances"
+            output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])
             expected, pack = output.split(b"\0", 1)
+            if compare_code:
+                code, pack = pack[:32], pack[32:]
+                assert any(code)
             count = len(expected.splitlines())
             root, data, _, manifest = unpack(pack)
             for name, flags in manifest[2].items():
@@ -1675,9 +1712,25 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                     expected += b"P " + name + b"\n"
                 if flags & 4:
                     expected += b"B " + name + b" " + manifest[3][name].hex().encode() + b"\n"
-            actual = test.exchange(peer, struct.pack("<I", 0xfffffffc) + root + data, 1 << 20)
+            op = 0xfffffffb if compare_code else 0xfffffffc
+            actual = test.exchange(peer, struct.pack("<I", op) + root + data, 1 << 20)
+            if compare_code:
+                value, actual = actual[:32], actual[32:]
+                assert value == code, (label, value.hex(), code.hex())
+                hashes[label] = value
+                rows = expected.splitlines()
+                reached = [row for row in rows if not row.endswith(b"\t" + b"0" * 64)]
+                if label in ("mixed_alias", "forward_alias", "direct_alias"):
+                    saves = [row for row in reached if row.startswith(b"probe.save\tint\t")]
+                    assert len(saves) == (2 if label == "direct_alias" else 1)
+                if label == "erased_limit":
+                    assert count == 129 and len(reached) == 66
+                hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["source_a"] != hashes["source_b"]
+    assert hashes["local_a"] == hashes["local_b"]
+    print(len(hashes), "program code hashes and", hashed_instances, "function hashes")
 
 
 def check(peer, cases):

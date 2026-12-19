@@ -11,11 +11,17 @@ type Function = rec
   color byte,
   next u32
 
-type Queue = rec buckets arr 4096 u32, functions buffer Function
+const BUCKETS int = 4096
 
-fn require q ref Queue, t ref types.Table, f Function -> u32 = {
+type Queue = rec cursor int, buckets arr BUCKETS u32, functions buffer Function
+
+fn bucket f Function -> int = {
   var slot = int f.member
-  for ty in f.bindings { slot = (slot * 131 + int ty) % q.buckets.len }
+  for ty in f.bindings { slot = (slot * 131 + int ty) % BUCKETS }
+  slot
+}
+
+fn lookup q ref Queue, f Function, slot int -> u32 = {
   var id = q.buckets[slot]
   while id != 0 {
     let other = q.functions[int id - 1]
@@ -26,6 +32,13 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
     }
     id = other.next
   }
+  0
+}
+
+fn require q ref Queue, t ref types.Table, f Function -> u32 = {
+  let slot = bucket f
+  let found = lookup q f slot
+  if found != 0 then return found
   if q.functions.len == 65535 then {
     types.fail t "too many function instances"
     return 0
@@ -37,36 +50,42 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
   u32 q.functions.len
 }
 
+-- Keep the syntax position of a selected call until we know which
+-- instances survive erasure. The checker reserves edge zero of 2^18.
+type Call = rec node u32, target u32
+
 -- Each written call and each implicit printer call uses an edge,
 -- even if its target has already been checked. A body contributes
 -- one contiguous run of edges in the order it checks its calls.
-fn call q ref Queue, t ref types.Table, edges ref buffer u32, f Function = {
+fn call q ref Queue, t ref types.Table, edges ref buffer Call, node u32, f Function = {
   if edges.len == 262143 then {
     types.fail t "too many calls"
     return
   }
   let id = require q t f
-  if id != 0 then push edges (id - 1)
+  if id != 0 then push edges Call { node, id }
 }
 
 -- The checker visits the last call first and reserves half the
 -- instance worklist for the edge cursors (lang/check.c check_cycles).
-fn cycles q ref Queue, t ref types.Table, edges slice u32 = {
-  var stack = buffer u32
+type Visit = rec index u32, end int
+
+fn cycles q ref Queue, t ref types.Table, edges slice Call = {
+  var stack = buffer Visit
   for root in 0..q.functions.len {
     if q.functions[root].color != 0 then continue
-    var depth = save stack 0 (u32 root)
+    var depth = save stack 0 Visit { u32 root, q.functions[root].end }
     while depth != 0 {
-      let id = int stack[depth - 1]
+      let id = int stack[depth - 1].index
       q.functions[id].color = 1
-      let end = q.functions[id].end
+      let end = stack[depth - 1].end
       if end == q.functions[id].first then {
         q.functions[id].color = 2
         depth = depth - 1
         continue
       }
-      q.functions[id].end = end - 1
-      let dest = edges[end - 1]
+      stack[depth - 1].end = end - 1
+      let dest = edges[end - 1].target - 1
       let color = q.functions[int dest].color
       if color == 1 then {
         types.fail t "recursive call"
@@ -77,7 +96,7 @@ fn cycles q ref Queue, t ref types.Table, edges slice u32 = {
           types.fail t "the call graph is deeper than 32768"
           return
         }
-        depth = save stack depth dest
+        depth = save stack depth Visit { dest, q.functions[int dest].end }
       }
     }
   }
@@ -596,13 +615,13 @@ fn discard t ref types.Table, value u32 = {
 -- A print expands after all its arguments have been checked. Its
 -- implicit calls have no written arguments, including when a user
 -- supplies a generic replacement for a prelude printer.
-fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer u32, name str = {
+fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, name str = {
   let owner = (bind.lookup b s tree.input name).owner
   if owner == 0 then return
   let decl = tree.nodes[int tree.definitions[int owner - 1].node]
   if decl.kind != parse.Function then return
   let sig = types.declared t tree decl
-  call q t edges { member = owner - 1, signature = sig, arity = t.variables.len }
+  call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
 }
 
 fn printable t ref types.Table, value u32 -> types.Kind = {
@@ -648,12 +667,9 @@ fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, wo
     let boot = types.argument t tree node
     types.normalize t tree start
     if t.error.len != 0 then return 0
-    match (outer t boot).kind {
-      types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => {
-        types.fail t "invalid program argument"
-        return 0
-      }
-      _ => { }
+    if !compiler.boot.transferable (outer t boot).kind then {
+      types.fail t "invalid program argument"
+      return 0
     }
     return types.intern t types.Prog boot 0
   }
@@ -677,7 +693,7 @@ fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, wo
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
-fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer u32 = {
+fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call = {
   var targets = buffer types.Kind
   var top = 0
   var locals = arr 4096 u32
@@ -1000,7 +1016,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               return
             }
           }
-          call q t edges frame.call
+          call q t edges frame.node frame.call
           access = Access { }
         }
       }
@@ -1011,9 +1027,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
 
 -- The source closure includes all prelude printers. A concrete
 -- body is checked even when a literal print needs no calls.
--- Initializers have no caller instance. Check their expressions
--- for dependencies without attaching calls to the next body.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref bind.Bindings, s ref snapshot.Snapshot = {
+fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref snapshot.Snapshot = {
   for i in 0..s.definitions.len { s.definitions[i].mark = 0 }
   let decl = tree.nodes[int tree.definitions[root].node]
   let signature = types.declared t tree decl
@@ -1022,14 +1036,20 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref 
     return
   }
   let _ = require q t { member = u32 root, signature = signature }
-  var edges = buffer u32
-  for member in tree.program {
+}
+
+-- Drain each declaration's calls before starting the next body.
+-- Discovery order selects the final instance after name erasure.
+fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, index int -> bool = {
+  while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
+    let member = tree.program[q.cursor]
+    q.cursor = q.cursor + 1
     let d = tree.definitions[int member]
-    if member == u32 root || !d.deferred && d.roles & resolve.LIVE == 0 then continue
+    if member == q.functions[0].member || !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Global && n.b != 0 then {
-      body q t tree { member = member } b s edges
-      trim edges
+      var initial = buffer Call
+      body q t tree { member = member } b s initial
       continue
     }
     if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
@@ -1042,14 +1062,20 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref 
       let _ = require q t { member = member, signature = sig }
     }
   }
+  index < q.functions.len && t.error.len == 0
+}
+
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call = {
+  let start = t.items.len
   var i = 0
-  while i < q.functions.len && t.error.len == 0 {
+  while pending q t tree b s i {
     let f = q.functions[i]
-    q.functions[i].first = edges.len
-    body q t tree f b s edges
-    q.functions[i].end = edges.len
+    q.functions[i].first = sites.len
+    body q t tree f b s sites
+    q.functions[i].end = sites.len
     i = i + 1
   }
   trim t.variables
-  if t.error.len == 0 then cycles q t edges[0..edges.len]
+  if t.error.len == 0 then cycles q t sites[0..sites.len]
+  types.normalize t tree start
 }
