@@ -72,7 +72,10 @@ runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
 `gh workflow run tests.yml --ref main -f pool=secondary`. The default
-**primary** pool uses the two slots on `pbmini2`.
+**primary** pool uses the two slots on `pbmini2`. Each slot runs the host
+tests with `gmake -j5` and limits each parallel group in `lang/test.sh` to
+five workers. That leaves room on the 14-core Mac for a four-vCPU Garden
+VM. Make and the script count workers independently.
 Run `gmake test-lang-docs` locally to check the G examples in
 `docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
 guest tests.
@@ -196,8 +199,10 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio \
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
-for `hello from cell`, both timing lines and `exit 0`. A guest power-off
-alone gives the runner status zero. If the runner exits 3 before Bedrock asks
+for `hello from cell`, both timing lines and `exit 0`. A normal guest power-off
+returns zero once console output drains. The Mac runner returns 1 if it
+cannot close the console stream or drain it within ten seconds of power-off.
+If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
@@ -1415,8 +1420,12 @@ python3 -Bu tests/source-runtime.py
 1. Exercise the SSA evaluator, both runtime revisions and both ISA
    profiles. Check a native G entry and a C caller. Inspect the linked
    objects in `_build/native/app/{main,checked}.map`.
-2. Execute the C and native runtime pages and check replacement,
-   rollback and offline restart.
+2. Freeze the stock and edited runtime definitions and send just the
+   Source pack, root and target to both builds of the G scanner. The G
+   checker feeds the three leaves directly to SSA. Compare complete
+   Mac and web pages with the checked-export control from step 1.
+   Execute the C pages and the source-built native pages on Mac and
+   check replacement, rollback and offline restart.
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
@@ -1429,7 +1438,9 @@ python3 -Bu tests/source-runtime.py
    for both ordinary identities and borrowed Program handles.
    The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
-5. Exercise the isolated Source build protocol with the native compiler,
+5. Compare the host and native probe on direct requirements, including
+   equal program and binary digests and a comment edit under `sourceof`.
+   Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
@@ -1451,6 +1462,82 @@ For the N8.1 lexer, run `python3 -Bu tests/compiler/lex.py` after `gmake`.
 Compare the C and native builds of the G scanner with `lang/lex.c`
 on raw files, invalid bytes and the source and token limits.
 The length prefixes in these fixtures belong to the test peer.
+Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
+[Source pack v2](source-pack.md) payloads from a disposable graph.
+Both builds of the reader check object hashes against the supplied root
+and locate the canonical texts, names and direct references. Parse each
+member as one definition with its own token boundary, comparing the
+result with the C parser. For N8.2 compare the text and source hashes
+of every member, including selectors for recursive groups. Check that
+the supplied edges name those exact revisions and each group is strongly
+connected. Resolve names independently in G and compare every global
+and local binding by member and byte offset with the C graph reader.
+Reject missing and extra edges, including a different set of the same
+size. Add `--programs` to check all Garden entry points from the native
+suite, freezing each closure once for both builds. For N8.3 also
+compare the structural boot hash, executable members, named programs,
+binary pins and sorted asset slots with the host for each program.
+A helper can name a child without incorporating its body or assets.
+Check both a direct call of the same child and a source-only reference.
+Include concrete generic records, channel and Program cycles up to
+256 hash nodes, explicit tags and nested Program capabilities.
+Exercise folded array and buffer counts, shared constant expressions,
+overflow, division by zero, invalid shifts and cycles in constants.
+Compare the schema digest of each executable persistent root with
+`lang/shape.c`. Cover recursive links, variant tags, shared types,
+field and type renames and the stored schema limits.
+Compare the executable's checked signatures by name against the C checker's
+type display, including untyped parameters, generic records, callbacks,
+multiple results and the display's byte limit.
+For direct-call fixtures also compare the concrete function instances by
+declaration and ordered type arguments, independent of discovery order.
+This check covers local values, field selections, nested calls and record
+and variant construction. Include a parameter that supplies type arguments
+to a constructor, a field that supplies the next literal's type and omitted
+fields with and without zero values. Check arrays and buffers whose element
+type is written in a call, including nested generic applications. Compare
+the instances reached by lengths, indexes and ranges of those values and
+of strings. Compare the implicit calls in a print with both concrete and
+generic prelude printers. A literal-only print skips the calls, even though
+the concrete printer bodies are checked. Its code hash covers all
+concrete prelude printers in order. Change an unused concrete printer and
+then an uncalled generic replacement. Only the first changes the hash.
+Compare resolved prog names and checked binary operands, including pin
+bytes, against the manifest.
+A sourceof operand adds no executable requirement. Block parameters and
+ownership remain separate work.
+
+For direct calls, compare the root code hash and the digest of every
+reachable function instance by declaration and bindings. Pass only the
+root source identity and pack to each guest. Include a comment edit under
+sourceof and a local rename. The former changes the code hash and the
+latter preserves it. This comparison currently covers scalar, sequence,
+optional and program parameters, locals, blocks, indexing and slicing.
+Compare array and buffer constructors with literal counts, nested type
+words and generic letters, including two letters bound to the same type.
+For named counts compare the folded value and underlying integer type.
+String constants and binary pins hash the literal as written.
+Compare all three sys.runtime bodies through a caller with a local byte
+array. Repeat with the byte-copy edit. Check that only memcpy and its
+caller change digest. Exercise nested integer ranges, loop scopes,
+indexed writes, comparisons, short-circuit operators, branches and early
+returns. Include read-only refusals and incompatible branch results.
+
+Compare the root and ordered direct requirements with
+`program_requirements` separately. Hash through prog edges, including a
+cycle. A named child contributes its own requirements to the parent only
+if reached by an ordinary call too. Check that comment edits preserve
+the prog digest. Deduplicate equal hashes of the same kind, retaining the
+first declaration. Keep both a program and a binary pin with those bytes.
+
+Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
+with `lang/parse.c` before resolution. Compare the stock and edited
+runtime, Hello, a generic function and every raw G file in `src`,
+`lang/test` and `tests/compiler`. Skip `.binary.g` digest files. Follow
+tree edges and token positions and compare the first diagnostic and site
+on malformed text and at the nesting and file limits. Compare the canonical
+text byte for byte and reparse changed renderings. The frozen reader
+separately checks that each definition reproduces its stored bytes.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
@@ -1524,7 +1611,9 @@ It runs the private pen beside the open drawing, draws in the trial,
 discards it and compares the original pixels. In a second trial it draws
 on both pages and moves the branch again. It cancels one review, adopts
 the tested pen, then reopens through an alias and compares every pixel
-with the latest original. Use a normal boot with
+with the latest original. It sets the tested pen as the default, restarts,
+creates a drawing, reverts to Original and reopens the new drawing to
+verify its saved revision. Use a normal boot with
 the build port for trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
@@ -1559,6 +1648,26 @@ and trying an edit need local preparation, even when a cache hit avoids
 compilation. **Keep as Copy** saves the new drawing and its program
 choice. **Keep Offline** also needs access to all the program's assets,
 including the fonts.
+
+**Make the tested pen the default**
+
+From the private trial choose **Drawing → Programs and Defaults...**, or
+visit **Programs → Sketch** after closing the trial. Select **Pen width**
+and choose **Make Default for New Drawings...**. Check its hash and confirm.
+Create a drawing and check that the pen uses radius 5. The original still
+uses radius 3. Choose **Revert Default...** beside Original and create
+another drawing. It uses radius 3. Reopen the first new drawing and
+check that its pen is still radius 5.
+
+**Review existing drawings**
+
+Leave the new drawing open. In **Programs → Sketch**, select **Pen width**
+and choose **Review Existing Drawings...**. Check the hash. Select only the
+closed original and choose **Update 1 Drawing**. Reopen it through its alias
+if you made one. Check that the line is still there and the pen uses radius 5.
+Add a stroke, close the drawing and use **Revert...** beside it in Sketch.
+Confirm **Revert Drawing**. Both strokes should remain with radius 3 selected.
+New drawings should still use the default you chose earlier.
 
 Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.

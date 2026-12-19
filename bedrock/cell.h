@@ -71,6 +71,7 @@ struct space_grant {
 
 struct cell {
     uint32_t           index;
+    uint32_t           starter; /* parent index plus one until the first step, zero at boot */
     char               path[SYS_BOOT_PATH_MAX]; /* bounded boot, start or spawn name for messages */
     struct space_grant program_heap, program_store, spawn_owner;
     uint64_t           spawn_root[2];
@@ -82,7 +83,7 @@ struct cell {
     uint32_t binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t binary_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping;      /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
+    uint32_t        stopping;      /* 1: CELL_STOP, 2: protocol fault, 3: serving EXIT */
     bool            receiver_full; /* terminal delivery diagnostic owed by this slot's thread */
     const char*     fault_reason;  /* first protocol fault, a static string, until reported */
     uint32_t        client;        /* 1: started a client of the compositor (inspector) */
@@ -363,14 +364,16 @@ struct cell_entry {
  * RAM or for a task returns SYS_E_FULL. A private image that does not fit
  * the entry's reservation or bindings returns SYS_E_INVALID. Both leave the slot free. */
 int64_t cell_prepare(
-    struct cell*      c,
-    uint32_t          index,
-    uint32_t          binary_object,
-    uint64_t          binary_size,
-    uint32_t          blocks,
-    struct cell_entry entry,
-    const char*       name,
-    const char*       by);
+    struct cell*       c,
+    uint32_t           index,
+    uint32_t           binary_object,
+    uint64_t           binary_size,
+    uint32_t           blocks,
+    struct cell_entry  entry,
+    const char*        name,
+    const struct cell* parent);
+/* The boot loader supplies the origin. A runtime start reports its starter instead. */
+void cell_say_binary(const struct cell* c, const char* by);
 /* A spawned cell's entry index into its boot info, and its first message
  * as event 0 of its CQ, the capabilities into its table (docs/mailbox.md
  * 6). Before the cell runs. */

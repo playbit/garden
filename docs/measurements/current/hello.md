@@ -1,7 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
-M4 Pro, six alternating pairs. Synchronous 1,169 → 1,162.5 ns and batched
-6 → 6 ns per operation, medians. CI was present in 5/6 pairs.
+M4 Pro, six alternating pairs without CI. Synchronous 1,060 → 1,054 ns
+and batched 5 → 5 ns per operation, medians.
+
+- [Dec 18, fork diagnostics](../fork-delay.md#doorbell-control)
 
 The M5 Max scene experiment used the same Bedrock image. Single smoke
 boots measured 1,194 → 1,192 ns synchronous and 5 → 5 ns batched.

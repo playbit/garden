@@ -132,6 +132,7 @@ fn finished action files.Action, status std.fs.Status = {
   }
   if action == files.StartTrial then {
     if status == fs.Ok then {
+      programs.remember ()
       slot = files.working
       file = files.sheets[slot].original
       arrange = true

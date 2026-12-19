@@ -1,7 +1,4 @@
--- Installed pins and editable sessions have different lifetimes. Neither
--- changes the default chosen by the launcher or a drawing's saved entry.
 global installed buffer 16 arr 32 byte
-
 global kept bool
 global branches buffer 16 buffer 64 byte
 global listed bool
@@ -81,7 +78,7 @@ fn copies = {
   if look.button 916 "Refresh" false then refresh ()
 }
 
-fn version key int, hash arr 32 byte, label str, detail str = {
+fn installedrow key int, hash arr 32 byte, label str, detail str = {
   use std.ui
   let p = ui.press key { row = true, h = 55, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER } {
     ui.icon ui.icons.Binary false
@@ -95,41 +92,212 @@ fn version key int, hash arr 32 byte, label str, detail str = {
   if p.clicked then revision.show hash 0
 }
 
+-- These are source identities. The branch is only a caption, never a
+-- lookup for New Drawing. An empty preference follows the launcher.
+type Version = rec hash arr 32 byte, branch buffer 64 byte
+
+persist preferred Version
+persist tested Version
+
+fn original -> Version = Version { hash = files.source }
+fn custom -> bool = !std.ap.equal preferred.hash (arr 32 byte)
+fn current -> Version = if custom () then preferred else original ()
+fn title item Version -> buffer 64 byte = if item.branch.len == 0 then look.words "Original" else pretty item.branch
+
+fn remember = {
+  tested = Version { trial.hash, trial.branch }
+  commit tested
+}
+
+fn known hash arr 32 byte -> bool = std.ap.equal hash files.source || !std.ap.equal hash (arr 32 byte) && (std.ap.equal hash preferred.hash || std.ap.equal hash tested.hash)
+fn candidate -> bool = !std.ap.equal tested.hash (arr 32 byte) && !std.ap.equal tested.hash files.source
+
+fn selected pane ref files.Browser -> Version = {
+  if std.ap.equal pane.version files.source then return original ()
+  if custom () && std.ap.equal pane.version preferred.hash then return preferred
+  if candidate () then tested else current ()
+}
+
+global confirming bool
+global target Version
+global checking bool
+global failed bool
+
+fn review item Version = {
+  if checking || confirming || !files.ready () then return
+  target = item
+  confirming = true
+  failed = false
+  std.ui.again ()
+}
+
+fn retained result int, text str = {
+  checking = false
+  if !confirming then return
+  failed = result != 0 || !real.starts text "ready locally"
+  if !failed then {
+    preferred = target
+    commit preferred
+    confirming = false
+  }
+  std.ui.again ()
+}
+
+fn dialog = {
+  use std.ui
+  let revert = std.ap.equal target.hash files.source
+  for i in 0..ui.keyn {
+    if ui.keyevents[i].logical == ui.KEY_ESC then {
+      ui.used (i + 1)
+      confirming = false
+      ui.again ()
+      return
+    }
+  }
+  ui.press 699 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
+    ui.box { w = ui.min 526 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
+        ui.title (if revert then "Revert Default" else "Make Default for New Drawings") look.BLACK
+      }
+      ui.box { w = ui.FILL, pad = 24, gap = 24 } {
+        ui.box { w = ui.FILL, row = true, gap = 12, across = ui.Center } {
+          ui.icon (if revert then ui.icons.Window else ui.icons.PencilLine) false
+          if revert then files.heading "Use Original for new drawings?" else {
+            var question = buffer 128 byte
+            data.add128 (ref question) "Use "
+            data.add128 (ref question) (title target)
+            data.add128 (ref question) " in My Garden?"
+            if question.len <= 44 then files.heading question else ui.para question look.BLACK
+          }
+        }
+        ui.para (std.base58.encode target.hash) look.BLACK
+        ui.para (if revert then "New drawings will follow the Sketch version that comes with Garden, including future updates. Existing drawings and open views keep their versions." else "Only new Sketch drawings will use this exact program. Existing drawings and open views keep their versions.") look.BLACK
+        if failed then ui.para "This version is unavailable. Your default is unchanged. Check its source and try again." look.BLACK
+        ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End, across = ui.Center } {
+          if checking then ui.text "Checking version..." look.GREY
+          if look.button 1 "Cancel" false then {
+            confirming = false
+            ui.again ()
+          } else if !checking && look.button 2 (if revert then "Revert Default" else "Make Default") true then {
+            if revert then {
+              preferred = Version { }
+              commit preferred
+              confirming = false
+              if files.pending == files.Create && !files.committed && files.status == std.fs.Unavailable then files.status = std.fs.Ok
+            } else {
+              checking = real.queue real.AskOnDemand 0 "" (fs.shared.hex target.hash) ""
+              failed = !checking
+            }
+            ui.again ()
+          }
+        }
+      }
+    }
+  }
+}
+
+-- A launcher update can ship the pinned revision. It is still a pin.
+fn version pane ref files.Browser, key int, item Version = {
+  use std.ui std.ap
+  let plan = updates.get pane
+  let frozen = plan.phase != updates.Closed
+  let chosen = ap.equal item.hash (if frozen then plan.target.hash else (selected pane).hash)
+  let active = ap.equal item.hash (current ()).hash
+  let initial = ap.equal item.hash files.source
+  var local = initial && kept
+  for hash in installed { if ap.equal hash item.hash then local = true }
+  let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.PAPER else look.WHITE), hover = (if frozen then 0 else look.HOVER) } {
+    ui.icon (if initial then ui.icons.PencilLine else ui.icons.Branch) false
+    ui.box { w = ui.FILL, gap = 5 } {
+      ui.cuttitle (title item) look.BLACK ui.Start
+      ui.cutat (std.base58.encode item.hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+    }
+    if local then ui.label "Installed" look.GREY 11 false
+    if active then ui.icon ui.icons.Checkmark false
+    if !frozen && (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
+      pane.version = item.hash
+      review item
+    }
+  }
+  if p.clicked && !frozen then {
+    pane.version = item.hash
+    ui.again ()
+  }
+}
+
+fn footer pane ref files.Browser, w int = {
+  let item = selected pane
+  std.ui.rect { w = std.ui.FILL }
+  if w >= 350 && look.button 46 "Show Source" false then revision.show item.hash 0
+  if std.ap.equal item.hash (current ()).hash then files.newdrawing pane else if !checking && look.button 59 (if std.ap.equal item.hash files.source then "Revert Default..." else "Make Default for New Drawings...") true then review item
+}
+
+fn saved hash arr 32 byte = {
+  var label = look.words "Saved   "
+  if std.ap.equal hash files.source then data.add (ref label) "Original" else if std.ap.equal hash preferred.hash then data.add (ref label) (title preferred) else if std.ap.equal hash tested.hash then data.add (ref label) (title tested) else data.add (ref label) "Sketch"
+  data.add (ref label) "   ·   "
+  data.add (ref label) (look.short (std.base58.encode hash))
+  files.caption label look.GREY
+}
+
+fn versions pane ref files.Browser, reviewing bool = {
+  use std.ui
+  ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
+    use std.ap
+    ui.box { row = true, w = ui.FILL, h = 28, across = ui.Center, gap = 8 } {
+      ui.title "New drawings" look.BLACK
+      ui.cutat (title (current ())) look.GREY ui.End (ui.latin.medium ()) (11 * 64)
+      ui.label "·   Your default" look.GREY 11 false
+    }
+    version pane 901 (original ())
+    if custom () && !ap.equal preferred.hash files.source && !ap.equal preferred.hash tested.hash then version pane 902 preferred
+    if candidate () then version pane 903 tested
+    if !reviewing then {
+      for i in 0..installed.len {
+        let hash = installed[i]
+        if !ap.equal hash preferred.hash && !ap.equal hash tested.hash then installedrow (1000 + i) hash "Sketch" "Installed"
+      }
+      if !candidate () && !custom () then ui.para "Try a private Sketch revision to make it available here." look.GREY
+    }
+  }
+}
+
 fn sketch pane ref files.Browser = {
   use std.ui
   load ()
-  ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
-    ui.title "New drawings" look.BLACK
-    version 901 files.source "Sketch" (if kept then "Default  ·  Installed" else "Default")
-    for i in 0..installed.len { version (1000 + i) installed[i] "Sketch" "Installed" }
-  }
+  versions pane false
   files.rule ()
   ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
-    ui.title "Existing drawings" look.BLACK
-    ui.para "Each drawing keeps its saved program. An open view can still be using an earlier revision." look.GREY
     let n = files.split ()
-    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else ui.list 904 { w = ui.FILL, h = ui.min 384 (n * 64) } n 64 { i =>
-      let row = ref files.rows[i]
-      let j = files.attached row.id
-      let p = ui.press (700 + i) { row = true, h = 56, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER } {
-        ui.icon ui.icons.File false
-        ui.box { w = ui.FILL, gap = 4 } {
-          files.filename i look.BLACK
-          if row.conflict || std.ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else {
-            var note = look.words "Saved   "
-            data.add (ref note) (look.short (std.base58.encode row.program))
-            if std.ap.equal row.program files.source then data.add (ref note) "   ·   Default"
+    ui.box { w = ui.FILL, row = true, across = ui.Center } {
+      ui.title "Existing drawings" look.BLACK
+      ui.rect { w = ui.FILL }
+      if files.ready () && n > 0 && pane.editing == files.Browse then {
+        if look.button 954 "Review Existing Drawings..." false then updates.begin pane (selected pane) 0
+      }
+    }
+    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else {
+      ui.list 904 { w = ui.FILL, h = ui.min 328 (n * 82) } n 82 { i =>
+        let row = ref files.rows[i]
+        let j = files.attached row.id
+        let p = ui.press (700 + i) { row = true, h = 78, w = ui.FILL, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = look.HOVER } {
+          pictures.show row.id row.revision 64
+          ui.box { w = ui.FILL, gap = 6 } {
+            files.filename i look.BLACK
+            if row.conflict || std.ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else saved row.program
+            var note = look.words (files.info row.id)
+            if j >= 0 then {
+              data.add (ref note) "   ·   "
+              data.add (ref note) (look.short (std.base58.encode files.sheets[j].entry))
+            }
             files.caption note look.GREY
           }
+          if j < 0 && !row.conflict && known row.program && !std.ap.equal row.program files.source && files.ready () && pane.editing == files.Browse then {
+            if look.button (1300 + i) "Revert..." false then updates.begin pane (original ()) row.id
+          } else ui.icon ui.icons.ChevronRight false
         }
-        if j < 0 then ui.label "Closed" look.GREY 11 false else {
-          var live = look.words "Open   "
-          data.add (ref live) (look.short (std.base58.encode files.sheets[j].entry))
-          ui.label live look.GREY 11 false
-        }
-        ui.icon ui.icons.ChevronRight false
+        if p.clicked then files.reveal pane row.id
       }
-      if p.clicked then files.reveal pane row.id
     }
   }
   files.rule ()

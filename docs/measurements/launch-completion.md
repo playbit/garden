@@ -13,7 +13,7 @@ receive credits and send 32 distinct 32-byte results with
 the first 16 on one writer and the rest on the other. For the batch,
 call init's result hook 32 times, send the ordinary reply, then pull
 the notice, reply and batch. Check every accepted target, code and
-readiness flag. The [permanent test](../../tests/start/completion.c)
+readiness flag. The [permanent test](../../tests/start/watched.c)
 uses 32 real children for the batch case.
 
 | Transport | Extra readers | Extra Channel bytes | Results kept | Reply accepted |

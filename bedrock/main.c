@@ -1622,27 +1622,6 @@ static void slot_run(struct cell* c) {
     cell_wake(c);
 }
 
-/* "started by cell N" or "spawned by cell N": what, 16 bytes, the index in
- * decimal, at most ten digits, and the NUL: 27 bytes of the 32. */
-static void by_cell(char by[32], const char* what, uint32_t index) {
-    _Static_assert(16 + 10 + 1 <= 32, "what, the digits of any index and the NUL fit by");
-    for (uint32_t i = 0; i < 16; i++) {
-        by[i] = what[i];
-    }
-    char     digits[10];
-    uint32_t d = sizeof digits;
-    uint32_t v = index;
-    do { /* Bound: ten digits, a uint32_t's */
-        digits[--d] = (char)('0' + v % 10);
-        v /= 10;
-    } while (v != 0);
-    uint32_t n = 16;
-    while (d < sizeof digits) { /* Bound: the digits */
-        by[n++] = digits[d++];
-    }
-    by[n] = 0;
-}
-
 /* The name is for the console. A start on the bare line also has a slot. */
 static bool store_writer_refuses(
     int64_t            object,
@@ -1815,7 +1794,6 @@ static void program_heap_name(
  * first memory is held against; then a root's, and a child's. */
 struct admitted {
     char                name[SYS_BOOT_PATH_MAX];
-    char                by[32];
     int64_t             index;
     uint32_t            binary;
     uint64_t            size;
@@ -1889,7 +1867,6 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     a->entry = d->entry;
     a->entry.one_writer = !!a->binary_flags;
     memcpy(a->name, s->name, sizeof a->name);
-    by_cell(a->by, "started by cell ", parent->index);
     return 0;
 }
 
@@ -1930,7 +1907,6 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
      * read twice. */
     a->entry = d->entry;
     a->entry.assets = p ? p->assets : parent->assets;
-    by_cell(a->by, "spawned by cell ", parent->index);
     return 0;
 }
 
@@ -2006,7 +1982,7 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0) {
         return r;
     }
-    r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, a.by);
+    r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, parent);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -2187,11 +2163,10 @@ static void init_ended(int64_t code) {
  *
  * A slot is free in the hold of the lock that put its cell's EXITED in
  * init's queue: by the thread that ran the cell's last turn when the queue
- * had room (bedrock/cell.c, cell_ended), by bedrock_queue_left otherwise. Not
- * before: init tells a slot's ends apart by index and incarnation and
- * wires a start into the slot behind the EXITED before it (docs/m6.md 5),
- * and a start would write over the notice. So a start may find fewer free
- * slots while exits are owed, SYS_E_FULL as from any full table.
+ * had room (bedrock/cell.c, cell_ended), by bedrock_queue_left otherwise. A
+ * start any earlier would overwrite the report still owed to the gateway
+ * or replicator. A start may find fewer free slots while exits are owed,
+ * SYS_E_FULL as from any full table.
  *
  * Nothing is owed to an init that cannot hear: once its boot endpoint is
  * closed for receivers (docs/mailbox.md 2) an end is told to nobody, as in
@@ -2293,7 +2268,11 @@ static int exit_tell(const struct cell* c) {
     m.code = c->exit_code;
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
             | (c->ready ? 0 : SYS_BOOT_EXITED_START);
-    m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
+    m.incarnation = (uint32_t)c->incarnation;
+    /* The gateway still needs the launch identity after the starter
+     * collected its Cell. Descendants have no external launch. */
+    if (!c->named && !c->unnamed)
+        m.exited.incarnation = c->incarnation;
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
         m.path[n] = c->path[n];
@@ -3015,11 +2994,12 @@ static void boot_root_cells(const char** envp) {
         blocks,
         (struct cell_entry){ .one_writer = !!flags },
         root_init_name,
-        by);
+        NULL);
     if (r < 0) {
         cell_report(); /* what the host refused, and by which call */
         bedrock_die("the host refused the root's init a cell");
     }
+    cell_say_binary(init, by);
     boot_share(init, room_blocks);
     init->one_writer = !!flags;
     space_heap(init, root_init_name, 0);

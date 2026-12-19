@@ -144,13 +144,101 @@ def exercise(profile, variants):
         print("Witness 103, edit 103 → 71 → 103 → 71, invalid pairs refused, offline 71", flush=True)
 
 
+def source_pages():
+    # The C exporter builds the scanner and the control pages. The two
+    # running scanners receive only immutable sources and target bytes.
+    import lex
+    import snapshot
+    import test
+
+    subprocess.run(["gmake", test.BUILD / "snapshot"], check=True)
+    targets = {"native": (NATIVE / "target.bin").read_bytes(),
+               "web": (BUILD / "web/native/target.bin").read_bytes()}
+
+    def request(text):
+        root, data, _, _ = snapshot.runtime_fixture(text)
+        return struct.pack("<I", 0xfffffff9) + root + data
+
+    cases = {"stock": request(test.STOCK), "edited": request(test.EDITED)}
+    signed = request(test.STOCK.replace("-1 else", "-(-(-1)) else"))
+    # Check the nominal body with its declared types. The exported ABI
+    # uses the underlying slice and integer representations.
+    aliases = "type Bytes = slice byte\ntype Order = int\n" + test.STOCK.replace(
+        "x str, y str -> int", "x Bytes, y Bytes -> Order")
+    named = request(aliases)
+    with tempfile.TemporaryDirectory() as tmp:
+        assert test.export(Path(tmp), aliases)
+    wrong = request(test.STOCK.replace(test.COPY, "fn memcpy = { }"))
+    unsupported = request(test.STOCK.replace("src[i]", "src[i + 1]"))
+    # A discarded expression must not replace a pending operand. Use
+    # the same branch shape on both sides so the pages must be identical.
+    def guarded(body):
+        return request(test.STOCK.replace(test.COPY,
+            "fn memcpy dst view byte, src str = { if dst.len != 0 then " + body + " }"))
+
+    statements = [
+        ("dst[{ dst[0]; src; 0 }] = src[0]", "dst[{ dst[0]; 0 }] = src[0]"),
+        ("dst[{ 9; src; 0 }] = src[0]", "dst[0] = src[0]"),
+        ("dst[0] = if 0 == { 1; 1 } then 1 else 2", "dst[0] = if 0 == 1 then 1 else 2"),
+        ("dst[{ if true then 1 else 2; 0 }] = src[0]", "dst[{ if true then { } else { }; 0 }] = src[0]"),
+        ("dst[{ for _ in 0..1 { 9 }; 0 }] = src[0]", "dst[{ for _ in 0..1 { }; 0 }] = src[0]"),
+    ]
+    pairs = [(guarded(left), guarded(right)) for left, right in statements]
+    # The order is observable, so compare with explicit assignments
+    # instead of relying on the old runtime exporter as an oracle.
+    def ordered(body):
+        return request(test.STOCK.replace(
+            test.COPY, "fn memcpy dst view byte, src str = { if dst.len >= 2 then " + body + " }"))
+
+    index_first = ordered("dst[1] = ({ dst[0] = 7; src })[{ dst[0] = 9; 0 }]")
+    # Use the parameter as the stored byte in both controls so its
+    # computation does not move relative to either observable write.
+    def fill(body):
+        line = next(line for line in test.STOCK.splitlines() if line.startswith("fn memset "))
+        return request(test.STOCK.replace(line,
+            "fn memset dst view byte, value byte = { if dst.len >= 2 then " + body + " }"))
+
+    rhs_first = fill("dst[{ dst[0] = 7; 1 }] = { dst[0] = 9; value }")
+    explicit_rhs = fill("{ dst[0] = 9; dst[0] = 7; dst[1] = value }")
+    explicit = ordered("{ dst[0] = 9; dst[0] = 7; dst[1] = src[0] }")
+    reversed_order = ordered("{ dst[0] = 7; dst[0] = 9; dst[1] = src[0] }")
+    pages = {}
+
+    def check(peer):
+        target = targets["native"]
+        test.exchange(peer, wrong + target, 0, "invalid runtime signature")
+        test.exchange(peer, unsupported + target, 0, "invalid runtime body")
+        test.exchange(peer, cases["stock"] + bytes(34), 0, "invalid runtime target")
+        for equivalent in (signed, named):
+            assert test.exchange(peer, equivalent + target, 4096 + 67) == (NATIVE / "stock/native.bin").read_bytes()
+        expected = test.exchange(peer, explicit + target, 4096 + 67)
+        assert test.exchange(peer, reversed_order + target, 4096 + 67) != expected
+        assert test.exchange(peer, index_first + target, 4096 + 67) == expected
+        assert test.exchange(peer, rhs_first + target, 4096 + 67) == test.exchange(
+            peer, explicit_rhs + target, 4096 + 67)
+        for i, (left, right) in enumerate(pairs):
+            actual = test.exchange(peer, left + target, 4096 + 67)
+            assert actual == test.exchange(peer, right + target, 4096 + 67), statements[i]
+        for revision, source in cases.items():
+            for profile, target in targets.items():
+                page = test.exchange(peer, source + target, 4096 + 67)
+                assert page == (NATIVE / revision / f"{profile}.bin").read_bytes(), (revision, profile)
+                if profile == "native":
+                    pages[revision] = page
+                print(revision, profile, len(page), "source bytes matched", sha256(page).hexdigest())
+
+    lex.main(check)
+    return pages
+
+
 def main():
+    pages = source_pages()
     with tempfile.TemporaryDirectory(dir=NATIVE) as tmp:
         profile = Path(tmp)
         variants = {}
         for revision in ("stock", "edited"):
             for compiler in ("control", "native"):
-                page = (NATIVE / revision / f"{compiler}.bin").read_bytes()
+                page = pages[revision] if compiler == "native" else (NATIVE / revision / "control.bin").read_bytes()
                 apps = callers(profile / f"{revision}-{compiler}", page)
                 variants[revision, compiler] = page, apps
         exercise(profile, variants)
