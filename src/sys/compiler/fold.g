@@ -523,6 +523,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             if n.kind == parse.Persist then {
               let name = parse.spelling s.input (int n.b)
               if name.len > 64 then types.fail t "a storage namespace longer than 64 bytes"
+              if r.with_children then continue
               var known = false
               for token in storage {
                 if lex.same name (parse.spelling s.input (int token)) then known = true

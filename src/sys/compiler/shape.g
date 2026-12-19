@@ -60,7 +60,7 @@ type Frame = rec
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
-fn write w ref Writer, t ref types.Table, s ref types.Source, root u32 = {
+fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
   var id = root
@@ -74,7 +74,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32 = {
       if ty.kind != types.Named then {
         let tag = code ty.kind
         if tag == 0 then {
-          types.fail t "type has no persistent schema"
+          w.failed = true
+          if required then types.fail t "type has no persistent schema"
           return
         }
         put w tag
@@ -92,7 +93,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32 = {
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
-            if !stack[depth - 1].link_parent then {
+            if required && !stack[depth - 1].link_parent then {
               types.fail t "persistent back reference needs a link"
               return
             }
@@ -114,7 +115,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32 = {
           } else {
             frame.tagged = body.b != 0
             if frame.tagged && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
-              types.fail t "only u32 enum tags can persist"
+              w.failed = true
+              if required then types.fail t "only u32 enum tags can persist"
               return
             }
             put w (if frame.tagged then 27 else 17)
@@ -155,12 +157,14 @@ type Root = rec member u32, digest arr 32 byte
 
 -- Stored program identities are leaves. Follow only fields written
 -- to the schema, independently of any boot interface for the same type.
-fn digest t ref types.Table, s ref types.Source, ty u32 -> arr 32 byte = {
+-- A named child contributes its code identity before its own
+-- storage is checked. A refused schema contributes no digest there.
+fn digest t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
   var w = Writer { }
-  write w t s t.items[int ty].plain
-  if w.failed then types.fail t "schema past 4096 bytes or 64 levels"
-  if t.error.len != 0 then return arr 32 byte
-  sha256 w.bytes[0..w.bytes.len]
+  write w t s t.items[int ty].plain required
+  if required && w.failed then types.fail t "schema past 4096 bytes or 64 levels"
+  if w.failed || t.error.len != 0 then return None
+  Some (sha256 w.bytes[0..w.bytes.len])
 }
 
 fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
@@ -170,8 +174,6 @@ fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let ty = instance.field_type t s n 0
-    let hash = digest t s ty
-    if t.error.len != 0 then return
-    push roots Root { member, hash }
+    if let hash = digest t s ty true then push roots Root { member, hash } else return
   }
 }
