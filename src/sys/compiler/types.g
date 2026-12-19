@@ -38,7 +38,9 @@ type Table = rec
 fn create count int -> Table = {
   let memory = try memcreate ((count * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry memory
-  Table { memory = memory, values = values }
+  var t = Table { memory = memory, values = values }
+  push t.items Type { }
+  t
 }
 
 fn fail t ref Table, message str = {

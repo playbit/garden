@@ -1105,6 +1105,14 @@ fn printable t ref types.Table, value u32 -> types.Kind = {
   x.kind
 }
 
+-- A blob is a byte slice, but the compiler only has its digest.
+-- Only literal text can name a binary or bypass the print functions.
+fn byte_constant tree ref types.Source, decl parse.Node -> bool = {
+  if decl.kind != parse.Constant then return false
+  let value = tree.nodes[int decl.b].kind
+  value == parse.String || value == parse.Blob
+}
+
 fn string_constant tree ref types.Source, n parse.Node -> bool = {
   if n.kind != parse.Name then return false
   let i = fold.declaration tree n
@@ -1862,7 +1870,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             } else if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
               if !lex.upper (types.spelling tree data)[0] then types.fail t "a unit must follow a number"
               value = field_type t tree data 0
-            } else if string_constant tree n then {
+            } else if byte_constant tree data then {
               if !lex.upper (types.spelling tree data)[0] then types.fail t "expected a string constant"
               value = string_type t tree data
             } else {
@@ -2766,10 +2774,6 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
           if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
         }
       }
-      continue
-    }
-    if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
-      let _ = string_type t tree n
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue

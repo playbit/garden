@@ -622,10 +622,16 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice 
     return
   }
   hash.put g 3
-  if tree.nodes[int decl.b].kind == parse.String then {
+  if instance.byte_constant tree decl then {
     hash.put g (byte types.Slice)
     hash.put g (byte types.Byte)
-    token g (types.spelling tree tree.nodes[int decl.b])
+    let literal = tree.nodes[int decl.b]
+    let text = types.spelling tree literal
+    if literal.kind == parse.Blob then {
+      hash.put g 10
+      let digest = try std.base58.decode32 text[1..text.len - 1]
+      for c in digest { hash.put g c }
+    } else token g text
   } else if value.state == fold.FOLDED then {
     hash.put g (byte (fold.scalar t tree decl.a 0 false))
     hash.wide g (if value.negative == 0 then value.magnitude else 0xffffffffffffffff - value.magnitude + 1)

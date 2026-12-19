@@ -80,7 +80,6 @@ fn transferable kind types.Kind -> bool = {
 -- A parameterless entry has a Unit interface but no boot edge in
 -- its code hash. Expand only the interfaces requested by each graph.
 fn check t ref types.Table, s ref types.Source, root u32 -> u32 = {
-  push t.items types.Type { }
   let argument = types.argument t s root
   types.normalize t s 1
   if t.error.len != 0 then return 0
