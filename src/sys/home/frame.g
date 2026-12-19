@@ -379,6 +379,7 @@ fn sizebutton i int, active bool = {
 
 -- Shift only the fill down one device pixel, exposing the highlight
 -- along the rounded top edge. The controls keep their full hit area.
+-- Keep the location menu out of the draggable strip beside each button.
 fn titlebar i int, title str, active bool, dw f32 = {
   use std.ui
   let id = stack[i].id
@@ -387,8 +388,10 @@ fn titlebar i int, title str, active bool, dw f32 = {
       art.closebutton active
     }
     if p.clicked then close id
-    handle i false { w = ui.FILL, h = BAR, padx = 4, along = ui.Center } {
-      if isbrowser id && active then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
+    let location = isbrowser id && active
+    let inset = if location then int MIN_TITLE_VISIBLE - BAR else 4
+    handle i false { w = ui.FILL, h = BAR, padx = inset, along = ui.Center } {
+      if location then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     sizebutton i active
   }
@@ -398,7 +401,7 @@ fn titlebar i int, title str, active bool, dw f32 = {
 -- title bar still drags or, on a double click, folds or unfolds the window.
 fn roottitle pane ref files.Browser, title str = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center } {
+  ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center, clip = true } {
     ui.press 85 { row = true, h = BAR, gap = 2, padx = 6, across = ui.Center, hover = look.HOVER, radius = 4 } { p =>
       ui.label title look.BLACK 13 false
       ui.icon ui.icons.DropDown false
