@@ -50,7 +50,6 @@ struct co {
     uint8_t  has_go;      /* a spawn coro, including one in a global initializer */
     uint8_t  loans;       /* the program lends capabilities */
     uint32_t select_max;  /* the most cases of one select, at least 1 */
-    uint32_t inst;        /* the instance whose body is walked: its parameters */
     uint32_t gnode;       /* the instance, or the block inside it, being walked */
 };
 

@@ -290,10 +290,10 @@ static uint32_t check_block_arg(
     uint32_t mark = ck->scope_len;
     uint32_t l = params;
     if (b->a == 0 && nparams == 1) {
-        scope_bind_word(ck, B_LET, "it", ck->types[l].a);
+        scope_bind_word(ck, B_BLOCK_PARAM, "it", ck->types[l].a);
     } else {
         for (uint32_t p = b->a; p != 0; p = at(ck, p)->next, l = ck->types[l].b) {
-            scope_bind(ck, B_LET, at(ck, p)->tok, ck->types[l].a, 0);
+            scope_bind(ck, B_BLOCK_PARAM, at(ck, p)->tok, ck->types[l].a, 0);
         }
     }
     uint32_t saved_gnode = ck->gnode;
@@ -478,13 +478,20 @@ static uint32_t call_fn(
 /* A call through a fn-typed parameter: the block bound to it in this
  * instance is what runs, so the edge goes to the block. */
 static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32_t name) {
-    uint32_t sig = ck->scope[b].type;
+    /* A literal taking a function can be checked even when never invoked.
+     * Only a function parameter bound to a literal has a call edge. */
+    const struct bind* binding = &ck->scope[b];
+    if (binding->kind != B_BLOCK_PARAM && !(binding->kind == B_PARAM && binding->node)) {
+        check_error(ck, 15, "Escape", "a function-typed value has no block to call");
+        return TY_ERR;
+    }
+    uint32_t sig = binding->type;
     uint32_t none[FN_VARS_MAX] = { 0 };
     check_args(ck, args, sig, none, NULL, NULL, name, 0);
     /* Rechecking this instance after name erasure cannot change its
      * bound block. Named calls can select a different specialization. */
-    if (!ck->structural && ck->scope[b].node != 0) {
-        edge_add(ck, ck->gnode, ck->scope[b].node, 0);
+    if (!ck->structural && binding->kind == B_PARAM) {
+        edge_add(ck, ck->gnode, binding->node, 0);
     }
     return type_results(ck, ck->types[sig].b);
 }

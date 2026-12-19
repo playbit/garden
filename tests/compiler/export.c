@@ -2700,11 +2700,12 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         if (!list || depth == LOCALS)
             return false;
         uint32_t t = ck->types[list].a;
+        bool     block = ck->types[t].kind == TY_FN;
         if (!captured)
             t = type_subst(ck, t, gn->bindings);
         list = ck->types[list].b;
         depth++;
-        if (ck->types[t].kind == TY_FN) {
+        if (block) {
             if (nb == gn->nblocks || w->ids == LOCALS)
                 return false;
             slots[depth] = ++w->ids;
