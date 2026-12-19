@@ -3856,6 +3856,7 @@ fn main b Bag = {
                 ("callback_box_byte", deep + invoke + "type Box T = rec a T, b T\nfn take v U, b Box U = { }\nfn main x Queue = take (byte 1) Box { 1, invoke { loop { } } }"),
                 ("callback_box_infer", deep + invoke + "type Box T = rec a T, b T\nfn take b Box U = { }\nfn main x Queue = take Box { true, invoke { loop { } } }"),
                 ("callback_box_block", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take Box { { invoke { loop { } } } }"),
+                ("callback_box_arm", deep + invoke + "type Box T = rec v T\nfn take b Box U = { }\nfn main x Queue = take Box { if true then true else invoke { loop { } } }"),
                 ("callback_box_named", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take (Box { v = invoke { loop { } } })"),
                 ("callback_inner_param", deep + invoke + "fn ignore g (fn (fn bool)) = { }\nfn main x Queue = ignore { it (invoke { loop { } }) }"),
                 ("callback_until", deep + "fn invoke f (fn -> T) -> opt T = { let v = f (); print v; Some v }\nfn main x Queue = select { until (invoke { loop { } }) => { }; default => { } }"),

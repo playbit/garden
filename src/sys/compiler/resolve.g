@@ -491,7 +491,7 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
       let param = named p.nodes[0..p.nodes.len] input decl.b word
       if param != 0 then {
         let top = instance.save selectors depth param
-        let retry = if want >= 0x80000000 && init != 0 && init != stop then Retry { node = caller } else Retry { }
+        let retry = if want >= 0x80000000 && init != 0 then Retry { node = caller } else Retry { }
         return want, top, retry
       }
     }
