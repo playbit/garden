@@ -413,6 +413,11 @@ fn forward a A, b B = relay (pair a b)
                                           "print (match q { " + arms + " }) }\n")
             yield "match_literal_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("copy_link", "bool", """type Bag = rec flag opt link bool
+fn main x Queue = { let b = Bag { flag = None }; print (copy (try b.flag)) }"""),
+                ("copy_link_record", "bool", """type Item = rec flag bool
+type Bag = rec value opt link Item
+fn main x Queue = { let b = Bag { value = None }; let v = copy (try b.value); print v.flag }"""),
                 ("some_unwrap", "bool", """fn show x opt T, y T = print y
 fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
                 ("some_retry", "bool", """fn pick x opt T, z int -> T = if let y = x then y else loop { }

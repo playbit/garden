@@ -296,7 +296,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
       break
     }
     if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
-      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "packed" then {
+      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "link" && !lex.same name "packed" then {
         top = instance.save selectors top id
       }
       id = if ty.kind == parse.Fixed then ty.b else ty.a
@@ -722,7 +722,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Function => id = n.b
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
-        if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
+        if lex.same word "ref" || lex.same word "link" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
           if depth == 0 && replay then {
             if lex.same word "cap" && !lex.same (parse.spelling input (int p.nodes[int n.a].token)) "prog" then return types.Cap
             r.elements = r.elements + 1
