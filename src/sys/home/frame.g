@@ -348,12 +348,12 @@ fn sizebutton i int, active bool = {
 fn titlebar i int, title str, active bool, dw f32 = {
   use std.ui
   let id = stack[i].id
-  ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, trimw = dw, radius = 4, square = ui.BOTTOM, shadowpixels = true, shadowy = 1, shadowcolor = (if active then look.TITLE else 0) } {
+  ui.box { row = true, w = ui.FILL, h = BAR, trimw = dw, radius = 4, square = ui.BOTTOM, shadowpixels = true, shadowy = 1, shadowcolor = (if active then look.TITLE else 0) } {
     let p = ui.press 1 { w = BAR, h = BAR, hover = look.HOVER, pressed = look.PRESS } {
       art.closebutton active
     }
     if p.clicked then close id
-    handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
+    handle i false { w = ui.FILL, h = BAR, padx = 4, along = ui.Center } {
       if isbrowser id && active then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     sizebutton i active

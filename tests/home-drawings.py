@@ -601,9 +601,10 @@ def run(out, tree, origin):
     assert "radius 7 blur 13.5" in wait(hidden).string
     tap(x+516, y-29)
     assert canvas() == live and capture("expanded") == cove
+    # The blank strip just right of the close button belongs to the title.
     # The next pair at the same spot must restore without a timeout.
     double = ("down left", "up left", "down left", "up left")
-    garden("input", f"move {x+80} {y-29}", *double)
+    garden("input", f"move {x+10} {y-29}", *double)
     wait(hidden)
     garden("input", *double)
     assert canvas() == live
