@@ -151,50 +151,50 @@ not measured. That measurement comes before any of this work.
 
 ### 2.3 Retire global exit reporting
 
-**Target.** [Cell completion and observation](concurrency.md#cell-completion-and-observation)
-lets a supervisor wait for its own child without involving init. Today
-Bedrock also sends every exit in order to init. Init forwards them to
-the gateway and uses selected exits to trigger replication scans. Keep
-the current path until each consumer has a replacement.
+**Decided.** A renderer can run thousands of jobs while the desktop
+and debugger are asleep. Each result belongs to the [owning Cell](concurrency.md#cell-completion-and-observation).
+Bedrock can reuse a worker slot as soon as local teardown finishes.
+No observer has to acknowledge an exit. There is no instance-wide
+ordering between independent results.
 
-1. **Make release observable through the Cell (implemented).**
-   [Publication and collection](mailbox.md#6-cell_fork-and-the-cell-object)
-   follow grant release. The [ring test](../bedrock/test/ring_test.c)
-   checks teardown, full queues and reuse. The [named writer test](../tests/start/admission.c)
-   checks the independent grant that can still block a replacement.
-2. **Exercise a system with no listener (implemented).** The
-   [offline G4 test](running.md#read-a-staged-binary-from-g) closes the
-   initial reader after catalog installation. It checks exact results,
-   faults, dropped handles and late collection across slot reuse.
-   [Worker throughput, slots and memory](measurements/g4-worker-churn.md).
-   Managed boots still serve program requests. [Start prepared children](source_plan.md#retiring-the-executable-catalog)
-   directly. Obtain additional programs [before spawn](system.md#preparing-and-starting-software).
-   Release live entry holds through ordinary teardown, including
-   cancelled preparation and abandoned replies. A child handed to a
-   new owner keeps only its reachable entries. Neither reclamation nor
-   a late worker start can require an exit subscriber or the original supervisor.
-3. **Move the consumers independently.** Let supervisors account for
-   the children they start. Preserve client teardown before reusing a
-   connection, vault grant retirement before regrant and first-frame
-   acknowledgement before boot confirmation. For [raw replication](kvr.md#progress-without-cell-exits),
-   retire bindings on Channel closure and prove discovery, grant
-   release and capacity recovery on an idle link. Remove init's
-   replicator forwarding and name test as soon as those pass. Move
-   [agent broadcasts](m6.md#targeted-completion-and-live-inspection)
-   separately. Keep the incarnation check on external controls.
-4. **Remove the ordered stream.** Once all callers and fixtures have
-   moved, delete `SYS_BOOT_EXITED`, the owed-exit list and counters,
-   `exit_owed`, `exit_next` and `bedrock_queue_left`. The boot queue
-   reservation goes with [program requests](source_plan.md#retiring-the-executable-catalog).
-   Remove init's `pending_behind` chains once a new occupant can be wired without
-   waiting for an old broadcast. Keep genuine pending resource requests.
-   Delete obsolete protocol tests and constants with their last users.
+[Publication after release](mailbox.md#6-cell_fork-and-the-cell-object)
+and [offline churn](measurements/g4-worker-churn.md) already work.
+Keep [queue and transfer tests](../bedrock/test/ring_test.c) and
+[writer exclusion after release](../tests/start/admission.c).
+Today [managed boots](m6.md#5-cells-at-run-time) still retain slots when
+the boot queue fills. Move four consumers independently, then delete
+the stream. Keep the reporting code for each remaining caller.
 
-Run the churn test again with the management reader open and deliberately
-behind. Measure worker throughput, peak occupied slots and memory.
-Retain fault records, deadlock and last-cell rules, the first cell's
-restart policy and replicator writer exclusion. None requires a global
-exit history.
+| Work | What replaces the report | What goes away |
+|---|---|---|
+| [G4 supervision](source_plan.md#supervise-each-launch-once) | Collect owned launches by Cell. Retire each attachment before reuse. | Slot-based start chains and duplicate display supervision |
+| [Watched launches](m6.md#targeted-completion-and-live-inspection) | Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
+| [Live inspection](m6.md#observing-the-live-cell-list) | Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
+| [Raw replication](kvr.md#progress-without-cell-exits) | Observe the collection, owner and allocator. | Exit-triggered rounds and init's name test |
+
+**Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c),
+[start failure](../tests/start/init.c) and [display contention](../tests/desktop/contention.c).
+Remove `SYS_BOOT_EXITED`, its flags, the global dispatcher and the
+[list of undelivered exits](../bedrock/main.c) with its checks and counters. Remove
+`exit_owed`, `exit_next` and the long-lived done state. Keep a transient
+teardown state as needed. Remove the exit reservation even if
+[program requests](source_plan.md#retiring-the-executable-catalog)
+still share the reader. Keep ordinary queue bounds and closure checks.
+
+Remove the exit work from `bedrock_queue_left`. Today it also feeds
+[test boot binaries](../bedrock/main.c) after WORDS. Exercise
+more grants than fit at once and discard mid-stream. Preserve ordered
+delivery and release of unsent holds. Delete the hook itself once that
+last use moves. Keep fault records, first-cell recovery, deadlock and
+last-cell behavior, diagnostics and writer exclusion.
+
+**Acceptance.** Repeat the [worker test](../tests/bootstrap.py) with management absent, draining
+and deliberately stalled. Use already prepared children. Retain the
+first Cell across thousands of jobs, then collect its exact result once.
+Fill the owner's completion queue separately. Compare throughput, peak
+occupied execution slots and memory, ordinary Channel traffic and Hello.
+No job waits for management to read. A supervisor can still exhaust its
+own budget for retained objects.
 
 ## 3) Channel placement
 
@@ -387,12 +387,14 @@ proceed alongside Channel placement. Each consumer has its own test.
 
 ```mermaid
 flowchart LR
-  C["Cell completion after release"] --> G["G4 supervision and worker churn"]
+  C["Cell completion after release"] --> G["G4 owns each launch"]
   C --> A["Targeted launch results"]
-  S["Store discovery, bindings and retry"] --> R["Remove replication forwarding"]
+  A --> B["Remove gateway exit forwarding"]
+  I["Live inspection and link closure"] --> B
+  S["Allocator relief on an idle link"] --> R["Remove replication forwarding"]
   R --> D["Delete global exit reporting"]
   G --> D
-  A --> D
+  B --> D
 ```
 
 For Channel placement and shared Memory, follow this order.

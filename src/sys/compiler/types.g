@@ -144,6 +144,8 @@ fn list_of t ref Table, args slice u32 -> u32 = {
   list
 }
 
+-- Reading an alias can name a record whose fields are still
+-- deferred. A signature needs only its name and type arguments.
 fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
   let n = s.nodes[int frame.node]
   let target = s.refs[int n.token]
@@ -168,10 +170,10 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  if t.values[index].state != fold.VISITED then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
+  if !nominal && t.values[index].state != fold.VISITED then fold.require t s def 0
   intern t (if nominal then Named else Alias) def list
 }
 
@@ -444,6 +446,8 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
     let first = values.len
     match x.kind {
       Named => {
+        let index = member s.definitions s.nodes[int x.a].token
+        if t.values[index].state != fold.VISITED then fold.require t s x.a 0
         let before = t.items.len
         let body = s.nodes[int s.nodes[int x.a].a]
         if body.kind == parse.Record then fields t s values limit body.a x.b else {

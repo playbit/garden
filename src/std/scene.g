@@ -238,6 +238,10 @@ const NODE_STATES u32 = 32
 const NODE_OPACITY u32 = 64
 const NODE_SELECTABLE u32 = 128
 
+-- A color box whose source holds x and y offsets and outward spread
+-- in whole device pixels, applied after snapping its four edges.
+const NODE_PIXEL_SHADOW u32 = 256
+
 -- How a node looks in a state (docs/scene.md 3.9): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a
 -- button that went down on it is held. fields says which of color and

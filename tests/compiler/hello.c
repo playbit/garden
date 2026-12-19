@@ -324,18 +324,15 @@ int64_t app_cached_assets(
 }
 
 int64_t app_instance_open_boot(
-    int64_t                    instance,
-    const void*                header,
-    uint64_t                   bytes,
-    const struct optional_cap* assets,
-    int64_t                    size,
-    struct optional_cap*       target,
-    const uint8_t*             boot,
-    uint64_t                   length) {
+    int64_t              instance,
+    const void*          header,
+    uint64_t             bytes,
+    struct optional_cap* target,
+    const uint8_t*       boot,
+    uint64_t             length) {
     if (target->tag || length != 32)
         return SYS_E_INVALID;
-    int64_t h = cell_cached_selection(
-        instance, header, bytes, assets->tag ? assets->handle : 0, size, boot);
+    int64_t h = cell_cached_selection(instance, header, bytes, boot);
     if (h <= 0)
         return h;
     *target = (struct optional_cap){ 1, h };

@@ -76,8 +76,8 @@
 # links the objects listed there.
 #
 # Each part prints a line as it starts. The programs, the trees and the
-# trees that read back are run by as many shells at once as there are CPUs
-# (spread, below): the compiler runs some 1,200 times here
+# trees that read back run in parallel, by default one shell per CPU
+# (spread, below). The compiler runs some 1,200 times here
 # (docs/measurements/lang-test-full-form.md).
 set -eu
 cd "$(dirname "$0")/.."
@@ -88,11 +88,16 @@ case "$#:${1-}" in
     *) echo "usage: lang/test.sh [--docs]" >&2; exit 2 ;;
 esac
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
+# A spread starts its own shells outside make's jobserver. On a shared
+# runner use the same limit as the host test step.
+JOBS="${GARDEN_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+case "$JOBS" in
+    ''|0*|*[!0-9]*) echo "lang/test.sh: invalid job count: $JOBS" >&2; exit 2 ;;
+esac
 mkdir -p "$OUT"
 : > "$OUT/objects"
 failed=0
 passed=0
-JOBS="$(getconf _NPROCESSORS_ONLN)" # the shells of a spread: one a CPU
 
 fail() { # <test> <message>
   echo "lang/test.sh: $1: $2" >&2

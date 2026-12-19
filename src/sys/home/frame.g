@@ -72,6 +72,7 @@ fn open id int = {
 fn close id int = {
   if iscode id && !revision.canclose id then return
   if id <= SHEET then {
+    if trial.owns (SHEET - id) then return trial.discard ()
     if !files.busy then {
       files.working = SHEET - id
       files.ask (files.bywindow FILES) files.Close
@@ -226,6 +227,8 @@ fn sync = {
   }
   if closing != NONE then remove (index closing)
   if opening != NONE then bring opening
+  if trial.arrange then trial.compare ()
+  if trial.placing then trial.place ()
   let id = front ()
   let changed = id != before || count > 0 && stack[count - 1].inc != previous
   if changed || opening != NONE then {
@@ -365,13 +368,12 @@ fn contents id int, w int, h int = {
 -- belongs to a client. Return the keys to that client as well.
 -- Only the front window participates in key handling and Tab order.
 -- A click on a background field can still focus it as we raise it.
--- Back to front: soft shadow, hard offset and outside outline.
--- At 2x the hard shadow peeks out one pixel to the right. Match the
--- light desktop's contrast in linear light. The soft edge is tuned
--- for partial coverage on the wallpaper, the two hard edges for full
--- coverage. These are Home colors, independent of the blur geometry.
+-- Only the blur scales. Figma's 2× hard shadow uses Linear Burn
+-- (PlusDarker), spread 2 px, one pixel right and two down. The
+-- outside outline covers one pixel on every side.
 -- Lay out the client to cover the last pixel, then clip it to the
 -- exact frame. Keep the resize grip anchored to the same outer edge.
+-- Gaussian deviations fitted to the 2× Figma exports (blur 54 and 21).
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -392,14 +394,16 @@ fn window i int = {
     ui.fieldbefore = 0
   }
   let w = -std.text.floorunit (-a.w)
-  let h = -std.text.floorunit (-a.h)
+  let full = -std.text.floorunit (-a.h)
+  let panel = if id <= SHEET then trial.panel (SHEET - id) w full else 0
+  let h = full - panel
   let dw = f32 w - a.w
-  let dh = f32 h - a.h
+  let dh = f32 full - a.h
   ui.key (3000 + id)
   ui.box { overlay = true, w = w, h = h, gap = -h, offsetx = a.x, offsety = a.y } {
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then 0x38CD000000000000 else 0x368F000000000000) }
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 22.0 else 8.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = ui.half (if active then 0.30 else 0.20) << 48 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 2, shadowx = 1, shadowy = 2, blend = std.scene.PlusDarker, shadowcolor = ui.half (if active then 0.08 else 0.05) << 48 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 1, shadowcolor = ui.half (if active then 0.50 else 0.40) << 48 }
     ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
       if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active else titlebar i (label id) active
       ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w h }
@@ -408,6 +412,7 @@ fn window i int = {
       handle i true { w = 12, h = 12, offsetx = -dw, offsety = -dh } { }
     }
   }
+  if panel > 0 then trial.controls (SHEET - id) w panel a.x (a.y + f32 h - dh)
   let clicked = ui.focus
   if !active then {
     ui.keyn = keys
@@ -454,9 +459,14 @@ fn commands which int, id int = {
     }
     if id != NONE && command 4 "Close Window" then close id
   } else if which == 3 && id <= SHEET then {
-    if !files.busy && pane.editing == files.Browse then {
+    if files.ready () && pane.editing == files.Browse then {
       if command 1 "New Drawing..." then files.edit pane files.Create ""
-      if command 2 "Inspect" then {
+      if files.sheets[SHEET - id].sketch && command 7 "Programs and Defaults..." then files.home files.SKETCH
+      if trial.owns (SHEET - id) then {
+        if command 2 "Show Branch" then revision.reopen trial.branch
+        if command 5 "Keep as Copy..." then trial.keep ()
+        if trial.canupdate () && command 6 (trial.updatecommand true) then trial.review ()
+      } else if command 2 "Inspect" then {
         files.reveal pane files.sheets[SHEET - id].original
         open FILES
       }
@@ -464,13 +474,13 @@ fn commands which int, id int = {
     if command 4 "Show Source" then revision.show files.sheets[SHEET - id].entry files.sheets[SHEET - id].original
     if command 3 "Close View" then close id
   } else if which == 3 then {
-    if !files.busy && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
-    if !files.busy && pane.editing == files.Browse then {
+    if files.ready () && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
+    if files.ready () && pane.editing == files.Browse then {
       if (files.folder pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
       if command 7 "Open in New Window" then files.separate pane
       if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
     }
-    if !files.busy && pane.editing == files.Browse && pane.place.id > 0 then {
+    if files.ready () && pane.editing == files.Browse && pane.place.id > 0 then {
       if files.current pane >= 0 then {
         let row = files.rows[files.findfile pane.place.id]
         if command 4 "Rename..." then files.edit pane files.Rename row.name
@@ -549,7 +559,7 @@ fn desktop = {
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
-      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if std.ap.equal files.sheets[SHEET - id].entry files.source then "Sketch" else "Session") id
+      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
       if isbrowser id then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
       if isbrowser id then heading 4 "Go" id
