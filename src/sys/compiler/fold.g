@@ -478,6 +478,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           if site.first != site.end then trace path bodies[0..bodies.len] sites job.parent
           for a in int site.first..int site.end {
             let arg = args[a]
+            if arg.sources == 0 then continue
             if reach.observe snapshot_data b p r input args arg path[0..path.len] seen_args applications then replay = true
             if seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
@@ -552,7 +553,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             target = sym.owner - 1
           } else if again then {
             var a = int call.first
-            while a < int call.end && args[a].sources == 1 { a = a + 1 }
+            while a < int call.end && args[a].sources <= 1 { a = a + 1 }
             if a == int call.end then continue
           }
           let job = Demand { member = target, action = Body, site = u32 (end + 1), parent = caller }
