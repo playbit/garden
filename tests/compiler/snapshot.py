@@ -1327,7 +1327,11 @@ def bad_bindings(peer):
     for fields, body, reason in (
             (b"n int", b"b.n = 1", "element is read-only"),
             (b"n byte", b"var dst = b; dst.n = 256", "integer literal out of range"),
+            (b"old int deprecated", b"var x = b; let _ = ref x.old", "deprecated field"),
+            (b"memory cap Memory, cells view byte in memory", b"var x = b; let _ = ref x.memory", "field only set at construction"),
             (b"old int deprecated", b"b.old = 1", "deprecated field"),
+            (b"old arr 2 byte deprecated", b"b.old[0..1] = b.old[0..1]", "deprecated field"),
+            (b"xs arr 2 byte", b"b.xs[0..1] = b.xs[0..1]", "expected an assignment target"),
             (b"old arr 2 byte deprecated", b"var x = b; x.old[0] = 1", "deprecated field"),
             (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "expected an assignment target"),
             (b"memory cap Memory, cells view byte in memory", b"b.cells = b.cells", "field only set at construction")):
@@ -1417,6 +1421,15 @@ def bad_bindings(peer):
             (b'fn main x arr 1 obj int = { let _ = copy x[0] }', "cannot copy an owned object"),
             (b'fn main x slice obj int = { let _ = copy x }', "cannot copy an owned object"),
             (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
+            (b'fn main = {\n  var x = 1\n  let _ = ref (0..x)\n}', "ref needs a place"),
+            (b'fn main = {\n  var x = 1\n  ref x = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  let r = ref x\n  ref r = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  var y = 2\n  var r = ref x\n  ref r = ref y\n}', "expected an assignment target"),
+            (b'fn main = { let _ = ref 1 }', "ref needs a place"),
+            (b'fn main x int = { let _ = ref x }', "element is read-only"),
+            (b'fn main x str = { let _ = ref x[0] }', "element is read-only"),
+            (b'fn main x str = { let _ = ref x.len }', "ref needs a place"),
+            (b'fn main x str = { let _ = ref x[0..1] }', "ref needs a place"),
             (b'fn main = { let _ = copy 1 }', "copy needs a reference, view or slice"),
             (b'fn main = { let _ = copy arr 2 byte }', "copy needs a reference, view or slice"),
             (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
@@ -2165,6 +2178,18 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
   write bytes
 }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("ref_local", """fn set x ref T, value T = { x = value }
+fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
+                ("ref_retarget", "fn main = { var xs = arr 2 int; var r = ref xs[0]; r = ref xs[1]; assert copy r == 0 }"),
+                ("ref_index", """type Page = rec cells arr 2 byte
+global pages arr 2 Page
+fn get -> ref byte = ref pages[0].cells[1]
+fn main = { let p = ref (get ()); p = 255 }"""),
+                ("print_ref_view", """fn get xs view T -> ref T = ref xs[0]
+fn main = { var xs = arr 2 int; let r = get xs; r = 3; print (copy (ref xs[0])) }"""),
+                ("ref_select", """type Item = rec a int, b int
+fn read x ref Item -> int = (ref x).a
+fn main = { var i = Item { }; let p = ref i; p.b = read p }"""),
                 ("copy_ref", """fn read x ref T -> T = copy x
 fn main = { var x = true; assert read x }"""),
                 ("copy_field", """type Bag = rec owner obj int, n int
@@ -3002,6 +3027,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_alias", "alias_plain", "alias_fixed", "alias_handles", "alias_callback",
                                      "typed_record", "typed_enum", "typed_box", "typed_reused",
