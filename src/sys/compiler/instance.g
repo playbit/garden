@@ -405,6 +405,7 @@ type Frame = rec
   atomic bool,
   order ArmOrder,
   blank bool,
+  deadline bool,
   subject u32,
   heads int,
   arg u32,
@@ -1603,6 +1604,60 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
   count
 }
 
+-- A case evaluates its endpoint and optional send value before
+-- introducing the result binding. Only its body sees the binding.
+-- Unlike match, select checks even literal bodies in written order.
+fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Frame, locals view Local, count int, value u32, access Access, literal bool -> u32, int = {
+  var arm = tree.nodes[int frame.arg]
+  let previous = frame.subject
+  if previous == 0 || previous == arm.c then {
+    if previous != 0 then {
+      if !frame.read || !access.range then lend t frame.expected value access
+      let statement = t.items[int frame.param].kind == types.Unit
+      if statement then discard t tree value
+      for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
+      if !statement then join_arm t frame value literal
+      frame.arg = arm.next
+      if frame.arg == 0 then return 0, frame.mark
+      arm = tree.nodes[int frame.arg]
+    }
+    if arm.a != 0 then {
+      frame.expected = 0
+      if arm.d == 0 then frame.expected = if tree.nodes[int arm.a].kind == parse.Integer then clock else types.intern t types.Optional clock 0
+      return arm.a, frame.mark
+    }
+  } else {
+    lend t frame.expected value access
+    let operand = outer t value
+    let ty = if operand.kind == types.Optional then operand.a else value
+    if arm.d == 0 then {
+      if !fits t clock ty true then types.fail t "expected a clock reading"
+      if frame.deadline then types.fail t "select has more than one until case"
+      frame.deadline = true
+    } else {
+      var binding = types.intern t types.Bool 0 0
+      if previous == arm.a then {
+        let wait = tree.input.tokens[int arm.token].kind == lex.Await
+        let want = if wait then types.Cell else if arm.b == 0 then types.Receive else types.Send
+        let channel_type = outer t ty
+        if channel_type.kind != want then {
+          types.fail t "wrong select operand"
+          return 0, frame.mark
+        }
+        if arm.b != 0 then {
+          frame.expected = channel_type.a
+          return arm.b, frame.mark
+        }
+        let item = if wait then types.intern t types.Int 0 0 else channel_type.a
+        binding = types.intern t types.Optional item 0
+      } else if !fits t frame.expected value true then types.fail t "incompatible send value"
+      locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
+    }
+  }
+  frame.expected = arm_hint t frame.param frame.fields
+  return arm.c, frame.mark + (if arm.d == 0 then 0 else 1)
+}
+
 fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32 -> u32 = {
   let program = outer t value
   if program.kind != types.Prog && program.kind != types.Program then {
@@ -2046,6 +2101,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
         }
+        parse.Select => {
+          if n.a == 0 then {
+            types.fail t "select has no cases"
+            return
+          }
+          frame.arg = n.a
+          frame.mark = count
+          frame.param = context
+          depth = save stack depth frame
+          value = 0
+        }
         parse.Multi | parse.Await => {
           if n.kind == parse.Multi && t.items[int context].kind == types.Unit then {
             types.fail t "discarded values after a comma"
@@ -2089,7 +2155,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     let n = tree.nodes[int frame.node]
     let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
-    if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Block then all_literal = false
+    if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Select && n.kind != parse.Block then all_literal = false
     match if start then parse.Call else n.kind {
       parse.Index => {
         if frame.param == 0 then {
@@ -2225,6 +2291,22 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = frame.fields
             all_literal = frame.literal
           }
+        }
+      }
+      parse.Select => {
+        let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal
+        count = end
+        narrowed = frame.narrowed
+        access = Access { }
+        if child != 0 then {
+          id = child
+          frame.subject = child
+          context = frame.expected
+          reading = frame.read && child == tree.nodes[int frame.arg].c
+          depth = save stack depth frame
+        } else {
+          value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
+          all_literal = frame.literal
         }
       }
       parse.Match => {
