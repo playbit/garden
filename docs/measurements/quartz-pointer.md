@@ -44,6 +44,8 @@ queue at 0.555 ms median and 0.705 ms p95, with a 257 µs clock handshake.
 All samples within the countdown matched. The runner kept receiving
 motion during shutdown, including 14 samples after the last guest record.
 
-These times end before compositing and presentation. Bedrock can still
+These runs predate the serial pipe writer and the change to deliver
+button transitions in order with AppKit keys. The button row measures
+the earlier tap dispatch. These times end before compositing and presentation. Bedrock can still
 coalesce unread moves when a holder falls behind. Two earlier windows
 timed out without focus and contributed no samples.

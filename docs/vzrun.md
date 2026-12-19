@@ -100,14 +100,18 @@ or for USB.
   graphemes of text supplied by the Mac or one preceding grapheme of
   unknown content. The host refuses other unknown replacement ranges.
 - **Pointer delivery.** A listen-only Quartz tap for the runner's PID
-  receives moves, button changes, drags and scrolls on a dedicated run
+  receives moves, drags and scrolls on a dedicated run
   loop. It needs no system-wide Input Monitoring grant. The view publishes
   its screen rectangle, backing scale and focus changes from the main
   thread. Presses inside the focused view can drag beyond its edge. Losing
   focus releases held buttons. The runner disables AppKit mouse coalescing
   after launch. AppKit handles native cursor visibility and text input.
-  The tap sends each sample directly to the port, independent of display
-  ticks. It uses the scroll event's point deltas, including momentum,
+  The view delivers Quartz button transitions in order with keys, paste
+  and composition. It also catches drags that reached the tap before
+  their press. Each button tracks the last drag timestamp to prevent
+  duplicate delivery. A serial writer forwards reports independently of
+  display ticks. It can queue 65,536 reports before failing if the guest
+  stops reading. Scroll uses point deltas, including momentum,
   scaled by the window's pixels per point. Positive is away from the hand.
   Bedrock [translates the timestamp](time.md) to the guest monotonic clock,
   keeps the latest unread move and queues wheel events. At exit the runner

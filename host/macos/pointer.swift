@@ -5,6 +5,10 @@ import AppKit
 
 final class PointerInput {
     private let writer: Int32
+    // A paused VM can fill its pipe. Never block the tap, the main thread
+    // or shutdown on a write. Bound the backlog to eight seconds at 8 kHz.
+    private let output = DispatchQueue(label: "garden.input", qos: .userInteractive)
+    private let slots = DispatchSemaphore(value: 65536)
     private let lock = NSLock()
     private var bounds = CGRect.zero
     private var scale = 1.0
@@ -12,6 +16,7 @@ final class PointerInput {
     private var focusedSince: UInt64 = 0
     private let left: UInt16 = 0x110, right: UInt16 = 0x111, middle: UInt16 = 0x112
     private var held: UInt16 = 0
+    private var lastDrag = [UInt64](repeating: 0, count: 3)
     private var x: Int32 = 0, y: Int32 = 0
     private var tap: CFMachPort?
 
@@ -27,9 +32,7 @@ final class PointerInput {
     func start() {
         let types: [CGEventType] = [
             .mouseMoved, .scrollWheel,
-            .leftMouseDown, .leftMouseUp, .leftMouseDragged,
-            .rightMouseDown, .rightMouseUp, .rightMouseDragged,
-            .otherMouseDown, .otherMouseUp, .otherMouseDragged
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreateForPid(
@@ -80,12 +83,17 @@ final class PointerInput {
         }
     }
 
-    // Keyboard and composition reports share the pipe. In particular,
-    // releasing all keys at once can exceed the pipe's atomic write size.
-    func writeKeys(_ bytes: [UInt8]) {
-        lock.withLock {
+    // Enqueue whole reports under the lock. Only the serial queue writes.
+    private func enqueue(_ bytes: [UInt8]) {
+        guard slots.wait(timeout: .now()) == .success else { fail("input port backlog full") }
+        output.async { [writer, slots] in
             if !PortBridge.writeAll(writer, bytes, bytes.count) { fail("the input port's pipe is closed") }
+            slots.signal()
         }
+    }
+
+    func writeKeys(_ bytes: [UInt8]) {
+        lock.withLock { enqueue(bytes) }
     }
 
     // struct port_pointer in bedrock/input.c. All fields little endian on the Mac.
@@ -94,10 +102,16 @@ final class PointerInput {
         let report = (UInt16(0x8003), button, Int32(down ? 1 : 0), x, y, wheelX, wheelY, ns)
         withUnsafeBytes(of: report) { bytes in
             precondition(bytes.count == 32)
-            var n: Int
-            repeat { n = write(writer, bytes.baseAddress!, bytes.count) } while n < 0 && errno == EINTR
-            if n != bytes.count { fail("cannot write a pointer report") }
+            enqueue(Array(bytes))
         }
+    }
+
+    // Only the view admits button transitions, in order with keys and IME.
+    // A drag may reach the tap before the view has admitted its press.
+    // Accept that drag at view dispatch if the tap hasn't sent it already.
+    func buttonEvent(_ event: NSEvent) {
+        guard let sample = event.cgEvent else { return }
+        receive(sample.type, sample)
     }
 
     private func receive(_ type: CGEventType, _ event: CGEvent) {
@@ -123,12 +137,20 @@ final class PointerInput {
         }
         if button != 0 {
             let bit = UInt16(1) << (button - left)
+            let index = Int(button - left)
             if down {
                 held |= bit
+                lastDrag[index] = ns
             } else {
                 // Only a press inside the view can drag or release outside.
                 guard held & bit != 0 else { return }
-                if drag { button = 0 } else { held &= ~bit }
+                if drag {
+                    guard ns > lastDrag[index] else { return }
+                    lastDrag[index] = ns
+                    button = 0
+                } else {
+                    held &= ~bit
+                }
             }
         }
         x = Int32((min(1, max(0, (point.x - bounds.minX) / bounds.width)) * 32767).rounded())
