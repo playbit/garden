@@ -101,8 +101,30 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   local boot messages ready display model
 }
 
+-- Reserve ordinary clients before forwarding them. The compositor may
+-- still be draining a departing view when Home queues its next window.
+global clients arr files.VIEWS opt u32
+
 fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {
-  for message in input { try send out message }
+  for message in input {
+    let id = message.cell
+    let gone = message.kind == u32 BootGone
+    if message.kind == u32 BootClient && message.flags == 0 then {
+      if !room () then {
+        print "home: no scene available for client " id "\n"
+        continue
+      }
+      for i in 0..files.VIEWS {
+        if clients[i] then continue
+        clients[i] = Some id
+        break
+      }
+    }
+    try send out message
+    if gone then for i in 0..files.VIEWS {
+      if let current = clients[i] then if current == id then clients[i] = None
+    }
+  }
 }
 
 global query opt wchan arr 32 byte
@@ -180,9 +202,7 @@ type Active = rec
   feeding opt wchan bool,
   relay opt task int
 
-const FIRST_VIEW u32 = 0x80000000
-
-global nextscene u32 = FIRST_VIEW
+global nextscene u32 = 0x80000000
 
 fn sceneid -> u32 = {
   let id = nextscene
@@ -256,20 +276,16 @@ fn stop active ref Active, i int = {
   files.sheets[i] = files.Sheet { }
 }
 
--- Count Home's own views from their slots, including any BootClient
--- queued behind a departing client. Other clients use ordinary cell IDs.
+-- The local desktop always owns one scene. Count every other view at
+-- enqueue time, including clients that have yet to reach host.attach.
 fn room -> bool = {
-  use std.scene.host
   var used = 0
-  for i in 0..host.CLIENTS {
-    let c = ref host.clients[i]
-    if c.used && !c.gone && !c.leaving && c.cell < FIRST_VIEW then used = used + 1
-  }
   for i in 0..files.VIEWS {
+    if clients[i] then used = used + 1
     if files.sheets[i].scene != 0 then used = used + 1
     if home.launch.windows[i].scene != 0 then used = used + 1
   }
-  used < host.CLIENTS
+  used < files.VIEWS
 }
 
 -- The wire protocol has a byte sender (std.ui.windowon) and a

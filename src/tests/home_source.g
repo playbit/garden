@@ -502,20 +502,29 @@ fn discovery = {
 
 -- A drawing and a standalone program may finish startup before the
 -- compositor takes either BootClient. The last slot belongs to one view.
+-- The clipboard reply also uses BootClient but takes no scene.
 fn admission = {
-  use sys.home sys.home.launch std.scene.host sys.home.drawings sys.home.frame
-  for i in 0..host.CLIENTS - 2 { host.clients[i] = host.Client { used = true, cell = u32 i } }
+  use sys.home sys.home.launch sys.home.drawings std.scene.host sys.home.frame
+  let tx, inbox = channel host.Boot 1
+  let out, rx = channel host.Boot 1
+  let worker = spawn coro drawings.forward inbox out
+  for i in 0..home.files.VIEWS - 2 { home.files.sheets[i].scene = drawings.sceneid () }
   launch.windows[0].scene = drawings.sceneid ()
   assert drawings.room ()
-  host.clients[host.CLIENTS - 2] = host.Client { used = true, cell = launch.windows[0].scene }
+  try send tx host.Boot { kind = u32 sys.BootClient, flags = 0x80000000 }
+  let _ = try recv rx
   assert drawings.room ()
-  home.files.sheets[0].scene = drawings.sceneid ()
+  try send tx host.Boot { kind = u32 sys.BootClient, cell = 12 }
+  let _ = try recv rx
   assert !drawings.room ()
   launch.owner = frame.FILES
   launch.open (Some launch.starter.Started { })
   assert launch.windows[1].scene == 0 && launch.owner == 0
   assert home.real.starts (home.finder.page frame.FILES).message "Close a window"
-  home.files.sheets[0].scene = 0
+  try send tx host.Boot { kind = u32 sys.BootGone, cell = 12 }
+  let _ = try recv rx
+  drop tx
+  try await worker
   assert drawings.room ()
   launch.owner = frame.FILES
   launch.open None
