@@ -612,20 +612,17 @@ fn printer kind types.Kind -> str = match kind {
 -- A whole tuple has no selector yet. Trace its inputs in the
 -- caller that supplied it. A repeated local can lead to the same
 -- tuple twice. Visit each input once at a given caller depth.
-fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input = {
+fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input -> u32 = {
+  for i in 0..inputs.len {
+    if inputs[i].node == r.whole && inputs[i].depth == r.remaining then return u32 (i + 1)
+  }
+  let first = u32 inputs.len + 1
   var node = r.whole
   while node != 0 {
-    var known = false
-    for item in inputs {
-      if item.node == node && item.depth == r.remaining then {
-        known = true
-        break
-      }
-    }
-    if known then break
     push inputs Input { node, r.remaining }
     node = p.nodes[int node].next
   }
+  first
 }
 
 fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, value u32 -> u64 = {
@@ -637,7 +634,7 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
   var node = value
   loop {
     let _ = value_kind r b s p input node args[0..0] empty[0..0]
-    if r.whole != 0 then expand r p inputs else mask = mask | u64 1 << u64 r.parameter
+    if r.whole != 0 then { let _ = expand r p inputs } else mask = mask | u64 1 << u64 r.parameter
     if i == inputs.len then return mask
     node = inputs[i].node
     i = i + 1

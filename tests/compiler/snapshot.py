@@ -373,27 +373,34 @@ fn pass x T = helper x
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_" + label, "probe.main", freeze(tree, "probe.main")
-        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-        (tree / "probe.g").write_text(f"""const N0 int = 1
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\n"
+                                        "fn printint x T = { }\nfn printflush = { }\n")
+        for label, pattern, calls in (
+                ("order", "let _, y = p", "fn main x Queue = forward 1 true"),
+                ("swap", "let _, y = p", "fn main x Queue = { forward true 1; forward 1 true }"),
+                ("nested", "let _, z = p; let _, y = z", """fn main x Queue = {
+  let a, _ = { { 1, true }, 0 }
+  let b, _ = { { 1, 2 }, 0 }
+  forward a b
+  forward b a
+}"""),
+                ("sites", "let _, z = p; let _, y = z", """fn swap x T = {
+  let t, _ = { { 1, x }, 0 }
+  let fixed, _ = { { 1, 0 }, 0 }
+  show (pair t fixed)
+  show (pair fixed t)
+}
+fn main x Queue = { swap 1; swap true }""")):
+            (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job
 fn pair x A, y B -> A, B = x, y
-fn show p T = {{ let _, y = p; print y }}
+fn show p T = {{ {pattern}; print y }}
 fn relay p T = show p
 fn forward a A, b B = relay (pair a b)
-fn main x Queue = forward 1 true
+{calls}
 """)
-        yield "forwarded_result_order", "probe.main", freeze(tree, "probe.main")
-        with (tree / "prelude.g").open("a") as out:
-            out.write("fn printint x T = { }\n")
-        body = (tree / "probe.g").read_text().replace("= forward 1 true", "= { forward true 1; forward 1 true }")
-        (tree / "probe.g").write_text(body)
-        yield "forwarded_result_swap", "probe.main", freeze(tree, "probe.main")
-        nested = body.replace("let _, y = p", "let _, z = p; let _, y = z").replace(
-            "forward true 1; forward 1 true",
-            "let a, _ = { { 1, true }, 0 }; let b, _ = { { 1, 2 }, 0 }; forward a b; forward b a")
-        (tree / "probe.g").write_text(nested)
-        yield "forwarded_nested_swap", "probe.main", freeze(tree, "probe.main")
+            yield "forwarded_result_" + label, "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
