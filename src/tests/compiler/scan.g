@@ -136,7 +136,8 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 fn packed_source input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
   var s = snapshot.create ()
-  let data = input[32..input.len]
+  let runtime = op == 0xfffffff9
+  let data = input[32..(if runtime then input.len - 34 else input.len)]
   var why = snapshot.read s data input[0..32]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
@@ -168,6 +169,19 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
+    return
+  }
+  if runtime then {
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], scope.refs[0..0] }
+    var page = arr compiler.arm64.LIMIT byte
+    let target = guest.descriptor input[input.len - 34..input.len]
+    let size, error = compiler.ssa.source.runtime target tree bindings s page
+    if error.len != 0 then {
+      sendbytes (clone tx) error
+      return
+    }
+    try send tx (copy header[0..4])
+    sendbytes (clone tx) page[0..size]
     return
   }
   var boot = arr 32 byte
@@ -358,7 +372,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

@@ -44,7 +44,7 @@ def unpack(data):
     return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas, signatures)
 
 
-def fixtures():
+def runtime_fixture(text):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
@@ -54,9 +54,16 @@ def fixtures():
   let _ = sourceof sys.runtime.memset
 }
 """)
-        for key, text in (("stock", test.STOCK), ("edited", test.EDITED)):
-            (tree / "sys/runtime.g").write_text(text)
-            yield key, "probe.main", freeze(tree, "probe.main")
+        (tree / "sys/runtime.g").write_text(text)
+        return freeze(tree, "probe.main")
+
+
+def fixtures():
+    for key, text in (("stock", test.STOCK), ("edited", test.EDITED)):
+        yield key, "probe.main", runtime_fixture(text)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "sys").mkdir()
         (tree / "probe.g").write_text("""fn left = { let _ = sourceof right }
 fn right = { let _ = sourceof left }
 """)

@@ -95,9 +95,18 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
   reach r s sym.owner Visit
 }
 
-fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
+fn signed_atom nodes slice parse.Node, input ref parse.Input, id u32 -> parse.Node, bool = {
   var n = nodes[int id]
-  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus { n = nodes[int n.a] }
+  var negative = false
+  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
+    negative = !negative
+    n = nodes[int n.a]
+  }
+  return n, negative
+}
+
+fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
+  let n, _ = signed_atom nodes input id
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 

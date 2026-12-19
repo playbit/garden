@@ -1,0 +1,229 @@
+-- Lower a checked runtime leaf directly from the source tree.
+-- Keep just the expression path and the builder's open control frames.
+type Step = rec node u32, phase int
+
+-- A statement can produce a value, even inside another expression.
+-- Save the operand count on entry and check it again after dropping
+-- just that result. Pending operands of the enclosing expression stay live.
+fn schedule stack ref buffer Step, depth int, node u32, count int, statement bool -> int = {
+  var top = depth
+  if statement then top = instance.save stack top Step { node, -1 - count }
+  instance.save stack top Step { node, 0 }
+}
+
+fn scalar kind types.Kind -> int = match kind {
+  types.Int => INT
+  types.Byte => BYTE
+  types.Bool => BOOL
+  types.Unit | types.Never => input.UNIT
+  _ => -1
+}
+
+-- G evaluates a store value first, then the index and
+-- finally the base. Schedule in reverse on the work stack.
+fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int -> str = {
+  f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
+  push f.values Value { }
+  var s = Builder { site = 1 }
+  let first = reserve f s 0 0
+  enter f s first
+  let size = runtime_args f s entry
+  s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  var lastset = arr input.BINDINGS int
+  var locals = 2
+  var stack = buffer Step
+  var depth = schedule stack 0 decl.c 0 (entry != 1)
+  while depth > 0 {
+    depth = depth - 1
+    let step = stack[depth]
+    let n = tree.nodes[int step.node]
+    let phase = step.phase
+    let token = tree.input.tokens[int n.token]
+    let ty = scalar (instance.outer t inferred[int step.node]).kind
+    if phase < 0 then {
+      if s.path.current == 0 then s.count = -1 - phase else {
+        if ty != input.UNIT then { let _ = take s }
+        if s.failed != 0 || s.count != -1 - phase then return "invalid runtime statement result"
+      }
+      continue
+    }
+    if s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
+    match n.kind {
+      parse.Block => {
+        let child = if phase == 0 then n.b else tree.nodes[phase].next
+        if child != 0 then {
+          if s.path.current == 0 then return "unreachable runtime statement"
+          depth = instance.save stack depth Step { step.node, int child }
+          depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
+        }
+      }
+      parse.Name => {
+        let slot = tree.refs[int n.token]
+        if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "runtime needs a local"
+        put s s.path.slots[int (slot - 0x80000000)]
+      }
+      parse.Integer | parse.Unary => {
+        if token.kind == lex.Bang then {
+          if phase == 0 then {
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { n.a, 0 }
+          } else {
+            let operand = take s
+            put s (emit f s { op = NOT, ty = BOOL, a = operand })
+            if s.failed != 0 then return "runtime SSA capacity"
+          }
+          continue
+        }
+        let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
+        let bits, ok = parse.unsigned (types.spelling tree atom) 0x8000000000000000
+        if !ok || ty != INT && ty != BYTE then return "invalid runtime literal"
+        let value = if negative && bits != 0 then -1 - int (bits - 1) else int bits
+        put s (emit f s { op = CONST, ty = ty, imm = value })
+      }
+      parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
+      parse.Field => {
+        if phase == 0 then {
+          if !lex.same (types.spelling tree n) "len" then return "unsupported runtime field"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else {
+          let _ = take s
+          put s size
+        }
+      }
+      parse.Index | parse.Assign => {
+        let store_byte = n.kind == parse.Assign
+        let place = if store_byte then tree.nodes[int n.a] else n
+        if phase == 0 then {
+          if place.kind != parse.Index || tree.nodes[int place.b].kind == parse.Range then return "expected runtime byte index"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { place.a, 0 }
+          depth = instance.save stack depth Step { place.b, 0 }
+          if store_byte then depth = instance.save stack depth Step { n.b, 0 }
+        } else {
+          let base = take s
+          let index = take s
+          if store_byte && (entry == 1 || base != s.path.slots[1]) then return "invalid runtime destination"
+          byte_access f s base index size store_byte
+        }
+      }
+      parse.Binary | parse.If => {
+        let logical = token.kind == lex.And || token.kind == lex.Or
+        if phase == 0 then {
+          depth = instance.save stack depth Step { step.node, 1 }
+          if n.kind == parse.Binary && !logical then depth = instance.save stack depth Step { n.b, 0 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else if n.kind == parse.Binary && !logical then {
+          let right = take s
+          let left = take s
+          let op = EQ + int (byte token.kind) - int (byte lex.Eq)
+          if op < EQ || op > GE then return "unsupported runtime comparison"
+          put s (emit f s { op = op, ty = BOOL, a = left, b = right })
+        } else if phase == 1 then {
+          if ty < 0 then return "unsupported runtime branch result"
+          s.top = instance.save s.frames s.top Frame { }
+          branch f s s.frames[s.top - 1] ty
+          depth = instance.save stack depth Step { step.node, 2 }
+          if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = schedule stack depth n.b s.count (ty == input.UNIT)
+        } else if phase == 2 then {
+          other f s s.frames[s.top - 1]
+          depth = instance.save stack depth Step { step.node, 3 }
+          if token.kind == lex.And then put s (emit f s { op = CONST, ty = BOOL }) else {
+            let arm = if logical then n.b else n.c
+            if arm != 0 then depth = schedule stack depth arm s.count (ty == input.UNIT)
+          }
+        } else {
+          s.top = s.top - 1
+          join f s s.frames[s.top]
+        }
+      }
+      parse.For => {
+        if phase == 0 then {
+          let range = tree.nodes[int n.a]
+          if range.kind != parse.Range || locals == input.LOCALS then return "unsupported runtime loop"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { range.b, 0 }
+          depth = instance.save stack depth Step { range.a, 0 }
+        } else if phase == 1 then {
+          locals = locals + 1
+          s.top = instance.save s.frames s.top Frame { }
+          let hi = take s
+          s.path.slots[locals] = take s
+          loophead f s s.frames[s.top - 1] locals lastset 0
+          let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
+          looptest f s s.frames[s.top - 1] cond
+          depth = instance.save stack depth Step { step.node, 2 }
+          depth = schedule stack depth n.b s.count true
+        } else {
+          s.top = s.top - 1
+          endfor f s s.frames[s.top]
+          locals = locals - 1
+        }
+      }
+      parse.Return => {
+        if phase == 0 && n.a != 0 then {
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else if s.path.current != 0 then {
+          finish f s RETURN (if entry == 1 then take s else s.path.slots[1]) 0 0
+          s.path.current = 0
+        }
+      }
+      _ => return "unsupported runtime expression"
+    }
+    if s.failed != 0 then return "runtime SSA capacity"
+    if s.top > f.depth then f.depth = s.top
+    if s.count > f.operands then f.operands = s.count
+  }
+  if s.path.current != 0 then finish f s RETURN (if entry == 1 then take s else s.path.slots[1]) 0 0
+  if s.top != 0 || s.count != 0 || s.failed != 0 then return "invalid runtime result"
+  f.peak = f.nv
+  simplify f
+  verify f
+}
+
+-- Resolve the three C entry points by name. Their two parameters are
+-- the only borrowed values in this leaf subset. No imports or calls.
+fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, dst view byte -> int, str = {
+  var page = arm64.Buffer { bytes = dst }
+  if !arm64.begin page target then return 0, "invalid runtime target"
+  var t = types.create tree.definitions.len
+  push t.items types.Type { }
+  let octet = types.intern t types.Byte 0 0
+  let readable = types.intern t types.Slice octet 0
+  let writable = types.intern t types.View octet 0
+  let integer = types.intern t types.Int 0 0
+  var inferred = buffer u32
+  for _ in tree.nodes { push inferred 0 }
+  var q = instance.Queue { }
+  var f = Func { }
+  var sites = buffer instance.Call
+  var calls = buffer u32
+  var pins = buffer arr 32 byte
+  for entry in 1..4 {
+    let name = if entry == 1 then "sys.runtime.memcmp" else if entry == 2 then "sys.runtime.memcpy" else "sys.runtime.memset"
+    let sym = bind.lookup b snapshot_data tree.input name
+    if sym.owner == 0 then return 0, "missing runtime function"
+    let member = sym.owner - 1
+    let decl = tree.nodes[int tree.definitions[int member].node]
+    if decl.kind != parse.Function || decl.c == 0 || decl.flags != 0 then return 0, "expected runtime function"
+    let first = if entry == 1 then readable else writable
+    let second = if entry == 3 then octet else readable
+    let tail = types.intern t types.List second 0
+    let params = types.intern t types.List first tail
+    let results = if entry == 1 then types.intern t types.List integer 0 else u32 0
+    let sig = types.declared t tree decl
+    if t.error.len != 0 || t.variables.len != 0 || t.items[int sig].plain != types.intern t types.Function params results then return 0, "invalid runtime signature"
+    let fnc = instance.Function { member = member, signature = sig }
+    instance.body q t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
+    if t.error.len != 0 then return 0, "invalid runtime body"
+    if q.functions.len != 0 then return 0, "runtime needs a leaf"
+    let why = lower f tree t inferred[0..inferred.len] decl entry
+    if why.len != 0 then return 0, why
+    let err = optimize f 3
+    if err.len != 0 then return 0, err
+    if !arm64.emit page f true then return 0, "runtime encoding failed"
+  }
+  if !linker.runtime target dst[0..page.size] then return 0, "invalid standalone runtime"
+  return page.size, ""
+}
