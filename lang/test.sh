@@ -474,6 +474,17 @@ builds deep-owner "$OUT/deep-owner.g" "E025 Packet:0 Schema slice Level67 has el
 sed 's/leaf obj int/leaf int/' "$OUT/deep-owner.g" > "$OUT/deep-scalar.g"
 clean deep-scalar "$OUT/deep-scalar.g"
 
+# A call written in a block-taking function contributes one edge per
+# instance, even when later passes refresh the expression types.
+awk 'BEGIN {
+  print "fn invoke f (fn) = {"
+  for (i = 0; i < 510; i++) print "  f ()"
+  print "}\nfn main = {"
+  for (i = 0; i < 512; i++) print "  invoke { }"
+  print "}"
+}' > "$OUT/block-edges.g"
+clean block-edges "$OUT/block-edges.g"
+
 # Each initializer fits the visible-binding limit, including when the first
 # reads a global whose initializer has not been checked yet.
 awk 'BEGIN {
