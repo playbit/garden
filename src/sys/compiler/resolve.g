@@ -325,7 +325,9 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   let head = if site.kind == parse.Call then p.nodes[int site.a] else site
   let member = declaration b s p input head
   if member == 0 then return 0, depth, 0
-  let decl = p.nodes[int s.definitions[int member - 1].node]
+  let d = s.definitions[int member - 1]
+  let decl = p.nodes[int d.node]
+  if decl.kind == parse.Function && decl.c == 0 && typed_device input.source[d.name..d.end] then return site.b, depth, 0
   if decl.kind != parse.Function && (site.kind == parse.NamedType || site.kind == parse.Call) then {
     var param = decl.b
     var arg = site.b
@@ -1223,6 +1225,10 @@ fn typed name str, next u32 -> bool = {
   lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && next != 0
 }
 
+fn typed_device name str -> bool = {
+  lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events"
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
@@ -1243,7 +1249,11 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     let decl = p.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then return first
     let name = input.source[d.name..d.end]
-    if lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load" then return type_run r b s p input first false
+    if typed_device name || lex.same name "std.atomic.load" then {
+      let rest = type_run r b s p input first false
+      r.refs[input.tokens.len + tok] = rest
+      return rest
+    }
   }
   first
 }
