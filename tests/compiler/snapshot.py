@@ -1111,6 +1111,13 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, declaration, doc)
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
 
+    doc = b"\x01persist doc obj int\n"
+    declaration = group(member(b"doc", doc))
+    main = b"\x01fn main = {\n  commit @doc\n  let _ = @doc\n}\n"
+    root = group(member(b"main", main, (b"doc", digest(declaration))))
+    pack = lex.unit(root, main, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, "cannot copy an owned object")
+
     objects, links = [], []
     for i in range(32):
         name = f"v{i:02}".encode()
@@ -2718,6 +2725,11 @@ fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
                 ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
                 ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
                 ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
+                ("commit_object", "persist state obj int\nfn main = commit state"),
+                ("commit_nested", """type Doc = rec part obj int
+persist state Doc
+persist ordinary int
+fn main = { commit ordinary state }"""),
                 ("persist_local", "persist first int\nfn main = { first = first + 1 }"),
                 ("persist_shared", "persist first int in shared\nfn main = { first = first + 1 }"),
                 ("persist_other", "persist first int in other\nfn main = { first = first + 1 }"),
@@ -3226,6 +3238,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound",
                                      "commit_pair", "commit_reverse", "commit_branch",
+                                     "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
                                      "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",

@@ -1221,9 +1221,15 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
 
 -- A field or single index reads only the selected value. A range
 -- reads its base. Check an owned result when it leaves that place.
-fn projection tree ref types.Source, stack slice Frame, node u32 -> bool = {
+-- Commit names each whole place without copying its value.
+fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
   if stack.len == 0 then return false
-  let parent = tree.nodes[int stack[stack.len - 1].node]
+  let frame = stack[stack.len - 1]
+  let parent = tree.nodes[int frame.node]
+  if parent.kind == parse.Call && frame.arg == node then {
+    let head = tree.nodes[int parent.a]
+    return head.kind == parse.Name && tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "commit"
+  }
   parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
 }
 
@@ -1956,7 +1962,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
     }
     if t.error.len != 0 then return
-    if t.objects && value != 0 && !projection tree stack[0..depth] completed && contains t tree value true then {
+    if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value true then {
       types.fail t "cannot copy an owned object"
       return
     }
