@@ -498,6 +498,8 @@ fn separators = {
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
 -- The same retained frame at every display scale.
+-- A drag can leave just the title visible. Restoring the window there
+-- keeps the bar in place and the original content size.
 fn pixels = {
   use sys.home.frame std.scene std.ui
   for pixel in 0..3072 {
@@ -509,6 +511,7 @@ fn pixels = {
   frame.count = 1
   frame.stack[0] = frame.Window { id = frame.SHEET, area = frame.Rect { 31, 44, 760, 750 } }
   describeview ()
+  var title = u32 0
   for k in 0..2 {
     let height = if k == 0 then 24 else 12
     var node = u32 0
@@ -517,6 +520,7 @@ fn pixels = {
       if s.live && s.drags && s.n.h == f32 height then node = u32 i
     }
     assert node != 0
+    if k == 0 then title = node
     ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerDown, button = scene.BUTTON_LEFT, x = 5, y = 5.5 }
     describeview ()
     ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerMove, x = 5.5, y = 5 }
@@ -554,6 +558,29 @@ fn pixels = {
     assert outline && shadow && highlight
   }
   print "home_panel: fixed window outline, highlight and hard shadow from 0.5x to 4x\n"
+  let grab = a.w - f32 frame.BAR - 32
+  let press = scene.Pointer { kind = scene.MsgPointer, node = title, what = scene.PointerDown, button = scene.BUTTON_LEFT, x = grab, y = 12 }
+  let release = scene.Pointer { kind = scene.MsgPointer, node = title, what = scene.PointerUp, button = scene.BUTTON_LEFT, x = grab, y = 12 }
+  ui.pointer press
+  describeview ()
+  ui.pointer { kind = scene.MsgPointer, node = title, what = scene.PointerMove, x = -a.x - f32 frame.BAR, y = -a.y }
+  ui.pointer release
+  describeview ()
+  let left = frame.stack[0].area
+  assert left.x + left.w == 40 && left.y == f32 frame.BAR
+  ui.pointer press
+  ui.pointer release
+  describeview ()
+  assert !frame.stack[0].collapsed
+  frame.stack[0].area = frame.Rect { f32 ui.winw, f32 ui.winh, a.w, a.h }
+  frame.stack[0].collapsed = true
+  describeview ()
+  let right = frame.stack[0].area
+  assert right.x == f32 ui.winw - 40 && right.y == f32 (ui.winh - frame.BAR)
+  frame.stack[0].collapsed = false
+  describeview ()
+  let restored = frame.stack[0].area
+  assert restored.x == right.x && restored.y == right.y && restored.w == a.w && restored.h == a.h
 }
 
 fn describeview = {
