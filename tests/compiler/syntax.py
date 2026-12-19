@@ -7,7 +7,17 @@ import lex
 import test
 
 
+def rendered(data):
+    size, = struct.unpack_from("<I", data)
+    return data[4:4 + size], data[4 + size:]
+
+
 def compare(control, result):
+    want, control = rendered(control)
+    got, result = rendered(result)
+    if want != got:
+        pos = next((i for i, (x, y) in enumerate(zip(want, got)) if x != y), min(len(want), len(got)))
+        raise AssertionError((pos, want[max(0, pos - 30):pos + 60], got[max(0, pos - 30):pos + 60]))
     # Allocation order differs. Visit the same child and sibling links.
     a = list(struct.iter_unpack("<7I", control[8:]))
     b = list(struct.iter_unpack("<7I", result[8:]))
@@ -51,15 +61,61 @@ def corpus(peer):
                     assert test.exchange(peer, payload, 0, first, diagnostic_limit=len(payload) + 256) == first
                     errors += 1
                 else:
-                    result = test.exchange(peer, payload, 8 + 28 * (2304 << 10))
+                    limit = 12 + 28 * (2304 << 10) + (14 << 20)
+                    result = test.exchange(peer, payload, limit)
                     nodes += compare(control.stdout, result)
+                    canonical, _ = rendered(result)
+                    if payload[4:] != canonical:
+                        again = test.exchange(peer, payload[:4] + canonical, limit)
+                        assert rendered(again)[0] == canonical, path
                     ok += 1
             except AssertionError as e:
                 raise AssertionError(path) from e
         print(root, ok, "trees", nodes, "nodes", errors, "diagnostics")
 
 
+def boundaries(peer):
+    # A stable second rendering alone misses changes such as two
+    # results becoming a single await. Compare the reparsed tree to
+    # the original C parse before consulting either formatter.
+    for expr in ("T { a = (await x), b = y }", "(await a), b", "1 + (await a), b",
+                 "!" * 63 + "spawn cell await a in ns, b", "!" * 63 + "spawn prog await a in ns, b",
+                 "spawn cell await (spawn cell a) in ns, b", "spawn cell await (try a) in ns, b",
+                 "spawn cell spawn coro (try a) in ns",
+                 "await (await a), b", "select { send X ({ 1 }) ok => 2 }",
+                 "select { send ns.X ({ x = 1, }) ok => 2 }", "1ms .value",
+                 "1.5@lib.ms .value", "!" * 63 + "1ms .value",
+                 "({ x = 1, })", "({ x = 1, y = 2 }).x + 1, b", "g { x = (if c then a else b), }",
+                 'g { x = "' + "s" * 100 + '", }', "loop { x = 1, }"):
+        source = ("fn f = " + expr + "\n").encode()
+        if expr == "1ms .value":
+            old = struct.pack("<I", 0xfffffffe) + b"fn f = (1ms).value\n"
+            assert rendered(test.exchange(peer, old, 1 << 20))[0] == source
+        path = test.BUILD / "input.g"
+        path.write_bytes(source)
+        _, original = rendered(subprocess.check_output([test.BUILD / "syntax", path]))
+        tag = struct.pack("<I", 0xfffffffe)
+        canonical, _ = rendered(test.exchange(peer, tag + source, 1 << 20))
+        again, tree = rendered(test.exchange(peer, tag + canonical, 1 << 20))
+        assert source == canonical == again, (source, canonical, again)
+        a = list(struct.iter_unpack("<7I", original[8:]))
+        b = list(struct.iter_unpack("<7I", tree[8:]))
+        walk(a, b, list(zip(struct.unpack_from("<II", original), struct.unpack_from("<II", tree))), set(), 0)
+        if expr.startswith("spawn cell await ("):
+            # Moving the opening paren changes the token index of
+            # await. Compare every child, suffix and sibling edge.
+            old = source.replace(b"await (", b"(await ")
+            path.write_bytes(old)
+            _, before = rendered(subprocess.check_output([test.BUILD / "syntax", path]))
+            assert rendered(test.exchange(peer, tag + old, 1 << 20))[0] == source
+            a = list(struct.iter_unpack("<7I", before[8:]))
+            shapes = [[(kind, 0, *links) for kind, _, *links in nodes] for nodes in (a, b)]
+            roots = list(zip(struct.unpack_from("<II", before), struct.unpack_from("<II", tree)))
+            walk(*shapes, roots, set(), 0)
+
+
 def check(peer):
+    boundaries(peer)
     path = test.BUILD / "input.g"
     for name, text in (("runtime", test.STOCK), ("edited", test.EDITED),
                        ("Hello", Path("src/tests/hello.g").read_text()),
@@ -87,6 +143,10 @@ def check(peer):
                        ("blob", 'const B str = blob "' + "1" * 32 + '"'),
                        ("blob bytes", 'const B str = blob "' + "1" * 31 + '2"'),
                        ("qualified", "fn f = @lib.sub.Pair { 1, lib.N }"),
+                       ("flat", 'fn f = { "' + 'x' * 87 + '" }'),
+                       ("wrapped", 'fn f = { "' + 'x' * 88 + '" }'),
+                       ("quoted", "fn f = { `use` " + "x" * 85 + " }"),
+                       ("point", "type X = point " + "view " * 63 + "int"),
                        ("prefixes", "fn f = " + "try " * 1021 + "x"),
                        ("nested await", "fn f = await a, try await b, copy c"),
                        ("last definition", "fn f = x\n" * 4096)):
@@ -96,6 +156,8 @@ def check(peer):
         print(name, compare(control, result), "syntax nodes")
 
     failures = [
+        "type X = point " + "view " * 64 + "int",
+        "fn f = " + "{ " * 31 + "x;" * 230000 + " }" * 31,
         "fn f = 0x" + "g" * 5000,
         b"fn f = \xff", "fn f = \u2028",
         "fn f x " + "a" * 5000 + " = 0",

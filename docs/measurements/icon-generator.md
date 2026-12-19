@@ -51,7 +51,7 @@ enumerate all 71 by index.
 
 | Set in order | N | Directory | Shape data | Zero tail | Whole texture | Generated G | Texture SHA-256 prefix |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Folder | 1 | 8 | 1,052 | 988 | 2,048 | 334 | `de09e56aaadd` |
+| Folder | 1 | 0 | 1,052 | 996 | 2,048 | 334 | `83e513d7849b` |
 | Exact fills in stock order | 36 | 148 | 41,476 | 360 | 41,984 | 3,446 | `7ec4c0e820db` |
 | All supported exports in name order | 41 | 168 | 49,184 | 824 | 50,176 | 3,886 | `1bcf491bbf35` |
 
@@ -89,14 +89,26 @@ the definitions listed by `_build/lang find src std.ui.icons.BookOpen --refs`
 using that variant. Join by index with `tools/ui-assets/icons.txt`. Compare
 the first field with the export and the lists above.
 
-Compare the texture and G files from a second run byte for byte. Read
-offsets as u32. Remove the first 168 bytes and final 824 bytes of the
-41-shape texture to recover the [original control](icon-outlines.md)'s
-49,184 bytes of words (SHA-256 prefix `3ba92da4a977`). Compare the
-36 shapes and Folder individually by name against those slices. All
-matched the earlier float control, including the padded bounds. Folder
-alone starts with `[2, 265]`. The 36-shape directory starts at word 0
-with 37 and ends with 10,406. The 41-shape values are 42 and 12,338.
+Compare the texture and G files from a second run byte for byte. For
+sets of two or more, read offsets as u32. Remove the first 168 bytes
+and final 824 bytes of the 41-shape texture to recover the [original
+control](icon-outlines.md)'s 49,184 bytes of words (SHA-256 prefix
+`3ba92da4a977`). Compare the 36 shapes and Folder individually by
+name against those slices. All matched the earlier float control,
+including the padded bounds. The 36-shape directory starts with 37
+and ends with 10,406. The 41-shape values are 42 and 12,338.
+
+**Single drawing, [updated framing](../scene.md#outline-collections).**
+On `cde90c6c2` Folder starts with its first band header (65,027) at
+word zero. To check the existing sender independently, transcribe the
+moves, lines, quadratics and closes of [magnifier](../../src/std/ui/vector.g)
+as one SVG path. Generate it alone. In a remote G client compare
+`sha256 GEOMETRY` with the resource hash returned by `std.ui.vector.send`
+on the original magnifier and compare all four bounds. Both matched.
+In a scratch copy of the sender also compare every byte in `data[0..size]`
+before it sends the resource. All 1,024 bytes matched, including padding.
+The 1,024-byte image had SHA-256 prefix `dfc70c38e9b4`. The 36- and
+41-drawing pairs remained byte-identical after this change.
 
 ## Visual check
 

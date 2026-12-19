@@ -1,7 +1,10 @@
 /* Freeze the existing Source pack records in one graph read transaction.
- * Write the pinned source identity followed by the complete PACK payload. */
+ * Write the checked manifest, bindings, pinned source identity and complete PACK payload.
+ */
 #include "lang/graph_in.h"
 #include "lang/share.h"
+#include "lang/hash.h"
+#include "lib/schema.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +16,86 @@ static int load(struct unit* u, void* dir) {
 static void report(void* arg, const char* bytes, uint32_t len) {
     if (arg)
         fwrite(bytes, 1, len, arg);
+}
+
+/* Compare the resolver's own bindings by member and byte offset. File
+ * order, token numbers and declaration indices differ between builds. */
+static int bindings(struct graph* g) {
+    if (graph_read_loaded(g, 1))
+        return 0;
+    const struct unit* u = &g->u;
+    for (uint32_t i = 1; i < g->m->ns_count; i++) {
+        const struct graph_ns* ns = &g->m->ns[i];
+        if (!ns->first)
+            continue;
+        const struct file* file = &u->files[ns->file - 1];
+        char               prefix[DEF_STR_MAX];
+        ns_str(u, file->ns, prefix, sizeof prefix);
+        uint32_t start = file->src_off, tok = file->tok_first;
+        for (uint32_t j = ns->first; j; j = g->m->e[j].next) {
+            const struct graph_entry* member = &g->m->e[j];
+            for (; u->toks[tok].kind != T_EOF && u->toks[tok].off < start + member->len; tok++) {
+                uint32_t d = u->tok_def[tok], local = u->tok_local[tok];
+                if (!local && (!d || d == UINT32_MAX))
+                    continue;
+                char target[DEF_STR_MAX];
+                if (local)
+                    snprintf(target, sizeof target, "#%u", local);
+                else
+                    def_str(g->ck, d, target);
+                if (printf(
+                        "%s%s%.*s %u %s\n",
+                        prefix,
+                        *prefix ? "." : "",
+                        (int)member->name_len,
+                        g->m->text + member->name,
+                        u->toks[tok].off - start,
+                        target)
+                    < 0)
+                    return 0;
+            }
+            start += member->len + 1;
+        }
+    }
+    return putchar(0) != EOF;
+}
+
+/* Record membership by name before graph_read_loaded replaces the
+ * executable check with the source walk. Omit synthesized instances. */
+static int manifest(struct checker* ck) {
+    uint8_t  ids[BLOBS_MAX][32];
+    uint32_t count = blob_slots(ck, ids);
+    if (count > BLOBS_MAX || fwrite(&count, sizeof count, 1, stdout) != 1
+        || fwrite(ids, 32, count, stdout) != count)
+        return 0;
+    for (uint32_t i = 1; i < ck->def_count; i++) {
+        const struct def* d = &ck->defs[i];
+        if (d->kind == D_VARIANT || def_inst_of(ck, i))
+            continue;
+        unsigned roles = d->in_prog | d->named << 1 | d->binary << 2;
+        if (!roles)
+            continue;
+        char name[DEF_STR_MAX];
+        if (printf("%s %u", def_str(ck, i, name), roles) < 0)
+            return 0;
+        if (d->kind == D_PERSIST) {
+            uint8_t  schema[SCHEMA_BYTES_MAX], digest[32];
+            uint32_t len = shape_write(ck, d->type, schema);
+            if (!len)
+                return 0;
+            sha256(schema, len, digest);
+            printf(" schema=");
+            for (unsigned j = 0; j < 32; j++)
+                printf("%02x", digest[j]);
+        }
+        if (d->binary) {
+            putchar(' ');
+            for (unsigned j = 0; j < 32; j++)
+                printf("%02x", ck->program_hash[i][j]);
+        }
+        putchar('\n');
+    }
+    return putchar(0) != EOF && !ferror(stdout);
 }
 
 static int pack(struct graph* g, const char* name) {
@@ -27,7 +110,12 @@ static int pack(struct graph* g, const char* name) {
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
         return graph_end(g, 1);
-    if (fwrite(root, 1, sizeof root, stdout) != sizeof root)
+    uint8_t  boot[32];
+    uint32_t type = type_plain(g->ck, program_arg(g->ck, g->ck->root));
+    if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
+        || fwrite(boot, 1, sizeof boot, stdout) != sizeof boot)
+        return graph_end(g, 1);
+    if (!manifest(g->ck) || !bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
         return graph_end(g, 1);
     for (uint32_t i = 0; i < inv.count; i++) {
         const struct share_entry* e = &inv.entries[i];

@@ -23,6 +23,18 @@ type Definition = rec
   first int,
   node u32,
   count int,
+  hash arr 32 byte,
+  edge u32,
+  reverse u32,
+  seen bool,
+  mark u32,
+  position u16,
+  first_call u32,
+  end_call u32,
+  roles byte,
+  deferred bool,
+  first_arg u32,
+  end_arg u32,
   ns int,
   token int,
   sibling int
@@ -337,6 +349,16 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
   for i in files {
     let why = file s input p s.spaces[i]
     if why.len != 0 then return why
+  }
+  var source = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len], stored = true }
+  var out = render.Output { }
+  var stack = render.Stack { }
+  for d in s.definitions {
+    out.size = 0
+    out.column = 0
+    render.file out source stack d.node 0
+    let obj = s.objects[d.text]
+    if out.overflow || !lex.same out.bytes[0..out.size] data[obj.start + 1..obj.end] then return "noncanonical stored definition"
   }
   ""
 }

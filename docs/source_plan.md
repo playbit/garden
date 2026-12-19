@@ -160,8 +160,12 @@ previous view on refusal under both cache key policies.
 6. Run the [two-Garden opening test](sharing_plan.md#opening-software-received-from-another-garden).
    Change the file during preparation and refuse a mixed revision.
 7. Reopen a saved drawing across a [scene protocol change](m4.md#outline-and-state-changes).
-   Exercise the retained build and a rebuild of the pinned closure.
-   Preserve the exact program, artwork and previous view on refusal.
+   Exercise the retained build and a rebuild of the pinned closure on
+   the newer display. Check Sketch palette hover and, separately, the
+   original Gallery's image crop on press. Try a collection writer on
+   the older display. Check [refusal and handover](system.md#replace-a-view)
+   without changing the program hash, artwork, file contents, revision
+   or working view.
    Reopen the matched earlier system offline without rewriting the drawing.
 
 **Scope.** Keep application-specific assembly in authored G. A generated

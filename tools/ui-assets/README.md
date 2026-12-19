@@ -56,8 +56,9 @@ bound is at most 1/128 unit. It sends the floating-point paths to
 calls the checkout's `std.outline.prepare` at word zero for each drawing.
 
 Keep the output files together. `icons.bin` is the whole padded texture,
-256 texels wide and file size / 1,024 rows high. The first N + 1 words
-are absolute little-endian word offsets. Each slice contains the exact
+256 texels wide and file size / 1,024 rows high. A single shape starts at
+word zero, exactly as in `std.ui.vector.send`. For N ≥ 2 the first N + 1
+words are absolute little-endian word offsets. Each slice contains the exact
 relative words returned by G. Only the final row has zero fill, excluded
 from the last offset and included in the texture hash and public blob ID.
 

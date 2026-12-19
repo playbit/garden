@@ -1,0 +1,197 @@
+type Seen = rec
+  callee u32,
+  parameter u32,
+  origin u64,
+  previous u32
+
+-- A printer depends on one parameter, independent of the
+-- other arguments in the call that supplied its value.
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, key u64 -> bool = {
+  let i = int arg.callee - 1
+  let head = s.definitions[i].mark
+  var old = head
+  while old != 0 {
+    let entry = seen[int old - 1]
+    if entry.parameter == arg.parameter && entry.origin == key then return false
+    old = entry.previous
+  }
+  push seen Seen { arg.callee, arg.parameter, key, head }
+  s.definitions[i].mark = u32 seen.len
+  true
+}
+
+-- Follow a concrete argument through forwarded calls only when
+-- its caller is active. Keep intermediate projections on the path.
+-- A recursive call to the same parameter closes that path.
+-- A diamond of unchanged arguments reaches the same parameter
+-- once. A projection starts a new value for its descendants.
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+  trim chain
+  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
+  var depth = 1
+  while depth != 0 {
+    let frame = chain[depth - 1]
+    if frame.next == s.definitions[int frame.callee - 1].end_arg then {
+      depth = depth - 1
+      continue
+    }
+    chain[depth - 1].next = frame.next + 1
+    let use_arg = args[int frame.next]
+    if use_arg.source != frame.parameter then continue
+    if use_arg.callee != 0 then {
+      var cycle = false
+      for j in 0..depth {
+        if chain[j].callee == use_arg.callee && chain[j].parameter == use_arg.parameter then cycle = true
+      }
+      if cycle then continue
+      let i = int use_arg.callee - 1
+      let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
+      if !remember s seen use_arg (resolve.origin r kind) then continue
+      let next = s.definitions[i].first_arg
+      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
+      if depth == chain.len then push chain more else chain[depth] = more
+      depth = depth + 1
+      continue
+    }
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value chain[0..depth])
+    if name.len == 0 then continue
+    let member = (bind.lookup b s input name).owner
+    if member == 0 then continue
+    let target = s.definitions[int member - 1]
+    if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue (member - 1)
+    s.definitions[int member - 1].roles = target.roles | resolve.CALLED
+  }
+  for entry in seen { s.definitions[int entry.callee - 1].mark = 0 }
+  trim seen
+}
+
+-- One executable from the already verified source closure. A target
+-- named by prog contributes a requirement. Its own edges matter here
+-- only when an ordinary call reaches it too.
+-- A generic or block-taking function can be reached implicitly
+-- without a checked body. Its names are live, but calls and binary
+-- pins in it take effect only when an instance is needed.
+-- An inner prog can trigger a separate executable walk. That
+-- walk skips the whole outer operand, including the inner pin.
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
+  var chain = buffer resolve.Cursor
+  var seen = buffer Seen
+  var named = false
+  var ordinary = false
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = 0
+    s.definitions[i].mark = 0
+  }
+  s.definitions[s.root].roles = resolve.LIVE
+  push queue (u32 s.root)
+  var next = 0
+  while next < queue.len {
+    let d = s.definitions[int queue[next]]
+    next = next + 1
+    let active = !d.deferred || d.roles & resolve.CALLED != 0
+    if active then {
+      for i in int d.first_arg..int d.end_arg {
+        let arg = args[i]
+        if arg.source != 0 then continue
+        printers s b p r input args arg seen chain queue
+      }
+    }
+    for i in 0..d.count {
+      let offset = b.edges[int d.edge + i].written
+      let e = b.edges[int d.edge + int offset]
+      let old = s.definitions[int e.target].roles
+      var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      if e.roles & (resolve.CONDITIONAL | resolve.NESTED_PROGRAM) != 0 then {
+        if e.roles & resolve.NESTED_PROGRAM != 0 && p.nodes[int s.definitions[int e.target].node].kind == parse.Function then named = true
+        ordinary = true
+        if !separate then roles = roles | resolve.LIVE
+      }
+      if roles & resolve.PROGRAM != 0 then {
+        let target = p.nodes[int s.definitions[int e.target].node]
+        if target.kind == parse.Function then named = true else if !active then {
+          ordinary = true
+          roles = if separate then roles & resolve.LIVE else resolve.LIVE
+        }
+      }
+      let added = (old | roles) ^ old
+      if added & resolve.LIVE != 0 || added & resolve.CALLED != 0 && s.definitions[int e.target].deferred then push queue e.target
+      s.definitions[int e.target].roles = old | roles
+    }
+  }
+  return named && ordinary
+}
+
+-- An unchecked prog operand that is not a function has only an
+-- ordinary source edge. When a named child requires a separate
+-- executable walk, prog never contributes an ordinary edge.
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument -> buffer u32 = {
+  var queue = buffer u32
+  if walk s b p r input args false queue then {
+    var executable = buffer u32
+    let _ = walk s b p r input args true executable
+    queue = executable
+  }
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
+  }
+  queue
+}
+
+type Manifest = rec assets buffer 60 arr 32 byte, pins buffer arr 32 byte
+
+fn asset m ref Manifest, digest arr 32 byte -> bool = {
+  var at_slot = 0
+  while at_slot < m.assets.len {
+    let order = hash.compare m.assets[at_slot] digest
+    if order == 0 then return true
+    if order > 0 then break
+    at_slot = at_slot + 1
+  }
+  if m.assets.len == 60 then return false
+  var end = m.assets.len
+  push m.assets digest
+  while end > at_slot {
+    m.assets[end] = m.assets[end - 1]
+    end = end - 1
+  }
+  m.assets[at_slot] = digest
+  true
+}
+
+fn pin text str -> opt arr 32 byte = {
+  if text.len != 66 then return None
+  var id = arr 32 byte
+  var bits = byte 0
+  for i in 0..64 {
+    let c = text[i + 1]
+    var digit = byte 0
+    if c >= 48 && c <= 57 then digit = c - 48 else if c >= 97 && c <= 102 then digit = c - 87 else return None
+    id[i / 2] = id[i / 2] * 16 + digit
+    bits = bits | digit
+  }
+  if bits == 0 then return None
+  id
+}
+
+-- Distinct blobs share a slot only when their full digests match.
+-- Keep one binary pin per named constant until code hashes are known.
+fn read m ref Manifest, s ref types.Source -> str = {
+  for d in s.definitions {
+    if d.roles == 0 then continue
+    let decl = s.nodes[int d.node]
+    if d.roles & resolve.PROGRAM != 0 && (decl.kind != parse.Function || decl.c == 0) then return "prog needs a function"
+    if d.roles & resolve.BINARY != 0 && decl.kind != parse.Constant then return "binary needs a constant"
+    if decl.kind != parse.Constant then continue
+    let expr = s.nodes[int decl.b]
+    if expr.kind == parse.Blob then {
+      let text = types.spelling s expr
+      let digest = try std.base58.decode32 text[1..text.len - 1]
+      if !asset m digest then return "more than 60 assets"
+    }
+    if d.roles & resolve.BINARY != 0 then {
+      if expr.kind != parse.String then return "expected a binary digest"
+      if let digest = pin (types.spelling s expr) then push m.pins digest else return "invalid binary digest"
+    }
+  }
+  ""
+}

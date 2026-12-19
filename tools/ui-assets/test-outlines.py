@@ -20,6 +20,9 @@ def generate(folder, name, names):
     data = (dest / 'icons.bin').read_bytes()
     source = (dest / 'icons.g').read_text()
     assert f'blob "{outlines.base58(outlines.blob_id(data))}"' in source
+    if len(names) == 1:
+        assert struct.unpack_from('<I', data)[0] >= 19 * 512
+        return source, [data]
     offsets = struct.unpack_from(f'<{len(names)+1}I', data)
     assert offsets[0] == len(names) + 1
     assert all(i < j for i, j in zip(offsets, offsets[1:]))
@@ -52,7 +55,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     single, one = generate(art, 'single', ['frame'])
     pair, two = generate(art, 'pair', ['cap', 'frame'])
-    assert one[0] == two[1] and two[0] != two[1]
+    assert one[0] == two[1] + bytes(-len(two[1]) % 1024)
+    assert two[0] != two[1]
     assert 'Frame#0' in single and 'Cap#0 | Frame#1' in pair
     for source in [single, pair]:
         assert 'Frame => std.outline.Bounds { 0.5, 0.5, 15, 15 }' in source

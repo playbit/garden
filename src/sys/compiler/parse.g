@@ -1235,7 +1235,7 @@ fn parameters p ref Parser, input ref Input, typed bool -> u32 = {
   list.head
 }
 
-fn fits token str, maximum u64 -> bool = {
+fn unsigned token str, maximum u64 -> u64, bool = {
   var base = u64 10
   var value = u64 0
   var start = 0
@@ -1246,10 +1246,10 @@ fn fits token str, maximum u64 -> bool = {
   for c in token[start..token.len] {
     var digit = u64 c - 48
     if c >= 97 then digit = u64 c - 87 else if c >= 65 then digit = u64 c - 55
-    if value > (maximum - digit) / base then return false
+    if digit > maximum || value > (maximum - digit) / base then return 0, false
     value = value * base + digit
   }
-  true
+  value, true
 }
 
 fn enumeration p ref Parser, input ref Input -> u32 = {
@@ -1281,7 +1281,8 @@ fn enumeration p ref Parser, input ref Input -> u32 = {
         fail p "an unsigned integer tag"
         return 0
       }
-      if !fits (text p input) maximum then {
+      let _, ok = unsigned (text p input) maximum
+      if !ok then {
         report p TagOverflow (spelling input tag)
         return 0
       }

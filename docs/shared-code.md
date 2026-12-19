@@ -64,7 +64,10 @@ winding, holes, frame origins and optical margins. Bound cubic conversion
 error as in the [geometry study](measurements/icon-outlines.md). Use the
 floating-point control unless a reproducible benefit justifies another
 rounding step. Publish the packed geometry as one reachable blob with
-its matching G names, design box and per-shape padded bounds.
+its matching G names, design box and per-shape padded bounds. Write a
+single shape at word zero. Include the offset directory only for a set
+of two or more. Check that a regenerated singleton matches the existing
+vector sender for the same path and padding.
 The [standalone generator and placement example](../tools/ui-assets/README.md#outline-collections)
 produce this pair for review before the kit switches.
 

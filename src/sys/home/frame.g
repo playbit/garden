@@ -461,6 +461,7 @@ fn commands which int, id int = {
   } else if which == 3 && id <= SHEET then {
     if files.ready () && pane.editing == files.Browse then {
       if command 1 "New Drawing..." then files.edit pane files.Create ""
+      if files.sheets[SHEET - id].sketch && command 7 "Programs and Defaults..." then files.home files.SKETCH
       if trial.owns (SHEET - id) then {
         if command 2 "Show Branch" then revision.reopen trial.branch
         if command 5 "Keep as Copy..." then trial.keep ()

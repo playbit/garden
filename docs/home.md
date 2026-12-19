@@ -1147,6 +1147,12 @@ arithmetic, the raster runs and decoder, paired ink rows, `flip`,
 `flipy` and the image exception when lifting nodes. Test a lifted
 outline across release and reparenting. Keep image cropping.
 
+Keep compact inks and presence in the kit. Queue only changed states.
+Encode the [existing state record](m4.md#outline-and-state-changes)
+directly into the ring on emission. Local Home can apply the same
+change directly to the store. A retained writer can still change the
+crop of an image on press.
+
 ### Images
 
 `std.ui.image` shows an image of the program's own: its
@@ -1483,15 +1489,45 @@ handle for each view. Closing the input and waiting for that view lets
 the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
 
-**New Drawing** uses [`sourceof sketch.window.main`](lang.md#source-identity)
-from the launcher build. Home retains that exact closure on demand, checks
-its argument against `sourceof std.open_file.OpenFile` and creates a
-header-only file. The current contents of `main` cannot change that choice.
-The same open path applies to creations and copies. An existing session selects its
-own opening hash.
+**Replacement target.** Today [Home](../src/sys/home/drawings.g)
+receives the view handle before attaching the client. Qualify the
+[actual presentation](system.md#replace-a-view) before offering a
+private trial as tested or replacing a working view. Check the current
+display again after a reconnect. Explain an incompatible display and
+keep the previous view usable. Never silently move the drawing to a
+different program. Keep the separate file and revision checks for
+Update Session. A fault after publication still reopens the committed
+selection.
 
-**Programs → Sketch** lists the launcher's default and installed Sketch
-revisions. Each drawing shows its saved hash and, while open, the hash
+**New Drawing** starts with [`sourceof sketch.window.main`](lang.md#source-identity)
+from the launcher build, labeled **Original**. In **Programs → Sketch**,
+the most recent successful private trial is available alongside Original,
+the current default and installed revisions. **Make Default for New
+Drawings** confirms an exact tested hash. The branch name is a caption.
+Home retains that revision on demand and remembers the choice in the local
+Garden. **Revert Default** follows the launcher's choice again, including
+future updates. It remains available even when the launcher ships the
+same revision as the pin.
+
+```mermaid
+flowchart LR
+  Trial[Pen width trial opens] -->|Tested hash H| Programs[Programs → Sketch]
+  Programs -->|Confirm and retain H| Default[Local default]
+  Original[Launcher Sketch] -->|Revert| Default
+  Default -->|New Drawing| Prepare[Prepare the selected opener]
+  Prepare -->|Check OpenFile and create| Spring[Spring with its own saved hash]
+  Spring -->|Fresh file grant| Owner[New drawing owner]
+  Cove[Cypress Cove] -->|Its own saved hash| Open[Reopen]
+```
+
+Home selects the default when Create is submitted. For a custom default
+it prepares that exact revision before writing a file. Canceling preparation
+leaves the name available. If the program cannot be retained or prepared,
+retry or revert explicitly. Choosing a default leaves existing sessions,
+aliases and open views alone. A duplicate inherits its source drawing's
+program. Later edits to the branch or `main` cannot move the saved hash.
+
+Each drawing shows its saved hash and, while open, the hash
 used by its view. **Show Source** in the inspector follows the saved hash
 through an alias. The Drawing menu follows the open view instead. Neither
 reads the current definition with the same name on `main`.

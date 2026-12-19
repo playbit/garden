@@ -178,7 +178,9 @@ def prepare(paths, tmp, port):
            f'-- /garden/{tmp}/app.bin /garden/_build/apps/init.bin',
            '2048', '4', f'share={Path.cwd()}', 'disk=_build/store.img', 'incognito=1', f'peer={port.absolute()}']
     # Each word is one RGBA8 texel. Only the entire collection is row-aligned.
-    geometry = bytearray(4 * (len(paths) + 1))
+    # A singleton is the original std.ui.vector.send texture at word zero.
+    multiple = len(paths) > 1
+    geometry = bytearray(4 * (len(paths) + 1) if multiple else 0)
     bounds = []
     with (tmp / 'console').open('w+b') as log, socket.socket(socket.AF_UNIX) as peer:
         name = 'startup'
@@ -197,7 +199,8 @@ def prepare(paths, tmp, port):
             if read(peer, 1) != b'R':
                 raise ValueError('expected Garden preparation program')
             for index, (name, data) in enumerate(paths.items()):
-                struct.pack_into('<I', geometry, 4 * index, len(geometry) // 4)
+                if multiple:
+                    struct.pack_into('<I', geometry, 4 * index, len(geometry) // 4)
                 peer.sendall(struct.pack('<I', len(data)) + data)
                 size, *box = struct.unpack('<I4f', read(peer, 20))
                 # std.outline.MAX_ROWS is 21 at the current 256-curve limit.
@@ -219,7 +222,8 @@ def prepare(paths, tmp, port):
             log.seek(0)
             sys.stderr.buffer.write(log.read())
             raise
-    struct.pack_into('<I', geometry, 4 * len(paths), len(geometry) // 4)
+    if multiple:
+        struct.pack_into('<I', geometry, 4 * len(paths), len(geometry) // 4)
     geometry.extend(bytes(-len(geometry) % 1024))
     return geometry, bounds
 

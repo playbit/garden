@@ -873,8 +873,8 @@ Display or the Input device.
 The [scene host](../src/std/scene/host.g) accepts one ring per client.
 It associates frames, resources and input with that lifetime. Closing
 a Channel alone cannot establish that a client ended. On replacement
-retire the old client, preserve the generation checks for work in
-flight and give the new client a fresh connection. The desktop can
+give the new client a fresh connection. Preserve the generation checks
+for work in flight as the old client retires. The desktop can
 keep showing the same logical window. [Replacing a view](system.md#replace-a-view)
 needs no operation to reset a ring.
 
@@ -936,25 +936,29 @@ found no consistent frame saving from grouping alternating icons and
 labels. Preserve paint order. Revisit bindings only on evidence from
 a target GPU.
 
-**One scene representation.** A single drawing is a collection of one.
-The [vector sender](../src/std/ui/vector.g) prepares it at word 2 and
-selects index 0. The [generator](shared-code.md#generated-data) packs a
-whole set the same way. Text and canvas can still use raw prepared paths
-internally.
+**One shape lookup.** Preserve the [vector sender](../src/std/ui/vector.g).
+A single drawing starts at word zero. Its implicit directory has one
+entry at offset zero. The [generator](shared-code.md#generated-data)
+writes an explicit directory only for two or more drawings.
 
-- Start the 256-texel-wide RGBA8Unorm texture with N + 1 little-endian
-  u32 offsets in words from its start. The first is N + 1, so it also
-  gives the count. Consecutive offsets delimit one shape. A singleton
-  starts with `[2, end]`.
-- Pack the exact words from [outline.prepare](../src/std/outline.g)
-  back to back. Band and curve addresses stay relative to their own
-  shape. The last offset excludes padding. Zero-pad only the final
-  texture row and hash the entire padded image. Keep names, design
-  boxes and placement metadata in the kit.
+- Read the first little-endian u32 of the 256-texel-wide RGBA8Unorm
+  texture. A [single drawing's first band header](../src/std/outline.g)
+  encodes a list offset of at least 19 words, so its value is at least
+  19 × 512 = 9,728. Preserve the original validation and row padding
+  rules. Only shape index zero is valid.
+- Values 3–257 introduce N + 1 absolute word offsets for N = 2–256
+  drawings. The first offset equals the directory length. Consecutive
+  offsets delimit the exact words from `outline.prepare`. Band and
+  curve addresses stay relative to each drawing. The final offset
+  excludes zero padding to the next row boundary.
+- Reject other prefixes, including the study's two-word singleton
+  directory. A prefix only selects framing. Validate each drawing
+  with the same band and curve checks. Hash the entire padded image.
+  Keep names, design boxes and placement metadata in the kit.
 - Reuse the 192-byte node's `rowfirst` word for the zero-based OUTLINE
   index. Keep its GLYPH_RUN meaning and require zero elsewhere.
   The node supplies rectangle and ink. The 56-byte descriptor, painter
-  and shader need no icon fields. [Protocol cutover](m4.md#outline-and-state-changes)
+  and shader need no icon fields. [Opening a connection](m4.md#opening-a-connection)
 
 **Admission and lifetime.** Follow the [first-use order](#icons-on-first-use)
 for one collection per connection. Install locally or send before the
@@ -964,8 +968,8 @@ acknowledgement. A reachable but unused set costs no allocation or traffic.
 
 1. Validate dimensions and byte limits before mapping. Snapshot remote
    bytes and check every sender's hash. Bound both count and total work.
-   Start with the tested 1–256 shapes and per-path limits. Check directory
-   fit before reading offsets, strictly increasing ranges, exact band
+   Keep per-path limits. For an explicit directory check that it fits
+   before reading offsets. Require strictly increasing ranges, exact band
    consumption within each slice and canonical final padding. Reject
    cross-shape references, extra rows and out-of-range indices.
 2. Validate geometry once per immutable entry. Share one binding and
@@ -986,6 +990,32 @@ snapshot. Check identical pixels against individual outlines. Report
 slot use, mapped and uploaded bytes, binds, draws, first submission,
 acknowledgement and warm frame time separately. The [41-shape trial](measurements/outline-collections.md)
 used placeholders in Home and cannot establish full-set quality or cost.
+
+### Node payloads
+
+**M4 storage experiment.** Preserve [state operations](m4.md#outline-and-state-changes)
+while shrinking the kit and [store](../src/std/scene/store.g).
+The [ink study](measurements/scene-ink.md) saved 1,344 KiB in store
+arrays by dropping image overrides. Test how much survives with all
+operations intact.
+
+The store reserves 256 bytes of text in each of 28,672 nodes (7 MiB
+before snapshots). Only glyph runs accept text. Only image boxes can
+receive a crop override. Compare a compact tag for each state and
+separate ink values with a typed payload holding either glyph data or
+box crops. Keep tags in existing metadata if possible. Check alignment
+and copying. Compare against a simpler compact layout retaining both
+arrays. Consider shared scene storage only if measurements justify
+its allocation and lifetime costs.
+
+Preserve press over hover over base, explicit transparent black, clearing
+press while held, group ownership, interrupted motion and quiet hover.
+A box can switch paint without changing identity. Check applicability
+and crop bounds against the current image. Clear state on kind change,
+deletion and slot reuse. Test glyph selection, old snapshots and inspection
+for stale data. Compare the same pixels, input and refusals on sparse,
+dense, mixed and maximum scenes. Measure initial grants, pages touched,
+snapshot bytes and frame time separately from reserved space.
 
 ## 4) What it costs
 
