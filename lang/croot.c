@@ -2538,9 +2538,7 @@ uint32_t emit_roots(struct emitter* em) {
 /* Field paths are checked persistent places. Their definition numbers are
  * local transaction keys, never written to the store. */
 static uint32_t field_root(struct emitter* em, uint32_t a) {
-    while (at(em, a)->kind == N_FIELD || at(em, a)->kind == N_INDEX)
-        a = at(em, a)->a;
-    return names_lookup(em->ck, at(em, a)->tok);
+    return names_lookup(em->ck, at(em, place_root(em->st, a))->tok);
 }
 
 void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out) {
