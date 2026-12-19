@@ -2159,6 +2159,11 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("build_named", "type Pair = rec a int, b int\nfn main = { let _ = Pair { b = 1 } }"),
+                ("build_other", "type Other = rec x int, y int\nfn main = { let _ = Other { y = 1 } }"),
+                ("build_first", "type Pair = rec a int, b int\nfn main = { let _ = Pair { a = 1 } }"),
+                ("build_left", "type Side = enum Left | Right\nfn main = { let _ = Left }"),
+                ("build_right", "type Side = enum Left | Right\nfn main = { let _ = Right }"),
                 ("field_first", "type Pair = rec a int, b int\nfn main x Pair = { let _ = x.a }"),
                 ("field_second", "type Pair = rec a int, b int\nfn main x Pair = { let _ = x.b }"),
                 ("field_renamed", "type Other = rec c int, d int\nfn main x Other = { let _ = x.d }"),
@@ -2920,6 +2925,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "build_named", "build_other", "build_first", "build_left", "build_right",
+                                     "construct", "field_hint", "optional_record", "return_record", "variant", "no_payload", "packed_hint", "high_field", "wide_zero",
                                      "field_first", "field_second", "field_renamed", "field_positions", "field_length",
                                      "named_record", "named_rename", "named_change", "named_tag", "named_payload", "named_plain", "named_generic", "named_recursive",
                                      "named_mutual", "named_global", "named_packed", "named_callback", "named_callbacks",
@@ -2961,6 +2968,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["build_named"] == hashes["build_other"] != hashes["build_first"]
+    assert hashes["build_left"] != hashes["build_right"]
     assert hashes["field_first"] != hashes["field_second"] == hashes["field_renamed"]
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
