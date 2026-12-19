@@ -1200,9 +1200,15 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
 
 -- A field or single index reads only the selected value. A range
 -- reads its base. Check an owned result when it leaves that place.
-fn projection tree ref types.Source, stack slice Frame, node u32 -> bool = {
+-- Commit names each whole place without copying its value.
+fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
   if stack.len == 0 then return false
-  let parent = tree.nodes[int stack[stack.len - 1].node]
+  let frame = stack[stack.len - 1]
+  let parent = tree.nodes[int frame.node]
+  if parent.kind == parse.Call && frame.arg == node then {
+    let head = tree.nodes[int parent.a]
+    return head.kind == parse.Name && tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "commit"
+  }
   parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
 }
 
@@ -1858,6 +1864,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             id = n.b
             depth = save stack depth frame
             continue
+          } else if head.kind == parse.Name && token == 0 && lex.same word "commit" then {
+            if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
+            if n.b == 0 then types.fail t "commit takes at least one persistent root"
+            frame.arg = n.b
+            depth = save stack depth frame
+            id = n.b
+            context = 0
+            continue
           } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
@@ -1919,7 +1933,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
     }
     if t.error.len != 0 then return
-    if t.objects && value != 0 && !projection tree stack[0..depth] completed && contains t tree value true then {
+    if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value true then {
       types.fail t "cannot copy an owned object"
       return
     }
@@ -2330,6 +2344,22 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
             }
             access = Access { }
+            continue
+          }
+          if lex.same word "commit" then {
+            let root = types.operand tree frame.arg
+            let index = fold.declaration tree root
+            if root.kind != parse.Name || index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Persist then {
+              types.fail t "commit takes persistent roots by name"
+              return
+            }
+            access = Access { }
+            if root.next != 0 then {
+              frame.arg = root.next
+              depth = save stack depth frame
+              id = root.next
+              context = 0
+            } else value = types.intern t types.Unit 0 0
             continue
           }
           if !lex.same word "print" then {
