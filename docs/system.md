@@ -729,11 +729,25 @@ and leave the compositor expecting the old ring.
 
 Prepare the selected revision and check its requirements while the old
 client works. Use the [ordinary replacement rules](source.md#replacing-an-app)
-for its incarnation and data. Retire its scene and supply a fresh
-connection. The session supplies a fresh subscription to the same
-drawing. The new view replays the strokes and starts with its own pen.
-The desktop and session policy can be functions in one G program. Keep
-restricted grants with their authorized recipients.
+for its incarnation and data. For a live handover the session supplies a
+fresh subscription to the same drawing. The new view replays the strokes
+and starts with its own pen.
+
+**Acceptance target.** Keep the old view available until a shown frame
+contains the intended replacement. Check [scene support](m4.md#opening-a-connection)
+before submission. Distinguish starting a child, opening its connection
+and showing its view. A [frame acknowledgement](../src/std/scene/host.g)
+can cover a partial flush or a hidden client. Test whether the existing
+display snapshot and shown frame can establish a complete presentation
+for the right client generation. Ignore stale completions. Avoid waiting
+for a visible frame while keeping the candidate permanently hidden.
+
+If the candidate fails or there is no room to stage it, keep the working
+view. Switch input once and retire the old scene after success.
+The desktop and session policy can be functions in one G program.
+Keep restricted grants with their authorized recipients. This handover
+applies to replaceable views. It gives no second writer to a file and
+does not undo an already published [session update](home.md#opening-work-and-programs).
 
 ### Bind a shared program
 

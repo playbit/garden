@@ -1147,6 +1147,12 @@ arithmetic, the raster runs and decoder, paired ink rows, `flip`,
 `flipy` and the image exception when lifting nodes. Test a lifted
 outline across release and reparenting. Keep image cropping.
 
+Keep compact inks and presence in the kit. Queue only changed states.
+Encode the [existing state record](m4.md#outline-and-state-changes)
+directly into the ring on emission. Local Home can apply the same
+change directly to the store. A retained writer can still change the
+crop of an image on press.
+
 ### Images
 
 `std.ui.image` shows an image of the program's own: its
@@ -1482,6 +1488,16 @@ checks the selection before reading its own data. It gives Home a cell
 handle for each view. Closing the input and waiting for that view lets
 the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
+
+**Replacement target.** Today [Home](../src/sys/home/drawings.g)
+receives the view handle before attaching the client. Qualify the
+[actual presentation](system.md#replace-a-view) before offering a
+private trial as tested or replacing a working view. Check the current
+display again after a reconnect. Explain an incompatible display and
+keep the previous view usable. Never silently move the drawing to a
+different program. Keep the separate file and revision checks for
+Update Session. A fault after publication still reopens the committed
+selection.
 
 **New Drawing** starts with [`sourceof sketch.window.main`](lang.md#source-identity)
 from the launcher build, labeled **Original**. In **Programs → Sketch**,
