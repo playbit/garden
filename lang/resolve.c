@@ -74,12 +74,12 @@ struct resolver {
     struct unit*    u;
     resolve_edge_fn edge;
     void*           edge_arg;
-    int             report;            /* report unresolved names and missing implementations */
-    bool            source_operand;    /* resolve a name without adding executable code */
-    int             quiet;             /* a reference adds nothing to the program */
-    bool            declaration;       /* the definition walked is a builtin's declaration */
-    uint32_t        ns;                /* the namespace of the definition being walked */
-    uint32_t        locals[SCOPE_MAX]; /* each visible binding node, in order */
+    int             report;                /* report unresolved names and missing implementations */
+    bool            source_operand;        /* resolve a name without adding executable code */
+    int             quiet;                 /* a reference adds nothing to the program */
+    bool            declaration;           /* the definition walked is a builtin's declaration */
+    uint32_t        ns;                    /* the namespace of the definition being walked */
+    uint32_t        locals[POSITIONS_MAX]; /* each visible binding node, in order */
     uint32_t        local_count;
     uint32_t        aliases[NS_MAX]; /* visible namespaces, each bound by its last word */
     uint32_t        alias_count;
@@ -172,7 +172,7 @@ static void bind(struct resolver* rs, uint32_t n) {
     }
     if (!implicit)
         rs->u->tok_def[e->tok] = 0;
-    if (rs->local_count < SCOPE_MAX)
+    if (rs->local_count < POSITIONS_MAX)
         rs->locals[rs->local_count++] = n;
 }
 

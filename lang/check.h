@@ -17,10 +17,13 @@
 
 /* ---- limits ----------------------------------------------------------- */
 
-#define DEFS_MAX       (1u << 16)            /* definitions and variants of one unit */
-#define NAMES_MAX      (1u << 17)            /* hash slots: at most half full */
-#define TYPES_MAX      (1u << 16)            /* distinct types of one program */
-#define SCOPE_MAX      4096u                 /* bindings visible at one point */
+#define DEFS_MAX  (1u << 16) /* definitions and variants of one unit */
+#define NAMES_MAX (1u << 17) /* hash slots: at most half full */
+#define TYPES_MAX (1u << 16) /* distinct types of one program */
+#define SCOPE_MAX 4096u      /* bindings visible at one point */
+/* A block argument can reserve one implicit resolver position per
+ * nesting level without adding a checked binding. */
+#define POSITIONS_MAX  (SCOPE_MAX + PARSE_DEPTH_MAX)
 #define SITES_MAX      4096u                 /* spawns of pinned programs in one program */
 #define GNODES_MAX     (1u << 16)            /* function instances and blocks */
 #define EDGES_MAX      (1u << 18)            /* calls between them */
@@ -48,7 +51,7 @@
  * tables per node and per token (checker.ntype, checker.ninst,
  * unit.tok_local). */
 _Static_assert(TYPES_MAX - 1u <= UINT16_MAX && GNODES_MAX - 1u <= UINT16_MAX, "16-bit indices");
-_Static_assert(SCOPE_MAX <= UINT16_MAX, "a local's position in 16 bits");
+_Static_assert(POSITIONS_MAX <= UINT16_MAX, "a local's position in 16 bits");
 
 /* ---- types (lang/types.c) --------------------------------------------- */
 
