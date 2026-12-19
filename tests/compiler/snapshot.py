@@ -1372,6 +1372,25 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    for source, reason in (
+            (b"commit ()", "commit takes at least one persistent root"),
+            (b"commit 1", "commit takes persistent roots by name"),
+            (b"let doc = 1\n  commit doc", "commit takes persistent roots by name"),
+            (b"let _ = commit 1", "commit is a statement")):
+        body = b"{\n  " + source + b"\n}" if b"\n" in source else b"{ " + source + b" }"
+        main = b"\x01fn main = " + body + b"\n"
+        root = group(member(b"main", main))
+        packet = lex.unit(root, main)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+    for decl, target in ((b"global doc int", b"@doc"), (b"persist doc arr 2 int", b"@doc[0]")):
+        doc = b"\x01" + decl + b"\n"
+        declaration = group(member(b"doc", doc))
+        main = b"\x01fn main = { commit " + target + b" }\n"
+        root = group(member(b"main", main, (b"doc", digest(declaration))))
+        packet = lex.unit(root, main, declaration, doc)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
+                      "commit takes persistent roots by name")
+
     for ty, reason in ((b"int in " + b"a" * 65, "a storage namespace longer than 64 bytes"),
                        (b"cap prog0", "persistent root has no zero value")):
         doc = b"\x01persist doc " + ty + b"\n"
@@ -1380,6 +1399,13 @@ def bad_bindings(peer):
         root = group(member(b"main", main, (b"doc", digest(declaration))))
         pack = lex.unit(root, main, declaration, doc)
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
+
+    doc = b"\x01persist doc obj int\n"
+    declaration = group(member(b"doc", doc))
+    main = b"\x01fn main = {\n  commit @doc\n  let _ = @doc\n}\n"
+    root = group(member(b"main", main, (b"doc", digest(declaration))))
+    pack = lex.unit(root, main, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, "cannot copy an owned object")
 
     objects, links = [], []
     for i in range(32):
@@ -3022,6 +3048,14 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
+                ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
+                ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
+                ("commit_object", "persist state obj int\nfn main = commit state"),
+                ("commit_nested", """type Doc = rec part obj int
+persist state Doc
+persist ordinary int
+fn main = { commit ordinary state }"""),
                 ("persist_local", "persist first int\nfn main = { first = first + 1 }"),
                 ("persist_shared", "persist first int in shared\nfn main = { first = first + 1 }"),
                 ("persist_other", "persist first int in other\nfn main = { first = first + 1 }"),
@@ -3528,6 +3562,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "commit_pair", "commit_reverse", "commit_branch",
+                                     "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
                                      "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
@@ -3593,6 +3629,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
     assert len({hashes[key] for key in ("global_name", "persist_local", "persist_shared", "persist_other")}) == 4
+    assert hashes["commit_pair"] != hashes["commit_reverse"]
     assert hashes["persist_field"] == hashes["persist_rename"] != hashes["persist_change"]
     assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3
     assert hashes["global_name"] == hashes["global_named"]
