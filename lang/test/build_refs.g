@@ -18,6 +18,7 @@ fn logref -> ref buffer int = ref log
 fn add xs ref buffer int = { push xs 5 }
 fn nested x opt opt ref int = { }
 fn divergent c bool = {
+  if c then { let _ = spawn coro nested (loop { }) }
   if c then nested (loop { })
   bump (if c then { return } else { return })
 }

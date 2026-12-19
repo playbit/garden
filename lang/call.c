@@ -835,6 +835,12 @@ static uint32_t call_builtin(
             int      ok = check_args(ck, args, ck->sys_sig[s - 1], bindings, NULL, NULL, name, 0);
             uint32_t r = call_result(ck, ck->sys_sig[s - 1], bindings, expected, name);
             ck->var_def = saved_var_def;
+            /* The generic builtin signatures use T. Like a program
+             * function, a builtin needs it even for a concrete result. */
+            if (ok && r != TY_ERR && ck->types[ck->sys_sig[s - 1]].has_var && !bindings[0]) {
+                check_error(ck, 11, "Generic", "T is not determined by the arguments");
+                return TY_ERR;
+            }
             if (ok && strcmp(bi->name, "sendraw") == 0) {
                 check_gift(ck, args);
             }
