@@ -2101,6 +2101,37 @@ static bool child(struct writer* w, const struct node* e, uint32_t op, enum kind
         && record(w, e, BUILTIN, result, op == SB_NEWOBJ ? OBJ_NEW : OBJ_OPEN, root * 65536u + ty);
 }
 
+static uint32_t divergent_argument(struct checker* ck, const struct node* call) {
+    for (uint32_t a = call->b; a; a = ck->u->nodes[a].next)
+        if (ck->ntype[a] == TY_NEVER)
+            return a;
+    return 0;
+}
+
+/* Eager arguments run left to right. Stop before the call, preserving
+ * earlier effects. Refuse a temporary owner that would need cleanup.
+ * Only the checked stack needs a result. SSA has no live path here. */
+static bool interrupted(struct writer* w, const struct node* e, uint32_t end, enum kind result) {
+    struct checker* ck = w->ck;
+    for (uint32_t a = e->b; a != end; a = ck->u->nodes[a].next) {
+        if ((!type_is_reference(ck, ck->ntype[a]) && has_handle(w->st, ck->ntype[a]))
+            || !body(w, a, true))
+            return false;
+    }
+    if (!expression(w, end))
+        return false;
+    if (result == UNIT)
+        return true;
+    if (result == STR || result == VIEW || result == UNSUPPORTED)
+        return false;
+    if (result >= AGGREGATE) {
+        uint32_t t = w->types[result];
+        if (type_is_reference(ck, t) || is_varsize(w->st, t))
+            return false;
+    }
+    return record(w, e, result >= AGGREGATE ? ZERO : LITERAL, result, 0, 0);
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -2142,6 +2173,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     bool prepared = !strcmp(name, "std.instance.start_program");
     if (prepared || !strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end)
+            return interrupted(w, e, end, type);
         bool     empty = !strcmp(name, "std.instance.start0");
         uint32_t t = empty ? TY_UNIT : start_arg(ck, e->b);
         uint32_t shape = 0;
@@ -2263,9 +2297,12 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return expression(w, e->b) && transfer(w, e->b)
             && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
     }
-    if (!strcmp(name, "std.clipboard.device.open"))
+    if (!strcmp(name, "std.clipboard.device.open")) {
+        if (ck->ntype[e->b] == TY_NEVER)
+            return interrupted(w, e, e->b, type);
         return expression(w, e->b)
             && record(w, e, BUILTIN, type, CLIPBOARD_OPEN, wire_type(w, ck->ntype[e->b]));
+    }
     if (sys_at(b)->special == SB_SPLIT) {
         uint32_t port = e->b;
         while (nodes[port].next)
@@ -2870,6 +2907,11 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         }
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
         return false;
+    if (!cell) {
+        uint32_t end = divergent_argument(ck, &call);
+        if (end)
+            return interrupted(w, &call, end, CAP);
+    }
     const struct node* fn = &call;
     uint32_t           result = ck->types[ck->ntype[n]].a;
     bool               hidden =
@@ -3016,6 +3058,11 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         return false;
     if (g && ck->gnodes[g].nblocks)
         return inline_call(w, n, g, NULL);
+    if (w->program) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end)
+            return interrupted(w, e, end, type);
+    }
     return direct(w, e, d, g, type, CALL, 0);
 }
 
