@@ -1455,6 +1455,14 @@ def bad_bindings(peer):
                  dependency=b"global foo bool = true\n")
     for value in (b"true", b"!false", b"1 == 1", b"1 / 0 == 1", b"1"):
         compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
+    for expr in (b"1 / 0 == 0", b"1 % 0 == 0", b"9223372036854775807 + 1 == 0"):
+        compare_site(b"fn main = { let _ = @FLAG }", b"const FLAG bool = " + expr + b"\n")
+    cycle = b"\x01const PIN bool = @PIN\n"
+    callee = group(member(b"PIN", cycle, (b"PIN", bytes(32))))
+    source = b"\x01fn main = { let _ = binary @PIN }\n"
+    root = group(member(b"main", source, (b"PIN", digest(callee))))
+    data = lex.unit(root, source, callee, cycle)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E017 PIN:1 ")
     compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = false\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
     compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
