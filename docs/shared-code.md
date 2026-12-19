@@ -68,6 +68,8 @@ its matching G names, design box and per-shape padded bounds. Write a
 single shape at word zero. Include the offset directory only for a set
 of two or more. Check that a regenerated singleton matches the existing
 vector sender for the same path and padding.
+The [standalone generator and placement example](../tools/ui-assets/README.md#outline-collections)
+produce this pair for review before the kit switches.
 
 [The same 36 drawings](measurements/icon-art.md) cost more stored bytes
 prepared than as compact paths, but saved first-use work and client code.

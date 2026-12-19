@@ -26,3 +26,8 @@ all 41 prepared shapes from one 50,176-byte texture and one slot per
 sender. Local Home took 4.20 ms per warm frame with the collection and
 4.17 ms with the stock image. Both used 433 draws for 216 alternating
 icons and labels. Keep the glyph cache separate on this evidence.
+
+The [Dec 18 standalone generator](../icon-generator.md) reproduced the
+41 drawings in 50,176 bytes including the directory and row padding.
+36 of 71 stock names and 22 of Home's 42 named icons are ready.
+Review the 1.5× weight and resolve the remaining artwork before cutover.
