@@ -98,8 +98,9 @@ void eprintf(struct emitter* em, const char* fmt, ...) {
 }
 
 void eline(struct emitter* em, const char* fmt, ...) {
-    /* Deeply nested coroutine bodies share the program's bounded code buffer. */
-    for (uint32_t i = 0; i < em->indent; i++) {
+    /* Keep generated C readable without spending the function buffer on
+     * leading whitespace in deeply nested coroutine bodies. */
+    for (uint32_t i = 0; i < em->indent && i < 8; i++) {
         buf_put(&em->code, "\t", 1);
     }
     va_list ap;
