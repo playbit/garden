@@ -233,7 +233,7 @@ type Frame = rec
 -- remaining signs would restore its original value.
 -- A lowercase constant can only follow a number. Check its use
 -- before reusing a value folded at another site.
-fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expected types.Kind -> Number = {
+fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expected types.Kind, operand bool -> Number = {
   var stack = buffer Frame
   var depth = 0
   var active = enclosing
@@ -269,7 +269,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner
-          } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
+          } else if n.a != 0 && (operand || depth != 0) && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
         parse.Name | parse.Constant => {
           if n.kind == parse.Name && s.input.tokens[int n.token].kind != lex.Upper then {
@@ -380,7 +380,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
 }
 
 fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
-  let result = numeric t s start enclosing types.U32
+  let result = numeric t s start enclosing types.U32 false
   if t.error.len != 0 || s.nodes[int start].kind == parse.Constant then return 0
   if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
   if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
@@ -758,8 +758,8 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
           if instance.comparison op then {
             let kind = operands t s n
             if kind != types.Bool then {
-              let left = numeric t s n.a 0 kind
-              let right = numeric t s n.b 0 kind
+              let left = numeric t s n.a 0 kind true
+              let right = numeric t s n.b 0 kind true
               if t.error.len != 0 then {
                 t.code = 10
                 return

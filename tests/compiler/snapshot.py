@@ -3560,6 +3560,7 @@ const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
                 ("bool_logic", "const X bool = !false && 1 + 2 == 3\nfn main = { let _ = X }"),
+                ("bool_unit", "const pair int = 2\nconst X bool = 1pair == 2\nfn main = { let _ = X }"),
                 ("bool_half", "const HALF float = 0.5\nconst X bool = HALF == 1 / 2\nfn main = { let _ = X }"),
                 ("bool_chain", "const Y bool = 1 > 2\nconst X bool = Y || 2.5 < 1.5\nfn main = { let _ = X }"),
                 ("bool_true", "const X bool = true\nfn main = { let _ = X }"),
