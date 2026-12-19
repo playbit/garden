@@ -289,7 +289,7 @@ enum kind {
     F64,
     CAP,
     AGGREGATE = 16,
-    UNSUPPORTED = 1024
+    UNSUPPORTED = 1280
 };
 
 /* Only this host ABI fixture binds a checked G function to a C symbol.

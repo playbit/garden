@@ -824,7 +824,7 @@ void app_commit(
  * program. A schema's digest, never that index, identifies it on disk. */
 static struct cell_obj_type* payload(
     const uint8_t* schema, uint32_t n, uint32_t id, uint32_t stride) {
-    static struct cell_obj_type types[1024]; /* layout.TYPES */
+    static struct cell_obj_type types[1280]; /* layout.TYPES */
     cell_assert(id < sizeof types / sizeof types[0] && !schema_parse(&program, schema, n));
     const struct schema_node* item = &program.nodes[1];
     cell_assert(!item->owns && !item->slices && !!item->var == !!stride);
