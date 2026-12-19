@@ -244,6 +244,14 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv files.answers result => files.answer result
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
+        recv launch.results result => launch.ready result
+        recv launch.started child => launch.open child
+        await launch.windows[0].child _ => launch.close 0
+        await launch.windows[1].child _ => launch.close 1
+        await launch.windows[2].child _ => launch.close 2
+        await launch.windows[3].child _ => launch.close 3
+        await launch.windows[4].child _ => launch.close 4
+        await launch.windows[5].child _ => launch.close 5
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let id = picked then frame.activate id else activations = None
         recv g.inbox a => real.take g (try a)
@@ -352,6 +360,10 @@ fn arrive = {
 }
 
 fn carry w ref std.ui.Window = {
+  if launch.closing >= 0 then {
+    launch.close launch.closing
+    launch.closing = -1
+  }
   if keywish == HOMEKEYS then std.ui.takekeys w else if keywish >= 0 then std.ui.givekeys w (u32 keywish)
   keywish = NOWISH
 }

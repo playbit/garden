@@ -22,6 +22,7 @@ fn answer result int, text str, sessions bool = {
   requested = false
   if sessions then trim branches else {
     trim installed
+    trim finder.pins
     kept = false
   }
   if result != 0 || real.cut then problem = true else if sessions then {
@@ -38,9 +39,15 @@ fn answer result int, text str, sessions bool = {
     var s = 0
     while s < text.len {
       let end = real.lineend text s
-      if end > s + 65 && look.ishex text[s..s + 64] then {
+      if end > s + 65 && text[s + 64] == 32 && look.ishex text[s..s + 64] then {
         let hash = look.unhex text[s..s + 64]
-        if std.ap.equal hash files.source then kept = true else if data.same text[s + 65..end] "sketch.window.main" && installed.len < 16 then push installed hash
+        if std.ap.equal hash files.source then kept = true else if data.same text[s + 65..end] "sketch.window.main" then {
+          if installed.len < 16 then push installed hash
+        } else if end - s - 65 <= 128 && finder.pins.len < 64 then {
+          var item = finder.Item { hash = hash }
+          data.add128 (ref item.name) text[s + 65..end]
+          push finder.pins item
+        } else problem = true
       }
       s = end + 1
     }

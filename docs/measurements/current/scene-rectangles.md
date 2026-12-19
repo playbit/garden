@@ -24,6 +24,11 @@ the ranges overlap.
 The isolated ink experiment measured 2.253 → 2.179 ms including readback
 on a 1280 × 800 memory display. The ranges overlap.
 
+On the M5 Max memory Display, seven of nine boot means missed 4 ms
+under heavy load. The repeat medians for implicit zero, direct and
+dense were 1.844, 1.950 and 2.127 ms. The ranking reversed.
+
+- [Dec 19, retained payloads by live count](../scene-dense.md)
 - [Dec 18, retained payloads and both frames](../scene-payload.md)
 - [Dec 18, state record control](../scene-ink.md#submission-and-frames)
 - [Dec 17, smooth corners on Mac](../mac-smooth-corners.md)

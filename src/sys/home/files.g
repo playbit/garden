@@ -634,8 +634,9 @@ const LOCAL int = -10
 const CELLS int = -11
 const PROGRAMS int = -12
 const SKETCH int = -13
-const SOURCES int = -14
-const SETTINGS int = -15
+const FIND int = -14
+const SOURCES int = -15
+const SETTINGS int = -16
 const BUILTINS int = -SETTINGS
 const TOGGLES int = BUILTINS + 1
 
@@ -726,7 +727,7 @@ fn parent id int -> int = {
   if id == OFFLINE then return DEVICES
   if id == LOCAL then return INSTANCES
   if id == CELLS then return LOCAL
-  if id == SKETCH then return PROGRAMS
+  if id == SKETCH || id == FIND then return PROGRAMS
   if id == GARDEN then return 0
   GARDEN
 }
@@ -744,6 +745,7 @@ fn title id int -> str = {
   if id == CELLS then return "Running Cells"
   if id == PROGRAMS then return "Programs"
   if id == SKETCH then return "Sketch"
+  if id == FIND then return "Find a Program..."
   if id == SOURCES then return "Sources"
   if id == SETTINGS then return "Settings"
   "My Garden"
@@ -763,6 +765,7 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == LOCAL then return icons.Window
   if id == PROGRAMS then return icons.Things
   if id == SKETCH then return icons.PencilLine
+  if id == FIND then return icons.Plus
   if id == SOURCES then return icons.Binary
   if id == SETTINGS then return icons.Table1d
   icons.Finder
@@ -784,8 +787,14 @@ fn depth id int, root int -> int = {
 
 fn showplace pane ref Browser, target Place = {
   (updates.get pane).phase = updates.Closed
+  if pane.place.id == FIND then finder.leave pane.window
   pane.place = target
-  if target.id == SKETCH || target.id == SOURCES then programs.refresh ()
+  if target.id == SKETCH || target.id == SOURCES || target.id == PROGRAMS then programs.refresh ()
+  if target.id == FIND then {
+    let p = finder.page pane.window
+    p.focus = true
+    finder.refresh ()
+  }
   if pane.place.id > 0 && findfile pane.place.id < 0 then pane.place.id = DRAWINGS
   if depth pane.place.id pane.place.root < 0 then pane.place.root = GARDEN
   var p = pane.place.id
@@ -1217,7 +1226,7 @@ fn category pane ref Browser, id int = {
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (look.num "" data.ncells)
-    } else if id == PROGRAMS then link pane SKETCH "Versions and drawings" "" else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
+    } else if id == PROGRAMS then finder.programslist pane else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
       if id == SOURCES then {
         heading "Source and Agent"
         ui.para "Browse definitions, edit a branch or work with the agent in Home." look.GREY
@@ -1280,9 +1289,15 @@ fn detail pane ref Browser, w int = {
   let id = pane.place.id
   let i = findfile id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
-    ui.icon (symbol pane id) false
-    if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else title id) look.BLACK ui.Start
-    if (id == SKETCH || id == PROGRAMS) && pane.editing == Browse && pane.window == frame.FILES then {
+    ui.icon (if id == FIND then ui.icons.Things else symbol pane id) false
+    if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.BLACK ui.Start
+    if id == FIND then {
+      if !finder.loading && !sharing.receiving () && launch.owner == 0 && look.button 62 "Refresh" false then {
+        let p = finder.page pane.window
+        if !p.shared && !p.pinned then finder.choose pane.window { }
+        finder.refresh ()
+      }
+    } else if (id == SKETCH || id == PROGRAMS) && pane.editing == Browse && pane.window == frame.FILES then {
       if sharing.receiving () then sharing.progress () else if trial.preparing () && trial.branch.len == 0 then trial.progress () else if trial.file != 0 then trial.show () else if ready () && !trial.preparing () && look.button 61 "Try by Hash..." false then sharing.enter sharing.Try
     } else if pane.editing == Browse && ready () && pane.window != frame.FILES then {
       if button 48 (homecommand ()) ui.icons.ArrowNorthEast true then home id
@@ -1297,14 +1312,14 @@ fn detail pane ref Browser, w int = {
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
     if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
-      if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
+      if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
       } else if i >= 0 then session pane i w else category pane id
     }
   }
   if requester == pane.window then if offer then return
-  if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
+  if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
 -- A comparison is pinned to the complete filesystem selection.

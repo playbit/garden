@@ -78,6 +78,8 @@ fn main = {
   runtimebuilt ()
   launches ()
   availability ()
+  discovery ()
+  admission ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -463,4 +465,69 @@ fn availability = {
   assert devices.retention 0 "published 0 objects" == devices.Missing
   assert devices.retention (-1) "installed 0 objects" == devices.Unknown
   print "home_source: presence, retained revisions and review state are independent\n"
+}
+
+-- Local search shows window entries, independent of the active Source ref.
+-- A late answer for a different selection cannot change what Open uses.
+fn discovery = {
+  use sys.home.finder sys.home sys.home.real sys.home.sharing
+  real.nasks = 0
+  real.nsent = 0
+  finder.received 0 "fn notes.main grants std.start.Grants\nfn tests.reader.main request std.open_file.OpenFile\nfn tide_clock.main startup std.start.Grants\nfn other.main\n"
+  assert finder.local.len == 2 && home.data.same (finder.title finder.local[1].name) "Tide clock"
+  assert finder.matches finder.local[1].name "TIDE c" && !finder.matches finder.local[0].name "Tide"
+  let window = home.frame.FILES
+  let p = finder.page window
+  let _ = std.ui.set (ref p.field) p.input "note"
+  finder.filter window
+  finder.choose window finder.local[0]
+  for i in 0..4 { p.input[i] = "tide"[i] }
+  finder.filter window
+  assert p.item.name.len == 0
+  finder.choose window finder.local[1]
+  assert real.nasks == 2 && real.asks[1].kind == real.AskProgramHash && home.data.same real.asks[1].where "main"
+  let hash = "1020304050607080900010203040506070809000102030405060708090000000 - tide_clock.main"
+  finder.resolved window finder.local[0].name 0 hash
+  assert p.item.hash[0] == 0
+  finder.resolved window finder.local[1].name 0 hash
+  assert p.item.hash[0] == 16
+  finder.begin window sharing.Window
+  assert real.asks[2].kind == real.AskStatus && sharing.receiving ()
+  let old = real.asks[2]
+  finder.leave window
+  sharing.answer old 0 "installed 0 objects" ""
+  assert sharing.phase == sharing.Closed && home.launch.owner == 0 && real.nasks == 3
+  print "home_source: program selection and cancelled requests keep their revisions separate\n"
+}
+
+-- A drawing and a standalone program may finish startup before the
+-- compositor takes either BootClient. The last slot belongs to one view.
+-- The clipboard reply also uses BootClient but takes no scene.
+fn admission = {
+  use sys.home sys.home.launch sys.home.drawings std.scene.host sys.home.frame
+  let tx, inbox = channel host.Boot 1
+  let out, rx = channel host.Boot 1
+  let worker = spawn coro drawings.forward inbox out
+  for i in 0..home.files.VIEWS - 2 { home.files.sheets[i].scene = drawings.sceneid () }
+  launch.windows[0].scene = drawings.sceneid ()
+  assert drawings.room ()
+  try send tx host.Boot { kind = u32 sys.BootClient, flags = 0x80000000 }
+  let _ = try recv rx
+  assert drawings.room ()
+  try send tx host.Boot { kind = u32 sys.BootClient, cell = 12 }
+  let _ = try recv rx
+  assert !drawings.room ()
+  launch.owner = frame.FILES
+  launch.open (Some launch.starter.Started { })
+  assert launch.windows[1].scene == 0 && launch.owner == 0
+  assert home.real.starts (home.finder.page frame.FILES).message "Close a window"
+  try send tx host.Boot { kind = u32 sys.BootGone, cell = 12 }
+  let _ = try recv rx
+  drop tx
+  try await worker
+  assert drawings.room ()
+  launch.owner = frame.FILES
+  launch.open None
+  assert launch.owner == 0 && home.real.starts (home.finder.page frame.FILES).message "The program could not start"
+  print "home_source: startup failures and pending scenes preserve other windows\n"
 }

@@ -1349,6 +1349,58 @@ before serving Home again. The operation arguments and reply layouts are
 in [the G bindings](../src/std/gateway.g), [the agent protocol](../cell/agent.h)
 and [the source protocol](../cell/source.h).
 
+### Find a Program
+
+In **Programs → Find a Program**, type `tide` to find Tide clock.
+Home searches window entries on the local `main` ref and installed
+programs. Local candidates are `main` functions whose signature ends in
+`std.start.Grants`. Searching also includes test programs when you type
+a query. **Open by Hash** fetches a particular revision for inspection.
+Neither browsing nor inspecting starts a program.
+
+```mermaid
+sequenceDiagram
+    participant H as Home
+    participant S as Source
+    participant P as Preparation service
+    participant L as Starter cell
+    participant W as Tide clock
+    H->>S: Resolve tide_clock.main on main
+    S-->>H: Exact source hash H
+    H->>S: Retain H on demand and check entry
+    H->>P: Prepare H for std.start.Grants
+    alt Cancel
+        H->>H: Drop the pending reply
+    else Ready
+        P-->>H: Prepared entry
+        H->>L: Hand off prepared entry
+        L->>W: Start with a new scene channel pair
+        alt Startup succeeds
+            L-->>H: Child handle and scene endpoints
+            H->>H: Recheck space before showing the window
+        else Startup fails
+            L-->>H: Reply closes without a handle
+        end
+    end
+```
+
+**Open on Laptop** uses the selected hash even if the ref moves. Home
+checks the argument declaration before launch. The window receives only
+scene channels. It gets no file, clipboard or Vault grant. Preparation
+leaves other windows usable. Cancelling drops the pending launch, and
+a fetch already in progress may finish. A short-lived starter cell waits
+for the program to initialize. If an initializer fails, Home keeps the
+other windows running and reports the failure in Find a Program.
+
+**Show Source** opens the exact revision. **Keep Offline** retains it
+independently of opening a window.
+After a restart, choose the installed entry in Programs.
+
+Closing a standalone window ends that window program. A drawing
+continues to use the separate `OpenFile` session and view protocol.
+Tide clock reads UTC from the wall clock and draws an illustrative
+tide cycle. Its sample times are not predictions.
+
 ### Share a function and play a pin
 
 In Source, select a committed function and press **Share**. Home keeps the
