@@ -211,15 +211,15 @@ fn application p ref parse.Parser, site parse.Node -> parse.Node = {
 }
 
 -- Search a single type argument, including its nested applications.
--- Do not cross into the next argument of the enclosing type.
+-- An empty word asks about any free letter in the argument list.
 fn mentions p ref parse.Parser, input ref parse.Input, start u32, word str -> bool = {
   var siblings = arr 64 u32
   var top = 0
   var id = start
   while id != 0 {
     let n = p.nodes[int id]
-    if variable input n && lex.same word (parse.spelling input (int n.token)) then return true
-    if id != start && n.next != 0 then {
+    if variable input n && (word.len == 0 || lex.same word (parse.spelling input (int n.token))) then return true
+    if (word.len == 0 || id != start) && n.next != 0 then {
       if top == siblings.len then return false
       siblings[top] = n.next
       top = top + 1
@@ -433,6 +433,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if member == 0 then return types.scalar word
           let decl = s.definitions[int member - 1].node
           if n.kind == parse.Construct || n.kind == parse.NamedType && n.b != 0 then {
+            if n.kind == parse.NamedType && r.levels != 0 && !mentions p input n.b "" then r.levels = 0
             if r.levels == r.applications.len then return types.Invalid
             r.applications[r.levels] = id
             r.levels = r.levels + 1

@@ -593,8 +593,12 @@ fn contextual = { print (same 1) }
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
         # Distinct syntax sites forward the same application on both sides.
-        for label, arg, value in (("applications", "T", "x.v"), ("wrapped", "(arr 1 T)", "x.v" + "[0]" * 18)):
-            forwarders = "".join(f"type R{i} T = rec a R{i+1} {arg}, b R{i+1} {arg}\n"
+        # Concrete fields replace the enclosing argument in either branch.
+        for label, left, right, value in (
+                ("applications", "T", "T", "x.v"),
+                ("wrapped", "(arr 1 T)", "(arr 1 T)", "x.v" + "[0]" * 18),
+                ("concrete", "bool", "byte", "x.v")):
+            forwarders = "".join(f"type R{i} T = rec a R{i+1} {left}, b R{i+1} {right}\n"
                                  f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
             (tree / "probe.g").write_text(forwarders + f"type R18 T = rec v T\nfn f18 x T = print {value}\n"
                                          "fn main x R0 bool = f0 x\n")
