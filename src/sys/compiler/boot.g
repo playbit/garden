@@ -110,6 +110,7 @@ fn write g ref hash.Graph, t ref types.Table, s ref types.Source, fields slice u
     hash.put g (byte ty.kind)
     match ty.kind {
       types.Named => named g t s ty fields
+      types.Tuple => signature g t ty.a
       types.Function => {
         signature g t ty.a
         signature g t ty.b

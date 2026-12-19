@@ -3043,6 +3043,13 @@ fn main received Job = {
   var job = received
   let _, _, _ = std.instance.start job.authority "label" job.image 128 job.assets 4096 job.heap job.data job.input
 }"""),
+                ("instance_tuple", """type Job = rec authority cap Instance, image cap Memory, assets opt cap Memory, heap opt cap Space, data opt cap Space
+fn pair -> int, bool = 1, true
+fn main received Job = {
+  var job = received
+  var input = Some (pair ())
+  let _, _, _ = std.instance.start job.authority "label" job.image 128 job.assets 4096 job.heap job.data input
+}"""),
                 ("instance_start0", """type Job = rec authority cap Instance, image cap Memory, assets opt cap Memory, heap opt cap Space, data opt cap Space
 fn main received Job = {
   var job = received
@@ -4249,7 +4256,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
                                      "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
-                                     "instance_generic", "instance_open", "instance_start", "instance_start0",
+                                     "instance_generic", "instance_open", "instance_start", "instance_tuple", "instance_start0",
                                      "space_io", "cache_io", "replica_owner", "replica_grant", "replica_restrict", "kvts_ops",
                                      "device_frames", "device_input", "device_clipboard", "device_crypto",
                                      "device_split", "device_letter", "device_info", "device_events",

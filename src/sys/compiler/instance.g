@@ -3110,7 +3110,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
             if belongs tree.input.source[d.name..d.end] "std.instance." then {
-              selection q t tree calls n.a frame.call.bindings[0]
+              let ty = frame.call.bindings[0]
+              if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+              selection q t tree calls n.a t.items[int ty].plain
             }
           }
           access = Access { }
