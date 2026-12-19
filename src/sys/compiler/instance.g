@@ -1376,14 +1376,15 @@ fn next_arm t ref types.Table, tree ref types.Source, frame ref Frame, patterns 
 
 -- An ordinary guard can narrow the original binding. An if let
 -- introduces its own name instead.
-fn narrow t ref types.Table, tree ref types.Source, n parse.Node, condition types.Type, place Place, access Access, count int, facts ref buffer Narrowing, start int -> int = {
+fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, place Place, access Access, count int, facts ref buffer Narrowing, start int -> int = {
   var narrowed = start
+  let condition = outer t value
   if condition.kind != types.Bool && condition.kind != types.Optional then {
     types.fail t "expected a boolean condition"
     return narrowed
   }
   let test = tree.nodes[int n.a]
-  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree condition.a false then {
+  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree value false then {
     types.fail t "discarded temporary handle"
     return narrowed
   }
@@ -1926,9 +1927,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         let statement = n.c == 0 || t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          let condition = outer t value
           frame.mark = count + 1
           if n.kind == parse.IfLet then {
+            let condition = outer t value
             if condition.kind != types.Optional then {
               types.fail t "if let needs an option"
               return
@@ -1936,7 +1937,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             count = count + 1
           } else {
-            narrowed = narrow t tree n condition place access count facts narrowed
+            narrowed = narrow t tree n value place access count facts narrowed
           }
           place = Temporary
           access = Access { }

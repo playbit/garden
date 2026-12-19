@@ -2083,17 +2083,18 @@ def bad_bindings(peer):
         packet = lex.unit(root, source, person, user, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
 
-    # The handle is 65 edges down, split across two legal declarations.
+    # At 64 edges the temporary contains a handle. At 65, drop fails first.
     inner = b"\x01type A = " + b"opt " * 32 + b"cap Memory\n"
     inner_group = group(member(b"A", inner))
-    outer = b"\x01type B = " + b"opt " * 33 + b"@A\n"
-    outer_group = group(member(b"B", outer, (b"A", digest(inner_group))))
-    helper = b"\x01fn take x @B = drop x\n"
-    callee = group(member(b"take", helper, (b"B", digest(outer_group))))
-    source = b"\x01fn main = @take None\n"
-    root = group(member(b"main", source, (b"take", digest(callee))))
-    packet = lex.unit(root, source, callee, helper, outer_group, outer, inner_group, inner)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "drop needs a handle")
+    for depth, reason in ((32, "discarded temporary handle"), (33, "drop needs a handle")):
+        outer = b"\x01type B = " + b"opt " * depth + b"@A\n"
+        outer_group = group(member(b"B", outer, (b"A", digest(inner_group))))
+        helper = b"\x01fn take x @B = {\n  assert if true then x else x\n  drop x\n}\n"
+        callee = group(member(b"take", helper, (b"B", digest(outer_group))))
+        source = b"\x01fn main = @take None\n"
+        root = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(root, source, callee, helper, outer_group, outer, inner_group, inner)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
 
     count = b"\x01type Count = int\n"
     quantity = group(member(b"Count", count))
