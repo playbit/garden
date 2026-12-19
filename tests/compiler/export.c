@@ -3337,21 +3337,33 @@ static bool loop(struct writer* w, const struct node* e) {
     const struct node* nodes = w->ck->u->nodes;
     uint32_t           mark = w->depth;
     uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
-    bool               counted = e->kind == N_FOR;
+    bool               receive =
+        e->kind == N_FOR && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN;
+    bool counted = e->kind == N_FOR && !receive;
+    /* Counted bounds are evaluated before FOR. A jump in a bound
+     * still targets the enclosing loop and uses its cleanup mark. */
+    if (counted) {
+        const struct node* range = &nodes[e->a];
+        if (range->kind != N_RANGE) {
+            if (!w->program || !iterate(w, e))
+                return false;
+        } else if (
+            !expression(w, range->a) || !expression(w, range->b) || !record_binding(w, e, FOR, INT))
+            return false;
+    }
     /* A while condition may itself break or continue. Its cleanup
      * starts at the loop, leaving enclosing owners and borrows live. */
     uint32_t saved = w->loop_mark;
     uint32_t prepared = w->loop_prepared;
     w->loop_prepared = w->nprepared;
     w->loop_mark = mark;
-    if (counted && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN) {
+    if (receive) {
         uint32_t  elem = w->ck->types[w->ck->ntype[e->a]].a;
         uint32_t  opt = type_new(w->ck, TY_OPT, elem, 0);
         enum kind t = wire_type(w, opt), item = wire_type(w, elem);
         if (w->ids + 2 > LOCALS)
             return false;
         uint32_t tmp = ++w->ids;
-        counted = false;
         if (!record(w, e, LOOP, UNIT, 0, 0) || !expression(w, e->a)
             || !(
                 elem == TY_INT ? record(w, e, BUILTIN, t, RECV_WORD, 1)
@@ -3369,18 +3381,11 @@ static bool loop(struct writer* w, const struct node* e) {
             || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, item, 2, t)
             || !record_binding(w, e, LET, item))
             return false;
-    } else if (counted) {
-        const struct node* range = &nodes[e->a];
-        if (range->kind != N_RANGE) {
-            if (!w->program || !iterate(w, e))
-                return false;
-        } else if (
-            !expression(w, range->a) || !expression(w, range->b) || !record_binding(w, e, FOR, INT))
-            return false;
     } else if (
-        !w->program || !record(w, e, LOOP, UNIT, 0, 0)
-        || !(e->kind == N_LOOP ? record(w, e, LITERAL, BOOL, 0, 1) : expression(w, e->a))
-        || !record(w, e, LOOP_COND, UNIT, 0, 0))
+        !counted
+        && (!w->program || !record(w, e, LOOP, UNIT, 0, 0)
+            || !(e->kind == N_LOOP ? record(w, e, LITERAL, BOOL, 0, 1) : expression(w, e->a))
+            || !record(w, e, LOOP_COND, UNIT, 0, 0)))
     {
         return false;
     }
@@ -3395,7 +3400,7 @@ static bool loop(struct writer* w, const struct node* e) {
     } else if (!body(w, block, true)) {
         return false;
     }
-    if (e->kind == N_FOR && !counted && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
+    if (receive && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
         return false;
     w->depth = mark;
     w->loop_mark = saved;

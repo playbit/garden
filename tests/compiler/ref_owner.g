@@ -9,7 +9,16 @@ fn interrupted stop bool = {
   set m (if stop then return else return)
 }
 fn ready n int -> bool = n == 0
+fn upper n int -> int = n
+fn bounds = {
+  for i in 0..65536 {
+    let m = try memcreate 4096
+    assert memsize m == 4096
+    for _ in 0..(upper (if i == 0 then continue else continue)) { }
+  }
+}
 fn main = {
+  bounds ()
   for i in 0..512 { interrupted (i == 0) }
   var m = try memcreate 4096
   while ready (if true then break else continue) { }
