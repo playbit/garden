@@ -1415,6 +1415,13 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"printbool", digest(target))))
     packet = lex.unit(entry, source, target, broken)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "return outside function")
+    record = b"\x01type Bag = rec old arr 4 byte deprecated, now str\n"
+    bag = group(member(b"Bag", record))
+    for rhs in (b"b.old[0..2]", b"{ b.old[0..2] }"):
+        source = b"\x01fn main b @Bag = {\n  var dst = b.now\n  dst = " + rhs + b"\n  let _ = dst.len\n}\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated, fresh arr 4 byte\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = { let _ = if true then b.old[0..2] else b.fresh[0..2] }\n"
