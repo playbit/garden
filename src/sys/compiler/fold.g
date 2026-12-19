@@ -653,3 +653,29 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
     }
   }
 }
+
+-- Check boolean expressions after their operand types.
+fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
+  if t.error.len != 0 || t.values[int t.member].state == FOLDED || scalar t s decl.a 0 false != types.Bool then return
+  var stack = buffer u32
+  var depth = instance.save stack 0 decl.b
+  while depth != 0 {
+    depth = depth - 1
+    let n = s.nodes[int stack[depth]]
+    match n.kind {
+      parse.Name => {
+        let i = declaration s n
+        if i >= 0 && s.nodes[int s.definitions[i].node].kind == parse.Constant then continue
+      }
+      parse.Unary | parse.Binary => {
+        if n.kind == parse.Binary then depth = instance.save stack depth n.b
+        depth = instance.save stack depth n.a
+        continue
+      }
+      parse.Boolean | parse.Integer | parse.Decimal => continue
+      _ => { }
+    }
+    types.reject t 10 "expected a constant expression"
+    return
+  }
+}

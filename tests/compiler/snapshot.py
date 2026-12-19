@@ -1438,8 +1438,18 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
     for decl in (b"global key int = true", b"global key bool = 1", b"global key int = 1"):
         compare_site(b"fn main = { let _ = binary @key }", decl + b"\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key cap prog0\n")
+    compare_site(b"fn main = {\n  let _ = 0\n  let _ = binary @key\n}", b"global key int = 1\n")
+    for first in (b"print", b"0"):
+        compare_site(b"fn main = { let _ = binary @key }",
+                     b"global key int = {\n  let _ = " + first + b"\n  @val\n}\n",
+                     dependency=b"global val int = true\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int = @a\n",
                  dependency=b"global a int = true\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = 1 + true + @a\n",
+                 dependency=b"global a int = true\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @foo\n",
+                 dependency=b"global foo bool = true\n")
     for value in (b"true", b"!false", b"1 == 1", b"1"):
         compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
     compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = false\n")
