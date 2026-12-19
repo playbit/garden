@@ -366,14 +366,16 @@ fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u
 -- one, leaving zero for an uncached type.
 type Zero = rec ty u32, field u32, height int
 
-fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
+-- Globals can hold an as-yet-empty handle. Keep their cached
+-- answers separate from the stricter construction rule.
+fn has_zero t ref types.Table, tree ref types.Source, root u32, storage bool -> bool = {
   var stack = arr 65 Zero
   var depth = 0
   var id = root
   while t.error.len == 0 {
     if depth == stack.len then return false
     let x = t.items[int id]
-    var height = int x.zero_height
+    var height = int (if storage then x.global_height else x.zero_height)
     if height == 0 then {
       height = 1
       match x.kind {
@@ -412,7 +414,8 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
             continue
           }
         }
-        _ => return false
+        types.Program => return false
+        _ => { if !storage then return false }
       }
     }
     if depth + height > stack.len then return false
@@ -427,7 +430,7 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
         break
       }
       height = stack[depth - 1].height
-      t.items[int frame.ty].zero_height = byte height
+      if storage then t.items[int frame.ty].global_height = byte height else t.items[int frame.ty].zero_height = byte height
       depth = depth - 1
     }
   }
@@ -528,7 +531,7 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
     let f = tree.nodes[int field]
     if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then {
       let ft = field_type t tree f t.items[int ty].b
-      if !has_zero t tree ft then types.fail t "missing field without a zero value"
+      if !has_zero t tree ft false then types.fail t "missing field without a zero value"
     }
     i = i + 1
     field = f.next
@@ -641,7 +644,7 @@ fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
   types.normalize t tree start
   let kind = t.items[int ty].kind
   if kind == types.Array then types.fail t "array needs a count"
-  if kind == types.Fixed && !has_zero t tree ty then types.fail t "array element has no zero value"
+  if kind == types.Fixed && !has_zero t tree ty false then types.fail t "array element has no zero value"
   ty
 }
 
@@ -1013,7 +1016,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       all_literal = false
       place = Temporary
       completed = id
-      let n = tree.nodes[int id]
+      let n = types.operand tree id
       var frame = Frame { node = id, read = reading, narrowed = narrowed }
       reading = false
       id = 0
@@ -1022,13 +1025,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           let slot = tree.refs[int n.token]
           if slot != 0 && slot < 0x80000000 then {
             let index = types.member tree.definitions (slot - 1)
-            let constant = tree.nodes[int tree.definitions[index].node]
-            if constant.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
-              if !lex.upper (types.spelling tree constant)[0] then types.fail t "a unit must follow a number"
-              value = field_type t tree constant 0
+            let data = tree.nodes[int tree.definitions[index].node]
+            if data.kind == parse.Global then {
+              value = field_type t tree data 0
+              place = Rooted
+              access.writable = true
+            } else if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
+              if !lex.upper (types.spelling tree data)[0] then types.fail t "a unit must follow a number"
+              value = field_type t tree data 0
             } else if string_constant tree n then {
-              if !lex.upper (types.spelling tree constant)[0] then types.fail t "expected a string constant"
-              value = string_type t tree constant
+              if !lex.upper (types.spelling tree data)[0] then types.fail t "expected a string constant"
+              value = string_type t tree data
             } else {
               construct t tree frame n context
               value = constructed t tree frame
@@ -1045,14 +1052,25 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
         }
         parse.Assign => {
-          let target = tree.nodes[int n.a]
+          let target = types.operand tree n.a
           let direct = target.kind == parse.Name
-          let base = if direct then target else tree.nodes[int target.a]
+          let base = if direct then target else types.operand tree target.a
           if !direct && (target.kind != parse.Index || tree.nodes[int target.b].kind == parse.Range || base.kind != parse.Name) then {
             types.fail t "expected a local or indexed local"
             return
           }
           let slot = tree.refs[int base.token]
+          if slot != 0 && slot < 0x80000000 then {
+            let index = types.member tree.definitions (slot - 1)
+            if tree.nodes[int tree.definitions[index].node].kind != parse.Global then {
+              types.fail t "expected a writable global"
+              return
+            }
+            depth = save stack depth frame
+            id = n.a
+            context = 0
+            continue
+          }
           if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
             types.fail t "expected a local"
             return
@@ -1530,6 +1548,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Assign => {
         if frame.param == 0 then {
+          if !access.writable then types.fail t "element is read-only"
           frame.param = value
           depth = save stack depth frame
           id = n.b
@@ -1710,9 +1729,14 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     let d = tree.definitions[int member]
     if member == q.functions[0].member || calls.len == 0 && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
-    if n.kind == parse.Global && n.b != 0 then {
-      var initial = buffer Call
-      body q t tree { member = member } b s initial calls pins None
+    if n.kind == parse.Global then {
+      if n.c != 0 then types.fail t "placed global requires raw code"
+      if n.b == 0 then {
+        if !has_zero t tree (field_type t tree n 0) true then types.fail t "global has no zero value"
+      } else {
+        var initial = buffer Call
+        body q t tree { member = member } b s initial calls pins None
+      }
       continue
     }
     if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {

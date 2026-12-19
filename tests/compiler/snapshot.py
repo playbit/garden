@@ -1232,6 +1232,17 @@ def bad_bindings(peer):
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible operands")
+    for ty, body, reason in (
+            (b"int align 8", b"let _ = @dst", "placed global requires raw code"),
+            (b"str", b"@dst[0] = 1", "element is read-only"),
+            (b"byte", b"@dst = 256", "integer literal out of range"),
+            (b"cap prog0", b"let _ = @dst", "global has no zero value")):
+        glob = b"\x01global dst " + ty + b"\n"
+        data = group(member(b"dst", glob))
+        source = b"\x01fn main = { " + body + b" }\n"
+        entry = group(member(b"main", source, (b"dst", digest(data))))
+        packet = lex.unit(entry, source, data, glob)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     # A range of a slice is a temporary. Its read-only element
     # has no binding to hold a tested handle.
     helper = b"\x01fn guard x slice opt cap Memory = { assert x[0..1][0] }\n"
@@ -1961,6 +1972,17 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("global_write", """const PAGE int = 4
+global data arr PAGE byte
+global used int
+fn append c byte = { data[used] = c; used = used + 1 }
+fn main = { for c in "hi" { append c }; write data[0..used] }"""),
+                ("global_name", "global first int\nfn main = { first = first + 1 }"),
+                ("global_other", "global second int\nfn main = { second = second + 1 }"),
+                ("global_named", "type Count = int\nglobal first Count\nfn main = { first = first + 1 }"),
+                ("global_ref", """global value byte
+fn set dst ref byte = { dst = 1 }
+fn main = set value"""),
                 ("each_byte", """fn put c byte = { }
 fn main = { for c in "hello" { put c } }"""),
                 ("each_buffer", """fn take v T = { }
@@ -2397,6 +2419,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
@@ -2436,6 +2459,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["global_name"] == hashes["global_named"]
+    assert hashes["global_name"] != hashes["global_other"]
     assert hashes["each_recv"] != hashes["each_var"]
     assert hashes["time_unit"] == hashes["time_fraction"]
     assert hashes["unit_int"] == hashes["unit_plain"] != hashes["unit_unsigned"]

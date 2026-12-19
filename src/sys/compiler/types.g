@@ -13,6 +13,7 @@ type Type = rec
   kind Kind,
   variable bool,
   zero_height byte,
+  global_height byte,
   a u32,
   b u32,
   next u32,
@@ -110,6 +111,14 @@ fn capability word str -> u32 = {
   if lex.same word "Mailbox" then return 10
   if lex.same word "Instance" then return 11
   0
+}
+
+-- A stored absolute name can parse as a field chain. Resolution
+-- marks the token that ends its namespace-qualified reference.
+fn operand s ref Source, id u32 -> parse.Node = {
+  var n = s.nodes[int id]
+  if n.kind == parse.Field && s.refs[int n.token] != 0 then n.kind = parse.Name
+  n
 }
 
 -- Tokens are allocated in member order, even when namespaces are
