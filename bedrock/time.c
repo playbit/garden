@@ -34,6 +34,7 @@ static int64_t         port_fd = -1;
 static uint64_t        asked_ns; /* bedrock_now_ns of the ask that is out, 0 for none */
 static int             again;    /* a notice came while an ask was out: ask after its answer */
 static int             answered; /* the clock has been checked against the host once */
+static uint64_t        host_origin_ns; /* host uptime at guest monotonic zero */
 static uint8_t         in[sizeof(struct time_record)];
 static uint64_t        in_len;      /* bytes of a record read so far */
 static int             closed_said; /* the host's end was found closed, and that was said */
@@ -120,7 +121,17 @@ static void zone_take(const struct time_record* r) {
  * value in [now - rt, now]. Inside that range our clock may be right and
  * stays; outside it the clock steps to the middle of what it may be. */
 static void answer_take(const struct time_record* r) {
-    uint64_t rt = bedrock_now_ns() - asked_ns;
+    uint64_t received = bedrock_now_ns();
+    uint64_t rt = received - asked_ns;
+    /* Keep exact sample intervals across normal time checks. Recalibrate
+     * after a pause or drift puts the old translation outside the round trip. */
+    if (r->uptime_ns < asked_ns + rt / 2)
+        bedrock_die("time: host uptime before guest boot");
+    if (!answered || r->uptime_ns - asked_ns < host_origin_ns
+        || r->uptime_ns - host_origin_ns > received)
+    {
+        host_origin_ns = r->uptime_ns - asked_ns - rt / 2;
+    }
     uint64_t now = bedrock_wall_ns();
     int64_t  step = 0;
     asked_ns = 0;
@@ -154,6 +165,19 @@ static void answer_take(const struct time_record* r) {
         again = 0;
         ask_again();
     }
+}
+
+uint64_t time_from_host(uint64_t uptime_ns) {
+    /* A burst buffered during a VM pause can straddle the first time
+     * reply after resume. The old offset includes time the guest clock
+     * stood still, and the new one puts those samples before the pause.
+     * Keep this stream between its last timestamp and receipt. */
+    static uint64_t last;
+    uint64_t        sample = uptime_ns > host_origin_ns ? uptime_ns - host_origin_ns : 0;
+    uint64_t        now = bedrock_now_ns();
+    if (sample > last)
+        last = sample < now ? sample : now;
+    return last;
 }
 
 static void record_take(const struct time_record* r) {
