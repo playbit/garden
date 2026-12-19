@@ -4160,6 +4160,7 @@ fn main b Bag = {
                 ("callback_context_nested", deep + invoke + "fn take f (fn -> bool) = { let _ = f () }\nfn main x Queue = take { invoke { loop { } } }"),
                 ("callback_context_relay", deep + invoke + "fn relay x T -> T = invoke { loop { } }\nfn main x Queue = { let _ = relay true }"),
                 ("callback_context_prior", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take true (invoke { loop { } })"),
+                ("callback_object_option", deep + invoke + "type Doc = rec child obj opt bool\npersist doc Doc\nfn main x Queue = newobj doc.child (Some (invoke { loop { } }))"),
                 ("callback_object_context", deep + invoke + "type Doc = rec child obj bool\npersist doc Doc\nfn main x Queue = newobj doc.child (invoke { loop { } })"),
                 ("callback_context", deep + invoke + "fn usevalue v bool = { }\nfn main x Queue = usevalue (invoke { loop { } })"),
                 ("callback_result_context", deep + invoke + "fn yes -> bool = invoke { return true from yes }\nfn main x Queue = { let _ = yes () }"),
