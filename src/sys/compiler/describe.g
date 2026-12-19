@@ -56,21 +56,21 @@ fn word kind types.Kind -> str = match kind {
   types.F32 => "f32"
   types.Cell => "cell"
   types.Range => "a range"
-  types.Fixed | types.Array => "arr"
-  types.Bound | types.Buffer => "buffer"
-  types.View => "view"
-  types.Ref => "ref"
-  types.Link => "link"
-  types.Optional => "opt"
-  types.Packed => "packed"
-  types.Send => "wchan"
-  types.Receive => "rchan"
-  types.Task => "task"
-  types.Slice => "slice"
-  types.Prog => "prog"
-  types.Program => "cap prog"
-  types.Object => "obj"
-  types.Opened => "opened"
+  types.Fixed | types.Array => "arr "
+  types.Bound | types.Buffer => "buffer "
+  types.View => "view "
+  types.Ref => "ref "
+  types.Link => "link "
+  types.Optional => "opt "
+  types.Packed => "packed "
+  types.Send => "wchan "
+  types.Receive => "rchan "
+  types.Task => "task "
+  types.Slice => "slice "
+  types.Prog => "prog "
+  types.Program => "cap prog "
+  types.Object => "obj "
+  types.Opened => "opened "
   _ => "?"
 }
 
@@ -137,7 +137,6 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
             continue
           }
           put out (word x.kind)
-          if x.a != 0 then put out " "
           if x.kind == types.Fixed || x.kind == types.Bound then {
             size out x.b
             put out " "

@@ -167,7 +167,10 @@ fn words g ref hash.Graph, t ref types.Table, start u32, emit bool -> u32 = {
       }
       types.Invalid | types.Unit | types.Never | types.Range | types.Tuple | types.Variable | types.Unbound | types.IntOperand | types.Alias => types.fail t "unsupported type word in code hash"
       _ => {
-        if emit then word g (describe.word x.kind)
+        if emit then {
+          let text = describe.word x.kind
+          word g (if text[text.len - 1] == 32 then text[0..text.len - 1] else text)
+        }
         if x.kind == types.Fixed || x.kind == types.Bound then {
           if emit then {
             hash.put g 2

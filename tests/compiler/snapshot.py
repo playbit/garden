@@ -782,10 +782,12 @@ fn main = {
 }
 """)
         yield "generic_signatures", "probe.main", freeze(tree, "probe.main")
-        params = ", ".join(f"x{i} arr 3 byte" for i in range(32))
-        args = " ".join("(arr 3 byte)" for _ in range(32))
-        (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
-        yield "long_signature", "probe.main", freeze(tree, "probe.main")
+        # At offset 249 the complete "arr " prefix no longer fits.
+        for pos in (-1, 20):
+            params = ", ".join(f"x{i} int" if i == pos else f"x{i} arr 3 byte" for i in range(32))
+            args = " ".join("0" if i == pos else "(arr 3 byte)" for i in range(32))
+            (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
+            yield "long_signature" if pos < 0 else "long_prefix", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_text("""const pair int = 2
 const N int = 3pair
 fn take x arr N byte -> byte = x[0]
