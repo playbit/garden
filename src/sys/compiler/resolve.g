@@ -433,6 +433,7 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
 -- nonliteral arm. Keep it if every other arm jumps.
 -- A forwarded sequence is identified by its dimensions
 -- and projected element, independent of wrapper call sites.
+-- A closed field type has no free letters from its owner.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameter = 0
   r.origin = 0
@@ -600,8 +601,8 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let member = declaration b s p input n
           if member == 0 then return types.scalar word
           let decl = s.definitions[int member - 1].node
+          if n.kind == parse.NamedType && r.levels != 0 && (n.b == 0 || !mentions p input n.b "" true) then r.levels = 0
           if n.kind == parse.Construct || n.kind == parse.NamedType && n.b != 0 then {
-            if n.kind == parse.NamedType && r.levels != 0 && !mentions p input n.b "" true then r.levels = 0
             if r.levels == r.applications.len then return types.Invalid
             r.applications[r.levels] = id
             r.levels = r.levels + 1

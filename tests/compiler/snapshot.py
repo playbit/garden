@@ -735,6 +735,18 @@ fn tick = helper (monotime ())
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        # Sharing a subtuple does not change its type. Selecting a
+        # concrete field drops the other fields' type arguments.
+        forwarders = "".join(f"fn f{i} x T = {{ let z, _ = {{ {{ true, true }}, 0 }}; let w, _ = {{ {{ true, true }}, 0 }}; "
+                             f"let a, _ = {{ {{ x, z, z }}, 0 }}; let b, _ = {{ {{ x, z, w }}, 0 }}; f{i+1} a; f{i+1} b }}\n"
+                             for i in range(16))
+        (tree / "probe.g").write_text(forwarders + "fn f16 x T = { let _, y, _ = x; let v, _ = y; print v }\nfn main = f0 true\n")
+        yield "shared_subtuple", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ let a = Wrap {{ Fixed {{ true }}, x }}; let b = Wrap {{ Fixed {{ true }}, Item {{ x }} }}; "
+                             f"f{i+1} a.fixed; f{i+1} b.fixed }}\n" for i in range(16))
+        (tree / "probe.g").write_text("type Fixed = rec flag bool\ntype Item T = rec val T\ntype Wrap T = rec fixed Fixed, value T\n"
+                                      + forwarders + "fn f16 x T = print x.flag\nfn main = f0 true\n")
+        yield "shared_fixed", "probe.main", freeze(tree, "probe.main")
         # Distinct syntax sites forward the same application on both sides.
         # Concrete fields replace the enclosing argument in either branch.
         for label, left, right, value in (

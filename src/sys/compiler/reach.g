@@ -1,32 +1,57 @@
 type Seen = rec
   callee u32,
   parameter u32,
-  prefix u32,
-  first u32,
+  child u32,
+  next u32,
   origin u32,
   elements u32,
   previous u32
 
--- Scalars of a given kind always select the same printer.
--- A tuple is identified by its ordered inputs. Each entry extends
--- a prefix by one input. The first child position also distinguishes
--- shared nested inputs from separate ones.
-fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, r ref resolve.Scope, kind types.Kind, prefix u32, first u32 -> u32 = {
-  var key = r.origin
-  if kind != types.Invalid then key = 0x80000000 | u32 (byte kind)
-  let i = int arg.callee - 1
-  let head = s.definitions[i].mark
-  var old = head
-  while old != 0 {
-    let id = old
-    let entry = seen[int id - 1]
-    old = entry.previous
-    if entry.parameter != arg.parameter || entry.prefix != prefix || entry.first != first || entry.origin != key || entry.elements != r.elements then continue
-    return id
+-- The same tuple can contain a repeated local or several different
+-- locals of its type. The input positions are only for this walk.
+-- Intern each list from the tail, after its children, so both tuples
+-- get the same key. Only roots carry a parameter number.
+type Part = rec
+  child u32,
+  next u32,
+  origin u32,
+  elements u32,
+  parent int,
+  key u32
+
+-- An unfinished edge back to an active input terminates a cycle.
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, parts ref buffer Part -> bool = {
+  let before = u32 seen.len
+  let member = int arg.callee - 1
+  var i = 0
+  loop {
+    let part = parts[i]
+    parts[i].key = 0xffffffff
+    let child = if part.child == 0 then u32 0 else parts[int part.child].key
+    let next = if part.next == 0 then u32 0 else parts[int part.next].key
+    if part.child != 0 && child == 0 || part.next != 0 && next == 0 then {
+      let target = if part.child != 0 && child == 0 then part.child else part.next
+      parts[int target].parent = i
+      i = int target
+      continue
+    }
+    let parameter = if i == 0 then arg.parameter else u32 0
+    let head = s.definitions[member].mark
+    var key = head
+    while key != 0 {
+      let old = seen[int key - 1]
+      if old.parameter == parameter && old.child == child && old.next == next && old.origin == part.origin && old.elements == part.elements then break
+      key = old.previous
+    }
+    if key == 0 then {
+      push seen Seen { arg.callee, parameter, child, next, part.origin, part.elements, head }
+      key = u32 seen.len
+      s.definitions[member].mark = key
+    }
+    if i == 0 then return key > before
+    parts[i].key = key
+    i = part.parent
   }
-  push seen Seen { arg.callee, arg.parameter, prefix, first, key, r.elements, head }
-  s.definitions[i].mark = u32 seen.len
-  u32 seen.len
 }
 
 -- Decide replay once for the whole argument. A changing input
@@ -35,16 +60,17 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
   var inputs = buffer resolve.Input
   trim paths
   var levels = 0
-  let before = u32 seen.len
-  var prefix = u32 0
+  var parts = buffer Part
   var node = arg
   var depth = chain.len
   var i = 0
   loop {
     let kind = resolve.value_kind r b s p input node args chain[0..depth] true levels
     let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs paths
-    prefix = remember s seen arg r kind prefix first
-    if i == inputs.len then return prefix > before
+    let next = if i != 0 && p.nodes[int inputs[i - 1].node].next != 0 then u32 (i + 1) else u32 0
+    let origin = if kind == types.Invalid then r.origin else 0x80000000 | u32 (byte kind)
+    push parts Part { child = first, next = next, origin = origin, elements = r.elements }
+    if i == inputs.len then return remember s seen arg parts
     node = resolve.resume r inputs[i] paths[0..paths.len]
     levels = inputs[i].count
     depth = inputs[i].depth
