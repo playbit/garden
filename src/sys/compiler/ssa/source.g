@@ -221,7 +221,7 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
     let sig = types.declared t tree decl
     if t.error.len != 0 || t.variables.len != 0 || t.items[int sig].plain != types.intern t types.Function params results then return 0, "invalid runtime signature"
     let fnc = instance.Function { member = member, signature = sig }
-    instance.body q graph t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
+    instance.body q graph t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len] None
     if t.error.len != 0 then return 0, "invalid runtime body"
     if q.functions.len != 0 then return 0, "runtime needs a leaf"
     entries[entry - 1] = tree.definitions[int member].node

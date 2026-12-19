@@ -1440,6 +1440,9 @@ def bad_bindings(peer):
         compare_site(b"fn main = { let _ = binary @key }", decl + b"\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key cap prog0\n")
     compare_site(b"fn main = {\n  let _ = 0\n  let _ = binary @key\n}", b"global key int = 1\n")
+    compare_site(b"fn main = {\n  let x = 1\n  let _ = x\n  let _ = binary @key\n}",
+                 b"global key int = {\n  let x = 1\n  x\n}\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = { return 1 }\n")
     for first in (b"print", b"0"):
         compare_site(b"fn main = { let _ = binary @key }",
                      b"global key int = {\n  let _ = " + first + b"\n  @val\n}\n",
@@ -1450,7 +1453,7 @@ def bad_bindings(peer):
                  dependency=b"global a int = true\n")
     compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @foo\n",
                  dependency=b"global foo bool = true\n")
-    for value in (b"true", b"!false", b"1 == 1", b"1"):
+    for value in (b"true", b"!false", b"1 == 1", b"1 / 0 == 1", b"1"):
         compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
     compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = false\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
@@ -3536,6 +3539,8 @@ fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); wr
 const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
+                ("bool_logic", "const X bool = !false && 1 + 2 == 3\nfn main = { let _ = X }"),
+                ("bool_chain", "const Y bool = 1 > 2\nconst X bool = Y || 2.5 < 1.5\nfn main = { let _ = X }"),
                 ("bool_true", "const X bool = true\nfn main = { let _ = X }"),
                 ("bool_false", "const X bool = false\nfn main = { let _ = X }"),
                 ("real_int", "const X f32 = 16777217\nfn main = { let _ = X }"),
@@ -4430,7 +4435,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label.startswith("callback_") or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
+            compare_code = label.startswith(("callback_", "bool_")) or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
                                      "ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",

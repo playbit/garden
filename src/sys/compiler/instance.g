@@ -37,6 +37,7 @@ type Queue = rec
   edge_count int,
   used int,
   cursor int,
+  bad_pin u32,
   buckets arr BUCKETS u32,
   literals arr BUCKETS u16,
   functions buffer Function
@@ -2367,7 +2368,7 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
     frame.mark = i
     return stack[i - 1].subject
   }
-  if decl.kind != parse.Function then types.fail t "return outside function" else if n.b != 0 then {
+  if decl.kind != parse.Function then types.reject t 20 "return outside function" else if n.b != 0 then {
     if i == 0 then types.reject t 16 "return from outside a block" else if !lex.same (types.spelling tree tree.nodes[int n.b]) (types.spelling tree decl) then types.reject t 16 "not the enclosing function"
   }
   output
@@ -2446,33 +2447,9 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   constructed q t tree frame calls
 }
 
--- While diagnosing an invalid binary operand, enter an initializer
--- at the read itself. A later read must not hide an earlier error.
--- The pending type link is unused on data declarations.
-fn initializer q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access -> u32 = {
-  if t.error.len != 0 then return 0
-  let index = fold.declaration tree n
-  if index < 0 || t.values[index].next != 0 then return 0
-  let d = tree.definitions[index]
-  let data = tree.nodes[int d.node]
-  if data.b == 0 || data.kind != parse.Global && (data.kind != parse.Constant || byte_constant tree data) then return 0
-  t.values[index].next = 1
-  frame.param = frame.node
-  frame.node = d.node
-  frame.subject = t.member
-  frame.arg = t.statement
-  t.statement = 1
-  frame.expected = value
-  frame.access = access
-  frame.caller = q.active
-  q.active = 0
-  t.member = u32 index
-  data.b
-}
-
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
-fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
+fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32, reads opt ref buffer u32 = {
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -2500,7 +2477,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var depth = 0
   var value = u32 0
   var reading = false
-  var invalid_pin = false
   var context = body_result
   while t.error.len == 0 {
     if id != 0 then {
@@ -2517,11 +2493,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let slot = tree.refs[int n.token]
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
-            if invalid_pin then id = initializer q t tree frame n value access
-            if id != 0 then {
-              depth = save stack depth frame
-              context = value
-              continue
+            if let used_data = reads then {
+              let index = fold.declaration tree n
+              if index >= 0 then {
+                let d = tree.nodes[int tree.definitions[index].node]
+                if d.b != 0 && (d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then push used_data (u32 index)
+              }
             }
             if access.place then place = Rooted
           } else {
@@ -2696,7 +2673,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if head.kind == parse.Name && token == 0 && (lex.same word "binary" || lex.same word "bedrock") then {
             if lex.same word "binary" then {
               let arg = types.operand tree n.b
-              if !string_constant tree arg then invalid_pin = true
               if n.b == 0 || arg.kind != parse.Name || arg.next != 0 then types.reject t 8 "binary needs a named string constant"
             } else foundation_site t tree fnc decl frame.node n.b
             if t.error.len != 0 then return
@@ -2867,19 +2843,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Select && n.kind != parse.Block then all_literal = false
     match if start then parse.Call else n.kind {
-      parse.Global | parse.Constant => {
-        lend t frame.expected value access
-        if !fits t frame.expected value true then types.reject t 8 "incompatible initializer"
-        if n.kind == parse.Constant then fold.constant t tree n
-        if t.error.len != 0 then return
-        completed = frame.param
-        t.member = frame.subject
-        t.statement = frame.arg
-        q.active = frame.caller
-        access = frame.access
-        if access.place then place = Rooted
-        value = frame.expected
-      }
       parse.Index => {
         if frame.param == 0 then {
           id = index_base t tree frame n value access place
@@ -3267,6 +3230,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
+            let index = fold.declaration tree (types.operand tree n.b)
+            if index >= 0 then {
+              let d = tree.nodes[int tree.definitions[index].node]
+              if d.b != 0 && (d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then q.bad_pin = u32 (index + 1)
+            }
             value = operand pins s t tree word n.b
             access = Access { }
             continue
@@ -3383,7 +3351,7 @@ fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref typ
         global_zero t tree member (field_type t tree n 0)
       } else {
         let first = sites.len
-        body q graph t tree { member = member } b s sites calls pins None
+        body q graph t tree { member = member } b s sites calls pins None None
         for edge in sites[first..sites.len] {
           if edge.target == 0 then continue
           if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
@@ -3449,7 +3417,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   for i in 0..tree.definitions.len {
     if t.error.len != 0 then return
     let d = tree.nodes[int tree.definitions[i].node]
-    if d.kind == parse.Constant && !byte_constant tree d && t.values[i].state != fold.NEW then body q graph t tree { member = u32 i } b s sites calls pins None
+    if d.kind == parse.Constant && !byte_constant tree d && t.values[i].state != fold.NEW then body q graph t tree { member = u32 i } b s sites calls pins None None
   }
 }
 
@@ -3664,6 +3632,63 @@ fn device_signature t ref types.Table, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
+type Initializer = rec member u32, cursor int, end int
+
+-- A rejected binary name can refer to a bad initializer. Give each
+-- initializer its own locals and control flow. Only reads reached
+-- before its first error can take precedence over that diagnostic.
+-- Only type declarations have a pending link. Here it marks an
+-- active (1) or completed (2) data initializer on the refusal path.
+fn pin_error q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+  var reads = buffer u32
+  push reads (q.bad_pin - 1)
+  var stack = buffer Initializer
+  var depth = save stack 0 Initializer { end = 1 }
+  var message = t.error
+  var code = t.code
+  var member = t.member
+  var statement = t.statement
+  while depth != 0 {
+    let item = stack[depth - 1]
+    if item.cursor == item.end then {
+      if depth != 1 then t.values[int item.member].next = 2
+      depth = depth - 1
+      continue
+    }
+    stack[depth - 1].cursor = item.cursor + 1
+    let index = reads[item.cursor]
+    let data = tree.nodes[int tree.definitions[int index].node]
+    let state = t.values[int index].next
+    if state != 0 then {
+      if state == 1 && data.kind == parse.Constant then {
+        trim t.error
+        t.member = item.member
+        t.statement = 1
+        types.reject t 17 "constant contains itself"
+        return
+      }
+      continue
+    }
+    t.values[int index].next = 1
+    trim t.error
+    t.code = 0
+    let start = reads.len
+    body q graph t tree { member = index } b s sites calls pins None (ref reads)
+    if t.error.len != 0 then {
+      message = t.error
+      code = t.code
+      member = t.member
+      statement = t.statement
+      depth = 0
+    }
+    depth = save stack depth Initializer { index, start, reads.len }
+  }
+  t.error = message
+  t.code = code
+  t.member = member
+  t.statement = statement
+}
+
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
@@ -3711,13 +3736,17 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     graph[int f.vertex - 1].parent = u16 (i + 1)
     q.functions[i].first = sites.len
     let start_slot = q.used
-    body q graph t tree f b s sites calls pins None
+    body q graph t tree f b s sites calls pins None None
     q.active = 0
     q.functions[i].end = sites.len
     selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1
   }
   constants q graph t tree b s sites calls pins
+  if q.bad_pin != 0 then {
+    pin_error q graph t tree b s sites calls pins
+    return
+  }
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]

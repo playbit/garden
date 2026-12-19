@@ -654,28 +654,137 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
   }
 }
 
--- Check boolean expressions after their operand types.
+fn truth yes bool -> Number = Number { magnitude = (if yes then 1 else 0) }
+
+fn compare op lex.Kind, a Number, b Number, kind types.Kind -> bool = {
+  var less = false
+  var equal = false
+  if floating kind then {
+    let x = decimal.value a.magnitude
+    let y = decimal.value b.magnitude
+    less = x < y
+    equal = x == y
+  } else {
+    equal = a.negative == b.negative && a.magnitude == b.magnitude
+    less = if a.negative != b.negative then a.negative != 0 else if a.negative == 0 then a.magnitude < b.magnitude else a.magnitude > b.magnitude
+  }
+  match op {
+    lex.Eq => equal
+    lex.Ne => !equal
+    lex.Lt => less
+    lex.Le => less || equal
+    lex.Gt => !less && !equal
+    _ => !less
+  }
+}
+
+-- Boolean expressions are checked before folding. A comparison
+-- changes the result kind, keeping arithmetic in the operand type.
 fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
   if t.error.len != 0 || t.values[int t.member].state == FOLDED || scalar t s decl.a 0 false != types.Bool then return
-  var stack = buffer u32
-  var depth = instance.save stack 0 decl.b
-  while depth != 0 {
-    depth = depth - 1
-    let n = s.nodes[int stack[depth]]
-    match n.kind {
-      parse.Name => {
-        let i = declaration s n
-        if i >= 0 && s.nodes[int s.definitions[i].node].kind == parse.Constant then continue
+  var stack = buffer Frame
+  var depth = 0
+  var id = decl.b
+  var value = Number { }
+  var kind = types.Bool
+  t.values[int t.member].state = EVALUATING
+  while t.error.len == 0 {
+    if id != 0 then {
+      let n = s.nodes[int id]
+      let node = id
+      id = 0
+      match n.kind {
+        parse.Name => {
+          let i = declaration s n
+          if i < 0 || s.nodes[int s.definitions[i].node].kind != parse.Constant then {
+            types.reject t 10 "expected a constant"
+            return
+          }
+          let d = s.nodes[int s.definitions[i].node]
+          let item = t.values[i]
+          if item.state == EVALUATING then {
+            types.reject t 17 "constant contains itself"
+            return
+          }
+          kind = scalar t s d.a 0 false
+          if item.state != FOLDED then {
+            if kind != types.Bool then {
+              types.reject t 10 "expected a scalar constant"
+              return
+            }
+            t.values[i].state = EVALUATING
+            depth = instance.save stack depth Frame { id = node, member = int t.member }
+            t.member = u32 i
+            id = d.b
+            continue
+          }
+          value = Number { item.magnitude, item.negative }
+        }
+        parse.Boolean => {
+          kind = types.Bool
+          value = truth (s.input.tokens[int n.token].kind == lex.True)
+        }
+        parse.Integer | parse.Decimal => {
+          if n.a != 0 then {
+            let ty, quantity = instance.quantity t s n
+            kind = (instance.outer t ty).kind
+            value = quantity
+          } else if n.kind == parse.Decimal then {
+            kind = types.Float
+            value = Number { magnitude = decimal.read (types.spelling s n) }
+          } else {
+            kind = types.Int
+            let digits, ok = parse.unsigned (types.spelling s n) 0xffffffffffffffff
+            if !ok then types.reject t 10 "integer constant overflow"
+            value = Number { magnitude = digits }
+          }
+        }
+        parse.Unary | parse.Binary => {
+          depth = instance.save stack depth Frame { id = node }
+          id = n.a
+          continue
+        }
+        _ => {
+          types.reject t 10 "expected a constant expression"
+          return
+        }
       }
-      parse.Unary | parse.Binary => {
-        if n.kind == parse.Binary then depth = instance.save stack depth n.b
-        depth = instance.save stack depth n.a
-        continue
-      }
-      parse.Boolean | parse.Integer | parse.Decimal => continue
-      _ => { }
     }
-    types.reject t 10 "expected a constant expression"
-    return
+    if depth == 0 then {
+      t.values[int t.member] = Entry { magnitude = value.magnitude, state = FOLDED }
+      return
+    }
+    depth = depth - 1
+    let frame = stack[depth]
+    let n = s.nodes[int frame.id]
+    let op = s.input.tokens[int n.token].kind
+    if n.kind == parse.Name then {
+      t.values[int t.member] = Entry { magnitude = value.magnitude, state = FOLDED }
+      t.member = u32 frame.member
+    } else if n.kind == parse.Unary then {
+      if op == lex.Bang then value = truth (value.magnitude == 0) else if floating kind then value.magnitude = value.magnitude ^ 0x8000000000000000 else value = number value.magnitude (1 - value.negative)
+    } else if !frame.right then {
+      stack[depth].left = value
+      stack[depth].kind = kind
+      stack[depth].right = true
+      depth = depth + 1
+      id = n.b
+    } else {
+      var left = frame.left
+      if floating frame.kind && !floating kind then {
+        value.magnitude = decimal.bits (float value.magnitude) | u64 value.negative << 63
+        kind = frame.kind
+      } else if !floating frame.kind && floating kind then {
+        left.magnitude = decimal.bits (float left.magnitude) | u64 left.negative << 63
+      } else if frame.kind != types.Int then kind = frame.kind
+      if instance.comparison op then {
+        value = truth (compare op left value kind)
+        kind = types.Bool
+      } else if op == lex.And then value = truth (left.magnitude != 0 && value.magnitude != 0) else if op == lex.Or then value = truth (left.magnitude != 0 || value.magnitude != 0) else {
+        value = combine t kind op left value
+        if !valid value kind then types.reject t 10 "integer constant overflow"
+        if t.error.len != 0 then t.code = 10
+      }
+    }
   }
 }
