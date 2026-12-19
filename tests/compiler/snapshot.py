@@ -1352,6 +1352,8 @@ def bad_bindings(peer):
             (b"old int deprecated", b"var x = b; let _ = ref x.old", "deprecated field"),
             (b"memory cap Memory, cells view byte in memory", b"var x = b; let _ = ref x.memory", "field only set at construction"),
             (b"old int deprecated", b"b.old = 1", "deprecated field"),
+            (b"old arr 2 byte deprecated", b"b.old[0..1] = b.old[0..1]", "deprecated field"),
+            (b"xs arr 2 byte", b"b.xs[0..1] = b.xs[0..1]", "expected an assignment target"),
             (b"old arr 2 byte deprecated", b"var x = b; x.old[0] = 1", "deprecated field"),
             (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "expected an assignment target"),
             (b"memory cap Memory, cells view byte in memory", b"b.cells = b.cells", "field only set at construction")):
