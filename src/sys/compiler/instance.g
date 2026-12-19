@@ -771,20 +771,33 @@ fn clock_type t ref types.Table, tree ref types.Source, b ref bind.Bindings, s r
   0
 }
 
--- The resolver already separated the type words from the values.
--- Keep generic letters in written order for the code hash.
-fn type_letters tree ref types.Source, ordinals slice u32, calls ref buffer u32, start u32, end u32 = {
-  if calls.len == 0 then return
+-- A type operand ends in a single atom, even when it names a
+-- generic application. Distinguish it from a variant or value call
+-- in the same argument list. A bare letter keeps its written ordinal.
+const TYPE_WORD u32 = 0x80000000
+
+fn type_word q ref Queue, t ref types.Table, tree ref types.Source, ordinals slice u32, calls ref buffer u32, start u32, end u32, value u32 = {
+  if calls.len == 0 || t.error.len != 0 then return
   var id = start
-  while id != 0 && id != end {
-    let item = tree.nodes[int id]
+  while id != 0 && tree.nodes[int id].next != end { id = tree.nodes[int id].next }
+  let item = tree.nodes[int id]
+  if item.kind == parse.Name && tree.refs[int item.token] == 0 then {
     let name = types.spelling tree item
-    if item.kind == parse.Name && name.len == 1 && lex.upper name[0] then calls[int id] = ordinals[int name[0] - 65]
-    id = item.next
+    if name.len == 1 && lex.upper name[0] then calls[int id] = ordinals[int name[0] - 65]
+    return
   }
+  var ty = t.items[int value]
+  while ty.kind != types.Named && ty.kind != types.Alias {
+    if ty.kind == types.Cap || ty.a == 0 then {
+      types.fail t "expected a named type operand"
+      return
+    }
+    ty = t.items[int ty.a]
+  }
+  selection q t tree calls id (TYPE_WORD + ty.plain)
 }
 
-fn typed_signature t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, word str -> u32 = {
+fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, word str, ordinals slice u32, calls ref buffer u32 -> u32 = {
   let head = tree.nodes[int n.a]
   let rest = tree.refs[tree.input.tokens.len + int head.token]
   frame.arg = rest
@@ -796,6 +809,7 @@ fn typed_signature t ref types.Table, tree ref types.Source, frame ref Frame, n 
   let start = t.items.len
   let ty = types.read_until t tree n.b 0 rest
   types.normalize t tree start
+  type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0
   var args = buffer 2 u32
   var results = buffer 2 u32
@@ -882,16 +896,15 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
-fn begin_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, clock u32, context u32, generic bool, ordinals slice u32, calls ref buffer u32 = {
+fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, ordinals slice u32, calls ref buffer u32 = {
   let head = tree.nodes[int n.a]
   let token = tree.refs[int head.token]
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
     if resolve.typed word tree.nodes[int n.b].next then {
-      frame.call.signature = typed_signature t tree frame n word
-      if generic then type_letters tree ordinals calls n.b frame.arg
-    } else frame.call.signature = system_signature t clock word
+      frame.call.signature = typed_signature q t tree frame n word ordinals calls
+    } else frame.call.signature = system_signature t q.clock word
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
@@ -1821,9 +1834,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = 0
           } else if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
             value = empty t tree frame.node
-            if fnc.arity != 0 then type_letters tree ordinals[0..26] calls n.b 0
+            type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
-            begin_call t tree frame n q.clock context (fnc.arity != 0) ordinals[0..26] calls
+            begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0
           }

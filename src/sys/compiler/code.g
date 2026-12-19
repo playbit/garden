@@ -137,6 +137,19 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
     }
     let n = types.operand tree step.id
     if (step.visit == Siblings || step.visit == Heads || step.visit == Arguments) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if step.visit == Siblings then {
+      let slot = calls[int step.id]
+      if slot >= instance.TYPE_WORD && slot != instance.LENGTH then {
+        let ty = slot - instance.TYPE_WORD
+        if t.items[int ty].kind != types.Named then {
+          types.fail t "unsupported type word in code hash"
+          return
+        }
+        hash.put g 6
+        hash.edge g (NAMED + ty)
+        continue
+      }
+    }
     if step.visit == Arguments then {
       if n.kind == parse.Named then {
         let position = calls[int step.id]
