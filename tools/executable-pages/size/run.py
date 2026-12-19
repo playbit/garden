@@ -14,11 +14,11 @@ sys.path.insert(0, 'tests/compiler')
 import linker
 import suite
 import test
-import execution
+import hello
 
 OUT = Path('_build/size')
 APPS = ('tests.hello', 'sys.quic', 'sketch', 'sys.home', 'sys.gateway', 'sys.gpu',
-        'sys.vault', 'sys.compositor', 'n7.home', 'tests.compiler.printers')
+        'sys.vault', 'sys.compositor', 'tests.compiler.printers')
 TIMED = APPS[:4]
 linker.MAKE += ['-f', HERE / 'study.mk']
 
@@ -30,14 +30,8 @@ def prepare():
     subprocess.run(linker.MAKE + ['-f', groups / 'study.mk', f'study_tools={groups}',
                                   'linker-input', test.BUILD / 'target.bin', test.BUILD / 'export',
                                   '_build/groups/export'], check=True)
-    # Rebuild the historical Home source alongside today's Home.
-    old = OUT / 'n7'
-    old.mkdir(exist_ok=True)
-    archive = subprocess.check_output(['git', 'archive', 'be30376c', 'src'])
-    subprocess.run(['tar', '-x', '-C', old], input=archive, check=True)
-    shutil.copy('src/sys/platform.g', old / 'src/sys/platform.g')
     for app in APPS:
-        args = [old / 'src', 'sys.home.main'] if app == 'n7.home' else ['src', app + '.main']
+        args = ['src', app + '.main']
         path = OUT / (app + '.in')
         with (OUT / (app + '.ids')).open('wb') as ids:
             subprocess.run(['_build/groups/export', '--program', *args, path], stdout=ids, check=True)
@@ -51,29 +45,11 @@ def prepare():
                         OUT / (app + '.c.bin')], check=True)
         shutil.copy(elf.with_suffix('.map'), OUT / (app + '.c.map'))
 
-
-def prototype():
+    # Compare with the last unmodified emitter on the same source tree.
     tree = OUT / 'src'
     shutil.copytree('src', tree, dirs_exist_ok=True)
     path = tree / 'sys/compiler/arm64.g'
-    body = path.read_text()
-    for old, new in [
-        ('  saved u64,', '  saved u64,\n  restore int,'),
-        ('    if l.app then frame p l true', '''    if l.app then {
-      if l.restore != 0 then {
-        word p (branch (l.restore - p.size))
-        return
-      }
-      l.restore = p.size
-      frame p l true
-    }''')]:
-        assert body.count(old) == 1
-        body = body.replace(old, new)
-    # The four-way return loop measures the cost of an extra branch
-    # in a minimum frame. Also try keeping such frames unchanged.
-    if '--large' in sys.argv:
-        body = body.replace('      l.restore = p.size', '      if l.frame > 16 then l.restore = p.size')
-    path.write_text(body)
+    path.write_bytes(subprocess.check_output(['git', 'show', '89ae5903:src/sys/compiler/arm64.g']))
     subprocess.run(linker.MAKE + [OUT / 'compiler.bin'], check=True)
 
 
@@ -82,10 +58,10 @@ def session(action):
     driver = Path(test.__file__).read_text()
     old = '/garden/_build/tests/compiler.g.bin'
     assert driver.count(old) == 1
-    path = OUT / 'candidate.py'
+    path = OUT / 'baseline.py'
     path.write_text(driver.replace(old, '/garden/_build/size/compiler.bin'))
-    candidate = runpy.run_path(str(path))['session']
-    test.session(lambda a: candidate(lambda b: action([a, b]), batch=True), batch=True)
+    baseline = runpy.run_path(str(path))['session']
+    baseline(lambda a: test.session(lambda b: action([a, b]), batch=True), batch=True)
 
 
 def objects(name):
@@ -111,28 +87,12 @@ def collect(peers):
             print(app, tag, len(image), hashlib.sha256(image).hexdigest(), flush=True)
 
 
-def historical():
-    # Price the qualification-era coroutine object alone. Static links
-    # only, never run old runtime code in the execution comparison.
-    source = subprocess.check_output(['git', 'show', 'be30376c:tests/compiler/coro.c'])
-    (OUT / 'n7-coro.c').write_bytes(source)
-    subprocess.run(linker.MAKE + [OUT / 'n7-coro.o'], check=True)
-    page = (linker.DIR / 'runtime.bin').read_bytes()
-    for app in ('sys.quic', 'sketch', 'n7.home'):
-        files = objects('objects') + [(OUT / (app + '.base.o')).read_bytes()] + objects('support')
-        current, _ = linker.control(files, page, False)
-        assert current == (OUT / (app + '.base.bin')).read_bytes()
-        files[files.index((test.BUILD / 'coro.o').read_bytes())] = (OUT / 'n7-coro.o').read_bytes()
-        old, _ = linker.control(files, page, False)
-        print(app, 'historical SDK object', len(old), 'current', len(current))
-
-
 def timings(peers):
     target = (test.BUILD / 'target.bin').read_bytes()
     page = (linker.DIR / 'runtime.bin').read_bytes()
     # Same object order as linker.compare, including the generated object slot.
     bundle = linker.bundle(objects('objects') + [b''] + objects('support'))
-    for sample in range(11):
+    for sample in range(21):
         i = sample % len(TIMED)
         for app in TIMED[i:] + TIMED[:i]:
             data = (OUT / (app + '.in')).read_bytes()
@@ -146,19 +106,6 @@ def timings(peers):
                 tag = ('base', 'one')[index]
                 assert result == (OUT / (app + '.' + tag + '.bin')).read_bytes()
                 print(json.dumps(dict(sample=sample, app=app, tag=tag, ns=ns)), flush=True)
-
-
-def execute():
-    instance = runpy.run_path('tests/source-runtime.py')['instance']
-    suite.OUT = OUT
-    for app in (*TIMED, 'sys.gateway', 'sys.gpu'):
-        for tag, suffix in [('base', ''), ('one', '.control')]:
-            shutil.copy(OUT / f'{app}.{tag}.bin', OUT / f'src.{app}.main{suffix}.bin')
-    # The original script labels the .control file "C". Here this
-    # slot runs the second native image.
-    for sample in range(11):
-        for suffix in (('', '.control') if sample % 2 else ('.control', '')):
-            execution.trial(instance, sample, suffix)
 
 
 def fixtures(peers):
@@ -202,8 +149,12 @@ def boot(binary, fault=False):
 
 
 def bench():
-    for sample in range(11):
+    for sample in range(21):
         for tag in (('base', 'one') if sample % 2 else ('one', 'base')):
+            log = boot(OUT / f'tests.hello.{tag}.bin')
+            match = hello.HELLO.search(log)
+            assert match, log
+            print(json.dumps(dict(sample=sample, tag=tag, sync=int(match[3]), batch=int(match[6]))))
             for app in ('returns', 'bench'):
                 log = boot(OUT / f'{app}.{tag}.run')
                 lines = [s for s in log.splitlines() if s.startswith(('returns ', 'quic_bench: '))]
@@ -214,10 +165,8 @@ def bench():
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('Enable Python assertions')
-    steps = [arg for arg in sys.argv[1:] if arg != '--large']
-    for step in steps or ['prepare', 'prototype', 'collect', 'historical', 'fixtures', 'timings', 'bench', 'execute']:
+    for step in sys.argv[1:] or ['prepare', 'collect', 'fixtures', 'timings', 'bench']:
         if step in ('collect', 'timings', 'fixtures'):
             session({'collect': collect, 'timings': timings, 'fixtures': fixtures}[step])
         else:
-            {'prepare': prepare, 'prototype': prototype, 'historical': historical,
-             'bench': bench, 'execute': execute}[step]()
+            {'prepare': prepare, 'bench': bench}[step]()

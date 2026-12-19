@@ -206,6 +206,7 @@ type Layout = rec
   storage int,
   outgoing int,
   saved u64,
+  restore int,
   optimize bool,
   fold arr reg.SLOTS bool,
   flags arr reg.SLOTS bool,
@@ -403,6 +404,8 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
 -- SSA order also schedules memory operations before any later aliasing store.
 -- A single predecessor excludes phi copies on that edge. Branch
 -- directly to it and place the opposite edge's copies inline.
+-- Share only the restore after both result moves. The prologue
+-- keeps its offset nonzero. Leave minimum frames branch-free.
 fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
@@ -433,7 +436,14 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   } else if b.term == ssa.RETURN then {
     if b.ctrl != 0 then transfer p l 0 l.plan.loc[b.ctrl]
     if f.lengths[id] != 0 then transfer p l 1 l.plan.loc[f.lengths[id]]
-    if l.app then frame p l true
+    if l.app then {
+      if l.restore != 0 then {
+        word p (branch (l.restore - p.size))
+        return
+      }
+      if l.frame > 16 then l.restore = p.size
+      frame p l true
+    }
     word p 0xd65f03c0
   } else if b.term == ssa.TRAP then {
     if l.app && (f.length == 0 || f.reasons[id] != 0) then {
