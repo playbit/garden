@@ -34,6 +34,8 @@ type Definition = rec
   sources u32,
   roles byte,
   deferred bool,
+  unresolved bool,
+  unresolved_signature bool,
   first_arg u32,
   end_arg u32,
   ns int,

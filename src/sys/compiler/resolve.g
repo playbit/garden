@@ -761,6 +761,17 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
   }
 }
 
+-- Resolve and check a direct start as a call at the spawn site.
+-- Keep the name on the original syntax for the code hash.
+fn invocation nodes slice parse.Node, n parse.Node -> parse.Node = {
+  if n.kind != parse.Prefix || n.flags != 1 && n.flags != 2 then return n
+  var call = nodes[int n.a]
+  if call.kind != parse.Call then call = parse.Node { kind = parse.Call, a = n.a }
+  if n.flags == 2 && nodes[int call.b].kind == parse.String then call.b = nodes[int call.b].next
+  call.next = n.next
+  call
+}
+
 -- Later literals take their context from the first binding of T.
 -- Only the whole-program check queues a named child's body. The
 -- signature is required at first use, the body at this exact site.
@@ -857,7 +868,8 @@ fn intrinsic word str -> bool = {
 
 -- A new definition can take a previously bare builtin's name. The
 -- stored form would then have an @ and an edge. A lower-case constant
--- is a unit, visible only after a number.
+-- is also a fallback for a bare name in an unchecked draft. Units
+-- never shadow builtins or type words, except for sourceof.
 fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str, field bool -> u32 = {
   if word.len > 64 then return 0
   let ns = s.spaces[s.definitions[int r.current - 1].ns]
@@ -872,7 +884,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
     if sym.owner != 0 then {
       let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
       if decl.kind == parse.Function && decl.c == 0 && end == 0 then return 0
-      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" then return sym.token + 1
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !intrinsic word then return sym.token + 1
     }
     if field then {
       for child in s.spaces {
@@ -893,6 +905,8 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- as soon as the enclosing block has ended.
 -- A qualified name may end before the last selector. In
 -- prog @draft.foo the base is live but does not name a child.
+-- A source-only draft can contain unbound names. Never let that
+-- hide a known declaration or an omitted absolute reference.
 fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
@@ -930,8 +944,11 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
     return ""
   }
-  if !intrinsic word then return "unresolved source name"
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
+  if !intrinsic word then {
+    s.definitions[int r.current - 1].unresolved = true
+    return ""
+  }
   if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
@@ -1114,11 +1131,18 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
 -- the pattern leaves scope, including generic payloads.
+-- Stored braces use the written argument positions. Only
+-- specialization skips the optional cell name.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  let current_index = int r.current - 1
+  let current_decl = p.nodes[int s.definitions[current_index].node]
   while r.top != 0 {
     r.top = r.top - 1
     let task = r.work[r.top]
     let id = task.id
+    if task.op == Visit && current_decl.kind == parse.Function && id == current_decl.c then {
+      s.definitions[current_index].unresolved_signature = s.definitions[current_index].unresolved
+    }
     if task.op == RestoreOperand then {
       r.operand = if id == 0 then Visit else ProgramOperand
       continue
@@ -1127,7 +1151,19 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       r.count = int id
       continue
     }
-    let n = p.nodes[int id]
+    var n = p.nodes[int id]
+    if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
+      let call = invocation p.nodes[0..p.nodes.len] n
+      let member = declaration b s p input p.nodes[int call.a]
+      if member != 0 then {
+        let entry = p.nodes[int s.definitions[int member - 1].node]
+        if entry.kind == parse.Function && entry.c != 0 then {
+          let written = p.nodes[int n.a]
+          n = call
+          if task.op != Actuals && written.kind == parse.Call then n.b = written.b
+        }
+      }
+    }
     match task.op {
       List | Arguments | Params | Locals | Blocks | Values => {
         push_task r task.op n.next
