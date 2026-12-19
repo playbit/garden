@@ -191,10 +191,10 @@ fn maxoutline = {
   let prepared = try outline.prepare p data 0
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
-  assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.validcollection data[0..size]
+  assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.shapecount data[0..size] == 1
   var desc = store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
   assert store.resourcecheck desc == scene.NoReason
-  assert !outline.validcollection data[0..size + 1024]
+  assert outline.shapecount data[0..size + 1024] == 0
   desc.h = u32 outline.COLLECTION_ROWS
   desc.size = u64 desc.h * 1024
   assert store.resourcecheck desc == scene.NoReason
@@ -204,8 +204,10 @@ fn maxoutline = {
   print "text: maximal outline " prepared.end " words, " rows " rows admitted in a singleton\n"
 }
 
--- Two equal shapes make either side of their boundary a plausible address.
--- A list in a may not name a curve in b, even when aligned.
+-- Two equal shapes make either side of their boundary a plausible
+-- address. A list in a may not name a curve in b, even when aligned.
+-- This row cannot fit a 257-word directory. The next valid prefix
+-- is 19 << 9, a singleton with one curve and an empty first list.
 fn collections = {
   use std.outline
   var p = outline.Path { }
@@ -216,43 +218,48 @@ fn collections = {
   var data = arr 1024 byte
   let single = try outline.prepare p data 0
   data[1023] = 1
-  assert outline.validcollection data
+  assert outline.shapecount data == 1
   data[1023] = 0
   let framed = try outline.prepare p data 2
   store data 0 (u32 2)
   store data 4 (u32 framed.end)
-  assert framed.end == single.end + 2 && !outline.validcollection data
+  assert framed.end == single.end + 2 && outline.shapecount data == 0
   let a = try outline.prepare p data 3
   let b = try outline.prepare p data a.end
   store data 0 (u32 3)
   store data 4 (u32 a.end)
   store data 8 (u32 b.end)
-  assert outline.validcollection data
-  assert !outline.validcollection data[0..1023]
-  for n in 0..2 {
+  assert outline.shapecount data == 2
+  assert outline.shapecount data[0..1023] == 0
+  for n in 0..3 {
     store data 0 (u32 n)
-    assert !outline.validcollection data
+    assert outline.shapecount data == 0
   }
-  store data 0 (u32 257)
-  assert !outline.validcollection data
+  for n in 257..9728 {
+    store data 0 (u32 n)
+    assert outline.shapecount data == 0
+  }
   store data 0 (u32 3)
   for end in a.end - 1..a.end + 2 {
     store data 4 (u32 end)
-    assert outline.validcollection data == (end == a.end)
+    assert outline.shapecount data == (if end == a.end then u32 2 else u32 0)
   }
   store data 4 (u32 a.end)
   store data 8 (u32 a.end)
-  assert !outline.validcollection data
+  assert outline.shapecount data == 0
   store data 8 (u32 0xFFFFFFFF)
-  assert !outline.validcollection data
+  assert outline.shapecount data == 0
   store data 8 (u32 b.end)
   data[1023] = 1
-  assert !outline.validcollection data
+  assert outline.shapecount data == 0
   data[1023] = 0
   let first = a.first + int (load u32 data (4 * a.first) >> 9)
   let offset = b.first - a.first
   store data (4 * first) (u32 (16 + (offset + 2) / 3 * 3))
-  assert !outline.validcollection data
+  assert outline.shapecount data == 0
+  data = arr 1024 byte
+  for band in 0..16 { store data (4 * band) (u32 19 << 9) }
+  assert outline.shapecount data == 1
 }
 
 -- What stops's texts are made of, as hex with a space between: a

@@ -973,13 +973,16 @@ acknowledgement. A reachable but unused set costs no allocation or traffic.
    before reading offsets. Require strictly increasing ranges, exact band
    consumption within each slice and canonical final padding. Reject
    cross-shape references, extra rows and out-of-range indices.
-2. Validate geometry once per immutable entry. Share one binding and
-   upload for identical content and descriptor. Keep independent sender
-   holds, slot and byte charges. Check ownership, kind and index before
+2. Validate geometry once per immutable entry. Store the drawing count
+   and one start offset per drawing. A singleton has count 1 and start
+   0. An explicit directory contributes its first N offsets. Discard
+   the final end after validation. Share one binding and upload for
+   identical content and descriptor. Keep independent sender holds,
+   slot and byte charges. Check ownership, kind and index before
    replacing a node. Drop the temporary geometry mapping after upload.
 3. Resolve the offset when placing a row. Snapshot the binding and offset
    together so an old frame survives sender departure and slot reuse.
-   Retire through ordinary last release and last use. The directory
+   Retire through ordinary last release and last use. The start table
    occupies the same metadata area as a colour font's base glyph bitset.
    The u32 offset fits beside the i32 resource index in each placed row.
 
@@ -988,7 +991,7 @@ flowchart LR
     A["Sender A"] -->|"Hash and charge"| R["One verified collection"]
     B["Sender B"] -->|"Same hash and descriptor, separate charge"| R
     R -->|"One upload"| T["Texture"]
-    R -->|"Checked index 1"| S["Placed row with first word"]
+    R -->|"Index below count selects start"| S["Placed row with first word"]
     T -->|"Binding for this frame"| S
     S -->|"Rectangle, ink, binding and offset"| P["paint.contour"]
 ```

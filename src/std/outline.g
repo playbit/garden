@@ -188,29 +188,25 @@ fn prepare path ref Path, words view byte, first int -> opt Prepared = {
   Some Prepared { b, first, first + end }
 }
 
--- A singleton starts with a band header (at least 19 << 9), with
--- its first word implicitly at zero. Two or more drawings start with
--- absolute offsets. The first offset is also the directory length.
-fn firstword data str -> int = {
-  let prefix = load u32 data 0
-  if prefix >> 9 >= 19 then 0 else int prefix
-}
-
-fn validcollection data str -> bool = {
-  if data.len < WIDTH * 4 || data.len > COLLECTION_ROWS * WIDTH * 4 || data.len % (WIDTH * 4) != 0 then return false
+-- The number of drawings in a verified resource, zero if invalid.
+-- A singleton starts with its first band header (at least 19 << 9).
+-- Otherwise the first word is the length of an absolute directory.
+fn shapecount data str -> u32 = {
+  if data.len < WIDTH * 4 || data.len > COLLECTION_ROWS * WIDTH * 4 || data.len % (WIDTH * 4) != 0 then return 0
   let words = data.len / 4
-  let directory = firstword data
-  if directory == 0 then return valid data
-  if directory < 3 || directory > MAX_SHAPES + 1 || directory > words then return false
+  let prefix = load u32 data 0
+  if prefix >> 9 >= 19 then return if valid data then 1 else 0
+  let directory = int prefix
+  if directory < 3 || directory > MAX_SHAPES + 1 || directory > words then return 0
   var first = directory
   for i in 1..directory {
     let end = int (load u32 data (i * 4))
-    if end <= first || end > words || !bands data[first * 4..end * 4] false then return false
+    if end <= first || end > words || !bands data[first * 4..end * 4] false then return 0
     first = end
   }
-  if words - first >= WIDTH then return false
-  for i in first..words { if load u32 data (i * 4) != 0 then return false }
-  true
+  if words - first >= WIDTH then return 0
+  for i in first..words { if load u32 data (i * 4) != 0 then return 0 }
+  prefix - 1
 }
 
 -- An individual drawing occupies whole rows. Within an explicit
