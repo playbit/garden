@@ -1058,6 +1058,11 @@ def bad_bindings(peer):
     args = b"\x01fn main = @f" + b" { }" * 8000 + b"\n"
     entry = group(member(b"main", args, (b"f", digest(callee))))
     reject("too many visible bindings", entry, args, callee, params)
+    for last in (b"for _ in 0..1 { }", b"let _ = 0"):
+        full = b"\x01fn main = {\n" + b"  let _ = 0\n" * 4095 + b"  " + last + b"\n}\n"
+        entry = group(member(b"main", full))
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, full),
+                      0, "too many visible bindings")
     long_word = b"\x01fn main = channel " + b"x" * 585 + b"\n"
     reject("unresolved source name", group(member(b"main", long_word)), long_word)
     shadow = b"\x01fn nop = nop ()\n"
@@ -1087,6 +1092,36 @@ def bad_bindings(peer):
         source = b"\x01fn main = @consume " + braces + b"\n"
         entry = group(member(b"main", source, (b"consume", digest(consumer))))
         reject("expected an explicit construction type", entry, source, consumer, consume, rec_group, record)
+    tick = b"\x01type Tick = int\n"
+    group_tick = group(member(b"Tick", tick))
+    beat = b"\x01type Beat = point @Tick\n"
+    group_beat = group(member(b"Beat", beat, (b"Tick", digest(group_tick))))
+    for actual, target in ((b"Beat", b"Tick"), (b"Tick", b"Beat")):
+        text = b"\x01fn main n @" + actual + b" = {\n  var dst = arr 2 @" + target + b"\n  dst[0] = n\n}\n"
+        entry = group(member(b"main", text, (b"Beat", digest(group_beat)), (b"Tick", digest(group_tick))))
+        packet = lex.unit(entry, text, group_beat, beat, group_tick, tick)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
+    position = b"\x01type Pos = int\n"
+    group_pos = group(member(b"Pos", position))
+    text = b"\x01fn main n int = {\n  var dst = arr 2 @Pos\n  dst[0] = n\n}\n"
+    entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
+    packet = lex.unit(entry, text, group_pos, position)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
+    for source, reason in (
+            (b'fn main x opt wchan int = {\n  var dst = arr 1 opt cap Channel\n  dst[0] = x\n}', "incompatible assignment"),
+            (b'fn main x opt rchan int = {\n  var dst = arr 1 opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
+            (b'fn main x opt opt cap Memory = {\n  var dst = arr 1 opt opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
+            (b'fn main = { for i in 0..2 { } }', "unused loop variable"),
+            (b'fn main i int = { for i in 0..2 { let _ = i } }', "name already bound"),
+            (b'fn main = {\n  let r = 0..2\n  for i in r { let _ = i }\n}', "a range is not a value"),
+            (b'fn main x str = { x[0] = 1 }', "element is read-only"),
+            (b'fn main x arr 2 int = { x[0] = 1 }', "element is read-only"),
+            (b'fn main x arr 2 byte = {\n  var y = x\n  y[0] = true\n}', "incompatible assignment"),
+            (b'fn main x byte = { for i in 0..x { let _ = i } }', "range needs int endpoints")):
+        text = b"\x01" + source + b"\n"
+        entry = group(member(b"main", text))
+        packet = lex.unit(entry, text)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     for signature, call, reason in (
             (b"x T, y T", b"1 x", "incompatible argument"),
             (b"x T, y T", b"true x", "incompatible argument"),
@@ -1272,6 +1307,16 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    source = b"\x01fn main b @Bag = {\n  var dst = arr 1 opt view byte\n  dst[0] = b.old\n}\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    helper = b"\x01fn store dst view view byte, src slice arr 2 byte = { dst[0] = src[0] }\n"
+    callee = group(member(b"store", helper))
+    source = b"\x01fn main = {\n  var dst = buffer view byte\n  let xs = arr 1 arr 2 byte\n  @store dst xs\n}\n"
+    entry = group(member(b"main", source, (b"store", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "cannot write through a slice")
     for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"),
                        (b"opt opt view T", b"b.old"), (b"T", b"b.old[0..2]")):
         helper = b"\x01fn fill v " + param + b" = { }\n"
@@ -1503,6 +1548,8 @@ def instances(peer):
     hashed_instances = 0
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
+        (tree / "sys").mkdir()
+        (tree / "sys/runtime.g").write_text(test.STOCK)
         for label, source in (
                 ("erased_limit", f"""type Count = int
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
@@ -1520,6 +1567,38 @@ fn main x Count = { wrap x; wrap 1 }"""),
                 ("direct_alias", """type Count = int
 fn save x T = { }
 fn main x Count = { save x; save 1 }"""),
+                ("copy", """fn main data arr 31 byte = {
+  var dst = data
+  sys.runtime.memcpy dst "abcdefghijklmnopqrstuvwxyz12345"
+  sys.runtime.memset dst 0
+}"""),
+                ("store_point", """type Tick = int
+type Beat = point Tick
+fn store dst view int, x Beat = { dst[0] = x }
+fn main x Beat = { var a = arr 2 int; store a x }"""),
+                ("store_named_option", """type Maybe = opt byte
+fn store dst view Maybe = { dst[0] = 1 }
+fn main = { var a = arr 2 Maybe; store a }"""),
+                ("store_option", """type Pos = int
+fn store dst view opt int, x Pos = { dst[0] = x }
+fn main x Pos = { var a = arr 2 opt int; store a x }"""),
+                ("loop_named", """type Pos = int
+fn update dst view int, n Pos = { for i in 0..n { dst[i] = n } }
+fn main n Pos = { var dst = arr 2 int; update dst n }"""),
+                ("loop_blank", "fn main = { for _ in 0..3 { } }"),
+                ("range_binding", "fn take x T = { }\nfn main = take (0..1)"),
+                ("source_scope", "fn draft = {\n" + "  let _ = 0\n" * 4096 + "}\nfn main = { let _ = sourceof draft }"),
+                ("scope_limit", "fn main x int = {\n" + "  let _ = 0\n" * 4093 + "  for _ in 0..x { }\n}"),
+                ("store_cap", "fn main x cap Memory = { var dst = arr 1 opt cap Any; dst[0] = x }"),
+                ("store_opt_cap", "fn main x opt cap Memory = { var dst = arr 1 opt cap Any; dst[0] = x }"),
+                ("store_send", "fn main x wchan int = { var dst = arr 1 opt cap Channel; dst[0] = x }"),
+                ("store_receive", "fn main x rchan int = { var dst = arr 1 opt cap Any; dst[0] = x }"),
+                ("loop_scope", """fn main data arr 2 int = {
+  var dst = data
+  for i in 0..dst.len { for j in 0..i { dst[j] = i } }
+  let i = 1
+  dst[i] = 0
+}"""),
                 ("source_a", """-- first
 fn draft = { }
 fn main = { let _ = sourceof draft }"""),
@@ -1538,6 +1617,8 @@ type Back = opt link Node
 type Row = rec prev Back
 fn save x T = { }
 fn main = { let xs = arr 1 Back; save xs[0]; let row = Row { }; save row.prev }"""),
+                ("assign_slice", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { var dst = arr 1 slice byte; dst[0] = b.old[0..2] }"""),
                 ("slice_context", """type Bag = rec old arr 4 byte deprecated
 type Shown T = rec s slice T
 fn main b Bag = { let x = Shown { s = { b.old[0..2] } }; let _ = x.s.len }"""),
@@ -1818,6 +1899,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
+                                     "range_binding", "copy", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])

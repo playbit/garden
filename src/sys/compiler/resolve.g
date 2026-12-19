@@ -11,11 +11,13 @@ type Cursor = rec
   parameter u32,
   next u32
 
+const LOCALS int = 4096
+
 type Scope = rec
   memory cap Memory,
   refs view u32 in memory,
-  locals arr 4096 u32,
-  values arr 4096 u32,
+  locals arr LOCALS u32,
+  values arr LOCALS u32,
   count int,
   top int,
   current u32,

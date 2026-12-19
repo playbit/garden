@@ -90,8 +90,16 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         hash.put g 5
         hash.put g (if tree.input.tokens[int n.token].kind == lex.True then 1 else 0)
       }
-      parse.Index | parse.Range => {
-        hash.put g (if n.kind == parse.Index then 13 else 14)
+      parse.Field => {
+        if calls[int step.id] == 0 then {
+          types.fail t "unsupported field in code hash"
+          return
+        }
+        hash.put g 12
+        top = instance.save work top Step { n.a, false }
+      }
+      parse.Index | parse.Range | parse.For | parse.Assign => {
+        hash.put g (if n.kind == parse.Index then 13 else if n.kind == parse.Range then 14 else if n.kind == parse.For then 35 else 37)
         top = instance.save work top Step { n.b, false }
         top = instance.save work top Step { n.a, false }
       }
