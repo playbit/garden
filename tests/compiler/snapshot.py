@@ -1424,6 +1424,9 @@ def bad_bindings(peer):
     for name in (b"memsize", b"print", b"drop", b"byte", b"arr", b"prog", b"bool", b"Some"):
         compare_site(b"fn main = { let _ = binary " + name + b" }")
         compare_site(b"fn main = { let _ = " + name + b" }")
+    compare_site(b"fn main = { let _ = binary @helper }", b"fn helper = { }\n")
+    compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
     compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
     compare_site(b"fn main x str = { let _ = binary x.len }")
     compare_site(b"fn main x str = { let _ = binary x.memsize }")
@@ -2370,10 +2373,13 @@ def bad_bindings(peer):
             (b"child", b"fn child x ref int = { }", b"prog", "invalid program argument"),
             (b"child", b"fn child -> int = 1", b"prog", "no result"),
             (b"PIN", b"const PIN int = 1", b"sourceof", "sourceof needs a function or type"),
-            (b"pin", b'const pin str = "' + b"1" * 64 + b'"', b"binary", "binary needs a named string"),
+            (b"pin", b'const pin str = "' + b"1" * 64 + b'"', b"binary", "expected a string constant"),
             (b"PIN", b"const PIN int = 1", b"binary", "binary needs a named string"),
             (b"PIN", b'const PIN str = "' + b"0" * 64 + b'"', b"binary", "invalid binary digest"),
             (b"PIN", b'const PIN str = "' + b"F" * 64 + b'"', b"binary", "invalid binary digest")):
+        if op == b"binary":
+            compare_site(b"fn main = { let _ = binary @" + name + b" }", decl + b"\n", reason)
+            continue
         text = b"\x01" + decl + b"\n"
         target = group(member(name, text))
         source = b"\x01fn main = { let _ = " + op + b" @" + name + b" }\n"

@@ -1306,7 +1306,11 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   let arg = types.operand tree args
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
-    if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
+    types.fail t "expected one declaration name"
+    return 0
+  }
+  if lex.same word "binary" && !string_constant tree arg then {
+    types.reject t 10 "binary needs a named string constant"
     return 0
   }
   if index < 0 then {
@@ -1331,16 +1335,11 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return types.intern t types.Prog boot 0
   }
   if lex.same word "binary" then {
-    if !string_constant tree arg || !lex.upper (types.spelling tree decl)[0] then {
-      types.fail t "binary needs a named string constant"
-      return 0
-    }
     if s.definitions[index].mark == 0 then {
-      let _ = string_type t tree decl
       if let pin = reach.pin (types.spelling tree tree.nodes[int decl.b]) then {
         push pins pin
         s.definitions[index].mark = u32 pins.len
-      } else types.fail t "invalid binary digest"
+      } else types.reject t 10 "invalid binary digest"
     }
   } else if decl.kind != parse.Type && (decl.kind != parse.Function || decl.c == 0) then {
     types.fail t "sourceof needs a function or type"
@@ -2395,6 +2394,47 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
 -- A reference already denotes the borrowed value.
 -- The old value determines the integer restriction, even
 -- when only the replacement binds T. Check both operands first.
+-- Both ordinary values and named digest operands use this lookup.
+-- Only a global or persistent name denotes storage.
+fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, calls ref buffer u32, access ref Access -> u32 = {
+  let slot = tree.refs[int n.token]
+  if slot == 0 then {
+    let word = types.spelling tree n
+    if lex.same word "None" then {
+      if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
+      return context
+    }
+    if resolve.builtin word then types.reject t 15 "a function is not a value" else types.reject t 7 "unresolved name"
+    return 0
+  }
+  let index = types.member tree.definitions (slot - 1)
+  let data = tree.nodes[int tree.definitions[index].node]
+  if data.kind == parse.Type && slot == data.token + 1 then {
+    types.reject t 8 "a type is not a value"
+    return 0
+  }
+  if data.kind == parse.Function then {
+    types.reject t 15 "a function is not a value"
+    return 0
+  }
+  if data.kind == parse.Global || data.kind == parse.Persist then {
+    access.place = true
+    access.persistent = data.kind == parse.Persist
+    access.writable = true
+    return field_type t tree data 0
+  }
+  if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
+    if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "a unit must follow a number"
+    return field_type t tree data 0
+  }
+  if byte_constant tree data then {
+    if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
+    return string_type t tree data
+  }
+  construct t tree frame n context
+  constructed q t tree frame calls
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
@@ -2439,35 +2479,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       match n.kind {
         parse.Name => {
           let slot = tree.refs[int n.token]
-          if slot == 0 && lex.same (types.spelling tree n) "None" then {
-            if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
-            value = context
-          } else if slot == 0 then {
-            if resolve.builtin (types.spelling tree n) then types.reject t 15 "a function is not a value" else types.reject t 7 "unresolved name"
-            return
-          } else if slot < 0x80000000 then {
-            let index = types.member tree.definitions (slot - 1)
-            let data = tree.nodes[int tree.definitions[index].node]
-            if data.kind == parse.Function then {
-              types.reject t 15 "a function is not a value"
-              return
-            }
-            if data.kind == parse.Global || data.kind == parse.Persist then {
-              value = field_type t tree data 0
-              place = Rooted
-              access.place = true
-              access.persistent = data.kind == parse.Persist
-              access.writable = true
-            } else if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
-              if !lex.upper (types.spelling tree data)[0] then types.fail t "a unit must follow a number"
-              value = field_type t tree data 0
-            } else if byte_constant tree data then {
-              if !lex.upper (types.spelling tree data)[0] then types.fail t "expected a string constant"
-              value = string_type t tree data
-            } else {
-              construct t tree frame n context
-              value = constructed q t tree frame calls
-            }
+          if slot < 0x80000000 then {
+            value = named_value q t tree frame n context calls access
+            if access.place then place = Rooted
           } else {
             let at_slot = local_slot tree locals[0..count] n
             if at_slot < 0 then {
@@ -2637,16 +2651,17 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
-          let arg = tree.nodes[int n.b]
-          let value_pin = lex.same word "binary" && arg.kind == parse.Name && arg.next == 0 && fold.declaration tree arg < 0
-          if head.kind == parse.Name && token == 0 && (value_pin || lex.same word "bedrock") then {
-            if !value_pin then foundation_site t tree fnc decl frame.node n.b
+          if head.kind == parse.Name && token == 0 && (lex.same word "binary" || lex.same word "bedrock") then {
+            if lex.same word "binary" then {
+              let arg = types.operand tree n.b
+              if n.b == 0 || arg.kind != parse.Name || arg.next != 0 then types.reject t 8 "binary needs a named string constant"
+            } else foundation_site t tree fnc decl frame.node n.b
             if t.error.len != 0 then return
             id = n.b
             context = 0
             depth = save stack depth frame
             continue
-          } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "binary" || lex.same word "sourceof") then {
+          } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "sourceof") then {
             value = operand pins s t tree word n.b
             if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
               let member = fold.declaration tree tree.nodes[int n.b]
@@ -3195,8 +3210,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            types.reject t 10 "binary needs a named string constant"
-            return
+            value = operand pins s t tree word n.b
+            access = Access { }
+            continue
           }
           if lex.same word "bedrock" then {
             foundation_digest t tree n.b
