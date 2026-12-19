@@ -1391,6 +1391,12 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024)
 
     for name, decl, call, reason in (
+            (b"std.replica.adapt", b"fn adapt input rchan int -> rchan int",
+             b'let _ = @std.replica.adapt 1', "wrong builtin signature"),
+            (b"std.kvts.next", b"fn next dst str -> int, int",
+             b'let _, _ = @std.kvts.next "x"', "wrong builtin signature"),
+            (b"std.space.write", b"fn write space cap Space, block int, bytes str -> int",
+             b'let _ = @std.space.write 1 2 "x"', "wrong builtin signature"),
             (b"std.display.present", b"fn present d cap Display, k int -> bool",
              b'let _ = @std.display.present 0 0', "wrong builtin signature"),
             (b"std.input.caret", b"fn caret d cap Input, x int -> bool",
@@ -2807,7 +2813,8 @@ def instances(peer):
         (tree / "sys").mkdir()
         (tree / "std").mkdir()
         (tree / "std.g").write_text("fn blit dst view byte, src str\n")
-        for device in ("mailbox", "input", "display", "atomic", "clipboard/device", "crypto"):
+        for device in ("mailbox", "input", "display", "atomic", "clipboard/device", "crypto",
+                       "binary_cache", "space", "replica", "kvts"):
             path = Path("std", device + ".g")
             (tree / path).parent.mkdir(exist_ok=True)
             (tree / path).write_bytes((Path("src") / path).read_bytes())
@@ -2984,6 +2991,53 @@ fn main m cap Mailbox = {
 }"""),
                 ("device_letter", """fn pair x T, m cap Mailbox -> wchan T, rchan T = std.mailbox.split T m
 fn main m cap Mailbox = { let _, _ = pair 1 m }"""),
+                ("space_io", """fn main grant cap Space = {
+  var space = grant
+  var page = arr 128 byte
+  let _ = std.space.read space 0 page
+  let _ = std.space.write space 1 page
+}"""),
+                ("cache_io", """fn main key arr 32 byte = {
+  let n, m = std.binary_cache.read key
+  var binary = try m
+  var assets = memcreate 4096
+  let _ = std.binary_cache.assets binary n assets 0
+}"""),
+                ("replica_owner", """fn main stream rchan std.replica.Boot = {
+  let _ = std.replica.adapt stream
+  var dst = arr 32 byte
+  let _ = std.replica.open "key" dst true
+  let _, gen = std.replica.root "id" dst
+  let tx, _ = channel arr byte
+  var port = tx
+  let _ = std.replica.publish port gen dst
+  let _ = std.replica.limits "budget"
+  let _ = std.replica.flush ()
+  let _ = std.replica.retire "id"
+  let _ = std.replica.read "key" dst
+  let _ = std.replica.write "key" dst
+  let _, _ = std.replica.usage "key"
+}"""),
+                ("replica_grant", """fn main grant cap Space = {
+  var space = grant
+  var dst = arr 32 byte
+  let _ = std.replica.selected space dst
+  let _ = std.kvts.selected space dst true
+  std.replica.unwatch ()
+  let _ = std.replica.identify space
+}"""),
+                ("replica_restrict", "fn main grant cap Space = { let _ = std.replica.restrict grant }"),
+                ("kvts_ops", """fn main = {
+  var dst = arr 32 byte
+  let _ = std.kvts.reset "key"
+  let _ = std.kvts.insert "key"
+  let _ = std.kvts.begin false
+  let _ = std.kvts.feed dst
+  let _, _ = std.kvts.next dst
+  let _ = std.kvts.pull "id"
+  let _ = std.kvts.snapshot "id" true
+  std.kvts.cancel ()
+}"""),
                 ("device_frames", """fn main d cap Display = {
   if let pixels = std.display.map d 0 then pixels[0] = 0
   let _ = std.display.present d 0
@@ -4138,6 +4192,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
                                      "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
+                                     "space_io", "cache_io", "replica_owner", "replica_grant", "replica_restrict", "kvts_ops",
                                      "device_frames", "device_input", "device_clipboard", "device_crypto",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",

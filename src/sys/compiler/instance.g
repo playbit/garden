@@ -3247,10 +3247,89 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
   calls[decl] = u32 (index + 1)
 }
 
+fn storage_builtin name str -> bool = belongs name "std.replica." || belongs name "std.kvts." || belongs name "std.space." || belongs name "std.binary_cache."
+
+-- Most space and replication operations report a status or
+-- byte count first. Some calls also return a generation or length.
+fn storage_signature t ref types.Table, tree ref types.Source, word str, signature u32 -> u32 = {
+  if lex.same word "std.replica.unwatch" || lex.same word "std.kvts.cancel" then return types.intern t types.Function 0 0
+  let integer = types.intern t types.Int 0 0
+  let boolean = types.intern t types.Bool 0 0
+  let octet = types.intern t types.Byte 0 0
+  let bytes = types.intern t types.Slice octet 0
+  let dst = types.intern t types.View octet 0
+  let space = types.intern t types.Cap (types.capability "Space") 0
+  var args = buffer 4 u32
+  var results = buffer 2 u32
+  push results integer
+  if lex.same word "std.kvts.reset" || lex.same word "std.kvts.insert" || lex.same word "std.kvts.feed" || lex.same word "std.kvts.pull" || lex.same word "std.replica.limits" || lex.same word "std.replica.retire" then push args bytes else if lex.same word "std.kvts.begin" then push args boolean else if lex.same word "std.kvts.next" then {
+    push args dst
+    push results integer
+  } else if lex.same word "std.kvts.snapshot" || lex.same word "std.kvts.selected" then {
+    if lex.same word "std.kvts.selected" then push args (types.intern t types.Ref space 0)
+    push args bytes
+    push args boolean
+  } else if lex.same word "std.replica.selected" then {
+    push args (types.intern t types.Ref space 0)
+    push args dst
+  } else if lex.same word "std.replica.adapt" then {
+    let channel = t.items[int t.items[int signature].a].a
+    let input = t.items[int channel]
+    if input.kind != types.Receive then return 0
+    let boot = t.items[int input.a]
+    if boot.kind != types.Named && boot.kind != types.Alias || boot.b != 0 then return 0
+    let d = tree.definitions[types.member tree.definitions tree.nodes[int boot.a].token]
+    if !lex.same tree.input.source[d.name..d.end] "std.replica.Boot" then return 0
+    push args channel
+    results[0] = channel
+  } else if lex.same word "std.replica.restrict" || lex.same word "std.replica.identify" then {
+    push args space
+    let item = if lex.same word "std.replica.restrict" then space else types.intern t types.Fixed octet 16
+    results[0] = types.intern t types.Optional item 0
+  } else if lex.same word "std.replica.root" || lex.same word "std.replica.read" || lex.same word "std.replica.open" then {
+    push args bytes
+    push args dst
+    if lex.same word "std.replica.root" then push results (types.intern t types.U64 0 0)
+    if lex.same word "std.replica.open" then push args boolean
+  } else if lex.same word "std.replica.write" then {
+    push args bytes
+    push args bytes
+  } else if lex.same word "std.replica.usage" then {
+    push args bytes
+    push results integer
+  } else if lex.same word "std.replica.publish" then {
+    let port = types.intern t types.Send (types.intern t types.Array octet 0) 0
+    push args (types.intern t types.Ref port 0)
+    push args (types.intern t types.U64 0 0)
+    push args bytes
+  } else if lex.same word "std.space.read" || lex.same word "std.space.write" then {
+    push args (types.intern t types.Ref space 0)
+    push args integer
+    push args (if lex.same word "std.space.read" then dst else bytes)
+  } else if lex.same word "std.binary_cache.read" || lex.same word "std.binary_cache.assets" then {
+    let memory = types.intern t types.Cap (types.capability "Memory") 0
+    let optional = types.intern t types.Optional memory 0
+    if lex.same word "std.binary_cache.read" then {
+      push args (types.intern t types.Fixed octet 32)
+      push results optional
+    } else {
+      push args (types.intern t types.Ref memory 0)
+      push args integer
+      push args (types.intern t types.Ref optional 0)
+      push args integer
+    }
+  } else if !lex.same word "std.replica.flush" then {
+    types.fail t "unknown builtin declaration"
+    return 0
+  }
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
+}
+
 -- A generic printer may refer to a declaration before this checker
 -- supports calling it. Validate the families we can call.
 fn supported_device name str -> bool = {
   if lex.same name "std.blit" || lex.same name "std.clipboard.device.open" then return true
+  if storage_builtin name then return true
   belongs name "std.atomic." || belongs name "std.mailbox." || belongs name "std.display." || belongs name "std.input." || belongs name "std.crypto."
 }
 
@@ -3326,6 +3405,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       mailbox_signature t tree name[12..name.len] sig
     } else if !explicit && belongs name "std.atomic." || lex.same name "std.blit" then {
       system_signature t q.clock name
+    } else if storage_builtin name then {
+      storage_signature t tree name sig
     } else device_signature t name
     if sig != expected then {
       types.fail t "wrong builtin signature"
