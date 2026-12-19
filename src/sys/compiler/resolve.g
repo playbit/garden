@@ -1065,6 +1065,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         push_task r Visit n.b
       }
       parse.If | parse.IfLet => {
+        if n.c != 0 then push_task r Restore mark
         push_task r Visit n.c
         push_task r Restore mark
         push_task r Visit n.b

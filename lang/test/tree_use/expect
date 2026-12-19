@@ -139,8 +139,9 @@ $ fmt app.branch
 fn branch -> int = {
   if false then { } else let fs = 1
   let y = {
-    let n = lib.fs.scale 1 + lib.fs.scale 2 + lib.fs.scale 3
-    lib.fs.scale n + lib.fs.scale n + lib.fs.scale n
+    use lib.fs
+    let n = fs.scale 1 + fs.scale 2 + fs.scale 3
+    fs.scale n + fs.scale n + fs.scale n
   }
   y
 }
