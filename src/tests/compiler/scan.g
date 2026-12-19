@@ -59,9 +59,30 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
   }
 }
 
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int = {
+  use sys.compiler
+  var q = compiler.instance.Queue { }
+  let start = t.items.len
+  compiler.instance.check q t tree root
+  compiler.types.normalize t tree start
+  if t.error.len != 0 then return
+  for f in q.functions {
+    let d = tree.definitions[int f.member]
+    for c in tree.input.source[d.name..d.end] { push out c }
+    for ty in f.bindings {
+      if ty == 0 then break
+      push out 9
+      var text = compiler.describe.Text { }
+      compiler.describe.write text t tree t.items[int ty].plain
+      for c in text.bytes { push out c }
+    }
+    push out 10
+  }
+}
+
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
-fn packed_source input str, program bool, tx wchan arr byte = {
+fn packed_source input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
   var s = snapshot.create ()
   let data = input[32..input.len]
@@ -101,7 +122,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var manifest = reach.Manifest { }
   var roots = buffer compiler.shape.Root
   var declared = buffer byte
-  if program then {
+  if op != 0xffffffff then {
     let order = reach.mark s bindings parser scope source args[0..args.len]
     var types = compiler.types.create s.definitions.len
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
@@ -114,13 +135,19 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     var fields = buffer u32
     if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
     if types.error.len == 0 then compiler.shape.collect types tree fields roots
-    if types.error.len == 0 then signatures declared types tree
+    if types.error.len == 0 then {
+      if op == 0xfffffffc then instances declared types tree s.root else signatures declared types tree
+    }
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
       return
     }
   }
   try send tx (copy header[0..4])
+  if op == 0xfffffffc then {
+    sendbytes (clone tx) declared[0..declared.len]
+    return
+  }
   let links = 12 + 100 * s.definitions.len
   let spans = links + 4 * bindings.edges.len
   let base = spans + 16 * u.tokens.len
@@ -255,7 +282,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd) then packed_source bytes[4..n] (op == 0xfffffffd) (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

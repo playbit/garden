@@ -1059,6 +1059,73 @@ def bad_bindings(peer):
         source = b"\x01fn main = @consume " + braces + b"\n"
         entry = group(member(b"main", source, (b"consume", digest(consumer))))
         reject("expected an explicit construction type", entry, source, consumer, consume, rec_group, record)
+    for signature, call, reason in (
+            (b"x T, y T", b"1 x", "incompatible argument"),
+            (b"x T, y T", b"true x", "incompatible argument"),
+            (b"x T", b"x x", "wrong number of arguments")):
+        helper = b"\x01fn take " + signature + b" = { }\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main x u32 = @take " + call + b"\n"
+        entry = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for signature, main, reason in (
+            (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
+            (b"x T = { }", b" = { x => @take 1 }", "parameterized block outside call"),
+            (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
+            (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
+            (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
+            (b"x T -> T = x", b" = @take true", "discarded result"),
+            (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
+            (b"x ref T = { }", b" = @take 1", "incompatible argument"),
+            (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
+            (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
+            (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
+            (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
+        helper = b"\x01fn take " + signature + b"\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main" + main + b"\n"
+        entry = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    user = b"\x01type User = rec age int deprecated\n"
+    person = group(member(b"User", user))
+    for param in (b"ref int", b"ref T", b"opt ref T"):
+        helper = b"\x01fn take x " + param + b" = { }\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main u @User = {\n  var v = u\n  @take v.age\n}\n"
+        root = group(member(b"main", source, (b"User", digest(person)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, person, user, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+
+    count = b"\x01type Count = int\n"
+    quantity = group(member(b"Count", count))
+    for kind in (b"ref", b"opt ref"):
+        ref = b"\x01type Handle = " + kind + b" @Count\n"
+        handle = group(member(b"Handle", ref, (b"Count", digest(quantity))))
+        helper = b"\x01fn take x @Handle = { }\n"
+        callee = group(member(b"take", helper, (b"Handle", digest(handle))))
+        source = b"\x01fn main x @Count = {\n  var y = x\n  @take y\n}\n"
+        root = group(member(b"main", source, (b"Count", digest(quantity)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, quantity, count, handle, ref, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "incompatible argument")
+    record = b"\x01type Bag = rec old buffer int deprecated\n"
+    bag = group(member(b"Bag", record))
+    helper = b"\x01fn returned b ref @Bag -> view int = { b.old }\n"
+    callee = group(member(b"returned", helper, (b"Bag", digest(bag))))
+    source = b"\x01fn main b @Bag = {\n  var v = b\n  let _ = @returned v\n}\n"
+    root = group(member(b"main", source, (b"Bag", digest(bag)), (b"returned", digest(callee))))
+    packet = lex.unit(root, source, bag, record, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+    record = b"\x01type Data = rec memory cap Memory, cells view byte in memory\n"
+    data_type = group(member(b"Data", record))
+    helper = b"\x01fn take x ref T = { }\n"
+    callee = group(member(b"take", helper))
+    for field in (b"memory", b"cells"):
+        source = b"\x01fn main d @Data = {\n  var x = d\n  @take x." + field + b"\n}\n"
+        root = group(member(b"main", source, (b"Data", digest(data_type)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, data_type, record, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "field only set at construction")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1071,7 +1138,106 @@ def bad_bindings(peer):
         reject("disconnected source group", selector, pair, a, b)
 
 
+def instances(peer):
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for label, source in (
+                ("context", """fn second x T, y T -> T = y
+fn identity x T -> T = x
+fn main x u32 = { let a = second x 1; let _ = identity a; let _ = identity x; let _ = identity true }"""),
+                ("forward", """fn save x = { }
+fn wrap x T = save x
+fn main = { wrap true; wrap 1; wrap false }"""),
+                ("record", """type Pair A B = rec a A, b B
+fn first p Pair A B -> A = p.a
+fn use_value x T = { }
+fn main p Pair bool int = use_value (first p)"""),
+                ("array", """fn inner data arr 3 T = { }
+fn outer x T = inner x
+fn main x arr 3 byte = outer x"""),
+                ("slice", """fn borrow xs slice T = { }
+fn main data arr 3 byte = borrow data"""),
+                ("packed_tag", """type State = enum#byte A#0 | B#1
+type Pair = rec x State, y packed State
+fn save x T = { }
+fn main p Pair = { save p.x; save p.y }"""),
+                ("number_again", """type Count = int
+fn take a T, b T = { }
+fn main x Count = take 1 x"""),
+                ("named_literal", """type Maybe = opt byte
+fn take x Maybe = { }
+fn main = take 1"""),
+                ("borrow_ref", """fn borrow xs slice T = { }
+fn edit xs view T = { }
+fn relay xs ref arr 3 byte = { borrow xs; edit xs }
+fn main data arr 3 byte = { var xs = data; relay xs }"""),
+                ("result_hint", """fn zero -> T = 0
+fn take x byte = { }
+fn main = take (zero ())"""),
+                ("nested_optional", """type Maybe = opt int
+fn take x opt opt T = { }
+fn main x opt Maybe = take x"""),
+                ("deprecated_read", """type User = rec age int deprecated
+fn take x int = { }
+fn main u User = take u.age"""),
+                ("view_place", """fn take x ref T = { }
+fn relay xs view byte = take xs
+fn main xs arr 3 byte = relay xs"""),
+                ("nested_borrow", """fn take x opt opt ref T = { }
+fn edit x opt opt ref int = { }
+fn main = { var y = 1; take y; edit y }"""),
+                ("block_projection", """type Item = rec x arr 3 byte
+type Bag = rec old Item deprecated
+fn fill x view byte = { }
+fn main b Bag = fill ({ b.old }).x"""),
+                ("named_optional", """type Maybe = opt int
+fn take x opt T = { }
+fn main x Maybe = take x"""),
+                ("reference", """fn take x ref T = { }
+fn write x ref int = { }
+fn maybe x opt ref T = { }
+fn main x int = { var y = x; take y; write y; maybe y }"""),
+                ("reference_field", """type Box = rec x int
+fn take x ref T = { }
+fn borrow val ref Box = take val.x
+fn main x Box = { var y = x; borrow y }"""),
+                ("capability", """fn take x cap Any = { }
+fn main x cap Memory = take x"""),
+                ("channel_capability", """fn take x cap Channel = { }
+fn main x wchan int = take x"""),
+                ("optional_capability", """fn take x opt cap Any = { }
+fn main x opt cap Memory = take x"""),
+                ("optional", """fn maybe value opt T = { }
+fn main a int = { maybe a; maybe true }"""),
+                ("nominal", """type Point = rec x int
+type Size = rec x int
+type View = rec position Point, size Size
+fn save x T = { }
+fn main view View = { save view.position; save view.size }"""),
+                ("return_option", """fn wrap x T -> opt T = x
+fn main = { let _ = wrap 1 }"""),
+                ("discard_int", """fn id x T -> T = x
+fn main = id 1"""),
+                ("float_hint", """fn take x T, y T = { }
+fn main x f32 = take x 1"""),
+                ("named_hint", """type Count = u32
+fn take x T, y T = { }
+fn main x Count = take x 1"""),
+                ("option_hint", """fn take x T, y opt T = { }
+fn main x u32 = take x 1"""),
+                ("shadow", """fn save x T = { }
+fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
+            (tree / "probe.g").write_text(source + "\n")
+            output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--instances"])
+            expected, pack = output.split(b"\0", 1)
+            root, data, _, _ = unpack(pack)
+            actual = test.exchange(peer, struct.pack("<I", 0xfffffffc) + root + data, 1 << 20)
+            assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
+            print(label, len(expected.splitlines()), "function instances")
+
+
 def check(peer, cases):
+    instances(peer)
     bad_bindings(peer)
     namespace_limits(peer)
     for key, name, (root, data, expected, manifest) in cases:

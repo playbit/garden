@@ -106,7 +106,24 @@ static int manifest(struct checker* ck) {
     return putchar(0) != EOF && !ferror(stdout);
 }
 
-static int pack(struct graph* g, const char* name) {
+/* Instance numbers and discovery order are local to the checker. */
+static void instances(struct checker* ck) {
+    for (uint32_t i = 1; i < ck->gnode_count; i++) {
+        const struct gnode* node = &ck->gnodes[i];
+        if (node->kind != G_FN)
+            continue;
+        char name[DEF_STR_MAX];
+        fputs(def_str(ck, node->def, name), stdout);
+        for (uint32_t j = 0; j < ck->defs[node->def].nvars; j++) {
+            char text[TYPE_STR_MAX];
+            printf("\t%s", type_str(ck, node->bindings[j], text));
+        }
+        putchar('\n');
+    }
+    putchar(0);
+}
+
+static int pack(struct graph* g, const char* name, int calls) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
         return 1;
@@ -118,6 +135,8 @@ static int pack(struct graph* g, const char* name) {
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
         return graph_end(g, 1);
+    if (calls)
+        instances(g->ck);
     uint8_t  boot[32];
     uint32_t type = type_plain(g->ck, program_arg(g->ck, g->ck->root));
     if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
@@ -137,7 +156,7 @@ static int pack(struct graph* g, const char* name) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3)
+    if (argc != 3 && (argc != 4 || strcmp(argv[3], "--instances")))
         return 2;
     static struct kv    store;
     static struct graph g;
@@ -148,7 +167,7 @@ int main(int argc, char** argv) {
         return 2;
     graph_attach(&g, &store, work, 1, &out, &err);
     int status = graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
-              || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2]);
+              || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2], argc == 4);
     free(blocks);
     free(work);
     return status || fclose(stdout);

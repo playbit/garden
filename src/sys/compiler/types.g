@@ -11,6 +11,7 @@ type Source = rec
 
 type Type = rec
   kind Kind,
+  variable bool,
   a u32,
   b u32,
   next u32,
@@ -51,7 +52,12 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
     return 0
   }
   id = u32 t.items.len
-  push t.items Type { kind = kind, a = a, b = b, next = t.buckets[slot] }
+  var generic = kind == Variable
+  if kind == Named || kind == Alias then generic = t.items[int b].variable else if kind != Cap && kind != Variable then {
+    generic = t.items[int a].variable
+    if kind == List || kind == Function then generic = generic || t.items[int b].variable
+  }
+  push t.items Type { kind = kind, variable = generic, a = a, b = b, next = t.buckets[slot] }
   t.buckets[slot] = id
   id
 }
@@ -287,6 +293,8 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
+    } else if f.kind == Packed && t.items[int result].kind == Named then {
+      result = packed_type t s result
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -529,12 +537,17 @@ fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
   intern t Function params results
 }
 
-fn function t ref Table, s ref Source, decl parse.Node -> u32 = {
+fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
   let start = t.items.len
   t.pattern = true
   let sig = pattern_type t s decl
   t.pattern = false
   normalize t s start
+  sig
+}
+
+fn function t ref Table, s ref Source, decl parse.Node -> u32 = {
+  let sig = declared t s decl
   if t.error.len != 0 then return 0
   t.items[int sig].plain
 }
