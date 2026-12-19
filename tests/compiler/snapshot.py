@@ -1627,6 +1627,7 @@ def bad_bindings(peer):
             (b'fn main = select { until true => { } }', "expected a clock reading"),
             (b'fn main = select {\n  until 0 => { }\n  until 1 => { }\n}', "select has more than one until case"),
             (b'fn main tx wchan byte = select { send tx true _ => { } }', "incompatible send value"),
+            (b'fn main rx rchan int = select { recv rx x => true }', "discarded result"),
             (b'fn main rx rchan int = select { recv rx x => { } }', "unused binding"),
             (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
             (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),

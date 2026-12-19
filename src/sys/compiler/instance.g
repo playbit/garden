@@ -1613,8 +1613,10 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
   if previous == 0 || previous == arm.c then {
     if previous != 0 then {
       if !frame.read || !access.range then lend t frame.expected value access
+      let statement = t.items[int frame.param].kind == types.Unit
+      if statement then discard t tree value
       for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
-      if t.items[int frame.param].kind == types.Unit then discard t tree value else join_arm t frame value literal
+      if !statement then join_arm t frame value literal
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
