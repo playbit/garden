@@ -1046,6 +1046,10 @@ def bad_bindings(peer):
              b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
             (b"std.atomic.store", b"fn store bytes view byte, off int, v T",
              b'@std.atomic.store (arr 8 byte) 0 true', "atomic operation takes an integer"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 true (u32 1)', "incompatible argument"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 (loop { }) (u32 1)', "atomic operation takes an integer"),
             (b"std.atomic.fence", b"fn fence -> int", b"@std.atomic.fence ()", "wrong builtin signature")):
         fn = b"\x01" + decl + b"\n"
         binding = group(member(name, fn))

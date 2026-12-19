@@ -1557,6 +1557,8 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- A view can make this element writable without giving
 -- a later, read-only element a binding at its root.
 -- A reference already denotes the borrowed value.
+-- The old value determines the integer restriction, even
+-- when only the replacement binds T. Check both operands first.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -2358,10 +2360,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         if value != 0 then {
           let item = t.items[int frame.param]
-          if frame.atomic && t.items[int item.a].kind == types.Variable && frame.call.bindings[0] == 0 && fold.maximum (outer t value).kind == 0 then {
-            types.fail t "atomic operation takes an integer"
-            return
-          }
+          if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
           if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
             types.fail t "incompatible argument"
             return
@@ -2401,6 +2400,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               types.fail t "unbound type variable"
               return
             }
+          }
+          if frame.atomic && frame.subject != 0 && fold.maximum (outer t frame.subject).kind == 0 then {
+            types.fail t "atomic operation takes an integer"
+            return
           }
           if !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
           access = Access { }
