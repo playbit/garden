@@ -613,7 +613,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
       parse.Prefix => {
-        if op != lex.Try && op != lex.Copy then return types.Invalid
+        if op != lex.Try && op != lex.Copy && op != lex.Ref then return types.Invalid
         id = n.a
       }
       parse.Unary | parse.Binary => {
