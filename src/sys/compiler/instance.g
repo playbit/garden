@@ -298,6 +298,7 @@ type Access = rec
   writable bool,
   deprecated bool,
   made bool,
+  length bool,
   readonly bool,
   range bool
 
@@ -642,7 +643,7 @@ const LENGTH u32 = 0xffffffff
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
-    access = Access { }
+    access = Access { length = true }
     return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
@@ -1601,15 +1602,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Assign => {
           let target = types.operand tree n.a
-          let direct = target.kind == parse.Name
-          let base = if direct then target else types.operand tree target.a
-          if !direct && (target.kind != parse.Index || tree.nodes[int target.b].kind == parse.Range || base.kind != parse.Name) then {
-            types.fail t "expected a local or indexed local"
+          if target.kind == parse.Field || target.kind == parse.Index && tree.nodes[int target.b].kind != parse.Range then {
+            depth = save stack depth frame
+            id = n.a
+            context = 0
+            continue
+          }
+          if target.kind != parse.Name then {
+            types.fail t "expected an assignment target"
             return
           }
-          let slot = tree.refs[int base.token]
-          if slot != 0 && slot < 0x80000000 then {
-            let index = types.member tree.definitions (slot - 1)
+          let index = fold.declaration tree target
+          if index >= 0 then {
             if tree.nodes[int tree.definitions[index].node].kind != parse.Global then {
               types.fail t "expected a writable global"
               return
@@ -1619,36 +1623,24 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             context = 0
             continue
           }
-          let at_slot = local_slot tree locals[0..count] base
+          let at_slot = local_slot tree locals[0..count] target
           if at_slot < 0 then {
             types.fail t "expected a local"
             return
           }
-          if direct then {
-            frame.mark = at_slot + 1
-            frame.param = locals[at_slot].ty
-            if let result_types = inferred then result_types[int n.a] = frame.param
-            context = frame.param
-            if reference t frame.param then {
-              let ty = outer t frame.param
-              context = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
-            } else if !locals[at_slot].mutable then {
-              types.fail t "immutable binding"
-              return
-            }
-            depth = save stack depth frame
-            id = n.b
-            continue
-          }
-          let ty = refined tree facts[0..narrowed] target.a locals[at_slot].ty
-          let kind = (outer t ty).kind
-          if (through t ty).kind == types.Slice || !locals[at_slot].mutable && kind != types.View && kind != types.Ref then {
-            types.fail t "element is read-only"
+          frame.mark = at_slot + 1
+          frame.param = locals[at_slot].ty
+          if let result_types = inferred then result_types[int n.a] = frame.param
+          context = frame.param
+          if reference t frame.param then {
+            let ty = outer t frame.param
+            context = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
+          } else if !locals[at_slot].mutable then {
+            types.fail t "immutable binding"
             return
           }
           depth = save stack depth frame
-          id = n.a
-          context = 0
+          id = n.b
           continue
         }
         parse.Range => {
@@ -2177,6 +2169,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Assign => {
         if frame.param == 0 then {
+          if access.length then types.fail t "expected an assignment target"
+          if access.deprecated then types.fail t "deprecated field"
+          if access.made then types.fail t "field only set at construction"
           if !access.writable then types.fail t "element is read-only"
           frame.param = value
           depth = save stack depth frame

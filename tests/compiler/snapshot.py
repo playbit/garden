@@ -1613,6 +1613,23 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"dst", digest(data))))
         packet = lex.unit(entry, source, data, glob)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for fields, body, reason in (
+            (b"n int", b"b.n = 1", "element is read-only"),
+            (b"n byte", b"var dst = b; dst.n = 256", "integer literal out of range"),
+            (b"old int deprecated", b"b.old = 1", "deprecated field"),
+            (b"old arr 2 byte deprecated", b"var x = b; x.old[0] = 1", "deprecated field"),
+            (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "expected an assignment target"),
+            (b"memory cap Memory, cells view byte in memory", b"b.cells = b.cells", "field only set at construction")):
+        record = b"\x01type Bag = rec " + fields + b"\n"
+        bag = group(member(b"Bag", record))
+        if b"; " in body:
+            body = b"{\n  " + body.replace(b"; ", b"\n  ") + b"\n}"
+        else:
+            body = b"{ " + body + b" }"
+        source = b"\x01fn main b @Bag = " + body + b"\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     # A range of a slice is a temporary. Its read-only element
     # has no binding to hold a tested handle.
     helper = b"\x01fn guard x slice opt cap Memory = { assert x[0..1][0] }\n"
@@ -2831,6 +2848,22 @@ global data arr PAGE byte
 global used int
 fn append c byte = { data[used] = c; used = used + 1 }
 fn main = { for c in "hi" { append c }; write data[0..used] }"""),
+                ("write_field", """type Item = rec n byte, items arr 2 int, len int
+fn set x ref Item = { x.n = 255; x.items[1] = 2; x.len = x.items.len }
+fn main x Item = { var y = x; set y; y.n = 0 }"""),
+                ("write_view", """type Item = rec count int
+fn set xs view Item = { xs[0].count = 1 }
+fn main = { var xs = arr 1 Item; set xs; xs[0..1][0].count = 2 }"""),
+                ("write_positions", """type First = rec value int, other int
+type Last = rec other int, value int
+fn store x ref T = { x.value = 7 }
+fn main = { var x = First { }; var y = Last { }; store x; store y }"""),
+                ("write_nested", """type Page = rec data arr 2 arr 3 byte
+global pages arr 2 Page
+fn main = { pages[0].data[1][2] = 42 }"""),
+                ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
+fn data -> ref Data = loop { }
+fn main = { (data ()).cells[0] = 1 }"""),
                 ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
                 ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
                 ("global_call", """fn identity x T -> T = x
@@ -3297,6 +3330,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
                                      "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
+                                     "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
