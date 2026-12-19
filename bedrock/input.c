@@ -401,16 +401,15 @@ static int32_t scaled(
 
 /* An input report can span reads. A button or wheel before SYN_REPORT
  * already carries the new axes. Publish them together with the record
- * under the same lock as INPUT_WRITE and the script. */
+ * under the same lock as INPUT_WRITE and the script. The caller holds
+ * it across every record of a Quartz sample. */
 static void device_record(struct device* d, struct sys_input* r) {
-    bedrock_lock();
     if (d->moved_x)
         pointer_x = scaled(d->x.value, &d->x, width, d->port, &fraction_x);
     if (d->moved_y)
         pointer_y = scaled(d->y.value, &d->y, height, d->port, &fraction_y);
     input_pointer(&r->x, &r->y);
     input_inject(r);
-    bedrock_unlock();
 }
 
 static void event(struct device* d, const struct input_event* e, uint64_t now) {
@@ -545,7 +544,9 @@ static void port_read(struct device* d, uint64_t now) {
                 continue;
             struct port_pointer p;
             memcpy(&p, d->partial, sizeof p);
+            bedrock_lock();
             port_pointer(d, &p);
+            bedrock_unlock();
         } else if (h.type == PORT_KEY) {
             if (d->have != sizeof(struct port_key))
                 continue;
@@ -565,7 +566,9 @@ static void port_read(struct device* d, uint64_t now) {
             {
                 if (r.logical == 'v' && r.value == 1)
                     r.paste_ticket = k.ticket;
+                bedrock_lock();
                 device_record(d, &r);
+                bedrock_unlock();
             }
         } else if (h.type == PORT_MARK) {
             if (d->have != sizeof(struct port_mark))
@@ -575,7 +578,9 @@ static void port_read(struct device* d, uint64_t now) {
             native_mark(&mark, now);
         } else {
             struct input_event e = { .type = h.type, .code = h.code, .value = h.value };
+            bedrock_lock();
             event(d, &e, now);
+            bedrock_unlock();
         }
         d->have = 0;
     }
@@ -596,7 +601,9 @@ static void input_read(struct device* d) {
         bedrock_die("input: a read of the device failed, or gave a part of an event");
     }
     for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
+        bedrock_lock();
         event(d, &events[k], now);
+        bedrock_unlock();
     }
 }
 
