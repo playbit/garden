@@ -205,6 +205,8 @@ type Frame = rec
 -- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
+-- A count names an uppercase constant. Units inside its
+-- initializer remain lowercase, even after a cache hit.
 fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
   var stack = buffer Frame
   var depth = 0
@@ -237,6 +239,10 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
         parse.Name | parse.Constant => {
+          if depth == 0 && n.kind == parse.Name && s.input.tokens[int n.token].kind != lex.Upper then {
+            types.fail t "expected an uppercase count constant"
+            return 0
+          }
           let index = if n.kind == parse.Constant then types.member s.definitions n.token else declaration s n
           if index < 0 then {
             types.fail t "expected an integer constant"

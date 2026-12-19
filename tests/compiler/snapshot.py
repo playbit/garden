@@ -1396,6 +1396,14 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag)), (b"fill", digest(callee))))
         packet = lex.unit(entry, source, bag, record, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    unit = b"\x01const pair int = 2\n"
+    binding = group(member(b"pair", unit))
+    for expr in (b"arr @pair byte", b"buffer @pair byte", b"arr 2 arr @pair byte"):
+        source = b"\x01fn main = { let _ = " + expr + b" }\n"
+        entry = group(member(b"main", source, (b"pair", digest(binding))))
+        packet = lex.unit(entry, source, binding, unit)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0,
+                      "expected an uppercase count constant")
     for expr, reason in (
             (b"arr int", "array needs a count"),
             (b"arr 2 cap prog0", "array element has no zero value"),
@@ -1920,6 +1928,9 @@ fn main = { let _ = arr N byte }"""),
                 ("count_folded", """const A int = 1
 const N int = A + 2
 fn main = { let _ = arr N byte }"""),
+                ("count_unit", """const triple int = 3
+const N int = 1triple
+fn main = { let _ = arr N byte }"""),
                 ("count_named", """type Count = u32
 const N Count = 3
 fn main = { let _ = arr N byte }"""),
@@ -2087,7 +2098,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
             compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
-                                     "count_named", "count_unsigned",
+                                     "count_named", "count_unsigned", "count_unit",
                                      "print_text", "print_constant", "nested", "pinned",
                                      "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
                                      "print_values", "print_forward", "print_never",
@@ -2134,7 +2145,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
-    assert hashes["count_literal"] == hashes["count_folded"] != hashes["count_changed"]
+    assert hashes["count_literal"] == hashes["count_unit"] == hashes["count_folded"] != hashes["count_changed"]
     assert hashes["print_concrete"] != hashes["print_edited"]
     assert hashes["print_sparse"] == hashes["print_sparse_edit"]
     assert hashes["source_a"] != hashes["source_b"]
