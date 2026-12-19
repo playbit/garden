@@ -304,7 +304,8 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
 -- first producing initializer, even when we are looking at a different
 -- variant. Follow the same element or type parameter on that value.
 fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site parse.Node, word str, selectors ref arr 64 u32, depth int -> u32, int = {
-  let member = declaration b s p input site
+  let head = if site.kind == parse.Call then p.nodes[int site.a] else site
+  let member = declaration b s p input head
   if member == 0 then return 0, depth
   let decl = p.nodes[int s.definitions[int member - 1].node]
   if decl.kind == parse.Function then {
@@ -320,7 +321,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     }
     return 0, depth
   }
-  if site.kind == parse.NamedType then {
+  if site.kind == parse.NamedType || site.kind == parse.Call then {
     var param = decl.b
     var arg = site.b
     while param != 0 && arg != 0 {
@@ -444,7 +445,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let target = r.refs[token]
         if r.levels != 0 && variable input n then {
           r.levels = r.levels - 1
-          let site = application p p.nodes[int r.applications[r.levels]]
+          let site = p.nodes[int r.applications[r.levels]]
           let arg, top = actual_type b s p input site word selectors depth
           id = arg
           depth = top

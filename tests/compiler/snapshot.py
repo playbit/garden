@@ -1761,8 +1761,10 @@ fn pair -> int, bool = 1, true
 fn main = { let _, y = id (pair ()); print y }""", "B")
         compare_rows("print_slice_pair", """fn first xs slice T -> T, int = xs[0], 0
 fn main = { let xs = arr 1 bool; let y, _ = first xs; print y }""", "B")
-        compare_rows("print_array_pair", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
-fn main = { let xs = arr 1 bool; let ys, _ = pair xs; print ys[0] }""", "B")
+        (tree / "lib").mkdir()
+        (tree / "lib/data.g").write_text("fn pair xs arr 1 T -> arr 1 T, int = xs, 0\n")
+        compare_rows("print_array_pair",
+                     "fn main = { let xs = arr 1 bool; let ys, _ = lib.data.pair xs; print ys[0] }", "B")
         compare_rows("print_other", "fn main = { let x, _ = { 1, true }; print x }", "")
         child = 'fn child = print "hi"\nfn main = { let _ = prog child }'
         prelude.write_text("fn printint x int = { }\n")
