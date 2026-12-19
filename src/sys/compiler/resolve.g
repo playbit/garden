@@ -494,6 +494,8 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- Bound the linear memo search independently from the traversal.
 -- Once full, follow every remaining path in order. Never drop a
 -- binding or merge two projections to stay within the work limit.
+-- A generic can take the whole pair and project the
+-- reader later. Its replay key still needs the payload.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -526,7 +528,12 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if lex.same name "channel" then {
-          if depth == 0 then return types.Invalid
+          if depth == 0 then {
+            if !replay then return types.Invalid
+            r.elements = r.elements + 2
+            id = n.b
+            continue
+          }
           depth = depth - 1
           let index = component r p input selectors[depth]
           if index < 0 || index > 1 then return types.Invalid
@@ -564,7 +571,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
-        if n.kind == parse.Call && (lex.same name "sourceof" || lex.same name "binary") then n.kind = parse.Blob else if parse.constructor name then {
+        if parse.constructor name then {
           let call = n.kind == parse.Call
           n = sequence b s p input head (if call then n.b else n.next)
           if call && lex.same name "prog" then {
@@ -620,7 +627,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
             depth = instance.save selectors depth id
             id = n.b
-          } else if lex.same name "sha256" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
+          } else if lex.same name "sha256" || lex.same name "sourceof" || lex.same name "binary" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
             if depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
             if depth == 0 then return types.Array
             return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte

@@ -608,6 +608,9 @@ fn main = relay (arr 1 bool)""")):
                 ("nested", "uint", "if let m = memcreate 32 then { if let v = map arr 4 byte m then print v[0][0] }"),
                 ("letter", "uint", "show (byte 0)"),
                 ("relay_rx", "bool", "relay 1; relay true"),
+                ("relay_pair", "bool", "show (channel int 1); show (channel bool 1)"),
+                ("source_letter", "bytes", "relay (sourceof draft)"),
+                ("binary_letter", "bytes", "relay (binary PIN)"),
                 ("hash_letter", "bytes", 'relay (sha256 "x")'),
                 ("slice_letter", "uint", 'relay "a"'),
                 ("relay_map", "uint", "relay 1; relay (byte 1)"),
@@ -635,7 +638,16 @@ fn main = relay (arr 1 bool)""")):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn show rx rchan T = { for v in rx { print v } }\n'
                               'fn relay x T = { let _ = x; let _, rx = channel T 1; show rx }\n')
-            if label == "hash_letter":
+            if label == "relay_pair":
+                with (tree / "probe.g").open("a") as out:
+                    out.write("fn show p T = { let _, rx = p; for v in rx { print v } }\n")
+            if label == "source_letter":
+                with (tree / "probe.g").open("a") as out:
+                    out.write("fn draft = { }\n")
+            if label == "binary_letter":
+                with (tree / "probe.g").open("a") as out:
+                    out.write('const PIN str = "' + "1" * 64 + '"\n')
+            if label in ("hash_letter", "source_letter", "binary_letter"):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then print v[0] } }\n')
             if label == "slice_letter":
