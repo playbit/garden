@@ -1395,6 +1395,18 @@ def bad_bindings(peer):
         compare_site(source)
     compare_site(b"fn main = @helper { }", b"fn helper f (fn) = { f = 1 }\n")
     compare_site(b"fn main = @helper None", b"fn helper f opt (fn) = { if f then f = 1 }\n")
+    for target in (b"1 + true", b"byte 256", b"1"):
+        compare_site(b"fn main = { " + target + b" = 0 }")
+    for tail in (b"&& int true", b"|| ref 1", b"&& memsize ()"):
+        compare_site(b"fn main = { let _ = 9223372036854775808 " + tail + b" }")
+    for op in (b"+", b"==", b"&&"):
+        compare_site(b"fn main x @Bag = { let _ = x.xs " + op + b" x.old[0..1] }",
+                     b"type Bag = rec xs slice int, old arr 3 int deprecated\n")
+    for expr in (b"-x.old[0..1]", b"!x.old[0..1]", b"int x.old[0..1]",
+                 b"x.old[0..1] + 1", b"1 + x.old[0..1]",
+                 b"x.old[0..1] && true", b"true && x.old[0..1]"):
+        compare_site(b"fn main x @Bag = { let _ = " + expr + b" }",
+                     b"type Bag = rec old arr 3 int deprecated\n")
     compare_site(b"fn main x @Bag = { for i in x.old[0..1]..2 { let _ = i } }",
                  b"type Bag = rec old arr 3 int deprecated\n")
     compare_site(b'fn main x @Bag = { let _ = "a"[x.old[0..1]] }',
@@ -2211,10 +2223,7 @@ def bad_bindings(peer):
             (b'fn main x arr 2 int = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 byte = {\n  var y = x\n  y[0] = true\n}', "incompatible assignment"),
             (b'fn main x byte = { for i in 0..x { let _ = i } }', "range needs int endpoints")):
-        text = b"\x01" + source + b"\n"
-        entry = group(member(b"main", text))
-        packet = lex.unit(entry, text)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(source, reason=reason)
     for signature, call, reason in (
             (b"x T, y T", b"1 x", "incompatible argument"),
             (b"x T, y T", b"true x", "incompatible argument"),

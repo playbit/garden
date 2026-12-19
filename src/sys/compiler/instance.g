@@ -812,7 +812,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
   let kind = (outer t target).kind
   if n.kind == parse.Decimal then {
     if hint.kind == types.IntOperand || !numeric kind then return types.intern t types.Float 0 0
-    if kind != types.Float && kind != types.F32 then types.fail t "decimal needs a floating point type"
+    if kind != types.Float && kind != types.F32 then types.reject t 10 "decimal needs a floating point type"
     return target
   }
   var limit = fold.maximum kind
@@ -906,7 +906,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   frame.arg = rest
   let first = tree.nodes[int n.b]
   if n.b == 0 || n.b == rest || first.kind == parse.Call && tree.input.tokens[int tree.nodes[int first.a].token].kind != lex.Upper then {
-    types.fail t "expected a type"
+    types.reject t 8 "expected a type"
     return 0
   }
   let start = t.items.len
@@ -928,11 +928,11 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if rest != 0 then {
       let capacity = tree.nodes[int rest]
       if !(capacity.kind == parse.Integer && capacity.a == 0 || capacity.kind == parse.Name && tree.input.tokens[int capacity.token].kind == lex.Upper) then {
-        types.fail t "channel capacity needs a literal or constant"
+        types.reject t 10 "channel capacity needs a literal or constant"
         return 0
       }
       let count = fold.count t tree rest 0
-      if count > 65535 then types.fail t "channel capacity exceeds 65535"
+      if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
       frame.arg = tree.nodes[int rest].next
     }
     push results (types.intern t types.Send ty 0)
@@ -943,7 +943,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   } else {
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
     if lex.same word "load" then {
-      if !numeric (outer t ty).kind then types.fail t "load takes a number type"
+      if !numeric (outer t ty).kind then types.reject t 8 "load takes a number type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
@@ -1013,7 +1013,7 @@ fn check_gift t ref types.Table, tree ref types.Source, arg u32, value u32 = {
   var ty = outer t value
   if ty.kind == types.Optional then ty = outer t ty.a
   if ty.kind == types.Send || ty.kind == types.Cap && ty.a == types.capability "Memory" then return
-  types.fail t "expected a Memory or sending handle gift"
+  types.reject t 8 "expected a Memory or sending handle gift"
 }
 
 -- All record operations return a status or byte count first.
@@ -1204,10 +1204,10 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
   let xs = through t value
   if xs.kind != types.Buffer && xs.kind != types.Bound then {
-    types.fail t "expected a buffer"
+    types.reject t 8 "expected a buffer"
     return 0
   }
-  if (outer t value).kind != types.Ref && !access.writable then types.fail t "buffer is not writable"
+  if (outer t value).kind != types.Ref && !access.writable then types.reject t 14 "buffer is not writable"
   if access.deprecated then types.reject t 37 "deprecated field"
   if access.made then types.fail t "field only set at construction"
   xs.a
@@ -1418,7 +1418,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     return count
   }
   if t.items[int value].kind == types.Range then {
-    types.fail t "a range is not a value"
+    types.reject t 8 "a range is not a value"
     return count
   }
   let mutable = tree.input.tokens[int n.token].kind == lex.Var
@@ -1426,7 +1426,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   var list = if t.items[int value].kind == types.Tuple then t.items[int value].a else u32 0
   let arity = if list == 0 then u32 1 else types.count t list
   if boot.count tree name != arity then {
-    types.fail t "wrong number of bindings"
+    types.reject t 9 "wrong number of bindings"
     return count
   }
   while name != 0 {
@@ -1563,11 +1563,7 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
 -- as expressions before giving the right side its context.
 fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32 -> u32, u32 = {
   let target = types.operand tree n.a
-  if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then return n.a, 0
-  if target.kind != parse.Name then {
-    types.fail t "expected an assignment target"
-    return 0, 0
-  }
+  if target.kind != parse.Name then return n.a, 0
   let index = fold.declaration tree target
   if index >= 0 then {
     let kind = tree.nodes[int tree.definitions[index].node].kind
@@ -1623,10 +1619,10 @@ fn awaited t ref types.Table, tree ref types.Source, arg u32, single bool, value
     return types.intern t types.Optional x.a 0
   }
   if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display") then {
-    if !single || (types.operand tree arg).kind != parse.Name then types.fail t "await a lent binding on its own"
+    if !single || (types.operand tree arg).kind != parse.Name then types.reject t 19 "await a lent binding on its own"
     return types.intern t types.Unit 0 0
   }
-  types.fail t "await takes a task, cell, lent Memory or lent Display"
+  types.reject t 8 "await takes a task, cell, lent Memory or lent Display"
   0
 }
 
@@ -1634,17 +1630,17 @@ fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, wor
   let x = outer t value
   let memory = x.kind == types.Cap && x.a == types.capability "Memory"
   if lex.same word "clone" then {
-    if !memory && x.kind != types.Send && x.kind != types.Receive then types.fail t "clone needs a channel or Memory"
+    if !memory && x.kind != types.Send && x.kind != types.Receive then types.reject t 8 "clone needs a channel or Memory"
     return value
   }
   let node = tree.nodes[int arg]
   let slot = if node.kind == parse.Name then local_slot tree scope node else -1
   let owns = slot >= 0 && !reference t scope[slot].ty
   if lex.same word "lend" then {
-    if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.fail t "lend needs a Memory or Display binding"
+    if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.reject t 19 "lend needs a Memory or Display binding"
     return value
   }
-  if !contains t tree value false then types.fail t "drop needs a handle" else if !owns then types.fail t "drop needs a local owner"
+  if !contains t tree value false then types.reject t 8 "drop needs a handle" else if !owns then types.reject t 19 "drop needs a local owner"
   types.intern t types.Unit 0 0
 }
 
@@ -1733,7 +1729,7 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
   let x = outer t left
   let y = outer t right
   if op == lex.And || op == lex.Or then {
-    if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.fail t "expected boolean operands"
+    if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.reject t 8 "expected boolean operands"
     return types.intern t types.Bool 0 0
   }
   if span t left != 0 || span t right != 0 then {
@@ -1750,7 +1746,7 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
     return 0
   }
   let bits = op == lex.Amp || op == lex.Bar || op == lex.Caret || op == lex.Shl || op == lex.Shr
-  if bits && (fold.maximum x.kind == 0 || fold.signed x.kind) then types.fail t "expected unsigned operands"
+  if bits && (fold.maximum x.kind == 0 || fold.signed x.kind) then types.reject t 8 "expected unsigned operands"
   let scale = op == lex.Star || op == lex.Slash
   let named_left = t.items[int left].kind == types.Alias
   let named_right = t.items[int right].kind == types.Alias
@@ -1783,7 +1779,7 @@ fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool = {
   if frame.literal != all_literal && numeric kind && (outer t prior).kind == kind then {
     if !all_literal then frame.fields = value
   } else if !fits t prior value false then {
-    if !fits t value prior false then types.fail t "incompatible branches"
+    if !fits t value prior false then types.reject t 8 "incompatible branches"
     frame.fields = value
   }
   frame.literal = frame.literal && all_literal
@@ -1828,7 +1824,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
       bits = if v.negative == 0 then v.magnitude else 0xffffffffffffffff - v.magnitude + 1
     }
     for previous in seen[frame.heads..top] {
-      if bits == previous then types.fail t "duplicate pattern"
+      if bits == previous then types.reject t 6 "duplicate pattern"
     }
     if t.error.len != 0 then return top
     top = save seen top bits
@@ -1849,7 +1845,7 @@ fn match_subject t ref types.Table, tree ref types.Source, value u32 -> u32 = {
       return ty
     }
   } else if subject.kind == types.Optional || fold.maximum subject.kind != 0 && span t ty == 0 then return ty
-  types.fail t "expected an integer, option or enum match"
+  types.reject t 8 "expected an integer, option or enum match"
   0
 }
 
@@ -1874,13 +1870,13 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       return end
     }
     let bit = u64 1 << u64 (i % 64)
-    if frame.given[i / 64] & bit != 0 then types.fail t "duplicate pattern"
+    if frame.given[i / 64] & bit != 0 then types.reject t 6 "duplicate pattern"
     frame.given[i / 64] = frame.given[i / 64] | bit
     selection q t tree calls id subject.plain
     var field = tree.nodes[int variant].a
     var name = arm.a
     if boot.count tree field != boot.count tree name then {
-      types.fail t "wrong number of pattern bindings"
+      types.reject t 9 "wrong number of pattern bindings"
       return end
     }
     while name != 0 && t.error.len == 0 {
@@ -1926,13 +1922,13 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
         let name = types.spelling tree head
         let some = lex.same name "Some"
         if head.kind != parse.Name || head.a != 0 || !some && !lex.same name "None" then {
-          types.fail t "expected Some or None"
+          types.reject t 8 "expected Some or None"
           break
         }
         let bit = if some then u64 1 else u64 2
-        if frame.given[0] & bit != 0 then types.fail t "duplicate pattern"
+        if frame.given[0] & bit != 0 then types.reject t 6 "duplicate pattern"
         frame.given[0] = frame.given[0] | bit
-        if boot.count tree arm.a != (if some then 1 else 0) then types.fail t "wrong number of pattern bindings"
+        if boot.count tree arm.a != (if some then 1 else 0) then types.reject t 9 "wrong number of pattern bindings"
         id = head.next
       }
       if t.error.len != 0 then break
@@ -1949,17 +1945,17 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
   }
   if frame.arg == 0 then {
     if subject.kind == types.Optional then {
-      if frame.given[0] == 3 && frame.blank then types.fail t "duplicate pattern"
-      if frame.given[0] != 3 && !frame.blank then types.fail t "incomplete option match"
+      if frame.given[0] == 3 && frame.blank then types.reject t 6 "duplicate pattern"
+      if frame.given[0] != 3 && !frame.blank then types.reject t 12 "incomplete option match"
     } else if subject.kind == types.Named then {
       let body = tree.nodes[int tree.nodes[int subject.a].a]
       var complete = true
       for i in 0..int (boot.count tree body.a) {
         if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then complete = false
       }
-      if complete && frame.blank then types.fail t "duplicate pattern"
+      if complete && frame.blank then types.reject t 6 "duplicate pattern"
       if !complete && !frame.blank then types.fail t "incomplete enum match"
-    } else if !frame.blank then types.fail t "integer match needs a default arm"
+    } else if !frame.blank then types.reject t 12 "integer match needs a default arm"
   }
   return heads, count
 }
@@ -1975,7 +1971,7 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, pla
   }
   let test = tree.nodes[int n.a]
   if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree value false then {
-    types.fail t "discarded temporary handle"
+    types.reject t 13 "discarded temporary handle"
     return narrowed
   }
   if condition.kind == types.Optional && place == Immutable then {
@@ -2062,8 +2058,8 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
     let operand = outer t value
     let ty = if operand.kind == types.Optional then operand.a else value
     if arm.d == 0 then {
-      if !fits t clock ty true then types.fail t "expected a clock reading"
-      if frame.deadline then types.fail t "select has more than one until case"
+      if !fits t clock ty true then types.reject t 8 "expected a clock reading"
+      if frame.deadline then types.reject t 34 "select has more than one until case"
       frame.deadline = true
     } else {
       var binding = types.intern t types.Bool 0 0
@@ -2072,7 +2068,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         let want = if wait then types.Cell else if arm.b == 0 then types.Receive else types.Send
         let channel_type = outer t ty
         if channel_type.kind != want then {
-          types.fail t "wrong select operand"
+          types.reject t 8 "wrong select operand"
           return 0, frame.mark
         }
         if arm.b != 0 then {
@@ -2081,7 +2077,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         }
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
-      } else if !fits t frame.expected value true then types.fail t "incompatible send value"
+      } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
   }
@@ -2105,13 +2101,13 @@ fn loop_element t ref types.Table, value u32, mutable bool -> u32 = {
   let source = outer t value
   if source.kind == types.Receive then return source.a
   if mutable then {
-    types.fail t "for var needs a receive channel"
+    types.reject t 8 "for var needs a receive channel"
     return 0
   }
   if source.kind == types.Range then return types.intern t types.Int 0 0
   let base = through t value
   if sized base.kind then return read_type t base.a
-  types.fail t "expected a range, collection or receive channel"
+  types.reject t 8 "expected a range, collection or receive channel"
   0
 }
 
@@ -2447,7 +2443,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Name => {
           let slot = tree.refs[int n.token]
           if slot == 0 && lex.same (types.spelling tree n) "None" then {
-            if (outer t context).kind != types.Optional then types.fail t "None needs an optional context"
+            if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
             value = context
           } else if slot != 0 && slot < 0x80000000 then {
             let index = types.member tree.definitions (slot - 1)
@@ -2595,7 +2591,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               context = beside t op frame.expected
             }
           }
-          let reverse = resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
+          let reverse = op != lex.And && op != lex.Or && resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
           id = if reverse then n.b else n.a
           frame.arg = if reverse then n.a else n.b
           depth = save stack depth frame
@@ -2664,7 +2660,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           } else if head.kind == parse.Name && token == 0 && (lex.same word "drop" || lex.same word "clone" || lex.same word "lend") then {
             if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.fail t "expected one handle argument"
+              types.reject t 9 "expected one handle argument"
               return
             }
             context = 0
@@ -2673,7 +2669,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           } else if head.kind == parse.Name && token == 0 && lex.same word "Some" then {
             if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.fail t "Some takes one argument"
+              types.reject t 9 "Some takes one argument"
               return
             }
             let want = outer t context
@@ -2684,7 +2680,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           } else if head.kind == parse.Name && token == 0 && numeric (types.scalar word) then {
             if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.fail t "conversion takes one argument"
+              types.reject t 9 "conversion takes one argument"
               return
             }
             let kind = types.scalar word
@@ -2752,7 +2748,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Select => {
           if n.a == 0 then {
-            types.fail t "select has no cases"
+            types.reject t 34 "select has no cases"
             return
           }
           frame.arg = n.a
@@ -2763,7 +2759,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Multi | parse.Await => {
           if n.kind == parse.Multi && t.items[int context].kind == types.Unit then {
-            types.fail t "discarded values after a comma"
+            types.reject t 13 "discarded values after a comma"
             return
           }
           frame.arg = n.a
@@ -2851,24 +2847,27 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = place_access
       }
       parse.Unary => {
+        lend t 0 value access
         access = Access { }
         let kind = (outer t value).kind
         if tree.input.tokens[int n.token].kind == lex.Bang then {
           if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
           all_literal = false
           value = types.intern t types.Bool 0 0
-        } else if !numeric kind || span t value != 0 && !all_literal then types.fail t "expected a numeric operand"
+        } else if !numeric kind || span t value != 0 && !all_literal then types.reject t 8 "expected a numeric operand"
       }
       parse.Binary => {
+        lend t frame.subject value access
         access = Access { }
         let op = tree.input.tokens[int n.token].kind
         let logical = op == lex.And || op == lex.Or
         if frame.param == 0 then {
           frame.param = value
           frame.literal = all_literal
+          context = if logical then types.intern t types.Bool 0 0 else beside t op value
+          frame.subject = context
           depth = save stack depth frame
           id = frame.arg
-          context = if logical then types.intern t types.Bool 0 0 else beside t op value
         } else {
           if frame.arg == n.a then value = binary t tree op value frame.param all_literal frame.literal frame.expected else value = binary t tree op frame.param value frame.literal all_literal frame.expected
           all_literal = all_literal && frame.literal && !logical && !comparison op
@@ -2877,7 +2876,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Panic => {
         lend t frame.param value access
         access = Access { }
-        if !fits t frame.param value true then types.fail t "expected a panic message"
+        if !fits t frame.param value true then types.reject t 8 "expected a panic message"
         value = types.intern t types.Never 0 0
       }
       parse.If | parse.IfLet | parse.Assert => {
@@ -2888,7 +2887,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if n.kind == parse.IfLet then {
             let condition = outer t value
             if condition.kind != types.Optional then {
-              types.fail t "if let needs an option"
+              types.reject t 8 "if let needs an option"
               return
             }
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
@@ -3062,7 +3061,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Assign => {
         if frame.param == 0 then {
           lend t 0 value access
-          if !access.place then types.fail t "expected an assignment target"
+          if !access.place then types.reject t 19 "expected an assignment target"
           if access.deprecated then types.reject t 37 "deprecated field"
           if access.made then types.fail t "field only set at construction"
           if !access.writable then types.reject t 14 "element is read-only"
@@ -3102,7 +3101,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = Access { }
         if n.kind == parse.Await then {
           if used - frame.mark == 32 then {
-            types.fail t "await of more than 32 tasks"
+            types.reject t 4 "await of more than 32 tasks"
             return
           }
           let single = tree.nodes[int n.a].next == 0
@@ -3123,7 +3122,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           let items = values[frame.mark..used]
           for item in items {
-            if t.items[int item].kind == types.Unit || t.items[int item].kind == types.Never then types.fail t "tuple element has no value"
+            if t.items[int item].kind == types.Unit || t.items[int item].kind == types.Never then types.reject t 8 "tuple element has no value"
           }
           value = types.intern t types.Tuple (types.list_of t items) 0
           used = frame.mark
@@ -3159,12 +3158,13 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
           lend t frame.param value access
           access = Access { }
-          if t.items[int value].kind == types.Unit then types.fail t "Some needs a value"
+          if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
           continue
         }
         if frame.call.signature == 0 && frame.expected != 0 then {
-          if !convertible t tree frame.expected value then types.fail t "expected a number or matching enum tag"
+          lend t 0 value access
+          if !convertible t tree frame.expected value then types.reject t 8 "expected a number or matching enum tag"
           access = Access { }
           value = frame.expected
           continue
@@ -3184,7 +3184,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               value = types.intern t types.Unit 0 0
             } else {
               lend t frame.param value access
-              if !fits t frame.param value true then types.fail t "incompatible buffer element"
+              if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
             }
             access = Access { }

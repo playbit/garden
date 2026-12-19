@@ -325,6 +325,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
     if depth == 0 then {
       if s.nodes[int start].kind == parse.Constant then return 0
       if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
+      if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
       types.fail t "expected a positive count"
       return 0
     }
