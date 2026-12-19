@@ -1344,6 +1344,61 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # G and C can use different wording. Compare the first diagnostic
+    # code, definition and outer statement on identical source.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "site.g"
+        def compare_site(source, helper=b""):
+            path.write_bytes(helper + source.replace(b"@helper", b"helper") + b"\n")
+            control = subprocess.run(["_build/lang", "check", path], capture_output=True)
+            assert control.returncode and control.stderr.startswith(b"E"), (source, control.stderr)
+            site = b" ".join(control.stderr.split()[:2]) + b" "
+            text = b"\x01" + source + b"\n"
+            if helper:
+                decl = b"\x01" + helper
+                callee = group(member(b"helper", decl))
+                root = group(member(b"main", text, (b"helper", digest(callee))))
+                data = lex.unit(root, text, callee, decl)
+            else:
+                root = group(member(b"main", text))
+                data = lex.unit(root, text)
+            packet = struct.pack("<I", 0xfffffffc) + digest(root) + data
+            actual = test.exchange(peer, packet, 0, site)
+            assert actual.startswith(site), (source, actual, control.stderr)
+
+        for source in (
+                b"fn main = { true }",
+                b"fn main x str = { x[0] = 1 }",
+                b'fn main = { bedrock "x" }',
+                b'fn main = {\n  let _ = 1\n  bedrock "x"\n}',
+                b'fn main = { bedrock (1 + true) }',
+                b'fn main = { bedrock (binary "x") }',
+                b"fn main = { let _ = objref 1 }",
+                b"fn main = {\n  let _ = 1\n  let _ = openobj 1\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = try 1\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = copy 1\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = ref 1\n}",
+                b"fn main = {\n  let _ = 1\n  break\n}",
+                b"fn main = {\n  let _ = 1\n  continue\n}",
+                b"fn main = {\n  let _ = 1\n  return 1\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = 2\n  if 1 then { }\n}",
+                b"fn main = {\n  let _ = 1\n  true\n  let _ = 2\n}",
+                b"fn main = {\n  let _ = 1\n  if true then {\n    let _ = 2\n    true\n  }\n}",
+                b"fn main = {\n  let x = 1\n  true\n}",
+                b"fn main = {\n  let _ = 1\n  let x = 2\n  let _ = 3\n}",
+                b"fn main = {\n  let x = 1\n  let x = 2\n  let _ = x\n}",
+                b"fn main = {\n  let _ = 1\n  for i in 0..2 { }\n}",
+                b"fn main x int = {\n  let _ = x\n  x = 2\n}",
+                b"fn main = {\n  var x = 1\n  x = true\n  let _ = x\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = memsize 0\n}",
+                b"fn main = {\n  let _ = 1\n  let _ = memsize ()\n}"):
+            compare_site(source)
+        compare_site(b"fn main = @helper 1", b"fn helper x T = {\n  let _ = x\n  true\n}\n")
+        compare_site(b"fn main = {\n  let _ = 1\n  @helper 1 { let y = 1 }\n}",
+                     b"fn helper x T, f (fn) = {\n  let _ = x\n  f ()\n}\n")
+        compare_site(b"fn main = {\n  let _ = 1\n  @helper true { x => true }\n}",
+                     b"fn helper x T, f (fn T) = f x\n")
+
     keep = b"\x01fn keep xs arr 1 T -> arr 1 T = xs\n"
     wrapper = group(member(b"keep", keep))
     again = b"\x01fn again x T = @again (@keep x)\n"

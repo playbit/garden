@@ -28,6 +28,9 @@ type Table = rec
   values view fold.Entry in memory,
   buckets arr 4096 u32,
   error buffer 128 byte,
+  code byte,
+  member u32,
+  statement u32,
   variables buffer 8 u32,
   pattern bool,
   objects bool,
@@ -45,6 +48,30 @@ fn create count int -> Table = {
 
 fn fail t ref Table, message str = {
   if t.error.len == 0 then { for c in message { push t.error c } }
+}
+
+-- Only diagnostics with a known source site carry a code.
+fn reject t ref Table, code byte, message str = {
+  if t.error.len != 0 then return
+  t.code = code
+  fail t message
+}
+
+fn diagnostic t ref Table, s ref Source -> buffer byte = {
+  var out = buffer byte
+  if t.code != 0 then {
+    let d = s.definitions[int t.member]
+    parse.put out "E0"
+    if t.code < 10 then push out 48
+    parse.decimal out (int t.code)
+    push out 32
+    parse.put out s.input.source[d.name..d.end]
+    push out 58
+    parse.decimal out (int t.statement)
+    push out 32
+  }
+  parse.put out t.error[0..t.error.len]
+  out
 }
 
 fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {

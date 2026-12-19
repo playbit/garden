@@ -372,12 +372,12 @@ fn reference t ref types.Table, ty u32 -> bool = {
 fn lend t ref types.Table, target u32, actual u32, access Access = {
   if !access.deprecated && !access.readonly then return
   var formal = outer t target
-  if access.deprecated && access.range && formal.kind != types.Slice then types.fail t "deprecated field"
+  if access.deprecated && access.range && formal.kind != types.Slice then types.reject t 37 "deprecated field"
   while formal.kind == types.Optional && (outer t actual).kind != types.Optional {
     formal = outer t formal.a
   }
   if formal.kind == types.View && (through t actual).kind != types.View && fits t target actual true then {
-    if access.readonly then types.fail t "cannot write through a slice" else types.fail t "deprecated field"
+    if access.readonly then types.fail t "cannot write through a slice" else types.reject t 37 "deprecated field"
   }
 }
 
@@ -388,7 +388,7 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
 fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
   if t.items[int actual].kind == types.Never then return true
   if access.deprecated && access.range && (outer t (subst t f pattern)).kind != types.Slice then {
-    types.fail t "deprecated field"
+    types.reject t 37 "deprecated field"
     return false
   }
   var target = pattern
@@ -404,8 +404,8 @@ fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access A
     if !access.place then return false
     let borrowed = types.intern t types.Ref actual 0
     if !unify t f (unnamed t target) borrowed then return false
-    if !access.writable then types.fail t (if access.readonly then "element is read-only" else "immutable binding")
-    if access.deprecated then types.fail t "deprecated field"
+    if !access.writable then types.reject t 14 (if access.readonly then "element is read-only" else "immutable binding")
+    if access.deprecated then types.reject t 37 "deprecated field"
     if access.made then types.fail t "field only set at construction"
     return true
   }
@@ -642,7 +642,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
     if named && lex.same (types.spelling tree f) (types.spelling tree a) || !named && i == frame.mark then {
       let bit = u64 1 << u64 (i % 64)
       if frame.given[i / 64] & bit != 0 then types.fail t "duplicate field"
-      if f.flags & 2 != 0 then types.fail t "deprecated field"
+      if f.flags & 2 != 0 then types.reject t 37 "deprecated field"
       if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
@@ -823,7 +823,7 @@ fn discard t ref types.Table, tree ref types.Source, value u32 = {
   loop {
     let item = if list == 0 then value else t.items[int list].a
     let k = (outer t item).kind
-    if k == types.Bool || k == types.Optional || contains t tree item false then types.fail t "discarded result"
+    if k == types.Bool || k == types.Optional || contains t tree item false then types.reject t 13 "discarded result"
     if list == 0 then break
     list = t.items[int list].b
     if list == 0 then break
@@ -893,7 +893,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   if head.kind == parse.Field then {
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
-      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -920,7 +920,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
     if lex.same word "load" then {
       if !numeric (outer t ty).kind then types.fail t "load takes a number type"
-      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
     } else push results (types.intern t types.Optional ty 0)
@@ -1169,7 +1169,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
   frame.param = t.items[int frame.call.signature].a
-  if !frame.explicit && types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
+  if !frame.explicit && types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
 }
 
 -- Check the receiver before giving the new element its context.
@@ -1181,7 +1181,7 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
     return 0
   }
   if (outer t value).kind != types.Ref && !access.writable then types.fail t "buffer is not writable"
-  if access.deprecated then types.fail t "deprecated field"
+  if access.deprecated then types.reject t 37 "deprecated field"
   if access.made then types.fail t "field only set at construction"
   xs.a
 }
@@ -1256,7 +1256,7 @@ fn foundation_site t ref types.Table, tree ref types.Source, f Function, decl pa
   let body = tree.nodes[int decl.c]
   let input = t.items[int sig.a]
   if decl.kind != parse.Function || f.arity != 0 || sig.b != 0 || input.b != 0 || !boot.transferable (outer t input.a).kind || body.kind != parse.Block || body.b != site || args == 0 || tree.nodes[int args].next != 0 then {
-    types.fail t "bedrock takes one digest as a root function's first statement"
+    types.reject t 8 "bedrock takes one digest as a root function's first statement"
   }
 }
 
@@ -1270,7 +1270,7 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
   if literal.kind == parse.String then {
     if let _ = reach.pin (types.spelling tree literal) then return
   }
-  types.fail t "invalid bedrock digest"
+  types.reject t 10 "invalid bedrock digest"
 }
 
 -- These operands name declarations. No call or argument evaluation
@@ -1279,7 +1279,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
-    types.fail t (if lex.same word "binary" then "binary needs a named string constant" else "expected one declaration name")
+    if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
     return 0
   }
   let node = tree.definitions[index].node
@@ -1326,7 +1326,7 @@ type Local = rec
   token u32,
   block u16,
   binding Binding,
-  used bool
+  unused u32
 
 -- The opening brace is the binding site for an implicit parameter.
 fn local_name tree ref types.Source, token u32 -> str = {
@@ -1359,13 +1359,22 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
     let name = local_name tree token
     for local in scope {
       if lex.same name (local_name tree local.token) then {
-        types.fail t "name already bound"
+        types.reject t 6 "name already bound"
         break
       }
     }
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
-  Local { ty, token, 0, (if mutable then Var else Let), blank || tree.input.tokens[int token].kind == lex.Lbrace }
+  let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
+  Local { ty, token, 0, (if mutable then Var else Let), (if implicit then u32 0 else t.statement) }
+}
+
+-- Scope exit points back to the declaration's outer statement.
+fn check_used t ref types.Table, local Local, message str = {
+  if local.unused != 0 && t.error.len == 0 then {
+    t.statement = local.unused
+    types.reject t 38 message
+  }
 }
 
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
@@ -1462,11 +1471,11 @@ fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "o
 fn object_field t ref types.Table, arg parse.Node, value u32, access Access, expected u32 -> u32 = {
   let ty = outer t value
   if arg.kind != parse.Field || ty.kind != types.Object || !access.persistent then {
-    types.fail t "expected a persistent object field"
+    types.reject t 19 "expected a persistent object field"
     return 0
   }
-  if expected != 0 && ty.a != expected then types.fail t "incompatible object fields"
-  if access.deprecated then types.fail t "deprecated field"
+  if expected != 0 && ty.a != expected then types.reject t 8 "incompatible object fields"
+  if access.deprecated then types.reject t 37 "deprecated field"
   if access.made then types.fail t "field only set at construction"
   ty.a
 }
@@ -1483,11 +1492,11 @@ fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame
     }
   } else if lex.same word "objref" then {
     let handle = outer t value
-    if handle.kind != types.Opened then types.fail t "expected an opened object"
+    if handle.kind != types.Opened then types.reject t 8 "expected an opened object"
     return types.intern t types.Ref handle.a 0, 0
   } else if frame.param != 0 && lex.same word "newobj" then {
     lend t frame.param value access
-    if !fits t frame.param value true then types.fail t "incompatible object initializer"
+    if !fits t frame.param value true then types.reject t 8 "incompatible object initializer"
   } else {
     let elem = object_field t arg value access frame.param
     if lex.same word "openobj" then {
@@ -1543,7 +1552,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
-  } else if locals[slot].binding != Var then types.fail t "immutable binding"
+  } else if locals[slot].binding != Var then types.reject t 14 "immutable binding"
   return n.b, expected
 }
 
@@ -1554,19 +1563,19 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
     expected = 0
     let local = ref locals[slot - 1]
     if reference t value then {
-      if local.binding != Var then types.fail t "immutable binding"
+      if local.binding != Var then types.reject t 14 "immutable binding"
     } else {
       let ty = outer t place
       if ty.kind != types.Ref then {
-        types.fail t "incompatible assignment"
+        types.reject t 8 "incompatible assignment"
         return
       }
-      local.used = true
+      local.unused = 0
       place = ty.a
     }
   }
   lend t expected value access
-  if !fits t place value true then types.fail t "incompatible assignment"
+  if !fits t place value true then types.reject t 8 "incompatible assignment"
 }
 
 -- Check the type and binding here. Movement, the lifetime of a
@@ -1702,7 +1711,7 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
     if compare && l == r then return types.intern t types.Bool 0 0
     if op == lex.Minus && l == r then return step
     if sum && l == point && r == step || op == lex.Plus && l == step && r == point then return point
-    types.fail t "incompatible point operands"
+    types.reject t 8 "incompatible point operands"
     return 0
   }
   let bits = op == lex.Amp || op == lex.Bar || op == lex.Caret || op == lex.Shl || op == lex.Shr
@@ -1712,12 +1721,12 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
   let named_right = t.items[int right].kind == types.Alias
   var result = left
   if left != right then {
-    if named_left == named_right || !numeric x.kind || x.kind != y.kind then types.fail t "incompatible operands" else if scale then {
+    if named_left == named_right || !numeric x.kind || x.kind != y.kind then types.reject t 8 "incompatible operands" else if scale then {
       if !named_left && op == lex.Slash then types.fail t "cannot divide a scalar by a quantity"
-    } else if !(if named_left then b else a) then types.fail t "incompatible operands"
+    } else if !(if named_left then b else a) then types.reject t 8 "incompatible operands"
     if named_right then result = right
   } else if !numeric x.kind then {
-    if !(op == lex.Eq || op == lex.Ne) || !(x.kind == types.Bool || tag_only tree x) then types.fail t "expected numeric operands"
+    if !(op == lex.Eq || op == lex.Ne) || !(x.kind == types.Bool || tag_only tree x) then types.reject t 8 "expected numeric operands"
   } else if scale && named_left then {
     if op == lex.Star then types.fail t "cannot multiply two quantities"
     result = unnamed t left
@@ -1900,7 +1909,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
-    for i in count..end { if !locals[i].used then types.fail t "unused binding" }
+    for i in count..end { check_used t locals[i] "unused binding" }
     frame.arg = arm.next
   }
   if frame.arg == 0 then {
@@ -1926,7 +1935,7 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, pla
   var narrowed = start
   let condition = outer t value
   if condition.kind != types.Bool && condition.kind != types.Optional then {
-    types.fail t "expected a boolean condition"
+    types.reject t 8 "expected a boolean condition"
     return narrowed
   }
   let test = tree.nodes[int n.a]
@@ -2002,7 +2011,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if !frame.read || !access.range then lend t frame.expected value access
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
-      for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
+      for i in frame.mark..count { check_used t locals[i] "unused binding" }
       if !statement then join_arm t frame value literal
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
@@ -2077,7 +2086,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let range = index.kind == parse.Range
   let base = through t value
   if !sized base.kind then {
-    types.fail t "expected an array, buffer, view or slice"
+    types.reject t 8 "expected an array, buffer, view or slice"
     return 0
   }
   frame.access = access
@@ -2113,9 +2122,9 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
       return value, borrowed
     }
     lend t 0 value access
-    if !access.place then types.fail t "ref needs a place"
-    if !access.writable then types.fail t "element is read-only"
-    if access.deprecated then types.fail t "deprecated field"
+    if !access.place then types.reject t 19 "ref needs a place"
+    if !access.writable then types.reject t 14 "element is read-only"
+    if access.deprecated then types.reject t 37 "deprecated field"
     if access.made then types.fail t "field only set at construction"
     return types.intern t types.Ref value 0, temporary
   }
@@ -2123,12 +2132,12 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
     if operand.kind == types.Optional then return operand.a, temporary
-    types.fail t "try needs a boolean or option"
+    types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
   if operand.kind == types.Ref then return operand.a, temporary
   if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, temporary
-  types.fail t "copy needs a reference, view or slice"
+  types.reject t 8 "copy needs a reference, view or slice"
   return 0, temporary
 }
 
@@ -2140,20 +2149,20 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let index = local_slot tree scope tree.nodes[int n.a]
   let ty = if index < 0 then u32 0 else refined tree facts n.a scope[index].ty
   if index < 0 || (outer t ty).kind != types.Function then {
-    types.fail t "expected a function parameter"
+    types.reject t 8 "expected a function parameter"
     return
   }
   if scope[index].block == 0 && (scope[index].binding != BlockParam || ty != scope[index].ty) then {
-    types.fail t "a function-typed value has no block to call"
+    types.reject t 15 "a function-typed value has no block to call"
     return
   }
-  scope[index].used = true
+  scope[index].unused = 0
   frame.local_call = true
   frame.call.vertex = u32 scope[index].block
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
-  if types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
+  if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
 }
 
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
@@ -2162,11 +2171,11 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     let output = result t (unnamed t item.a)
     var returned = access
     returned.place = false
-    if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.fail t "wrong block result"
+    if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.reject t 8 "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
     if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
-      types.fail t "incompatible argument"
+      types.reject t 8 "incompatible argument"
       return
     }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
@@ -2220,7 +2229,7 @@ fn block_vertex q ref Queue, graph ref buffer Vertex, t ref types.Table, site u3
 fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
-      types.fail t "wrong number of arguments"
+      types.reject t 9 "wrong number of arguments"
       return 0
     }
     if frame.param == 0 then {
@@ -2339,11 +2348,11 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     let pattern = result t (unnamed t t.items[int target.param].a)
     var returned = access
     returned.place = false
-    if !argument t target.call pattern value returned then types.fail t "wrong return type"
+    if !argument t target.call pattern value returned then types.reject t 8 "wrong return type"
     target.subject = subst t target.call pattern
   } else {
     lend t frame.param value access
-    if !fits t frame.param value true then types.fail t "wrong return type"
+    if !fits t frame.param value true then types.reject t 8 "wrong return type"
   }
 }
 
@@ -2365,7 +2374,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var locals = arr resolve.LOCALS Local
   let decl = tree.nodes[int tree.definitions[int fnc.member].node]
   var ordinals = arr 26 u32
+  t.member = fnc.member
+  t.statement = 0
   var count = parameters t tree fnc decl locals ordinals
+  if t.error.len != 0 then return
+  t.statement = 1
   var all_literal = false
   var values = buffer u32
   var used = 0
@@ -2426,7 +2439,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             if (outer t value).kind == types.Function then types.fail t "a function is not a value"
-            locals[at_slot].used = true
+            locals[at_slot].unused = 0
             access.place = true
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
@@ -2458,7 +2471,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             i = i - 1
           }
           if i == 0 then {
-            types.fail t (if n.kind == parse.Break then "break outside a loop" else "continue outside a loop")
+            types.reject t 20 (if n.kind == parse.Break then "break outside a loop" else "continue outside a loop")
             return
           }
           if n.kind == parse.Break then stack[i - 1].broke = true
@@ -2603,7 +2616,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else if head.kind == parse.Name && token == 0 && (lex.same word "push" || lex.same word "trim") then {
             let expected = if lex.same word "push" then 2 else 1
             if boot.count tree n.b != u32 expected then {
-              types.fail t "wrong number of arguments"
+              types.reject t 9 "wrong number of arguments"
               return
             }
             id = n.b
@@ -2647,7 +2660,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               if n.b == 0 then types.fail t "commit takes at least one persistent root"
             } else {
               let arity = if lex.same word "moveobj" || lex.same word "newobj" then u32 2 else u32 1
-              if boot.count tree n.b != arity then types.fail t "wrong number of arguments"
+              if boot.count tree n.b != arity then types.reject t 9 "wrong number of arguments"
             }
             frame.arg = n.b
             depth = save stack depth frame
@@ -2688,7 +2701,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
           value = types.intern t types.Unit 0 0
           if n.b == 0 then {
-            for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
+            for i in frame.mark..count { check_used t locals[i] "unused binding" }
             count = frame.mark
           } else {
             frame.arg = n.b
@@ -2734,7 +2747,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if t.error.len != 0 then return
     if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value true then {
-      types.fail t "cannot copy an owned object"
+      types.reject t 19 "cannot copy an owned object"
       return
     }
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
@@ -2742,8 +2755,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       let expected = body_result
       lend t expected value access
       if t.items[int value].kind == types.Never then return
-      if t.items[int expected].kind == types.Unit then discard t tree value else if !fits t expected value true then {
-        if decl.kind == parse.Constant then types.fail t "incompatible constant initializer" else types.fail t "wrong function result"
+      if t.items[int expected].kind == types.Unit then {
+        if tree.nodes[int completed].kind != parse.Block then discard t tree value
+      } else if !fits t expected value true then {
+        if decl.kind == parse.Constant then types.reject t 8 "incompatible constant initializer" else types.reject t 8 "wrong function result"
       }
       return
     }
@@ -2760,7 +2775,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = index_base t tree frame n value access place
         } else {
           if !fits t (types.intern t types.Int 0 0) value true then {
-            types.fail t "index must be an int"
+            types.reject t 8 "index must be an int"
             return
           }
           id = frame.arg
@@ -2804,7 +2819,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = Access { }
         let kind = (outer t value).kind
         if tree.input.tokens[int n.token].kind == lex.Bang then {
-          if kind != types.Bool && kind != types.Never then types.fail t "expected a boolean operand"
+          if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
           all_literal = false
           value = types.intern t types.Bool 0 0
         } else if !numeric kind || span t value != 0 && !all_literal then types.fail t "expected a numeric operand"
@@ -2856,7 +2871,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = if reverse then n.c else n.b
           frame.arg = if reverse then n.b else n.c
           if reverse then {
-            if n.kind == parse.IfLet && !locals[count - 1].used then types.fail t "unused binding"
+            if n.kind == parse.IfLet then check_used t locals[count - 1] "unused binding"
             count = frame.mark - 1
             narrowed = frame.narrowed
           }
@@ -2871,7 +2886,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
-          for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
+          for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
           if frame.arg != 0 then {
             id = frame.arg
@@ -2922,7 +2937,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.expected value access
           if statement then discard t tree value
           narrowed = frame.narrowed
-          for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
+          for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
           if !statement then join_arm t frame value all_literal
           frame.arg = tree.nodes[int frame.arg].next
@@ -2978,7 +2993,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Loop | parse.While => {
         if n.kind == parse.While && frame.param == 0 then {
-          if !fits t (types.intern t types.Bool 0 0) value true then types.fail t "expected a boolean condition"
+          if !fits t (types.intern t types.Bool 0 0) value true then types.reject t 8 "expected a boolean condition"
           frame.param = value
           depth = save stack depth frame
           id = n.b
@@ -3003,7 +3018,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = n.b
           context = types.intern t types.Unit 0 0
         } else {
-          if !locals[frame.mark].used then types.fail t "unused loop variable"
+          check_used t locals[frame.mark] "unused loop variable"
           count = frame.mark
           narrowed = frame.narrowed
           discard t tree value
@@ -3014,9 +3029,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.param == 0 then {
           lend t 0 value access
           if !access.place then types.fail t "expected an assignment target"
-          if access.deprecated then types.fail t "deprecated field"
+          if access.deprecated then types.reject t 37 "deprecated field"
           if access.made then types.fail t "field only set at construction"
-          if !access.writable then types.fail t "element is read-only"
+          if !access.writable then types.reject t 14 "element is read-only"
           frame.param = value
           depth = save stack depth frame
           id = n.b
@@ -3031,14 +3046,16 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if depth != 0 && stack[depth - 1].callbacks && t.items[int frame.param].kind == types.Unit then discard t tree value
-          for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
+          if (depth == 0 || stack[depth - 1].callbacks) && t.items[int frame.param].kind == types.Unit then discard t tree value
+          for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
           if depth == 0 || !stack[depth - 1].callbacks then access = Access { }
         } else {
           lend t 0 value access
           discard t tree value
+          if t.error.len != 0 then return
+          if depth == 0 && !global_init then t.statement = t.statement + 1
           depth = save stack depth frame
           id = frame.arg
           let last = tree.nodes[int id].next == 0
