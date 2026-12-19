@@ -55,7 +55,7 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5
 type Step = rec id u32, visit Visit
 
 fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, body u32 = {
@@ -70,12 +70,19 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       for target in printers { hash.edge g (FUNCTIONS + target) }
       continue
     }
+    if step.visit == Arms then {
+      hash.word g (boot.count tree step.id)
+      if step.id != 0 then top = instance.save work top Step { step.id, Siblings }
+      continue
+    }
+    if step.visit == ArmValue then hash.word g 0
     if step.id == 0 then {
       hash.put g 0
       continue
     }
     let n = types.operand tree step.id
-    if step.visit == Siblings && n.next != 0 then top = instance.save work top Step { n.next, Siblings }
+    if step.visit == Heads then hash.put g 2
+    if (step.visit == Siblings || step.visit == Heads) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -130,6 +137,22 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       parse.Boolean => {
         hash.put g 5
         hash.put g (if tree.input.tokens[int n.token].kind == lex.True then 1 else 0)
+      }
+      parse.Match => {
+        hash.put g 29
+        top = instance.save work top Step { n.b, Arms }
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Arm => {
+        hash.put g 30
+        top = instance.save work top Step { n.b, ArmValue }
+        if n.c == 0 then hash.put g 3 else {
+          if tree.nodes[int n.c].next != 0 then {
+            hash.put g 4
+            hash.word g (boot.count tree n.c)
+          }
+          top = instance.save work top Step { n.c, Heads }
+        }
       }
       parse.If => {
         hash.put g 27

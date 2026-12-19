@@ -334,12 +334,17 @@ fn subst t ref types.Table, f ref Function, root u32 -> u32 = {
 }
 
 type Place = enum#byte Temporary#0 | Rooted#1 | Immutable#2
+type ArmOrder = enum#byte InOrder#0 | TypedFirst#1 | LiteralsLast#2
 
 type Frame = rec
   node u32,
   access Access,
   read bool,
   broke bool,
+  order ArmOrder,
+  blank bool,
+  subject u32,
+  heads int,
   arg u32,
   param u32,
   expected u32,
@@ -954,6 +959,74 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
   if compare then types.intern t types.Bool 0 0 else result
 }
 
+-- A divergent arm supplies no value. A literal can take the
+-- nominal type of a producing arm with the same representation.
+fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool = {
+  let prior = frame.fields
+  if prior == 0 || t.items[int prior].kind == types.Never then {
+    frame.fields = value
+    frame.literal = all_literal
+    return
+  }
+  if t.items[int value].kind == types.Never then return
+  let kind = (outer t value).kind
+  if frame.literal != all_literal && numeric kind && (outer t prior).kind == kind then {
+    if !all_literal then frame.fields = value
+  } else if !fits t prior value false then {
+    if !fits t value prior false then types.fail t "incompatible branches"
+    frame.fields = value
+  }
+  frame.literal = frame.literal && all_literal
+}
+
+-- Only the result of a leading literal waits. Check every head
+-- in source order, immediately before its arm.
+fn arm_order tree ref types.Source, start u32 -> ArmOrder = {
+  if start == 0 || !resolve.literal tree.nodes tree.input tree.nodes[int start].b then return InOrder
+  var id = tree.nodes[int start].next
+  while id != 0 {
+    let arm = tree.nodes[int id]
+    if !resolve.literal tree.nodes tree.input arm.b then return TypedFirst
+    id = arm.next
+  }
+  InOrder
+}
+
+fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen ref buffer u64, count int -> int = {
+  let ty = frame.subject
+  let limit = fold.maximum (outer t ty).kind
+  let arm = tree.nodes[int frame.arg]
+  if arm.a != 0 then types.fail t "a numeric pattern binds no names"
+  var top = count
+  var head = arm.c
+  while head != 0 {
+    let n = tree.nodes[int head]
+    var bits = u64 0
+    if n.kind == parse.Integer then {
+      let v, ok = parse.unsigned (types.spelling tree n) limit
+      if !ok then types.fail t "integer literal out of range"
+      bits = v
+    } else {
+      let index = fold.declaration tree n
+      if index < 0 || t.values[index].state != fold.FOLDED then {
+        types.fail t "expected an integer constant"
+        return top
+      }
+      let decl = tree.nodes[int tree.definitions[index].node]
+      if field_type t tree decl 0 != ty then types.fail t "incompatible pattern type"
+      let v = t.values[index]
+      bits = if v.negative == 0 then v.magnitude else 0xffffffffffffffff - v.magnitude + 1
+    }
+    for previous in seen[frame.heads..top] {
+      if bits == previous then types.fail t "duplicate pattern"
+    }
+    if t.error.len != 0 then return top
+    top = save seen top bits
+    head = n.next
+  }
+  top
+}
+
 -- An instance can use a type letter in a value such as buffer T.
 -- The code hash uses the signature position of a written
 -- letter even when two bindings have the same type.
@@ -998,6 +1071,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     }
   }
   var all_literal = false
+  var patterns = buffer u64
+  var heads = 0
   var facts = buffer Narrowing
   var narrowed = 0
   var place = Temporary
@@ -1190,7 +1265,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.a
           continue
         }
-        parse.If | parse.Assert => {
+        parse.If | parse.Assert | parse.Match => {
           frame.param = context
           id = n.a
           depth = save stack depth frame
@@ -1328,7 +1403,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     completed = frame.node
     let n = tree.nodes[int frame.node]
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
-    if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Block then all_literal = false
+    if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Match && n.kind != parse.Block then all_literal = false
     match n.kind {
       parse.Index => {
         let index = tree.nodes[int n.b]
@@ -1462,16 +1537,60 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           } else if statement then {
             value = types.intern t types.Unit 0 0
             all_literal = false
-          } else if t.items[int value].kind == types.Never then {
+          } else {
+            join_arm t frame value all_literal
             value = frame.fields
             all_literal = frame.literal
-          } else if t.items[int frame.fields].kind != types.Never then {
-            let kind = (outer t value).kind
-            if frame.literal != all_literal && numeric kind && (outer t frame.fields).kind == kind then {
-              if all_literal then value = frame.fields
-            } else if fits t frame.fields value false then value = frame.fields else if !fits t value frame.fields false then types.fail t "incompatible branches"
-            all_literal = all_literal && frame.literal
           }
+        }
+      }
+      parse.Match => {
+        let statement = t.items[int frame.param].kind == types.Unit
+        if frame.mark == 0 then {
+          frame.subject = if (outer t value).kind == types.Ref then (outer t value).a else value
+          if fold.maximum (outer t frame.subject).kind == 0 || span t frame.subject != 0 then {
+            types.fail t "expected an integer match"
+            return
+          }
+          if !statement then frame.order = arm_order tree n.b
+          frame.heads = heads
+          frame.mark = count + 1
+          frame.arg = n.b
+        } else {
+          if !frame.read || !access.range then lend t frame.expected value access
+          narrowed = frame.narrowed
+          for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
+          count = frame.mark - 1
+          if statement then discard t tree value else join_arm t frame value all_literal
+          frame.arg = tree.nodes[int frame.arg].next
+        }
+        access = Access { }
+        loop {
+          if frame.arg == 0 then {
+            if frame.order != TypedFirst then break
+            frame.order = LiteralsLast
+            frame.arg = n.b
+          }
+          let arm = tree.nodes[int frame.arg]
+          if frame.order != LiteralsLast then {
+            frame.blank = arm.c == 0
+            heads = number_heads t tree frame patterns heads
+          }
+          if frame.order == InOrder || resolve.literal tree.nodes tree.input arm.b == (frame.order == LiteralsLast) then break
+          frame.arg = arm.next
+        }
+        if frame.arg != 0 then {
+          id = tree.nodes[int frame.arg].b
+          context = frame.param
+          if context == 0 && t.items[int frame.fields].kind != types.Never then context = frame.fields
+          frame.expected = context
+          reading = frame.read
+          depth = save stack depth frame
+        } else {
+          if !frame.blank then types.fail t "integer match needs a default arm"
+          heads = frame.heads
+          value = if statement then types.intern t types.Unit 0 0 else frame.fields
+          all_literal = !statement && frame.literal
         }
       }
       parse.Return => {

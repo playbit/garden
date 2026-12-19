@@ -1262,6 +1262,11 @@ def bad_bindings(peer):
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
             (b'fn main = {\n  let x = arr 1 slice opt cap Memory\n  assert x[0..1][0][0]\n}', "discarded temporary handle"),
+            (b'fn main x byte = {\n  let _ = match x {\n    256 => 1\n    _ => 0\n  }\n}', "integer literal out of range"),
+            (b'fn main x int = {\n  let _ = match x {\n    1 | 1 => 2\n    _ => 0\n  }\n}', "duplicate pattern"),
+            (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
+            (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
+            (b'fn main x bool = { match x { _ => { } } }', "expected an integer match"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
             (b'fn main x int = { panic x }', "expected a panic message"),
             (b'fn main x opt int = {\n  if true then { } else assert x\n  let _ = x + 1\n}', "incompatible operands"),
@@ -1972,6 +1977,14 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("match_digits", """fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }
+fn main x u64 = { let _ = digit x }"""),
+                ("match_literal", """const TWO u32 = 2
+fn take x T = { }
+fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
+                ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
+                ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
+                ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
                 ("global_write", """const PAGE int = 4
 global data arr PAGE byte
 global used int
@@ -2419,6 +2432,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
