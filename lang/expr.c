@@ -100,7 +100,7 @@ void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place
         return;
     }
     uint32_t v = want;
-    if (ck->types[v].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+    while (ck->types[v].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
         v = ck->types[v].a;
     }
     if (ck->types[v].kind == TY_VIEW && ck->types[type_through(ck, t)].kind != TY_VIEW

@@ -4,6 +4,7 @@
 -- expect: E014 k:2 Immutable xs is a let
 -- expect: E014 m1:2 Immutable x is a let
 -- expect: E014 m2:2 Immutable x is a let
+-- expect: E014 m3:1 Immutable x is a parameter
 -- expect: E014 received:1 Immutable item is a let
 -- expect: E008 range:1 Type for var needs a receive channel
 -- A let and a parameter are immutable, through fields too, and are not
@@ -18,5 +19,8 @@ fn k = { let xs = buffer int; grow xs; }
 fn m1 = { let x = 1; let _ = ref x; }
 fn maybe p opt ref int = { if let q = p then q = 2 }
 fn m2 = { let x = 1; maybe x; }
+fn nested p opt opt ref T = { }
+fn m3 x int = nested x
+fn writable = { var x = 1; nested x; }
 fn received rx rchan Item = { for item in rx { item.id = 1 } }
 fn range = { for var i in 0..1 { assert i == 0 } }
