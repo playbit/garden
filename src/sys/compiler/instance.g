@@ -1858,6 +1858,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             id = n.b
             depth = save stack depth frame
             continue
+          } else if head.kind == parse.Name && token == 0 && lex.same word "commit" then {
+            if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
+            if n.b == 0 then types.fail t "commit takes at least one persistent root"
+            frame.arg = n.b
+            depth = save stack depth frame
+            id = n.b
+            context = 0
+            continue
           } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
@@ -2330,6 +2338,22 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
             }
             access = Access { }
+            continue
+          }
+          if lex.same word "commit" then {
+            let root = types.operand tree frame.arg
+            let index = fold.declaration tree root
+            if root.kind != parse.Name || index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Persist then {
+              types.fail t "commit takes persistent roots by name"
+              return
+            }
+            access = Access { }
+            if root.next != 0 then {
+              frame.arg = root.next
+              depth = save stack depth frame
+              id = root.next
+              context = 0
+            } else value = types.intern t types.Unit 0 0
             continue
           }
           if !lex.same word "print" then {
