@@ -544,6 +544,7 @@ void mailbox_discard(void) {
  * pager's last SEND can itself offer messages, including another refusal.
  * No table can be created here under the lock. */
 void cell_finish_delivery(void) {
+    store_notify();         /* including private refunds, flushes and last unpins */
     while (unbound_count) { /* Bound: SYS_ASSET_TABLES_MAX */
         mailbox_discard();
     }
@@ -1038,7 +1039,7 @@ static void cell_tell_event(struct cell* c, struct sys_event* e) {
 }
 
 /* The cell's own events, in their order: COMMITTED (the flush is done),
- * FRAME, SPACES, REVISION, the READY and ENDED of the cells whose Cell
+ * FRAME, CELLS, SPACES, REVISION, the READY and ENDED of the cells whose Cell
  * capabilities it holds, then the hand's records. 1 when one was written. */
 static int deliver_own(struct cell* c, struct sys_event* e) {
     if (c->returned_count != 0) {
@@ -1071,6 +1072,11 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
         event_header(e, 0, SYS_EVENT_FRAME, 0, sizeof v);
         memcpy(e->payload, v, sizeof v);
         c->frame_pending = 0;
+        return 1;
+    }
+    if (c->cells == CELLS_PENDING) {
+        event_header(e, 0, SYS_EVENT_CELLS, 0, 0);
+        c->cells = CELLS_IDLE;
         return 1;
     }
     if (c->spaces == SPACES_PENDING) {

@@ -250,6 +250,7 @@ fn edit = {
 
 fn choose = {
   use std.ui
+  data.wantcells ()
   ui.text "Select one running cell" look.BLACK
   ui.para "Restart rebuilds its program at the listed revision and reopens its committed data. Other cells keep their runtime." source.PROSE
   var count = 0

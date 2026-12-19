@@ -7,7 +7,7 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 // These functions run in the browser, using the gateway's existing agent port.
 async function compileHello(conn, report, files) {
 	const AGENT_HALT = 8, AGENT_START = 11, AGENT_SOURCE = 22;
-	const AGENT_EXITED = 106, AGENT_DONE = 107, AGENT_ERROR = 108;
+	const AGENT_COMPLETED = 129, AGENT_DONE = 107, AGENT_ERROR = 108;
 	const AGENT_SOURCE_OUT = 115, AGENT_SOURCE_ERR = 116, AGENT_STARTED = 126;
 	const SOURCE_OPEN = 1, SOURCE_IMPORT = 9, SOURCE_COMMIT = 10;
 	const SOURCE_HASH = 17, SOURCE_BUILD = 30;
@@ -35,7 +35,6 @@ async function compileHello(conn, report, files) {
 		return data;
 	}
 
-	const exits = [];
 	async function exchange(type, payload = new Uint8Array()) {
 		const frame = new Uint8Array(8 + payload.length);
 		const header = new DataView(frame.buffer);
@@ -55,7 +54,7 @@ async function compileHello(conn, report, files) {
 			}
 			if (kind === AGENT_SOURCE_ERR) error += decode.decode(body);
 			if (kind === AGENT_STARTED) started = view;
-			if (kind === AGENT_EXITED) exits.push(view);
+			if (kind === AGENT_COMPLETED) throw new Error("Completion before DONE");
 			if (kind === AGENT_ERROR) throw new Error(`Agent rejected request ${type}`);
 			if (kind === AGENT_DONE && view.getUint32(0, true) === type) {
 				const result = view.getBigInt64(8, true);
@@ -101,6 +100,7 @@ async function compileHello(conn, report, files) {
 
 	const start = new Uint8Array(272);
 	start.set(Uint8Array.from(code.match(/../g), byte => parseInt(byte, 16)));
+	start[32] = 64; // AGENT_START_WATCH
 	start.set(encode.encode("hello-from-source"), 40);
 	const launch = performance.now();
 	const { started } = await exchange(AGENT_START, start);
@@ -108,13 +108,12 @@ async function compileHello(conn, report, files) {
 	const cell = started.getUint32(0, true);
 	const incarnation = started.getBigUint64(8, true);
 	report(`Started hello-from-source by program hash in ${(performance.now() - launch).toFixed(1)} ms`, false);
-	const isHello = value => value.getUint32(0, true) === cell && value.getBigUint64(248, true) === incarnation;
-	let ended = exits.find(isHello);
-	while (!ended) {
-		const { kind, body } = await receive();
-		if (kind === AGENT_EXITED && isHello(new DataView(body.buffer))) ended = new DataView(body.buffer);
-	}
-	const codeOut = ended.getBigInt64(8, true);
+	const { kind, body } = await receive();
+	const ended = new DataView(body.buffer);
+	if (kind !== AGENT_COMPLETED || body.length !== 32 || ended.getUint32(0, true) !== cell
+		|| ended.getBigUint64(8, true) !== incarnation || ended.getBigUint64(24, true) !== 1n)
+		throw new Error("Expected the launched Hello's completion");
+	const codeOut = ended.getBigInt64(16, true);
 	report(`hello-from-source exited with ${codeOut}`, false);
 	await exchange(AGENT_HALT);
 }

@@ -26,3 +26,14 @@ all 41 prepared shapes from one 50,176-byte texture and one slot per
 sender. Local Home took 4.20 ms per warm frame with the collection and
 4.17 ms with the stock image. Both used 433 draws for 216 alternating
 icons and labels. Keep the glyph cache separate on this evidence.
+
+The [Dec 18 standalone generator](../icon-generator.md) reproduced the
+41 drawings in 50,176 bytes including the directory and row padding.
+36 of 71 stock names and 22 of Home's 42 named icons are ready.
+Review the 1.5× weight and resolve the remaining artwork before cutover.
+
+The [Dec 18 scene implementation](../scene-collections.md) shared one
+50,176-byte upload between two senders and dropped the geometry mapping
+after upload. The alternating list took 6.25 ms through readback with
+one collection and 7.10 ms with 41 singleton collections. Both took
+433 draws. The kit and Home still use the raster atlas.

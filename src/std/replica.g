@@ -56,7 +56,3 @@ fn restrict grant cap Space -> opt cap Space
 fn selected grant ref cap Space, root view byte -> int
 
 fn unwatch
-
--- Coalesce raw SPACES or the selected child's REVISION into one wake.
--- Session snapshots never signal this reader.
-fn changes -> rchan bool

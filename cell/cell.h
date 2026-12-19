@@ -457,7 +457,6 @@ int64_t cell_record_hash_step(
     uint8_t*       state,
     int64_t        state_size);
 int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags);
-bool    cell_space_grow_refused(void);
 int64_t cell_record_retry(int64_t enable);
 int64_t cell_record_drop(const uint8_t* key, int64_t size);
 /* A retained record handed to another cell to map, with no copy made.

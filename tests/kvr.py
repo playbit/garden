@@ -135,10 +135,12 @@ def stall(instances, peers):
 def link(instances, cut, reload, pressure=(), stalled=False, race=False):
     identities = [None, None]
 
-    def exchange(writer=None, write_again=False):
+    def exchange(writer=None, write_again=False, resume=None):
         start = last = time.monotonic()
         if writer is not None:
             garden(instances[writer], "load", "_build/tests/kvrbench.bin")
+        if resume is not None:
+            garden(instances[resume], "resume", pressure[resume])
         counts = [0, 0]
         pending = [bytearray(), bytearray()]
         turns = [0, 0]
@@ -158,6 +160,8 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
                     return
                 if settled:
                     raise RuntimeError("unexpected traffic after settling")
+                if resume is not None and not any(counts):
+                    assert i == resume, "unchanged device started the retry"
                 counts[i] += len(data)
                 frames = pending[i]
                 frames.extend(data)
@@ -182,8 +186,8 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
                     del frames[:size]
                 peers[1 - i].sendall(data)
                 last = time.monotonic()
-            if writer is not None and not any(counts):
-                continue  # garden load returns before the new owner commits
+            if (writer is not None or resume is not None) and not any(counts):
+                continue  # wait for the commit or cancellation
             quiet = time.monotonic() - last
             if quiet >= .4:
                 if any(pending) or not turns[0] or turns[0] != turns[1]:
@@ -197,6 +201,8 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
                 if cut:
                     raise RuntimeError("no large reply")
                 event = "link" if writer is None else f"reload {writer}"
+                if resume is not None:
+                    event = f"resume pressure cell {resume}"
                 print(f"{event} to last byte {(last - start) * 1000:.2f} ms, bytes {counts}, "
                       "quiet for 1 s after 400 ms settling")
                 return changed
@@ -219,7 +225,8 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
             for name in instances:
                 await_log(name, "kvrretry: recovered both rows")
                 log = console(name)
-                assert log.count("refused a batch") == 1 and "bedrock: cell 2: exit" not in log, log[-2000:]
+                assert log.count("refused a batch") == 1, log[-2000:]
+                assert re.search(r"cell 2: .*/kvrretry.bin,", garden(name, "cells"))
                 digest = re.search(r"kvrretry: recovered both rows ([0-9a-f]{64})", log)
                 merged.append(bytes.fromhex(digest[1]))
             assert merged[0] == merged[1], merged
@@ -227,25 +234,30 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
             print("resumed both streams, matched root", merged[0].hex())
         if pressure:
             direct, live = instances
-            for name, refusal in ((direct, "pull failed, error -5"),
-                                  (live, "cell 2 refused a batch, error -5")):
+            for name, refusal in ((direct, "pull failed, error -9"),
+                                  (live, "cell 2 refused a batch, error -9")):
                 log = console(name)
-                if (refusal not in log or "kept for the next change" not in log
+                if (log.count(refusal) != 1 or "kept for the next change" not in log
                         or "replicator: pulled " in log or "fault:" in log):
                     raise RuntimeError(log[-3000:])
             if not re.search(r"a notice at .*: 2010 in the tree", console(live)):
                 raise RuntimeError(console(live)[-3000:])
-            # Last close returns the two unrelated Spaces' grants. EXITED
-            # starts a round even though neither committed root changed.
+            # One quiet interval per release. The follower must repeat
+            # CHANGED even though the leader is still out of room.
+            leader = int(identities[0] > identities[1])
+            exchange(resume=1 - leader)
+            exchange(resume=leader)
             for name, cell in zip(instances, pressure):
-                garden(name, "stop", "-w", "5", cell)
-            exchange()
+                log = console(name)
+                assert "recordroom: cancelled" in log and "fault:" not in log, log[-3000:]
+                assert log.count("kept for the next change") == 1, log[-3000:]
+                print(next(line for line in log.splitlines() if line.startswith("replicator: pulled ")))
+                assert re.search(rf"cell {cell}: .*/recordroom.bin,", garden(name, "cells"))
             if not re.search(r"pulled 2010 entries .*?, root ", console(direct)):
                 raise RuntimeError(console(direct)[-3000:])
             log = console(live)
             check_owner(log, 1000, 3010)
-            if "cell 2 ended" in log.split("kvrbench: staying")[-1]:
-                raise RuntimeError(log[-3000:])
+            assert re.search(r"cell 2: .*/kvrbench.bin,", garden(live, "cells"))
             print("direct and live-owner pulls resumed on the same link")
         if race:
             leader = int(identities[0] > identities[1])
@@ -322,7 +334,7 @@ def run(interrupt, tight=False, race=False):
                         # Each adds ten entries to the 3,010 committed before halt.
                         await_log(name, "3020 in the tree, committed")
                         continue
-                    ready = "replicator: cell 2 ended" if boot <= 2 else "kvrbench: staying"
+                    ready = "kvrbench: exiting" if boot <= 2 else "kvrbench: staying"
                     await_log(name, ready)
                 if tight and boot == 2:
                     continue
@@ -337,6 +349,7 @@ def run(interrupt, tight=False, race=False):
                         await_log(name, "recordroom: holding")
                         pressure.append(re.search(r"cell (\d+): .*/recordroom.bin,",
                                                   garden(name, "cells"))[1])
+                        garden(name, "pause", pressure[-1])
                 cut = interrupt and boot == 1
                 link(names, cut, reload=interrupt and not cut, pressure=pressure, race=race)
                 if race:

@@ -62,6 +62,7 @@ static int64_t exit_code(uint32_t slot, uint32_t incarnation) {
             boot_message(e, &m);
             cell_event_done();
             if (m.kind == SYS_BOOT_EXITED && m.cell == slot && m.incarnation == incarnation) {
+                cell_assert(m.exited.incarnation && (uint32_t)m.exited.incarnation == incarnation);
                 drop(made[slot]); /* inert by now, or dropped already: 0 */
                 made[slot] = 0;
                 return m.code;
@@ -515,6 +516,117 @@ static void old_owner(void) {
     run(&a);
 }
 
+/* Leave A's ENDED on the CQ while B takes its slot. The legacy boot
+ * reports stay unread until both launches have been collected. */
+static struct cell* launch(uint32_t flags, int64_t boot, int64_t refusal) {
+    struct started       made;
+    const struct binary* b = &binaries[0];
+    int64_t              k = cell_start(
+        0,
+        flags,
+        b->mem,
+        b->size,
+        NULL,
+        b->path,
+        boot,
+        false,
+        NO_OWNER,
+        0,
+        &made,
+        NULL,
+        NULL,
+        NULL,
+        SYS_SPACE_OPEN_DEFAULT_STORE);
+    cell_assert(k == 0);
+    struct cell* c = cell_add(k, &made);
+    cell_assert(c != NULL);
+    made.owner_error = refusal;
+    cell_assert(finish(c, flags, &made, 0, b->path) == refusal);
+    return c;
+}
+
+static void ended(struct cell* c, int64_t code, bool ready, bool collect) {
+    for (;;) {
+        uint32_t head = cell_event_head();
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)c->handle || e->kind != SYS_EVENT_ENDED)
+                continue;
+            struct sys_ended end;
+            cell_assert(e->size == sizeof end);
+            memcpy(&end, e->payload, sizeof end);
+            cell_assert(end.code == code && end.flags == (ready ? SYS_ENDED_READY : 0));
+            if (collect) {
+                lifecycle(e);
+                cell_event_remove(i);
+            }
+            return;
+        }
+        cell_assert(cell_wait_after(head, 0) != SYS_E_FULL);
+    }
+}
+
+static void completions(void) {
+    struct cell* a = launch(SYS_CELL_DISCARD, 0, 0);
+    llm_cell = 0; /* an optional service followed by an ordinary start */
+    a->launch.role = ROLE_LLM;
+    ended(a, 7, false, false);
+    /* The private compiler preface must leave the earlier ENDED queued. */
+    struct build_grant grant = { .magic = BUILD_KEY_MAGIC };
+    int64_t            worker;
+    pair_or_fail(&build_port, &worker);
+    cell_assert(cell_msg_send(worker, &grant, sizeof grant, NULL, 0, 0) >= 0);
+    cell_assert(receive_build_grant());
+    drop(worker);
+    drop(build_port);
+    build_port = 0;
+
+    struct cell* b = launch(0, 0, 0);
+    cell_assert(a != b && a->incarnation != b->incarnation && cell_of(0) == b);
+    uint32_t first = (uint32_t)a->incarnation, second = (uint32_t)b->incarnation;
+    cell_assert(holds_role(a) && !holds_role(b));
+    cell_assert(stop_launch(a) == SYS_E_INVALID);
+    ended(b, 9, true, true);
+    cell_assert(!cell_of(0) && live_count == 1 && first_code == 9);
+    cell_assert(llm_cell == 0);
+    ended(a, 7, false, true);
+    cell_assert(llm_cell == NONE);
+    cell_assert(!live_count && first_code == 9);
+    /* The external reports can follow collection of both Cells. */
+    cell_assert(exit_code(0, first) == 7 && exit_code(0, second) == 9);
+
+    int64_t tx, rx;
+    pair_or_fail(&tx, &rx);
+    struct cell* unwired = launch(0, rx, SYS_E_FULL);
+    cell_assert(unwired->handle > 0);
+    ended(unwired, SYS_EXIT_STOPPED, false, true);
+    drop(tx);
+    cell_assert(!live_count);
+    /* Model a stop accepted during reaping, after the client chose exit 0.
+     * Compare with a client actually stopped by display retirement. */
+    pair_or_fail(&tx, &rx);
+    struct cell* closing = launch(SYS_CELL_DISCARD, rx, 0);
+    closing->client = 1;
+    closing->replacing = STOP_FOR_DISPLAY;
+    desktop_count = 1;
+    ended(closing, 0, true, true);
+    cell_assert(desktop_count == 1);
+    drop(tx);
+    desktop_count = 0;
+    pair_or_fail(&tx, &rx);
+    struct cell* client = launch(0, rx, 0);
+    client->client = 1;
+    struct cell display_cell = { .index = 1 };
+    retire_desktop(&display_cell);
+    cell_assert(desktop_count == 1);
+    ended(client, SYS_EXIT_STOPPED, false, true);
+    cell_assert(desktop_count == 2 && !live_count);
+    drop(tx);
+    SAY("start: successor collected first, failed wiring collected\n");
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
     cell_msg_recv(boot_cap, 1);
@@ -524,7 +636,9 @@ void cell_main(const struct sys_boot_info* boot) {
     for (const char* p = name; *p; p++)
         if (*p == '/')
             name = p + 1;
-    if (!memcmp(name, "cut.bin", sizeof "cut.bin")) {
+    if (!memcmp(name, "completion.bin", sizeof "completion.bin")) {
+        completions();
+    } else if (!memcmp(name, "cut.bin", sizeof "cut.bin")) {
         interrupt_open(boot);
     } else if (!memcmp(name, "full.bin", sizeof "full.bin")) {
         no_room();

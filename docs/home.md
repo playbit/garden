@@ -1313,9 +1313,8 @@ store label. The gateway, account and vault endpoints can be absent.
 request is asynchronous: Home asks, goes on drawing, and describes the
 window again when the answer comes. The gateway answers one request at
 a time, in the order asked, and the port and the home take turns. The
-gateway tells Home,
-unasked and between answers, that the cells changed (a start through
-the gateway, an end init saw) and that the agent port's source
+gateway tells Home between answers when its [live Cell list](m6.md#observing-the-live-cell-list)
+may be stale and when the agent port's source
 operation wrote the graph, naming the ref or the session it wrote
 (docs/m6.md 3). Home then asks again for the cells, or for the changes
 of the threads that name it and, when the source it shows was read
@@ -1409,7 +1408,7 @@ shows what the system answers and leaves the rest out:
 | a node's Reaches | nothing, without a gateway too: no operation of the source cell gives it |
 | the cells that run a definition | for a program and its `main` only: the cells a run started under its name |
 | a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
-| the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
+| the cells as they are now | Home [refreshes the live list](m6.md#observing-the-live-cell-list) on membership and pause changes, including cells another cell starts. Short-lived workers can come and go between scans. |
 | running instances | [Account membership](../ap/guest.md#instance-discovery) supplies connected peers. Only “This instance” expands into cells. The top bar shows the admitted account’s display name or confirmed email. |
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |

@@ -76,7 +76,7 @@ fn session f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   let symbol = p.builtin[id]
   if id == input.KVTS_CANCEL || id == input.REPLICA_UNWATCH then return invoke f s symbol 0 input.UNIT
   if id == input.REPLICA_ADAPT then return invoke f s symbol 1 input.CAP
-  if id == input.REPLICA_CHANGES then {
+  if id == input.INSTANCE_CHANGES then {
     put s (aggregate.literal f s 0)
     return invoke f s symbol 1 input.CAP
   }

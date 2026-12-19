@@ -941,11 +941,34 @@ static int maps_large(const struct cell* c) {
     return c->large_maps != 0;
 }
 
+/* One arm per inspector under the Bedrock lock. Walk only armed readers,
+ * never the slot table. Unlink before delivery, including when the CQ is
+ * full. A dying reader also leaves here, before its slot can be reused. */
+static struct cell* inspectors;
+
+static void cells_changed(bool client) {
+    struct cell** link = &inspectors;
+    for (uint32_t n = 0; *link; n++) {
+        if (n == bedrock_cell_count)
+            bedrock_die("bug: cycle in CELLS readers");
+        struct cell* reader = *link;
+        if (reader->state != CELL_DONE && reader->cells == CELLS_CLIENTS && !client) {
+            link = &reader->inspect_next;
+            continue;
+        }
+        *link = reader->inspect_next;
+        reader->inspect_next = NULL;
+        if (reader->state != CELL_DONE) {
+            reader->cells = CELLS_PENDING;
+            cell_deliver(reader);
+        }
+    }
+}
+
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
- * 2), the Display and the Input with them; init hears EXITED and tells the
- * compositor, the gateway and the replicator; the thread that ran the
+ * 2), the Display and the Input with them. The thread that ran the
  * cell's turn makes the slot free (cell_ended), unless init's queue has no
  * room for the EXITED, which is then owed and the slot kept until it is in
  * the queue (bedrock/main.c, "The exits owed to init"). Done first, so that from
@@ -990,6 +1013,8 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     /* Publish only after release. CELL_TAKE tests the same Cell object
      * that posts ENDED to a CQ readable on another core under this lock. */
     cell_notify_ended(c, code);
+    cells_changed(c->client);
+    c->cells = CELLS_IDLE;
     bedrock_cell_exited(c, code, fault);
 }
 
@@ -1581,6 +1606,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s, uint64_t* 
     /* Delivery can charge the parent's share. Finish the admitted
      * spawn and its transfers first, here and in CELL_SPAWN. */
     mailbox_discard();
+    cells_changed(false);
     return handle;
 }
 
@@ -1652,7 +1678,11 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    cell_cap_close(c, k);
+    if (c == bedrock_replicator_cell && (k->rights & SYS_RIGHT_WRITE)
+        && object_at(k->object)->kind == SYS_OBJ_SPACE)
+        space_close_direct(c, k);
+    else
+        cell_cap_close(c, k);
     mailbox_discard();
     return 0;
 }
@@ -2370,6 +2400,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s, uint64_t*
         "CELL_SPAWN's two out fields are adjacent, index first");
     memcpy(cell_ram_at(c, s->a + offsetof(struct sys_cell_spawn, index)), out, sizeof out);
     mailbox_discard();
+    cells_changed(bedrock_cell(out[0])->client);
     return handle;
 }
 
@@ -2511,7 +2542,10 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     if (k == c) {
         return SYS_E_INVALID;
     }
-    return cell_pause(k, s->c == SYS_PAUSE);
+    int64_t result = cell_pause(k, s->c == SYS_PAUSE);
+    if (result == 0)
+        cells_changed(k->client);
+    return result;
 }
 
 /* Snapshot the most recent console output while holding the same lock as WRITE. */
@@ -2545,7 +2579,10 @@ static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, u
 static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     bool arm = s->d == SYS_INSPECT_SPACES && s->f == SYS_INSPECT_ARM_SPACES && !s->e
             && c == bedrock_replicator_cell;
-    if (s->f && !arm && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
+    bool cells = s->d == SYS_INSPECT_CELLS && !s->e
+              && (s->f == SYS_INSPECT_ARM_CELLS || s->f == SYS_INSPECT_ARM_CLIENTS);
+    bool disk = s->d == SYS_INSPECT_ADMISSION && c == bedrock_replicator_cell;
+    if (s->f && !arm && !cells && !disk && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
         return SYS_E_INVALID;
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
@@ -2557,10 +2594,22 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     if (s->c == 0 || !cell_ram_writable(c, s->b, s->c)) {
         return SYS_E_BOUNDS;
     }
+    if (disk)
+        return store_arm_disk((uint64_t[2]){ s->e, s->f });
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
-        case SYS_INSPECT_LOG:    return inspect_log(s->e, s->f, dst, s->c);
-        case SYS_INSPECT_CELLS:  return inspect_cells(s->e, dst, s->c);
+        case SYS_INSPECT_LOG:   return inspect_log(s->e, s->f, dst, s->c);
+        case SYS_INSPECT_CELLS: {
+            int64_t n = inspect_cells(s->e, dst, s->c);
+            if (n >= 0 && cells && c->cells != CELLS_PENDING) {
+                if (c->cells == CELLS_IDLE) {
+                    c->inspect_next = inspectors;
+                    inspectors = c;
+                }
+                c->cells = s->f == SYS_INSPECT_ARM_CELLS ? CELLS_ALL : CELLS_CLIENTS;
+            }
+            return n;
+        }
         case SYS_INSPECT_CAPS:   return inspect_caps(s->e, s->f, dst, s->c);
         case SYS_INSPECT_SPACES: {
             int64_t n = inspect_spaces(s->e, dst, s->c, c == bedrock_replicator_cell);

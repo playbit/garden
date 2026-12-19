@@ -54,6 +54,7 @@ type Cell = rec
   client bool,
   presented bool,
   role bool,
+  refusedrole bool,
   home bool
 
 const NOPARENT int = -1
@@ -62,25 +63,17 @@ global machines arr 32 Machine
 global nmachines int = 0
 global cells arr 64 Cell = arr 64 Cell
 global ncells int = 0
+global truncated bool
 global cellsstate LoadState = Unasked
 
--- The machines and their cells, asked for, and asked again when an ask
--- the queue of requests had no room for is owed (cellsowed).
-fn wantcells = {
-  if !live then {
-    if nmachines == 0 then sample.instances ()
-  } else if (cellsstate == Unasked || cellsowed) && real.ask real.AskCells 0 "" then {
-    if cellsstate == Unasked then cellsstate = Asked
-    cellsowed = false
-  }
-}
+-- Each description marks the views that need more than window arrivals.
+-- Changing scope requires a fresh page zero, even on a quiet desktop.
+global showingcells bool
 
--- The cells asked for again: after a stop, when Instances is pressed, and
--- when the gateway tells that they changed (sys.home.real, told); owed
--- while the queue has no room, and asked by wantcells once it has.
-fn cellsagain = if live && !real.ask real.AskCells 0 "" then cellsowed = true
+global cellsowed bool
 
-global cellsowed bool = false
+fn wantcells = { showingcells = true }
+fn cellsagain = { cellsowed = true }
 
 fn cellindex id int -> int = {
   for i in 0..ncells { if cells[i].id == id then return i }
@@ -847,6 +840,7 @@ fn reload id int, atmain bool = {
 type CellAction = enum#u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
 
 global acting int = -1
+global actinginc u64
 global action CellAction = NoAction
 global actout bool = false
 
@@ -854,17 +848,7 @@ global actout bool = false
 -- goes back to where it came from (sys.home.cell, view).
 global ended int = -1
 
--- The cells init refused a pause, a resume or a stop of as a role: no
--- record tells the gateway, the source cell or the GPU's cell apart, so
--- the refusal does, and their pages offer neither again.
-global roles arr 16 int = arr 16 int
-
-global nroles int = 0
-
-fn isrole id int -> bool = {
-  for i in 0..nroles { if roles[i] == id then return true }
-  false
-}
+global endedinc u64
 
 fn pause id int = act id Pausing
 fn resume id int = act id Resuming
@@ -877,7 +861,9 @@ fn stop id int = act id Ending
 -- incarnation its row has, the request out once the queue has taken it,
 -- so that a full queue leaves nothing out and the card as it was; on the
 -- sample, its table changed. A cell with no row is asked nothing.
+-- There is one pending action, including a STOP waiting for disappearance.
 fn act id int, what CellAction = {
+  if acting >= 0 then return
   noted = -1
   cellnote = buffer 128 byte
   let i = cellindex id
@@ -885,12 +871,13 @@ fn act id int, what CellAction = {
   if live then {
     if !real.queuecell (if what == Pausing then real.AskPause else if what == Resuming then real.AskResume else real.AskStop) id cells[i].incarnation then return
     acting = id
+    actinginc = cells[i].incarnation
     action = what
     actout = true
     return
   }
   if cells[i].role then {
-    refused id true
+    refused i true
     return
   }
   if what == Pausing then cells[i].state = Paused else if what == Resuming then cells[i].state = Running else remove id
@@ -900,25 +887,20 @@ fn act id int, what CellAction = {
 -- refusal, said in a person's words, role when init refused it as a role
 -- of the root; or done, and the cells asked again, whose record ends the
 -- request.
-fn refused id int, role bool = {
-  if acting == id then acting = -1
-  noted = id
+fn refused i int, role bool = {
+  acting = -1
+  noted = cells[i].id
   cellnote = buffer 128 byte
-  let i = cellindex id
-  if i >= 0 then add128 (ref cellnote) cells[i].label else add128 (ref cellnote) "The cell"
+  add128 (ref cellnote) cells[i].label
   if role then {
     add128 (ref cellnote) " is part of Garden itself and stops only with the instance."
-    if !isrole id && nroles < 16 then {
-      roles[nroles] = id
-      nroles = nroles + 1
-    }
-    if i >= 0 then cells[i].role = true
+    cells[i].refusedrole = true
+    cells[i].role = true
   } else add128 (ref cellnote) " is not running."
 }
 
 fn acted id int = {
   if acting == id then actout = false
-  if acting == id && action == Ending then ended = id
   cellsagain ()
 }
 
