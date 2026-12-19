@@ -3,6 +3,14 @@ $ cc app.main
 $ check app.draw
 = 1
 E008 std.display.present:0 Type the builtin std.display.present is (fn cap Display, int -> opt int), declared (fn cap Display, int -> bool)
+$ check app.receive
+= 1
+E008 std.mailbox.packets:0 Type cannot resolve the signature of the builtin std.mailbox.packets
+$ check app.convert
+= 1
+E008 std.replica.adapt:0 Type cannot resolve the signature of the builtin std.replica.adapt
 $ check
 = 1
 E008 std.display.present:0 Type the builtin std.display.present is (fn cap Display, int -> opt int), declared (fn cap Display, int -> bool)
+E008 std.mailbox.packets:0 Type cannot resolve the signature of the builtin std.mailbox.packets
+E008 std.replica.adapt:0 Type cannot resolve the signature of the builtin std.replica.adapt

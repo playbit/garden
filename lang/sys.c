@@ -379,6 +379,15 @@ void sys_check_decl(struct checker* ck, uint32_t i, uint32_t d, uint32_t said) {
     char     x[TYPE_STR_MAX];
     char     y[TYPE_STR_MAX];
     uint32_t sig = ck->sys_sig[i];
+    /* A namespaced builtin can depend on a type missing from the tree.
+     * Do not accept a substitute signature for a reachable declaration. */
+    if (sig == TY_ERR && said != TY_ERR && ck->defs[d].builtin) {
+        ck->def = d;
+        check_error(
+            ck, 8, "Type", "cannot resolve the signature of the builtin %s", builtins[i].name);
+        ck->def = 0;
+        return;
+    }
     if (said == TY_ERR || sig == TY_ERR || said == sig) {
         return; /* said, or the same */
     }
