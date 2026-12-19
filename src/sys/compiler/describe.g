@@ -55,6 +55,7 @@ fn word kind types.Kind -> str = match kind {
   types.U64 => "u64"
   types.F32 => "f32"
   types.Cell => "cell"
+  types.Range => "a range"
   types.Fixed | types.Array => "arr "
   types.Bound | types.Buffer => "buffer "
   types.View => "view "

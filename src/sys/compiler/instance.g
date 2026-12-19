@@ -257,7 +257,7 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
   while formal.kind == types.Optional && (outer t actual).kind != types.Optional {
     formal = outer t formal.a
   }
-  if formal.kind == types.View && (through t actual).kind != types.View then {
+  if formal.kind == types.View && (through t actual).kind != types.View && fits t target actual true then {
     if access.readonly then types.fail t "cannot write through a slice" else types.fail t "deprecated field"
   }
 }
@@ -585,7 +585,8 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32 
     return 0
   }
   var target = expected
-  if (outer t target).kind == types.Optional then target = (outer t target).a
+  let hint = outer t target
+  if hint.kind == types.Optional then target = hint.a
   let kind = (outer t target).kind
   var limit = fold.maximum kind
   if kind == types.Float || kind == types.F32 then limit = 0xffffffffffffffff else if limit == 0 then {
@@ -713,6 +714,29 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   types.intern t types.Fixed elem 32
 }
 
+type Local = rec
+  ty u32,
+  token u32,
+  mutable bool,
+  used bool
+
+-- Slot zero is reserved only during checking. A source-only body
+-- can still use all the resolver slots.
+fn declare t ref types.Table, tree ref types.Source, scope slice Local, token u32, ty u32, mutable bool -> Local = {
+  if scope.len == resolve.LOCALS - 1 then types.fail t "too many visible bindings"
+  let blank = tree.input.tokens[int token].kind == lex.Blank
+  if !blank then {
+    let name = parse.spelling tree.input (int token)
+    for local in scope {
+      if lex.same name (parse.spelling tree.input (int local.token)) then {
+        types.fail t "name already bound"
+        break
+      }
+    }
+  }
+  Local { ty, token, mutable, blank }
+}
+
 -- An instance can use a type letter in a value such as buffer T.
 -- A printer letter in a type expression can stand for none even
 -- though its parameter stays symbolic. Reserve zero for missing names.
@@ -721,18 +745,20 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   var targets = buffer types.Kind
   var top = 0
-  var locals = arr 4096 u32
-  var mutable = arr 4096 bool
   var access = Access { }
+  var locals = arr resolve.LOCALS Local
+  let decl = tree.nodes[int tree.definitions[int fnc.member].node]
+  var formal = decl.a
   var count = 0
   var param = t.items[int fnc.signature].a
   while param != 0 {
     let item = t.items[int param]
-    locals[count] = item.a
+    let p = tree.nodes[int formal]
+    locals[count] = declare t tree locals[0..count] p.token item.a false
+    formal = p.next
     count = count + 1
     param = item.b
   }
-  let decl = tree.nodes[int tree.definitions[int fnc.member].node]
   for i in 0..t.letters.len { t.letters[i] = 0 }
   if fnc.arity != 0 then {
     let _ = types.declared t tree decl
@@ -777,11 +803,41 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             return
           } else {
             let at_slot = int (slot - 0x80000001)
-            value = locals[at_slot]
-            access.writable = mutable[at_slot] || reference t value
+            value = locals[at_slot].ty
+            locals[at_slot].used = true
+            access.writable = locals[at_slot].mutable || reference t value
           }
         }
-        parse.Field | parse.Index => {
+        parse.Assign => {
+          let target = tree.nodes[int n.a]
+          let base = tree.nodes[int target.a]
+          if target.kind != parse.Index || tree.nodes[int target.b].kind == parse.Range || base.kind != parse.Name then {
+            types.fail t "expected an indexed local"
+            return
+          }
+          let slot = tree.refs[int base.token]
+          if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
+            types.fail t "expected a local"
+            return
+          }
+          let at_slot = int (slot - 0x80000001)
+          let kind = (outer t locals[at_slot].ty).kind
+          if (through t locals[at_slot].ty).kind == types.Slice || !locals[at_slot].mutable && kind != types.View && kind != types.Ref then {
+            types.fail t "element is read-only"
+            return
+          }
+          depth = save stack depth frame
+          id = n.a
+          context = 0
+          continue
+        }
+        parse.Range => {
+          depth = save stack depth frame
+          id = n.a
+          context = types.intern t types.Int 0 0
+          continue
+        }
+        parse.For | parse.Field | parse.Index => {
           reading = n.kind == parse.Field
           depth = save stack depth frame
           id = n.a
@@ -926,15 +982,63 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
       }
       parse.Field => {
+        if calls.len != 0 && sized (through t value).kind then calls[int frame.node] = 1
         if (outer t value).kind == types.Ref then {
           access.writable = true
           access.made = false
         }
         value = field t tree value (types.spelling tree n) access
       }
+      parse.Range => {
+        if (outer t value).kind != types.Int then {
+          types.fail t "range needs int endpoints"
+          return
+        }
+        if frame.param == 0 then {
+          frame.param = types.intern t types.Int 0 0
+          depth = save stack depth frame
+          id = n.b
+          context = frame.param
+        } else value = types.intern t types.Range 0 0
+      }
+      parse.For => {
+        if frame.param == 0 then {
+          if t.items[int value].kind != types.Range || n.flags != 0 then {
+            types.fail t "expected an integer range"
+            return
+          }
+          frame.mark = count
+          frame.param = value
+          let ty = types.intern t types.Int 0 0
+          locals[count] = declare t tree locals[0..count] n.token ty false
+          count = count + 1
+          depth = save stack depth frame
+          id = n.b
+          context = types.intern t types.Unit 0 0
+        } else {
+          if !locals[frame.mark].used then types.fail t "unused loop variable"
+          count = frame.mark
+          discard t value
+          value = types.intern t types.Unit 0 0
+        }
+      }
+      parse.Assign => {
+        if frame.param == 0 then {
+          frame.param = value
+          depth = save stack depth frame
+          id = n.b
+          context = value
+        } else {
+          lend t frame.param value access
+          access = Access { }
+          if !fits t frame.param value true then types.fail t "incompatible assignment"
+          value = types.intern t types.Unit 0 0
+        }
+      }
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
+          for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
           if !frame.read then lend t frame.param value access
           access = Access { }
@@ -955,8 +1059,12 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           types.fail t "binding has no value"
           return
         }
-        mutable[count] = tree.input.tokens[int n.token].kind == lex.Var
-        locals[count] = value
+        if t.items[int value].kind == types.Range then {
+          types.fail t "a range is not a value"
+          return
+        }
+        let mutable = tree.input.tokens[int n.token].kind == lex.Var
+        locals[count] = declare t tree locals[0..count] tree.nodes[int n.a].token value mutable
         count = count + 1
         value = types.intern t types.Unit 0 0
       }
