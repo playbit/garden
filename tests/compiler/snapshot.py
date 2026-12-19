@@ -1022,6 +1022,9 @@ def bad_bindings(peer):
 
     for name, decl, call, reason in (
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
+            (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = @std.atomic.load u32 1', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
              b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
             (b"std.atomic.store", b"fn store bytes view byte, off int, v T",

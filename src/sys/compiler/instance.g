@@ -398,6 +398,7 @@ type Frame = rec
   read bool,
   broke bool,
   device bool,
+  explicit bool,
   atomic bool,
   order ArmOrder,
   blank bool,
@@ -823,6 +824,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     let letter = types.intern t types.Variable 0 0
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
       push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
       push args (types.intern t types.Int 0 0)
       push results letter
@@ -932,6 +934,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
     if resolve.typed word tree.nodes[int n.b].next then {
+      frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
     } else frame.call.signature = system_signature t q.clock word
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
@@ -954,12 +957,14 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if callee.c == 0 then {
       frame.device = true
       frame.atomic = name.len > 11 && lex.same name[0..11] "std.atomic."
-      let expected = if resolve.typed_device name then typed_signature q t tree frame n name ordinals calls else system_signature t q.clock name
+      frame.explicit = resolve.typed_device name
+      let expected = if frame.explicit then typed_signature q t tree frame n name ordinals calls else system_signature t q.clock name
       if frame.call.signature != expected then types.fail t "wrong builtin signature"
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
   frame.param = t.items[int frame.call.signature].a
+  if !frame.explicit && types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
 }
 
 -- Check the receiver before giving the new element its context.
@@ -2368,15 +2373,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           return
         }
         if frame.arg != 0 then {
-          if tree.nodes[int frame.arg].kind == parse.Block then {
-            let head = tree.nodes[int n.a]
-            let name = types.spelling tree head
-            let d = tree.definitions[int frame.call.member]
-            let expression = if frame.device then resolve.typed_device tree.input.source[d.name..d.end] else tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
-            if !expression then {
-              types.fail t "block argument not supported"
-              return
-            }
+          if tree.nodes[int frame.arg].kind == parse.Block && !frame.explicit then {
+            types.fail t "block argument not supported"
+            return
           }
           let wanted = subst t frame.call t.items[int frame.param].a
           reading = (outer t wanted).kind == types.Slice
