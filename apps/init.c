@@ -6205,6 +6205,10 @@ static bool attempt_live(bool require_display);
  * before the supervisor asks for a replacement. Keep just its launch.
  * Entry zero is for the display. Only its supervisor starts recovery. */
 static void remember_client(const struct cell* c) {
+    /* Once replay begins, every attached client is already in the plan.
+     * A fault during that replay must never enqueue a second start. */
+    if (desktop_next)
+        return;
     if (!desktop_count) {
         desktop[0] = (struct restart){ 0 };
         desktop_count = 1;

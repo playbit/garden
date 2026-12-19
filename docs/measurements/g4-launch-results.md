@@ -59,7 +59,7 @@ slot into another launch. Removing the separate ordinary-start flag
 lets the record fit in 296 bytes. The 64 records use 18,944 bytes,
 3,712 bytes less than the original two tables. The desktop replay
 array still uses 17,920 bytes. The flat init image went from 176,528
-to 176,056 bytes. Bedrock went from 422,152 to 422,168 bytes with
+to 176,104 bytes. Bedrock went from 422,152 to 422,168 bytes with
 the legacy forwarding change. The timing samples above belong to
 the comparison builds.
 
