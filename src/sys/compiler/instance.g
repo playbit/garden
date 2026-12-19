@@ -298,7 +298,7 @@ type Access = rec
   writable bool,
   deprecated bool,
   made bool,
-  length bool,
+  place bool,
   readonly bool,
   range bool
 
@@ -643,7 +643,7 @@ const LENGTH u32 = 0xffffffff
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
-    access = Access { length = true }
+    access = Access { }
     return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
@@ -657,6 +657,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
     while id != 0 {
       let n = tree.nodes[int id]
       if lex.same (types.spelling tree n) name then {
+        access.place = true
         if n.flags & 2 != 0 then access.deprecated = true
         if n.b != 0 then access.made = true
         var other = body.a
@@ -1530,6 +1531,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- a supplied slice context makes a range read-only.
 -- A view can make this element writable without giving
 -- a later, read-only element a binding at its root.
+-- A reference already denotes the borrowed value.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -1577,6 +1579,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             if data.kind == parse.Global then {
               value = field_type t tree data 0
               place = Rooted
+              access.place = true
               access.writable = true
             } else if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
               if !lex.upper (types.spelling tree data)[0] then types.fail t "a unit must follow a number"
@@ -1596,13 +1599,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             locals[at_slot].used = true
+            access.place = true
             access.writable = locals[at_slot].mutable || reference t value
             place = if locals[at_slot].mutable then Rooted else Immutable
           }
         }
         parse.Assign => {
           let target = types.operand tree n.a
-          if target.kind == parse.Field || target.kind == parse.Index && tree.nodes[int target.b].kind != parse.Range then {
+          if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then {
             depth = save stack depth frame
             id = n.a
             context = 0
@@ -1692,7 +1696,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Prefix => {
           let op = tree.input.tokens[int n.token].kind
-          if op != lex.Try && op != lex.Copy then {
+          if op != lex.Try && op != lex.Copy && op != lex.Ref then {
             types.fail t "unsupported expression in specialization"
             return
           }
@@ -1918,6 +1922,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             return
           }
           frame.access = access
+          frame.access.place = !range
           frame.access.range = range
           let via = base.kind == types.View || (outer t value).kind == types.Ref
           if base.kind == types.Slice || range && access.readonly then {
@@ -1956,7 +1961,19 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Prefix => {
         let operand = outer t value
-        if tree.input.tokens[int n.token].kind == lex.Try then {
+        let op = tree.input.tokens[int n.token].kind
+        if op == lex.Ref then {
+          if operand.kind == types.Ref then {
+            access.place = false
+            continue
+          }
+          lend t 0 value access
+          if !access.place then types.fail t "ref needs a place"
+          if !access.writable then types.fail t "element is read-only"
+          if access.deprecated then types.fail t "deprecated field"
+          if access.made then types.fail t "field only set at construction"
+          value = types.intern t types.Ref value 0
+        } else if op == lex.Try then {
           lend t 0 value access
           if operand.kind == types.Bool then value = types.intern t types.Unit 0 0 else if operand.kind == types.Optional then value = operand.a else types.fail t "try needs a boolean or option"
         } else if operand.kind == types.Ref then value = operand.a else if operand.kind == types.View || operand.kind == types.Slice then {
@@ -2123,7 +2140,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
           id = n.b
           context = frame.param
-        } else value = types.intern t types.Range 0 0
+        } else {
+          access = Access { }
+          value = types.intern t types.Range 0 0
+        }
       }
       parse.Loop | parse.While => {
         if n.kind == parse.While && frame.param == 0 then {
@@ -2169,7 +2189,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Assign => {
         if frame.param == 0 then {
-          if access.length then types.fail t "expected an assignment target"
+          lend t 0 value access
+          if !access.place then types.fail t "expected an assignment target"
           if access.deprecated then types.fail t "deprecated field"
           if access.made then types.fail t "field only set at construction"
           if !access.writable then types.fail t "element is read-only"
