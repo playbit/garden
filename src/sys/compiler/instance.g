@@ -397,6 +397,7 @@ type Frame = rec
   access Access,
   read bool,
   broke bool,
+  device bool,
   order ArmOrder,
   blank bool,
   subject u32,
@@ -817,7 +818,18 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   if t.error.len != 0 then return 0
   var args = buffer 2 u32
   var results = buffer 2 u32
-  if lex.same word "channel" then {
+  if head.kind == parse.Field then {
+    let letter = types.intern t types.Variable 0 0
+    if lex.same word "std.mailbox.split" then {
+      push args (types.intern t types.Cap (types.capability "Mailbox") 0)
+      push results (types.intern t types.Send letter 0)
+      push results (types.intern t types.Receive letter 0)
+    } else if lex.same word "std.display.info" then {
+      push args (types.intern t types.Cap (types.capability "Display") 0)
+      push results (types.intern t types.Optional letter 0)
+    } else push results (types.intern t types.Receive letter 0)
+    frame.call.bindings[0] = ty
+  } else if lex.same word "channel" then {
     if rest != 0 then {
       let capacity = tree.nodes[int rest]
       if !(capacity.kind == parse.Integer && capacity.a == 0 || capacity.kind == parse.Name && tree.input.tokens[int capacity.token].kind == lex.Upper) then {
@@ -916,14 +928,21 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       return
     }
     let i = types.member tree.definitions (token - 1)
-    let callee = tree.nodes[int tree.definitions[i].node]
-    if callee.kind != parse.Function || callee.c == 0 then {
+    let d = tree.definitions[i]
+    let callee = tree.nodes[int d.node]
+    let name = tree.input.source[d.name..d.end]
+    if callee.kind != parse.Function || callee.c == 0 && !resolve.typed_device name then {
       types.fail t "expected a function body"
       return
     }
     frame.call.member = u32 i
     frame.call.signature = types.declared t tree callee
     frame.call.arity = t.variables.len
+    if callee.c == 0 then {
+      frame.device = true
+      let expected = typed_signature q t tree frame n name ordinals calls
+      if frame.call.signature != expected then types.fail t "wrong builtin signature"
+    }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
   frame.param = t.items[int frame.call.signature].a
@@ -2334,7 +2353,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         if frame.arg != 0 then {
           let head = tree.nodes[int n.a]
           let name = types.spelling tree head
-          let expression = head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
+          let expression = frame.device || head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
           if tree.nodes[int frame.arg].kind == parse.Block && !expression then {
             types.fail t "block argument not supported"
             return
@@ -2363,7 +2382,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               return
             }
           }
-          if tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+          if !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
           access = Access { }
         }
       }
