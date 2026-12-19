@@ -428,8 +428,13 @@ fn main x Queue = show (wrap (Some (loop { }))) None"""),
 fn main x Queue = show (Some (Some (loop { }))) (loop { })"""),
                 ("some_field", "bool", """type Item T = rec a opt T, b T
 fn main x Queue = { let v = Item { a = Some (loop { }), b = true }; print v.b }"""),
+                ("some_parameters", "bool", """fn relay a A, b B = {
+  let z = if false then a else b
+  if let v = z then print v
+}
+fn main x Queue = relay (Some (loop { })) (Some true)"""),
                 ("some_shared", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { let z0 = Some (loop { }); "
-                 + "".join(f"let z{i+1} = if true then z{i} else z{i}; " for i in range(16)) + "show z16 true }"),
+                 + "".join(f"let z{i+1} = if true then {{ z{i} }} else {{ z{i} }}; " for i in range(16)) + "show z16 true }"),
                 ("some_whole_nested", "bytes", """fn show x opt T, z int = { if let y = x then { if let v = y then print v } }
 fn main x Queue = show (Some (Some (loop { }))) 0"""),
                 ("some_array", "bool", """fn show x opt arr 1 T, y T = { if let ys = x then print ys[0] }
