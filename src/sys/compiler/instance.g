@@ -956,7 +956,7 @@ fn mailbox_signature t ref types.Table, tree ref types.Source, word str, signatu
     let endpoint = t.items[int t.items[int second].a]
     if endpoint.kind != types.Receive then return 0
     let packet = t.items[int endpoint.a]
-    if packet.kind != types.Named && packet.kind != types.Alias || packet.b != 0 then return 0
+    if packet.kind != types.Named || packet.b != 0 then return 0
     let d = tree.definitions[types.member tree.definitions tree.nodes[int packet.a].token]
     if !lex.same tree.input.source[d.name..d.end] "std.mailbox.Packet" then return 0
     push args (types.intern t types.Cap (types.capability "Mailbox") 0)
@@ -3277,7 +3277,7 @@ fn storage_signature t ref types.Table, tree ref types.Source, word str, signatu
     let input = t.items[int channel]
     if input.kind != types.Receive then return 0
     let boot = t.items[int input.a]
-    if boot.kind != types.Named && boot.kind != types.Alias || boot.b != 0 then return 0
+    if boot.kind != types.Named || boot.b != 0 then return 0
     let d = tree.definitions[types.member tree.definitions tree.nodes[int boot.a].token]
     if !lex.same tree.input.source[d.name..d.end] "std.replica.Boot" then return 0
     push args channel

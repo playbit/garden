@@ -1390,6 +1390,19 @@ def bad_bindings(peer):
     packet = lex.unit(root, main, target, printer, binding, device)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024)
 
+    # A matching name on a scalar cannot supply an intrinsic record.
+    for name, kind, signature in (
+            (b"std.replica.adapt", b"std.replica.Boot", b"fn adapt input rchan @$ -> rchan @$"),
+            (b"std.mailbox.packets", b"std.mailbox.Packet", b"fn packets port cap Mailbox -> wchan arr byte, rchan @$")):
+        alias = b"\x01type " + kind.split(b".")[-1] + b" = int\n"
+        record = group(member(kind, alias))
+        device = b"\x01" + signature.replace(b"$", kind) + b"\n"
+        target = group(member(name, device, (kind, digest(record))))
+        main = b"\x01fn main = { let _ = @" + name + b" 1 }\n"
+        root = group(member(b"main", main, (name, digest(target))))
+        packet = lex.unit(root, main, target, device, record, alias)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "wrong builtin signature")
+
     for name, decl, call, reason in (
             (b"std.replica.adapt", b"fn adapt input rchan int -> rchan int",
              b'let _ = @std.replica.adapt 1', "wrong builtin signature"),
