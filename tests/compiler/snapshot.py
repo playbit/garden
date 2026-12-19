@@ -1068,6 +1068,10 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
 
     for name, decl, call, reason in (
+            (b"std.mailbox.post", b"fn post output wchan int, message int -> bool",
+             b'let _ = @std.mailbox.post 1 2', "wrong builtin signature"),
+            (b"std.mailbox.packets", b"fn packets port cap Mailbox -> wchan arr byte, rchan int",
+             b'let _ = @std.mailbox.packets 1', "wrong builtin signature"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
@@ -2430,6 +2434,32 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
                 ("atomic_letter", """type Count = u32
 fn read xs str, x T -> T = std.atomic.load T xs 0
 fn main x Count = { let _ = read "abcd" x }"""),
+                ("mail_post", """fn put tx wchan T, item T -> bool = std.mailbox.post tx item
+fn main = { let tx, _ = channel byte; assert put (clone tx) (byte 1); assert std.mailbox.post tx 2 }"""),
+                ("mail_packet", """fn main m cap Mailbox = {
+  let tx, rx = std.mailbox.packets m
+  var stream = rx
+  assert std.mailbox.valid stream
+  try sendraw tx "hello" None
+  let p = try recv stream
+  assert p.size > 0
+}"""),
+                ("mail_offer", """fn main m cap Mailbox = {
+  let writer, reader = std.mailbox.split arr byte m
+  var tx = writer
+  var rx = reader
+  let result, _ = std.mailbox.offer tx "head"
+  assert std.mailbox.prefetch rx result
+  let _ = std.mailbox.submit tx "payload"
+  var results = arr 2 int
+  assert std.mailbox.submit_many tx "ab" 1 results
+}"""),
+                ("mail_share", """fn main m cap Memory = {
+  var storage = m
+  let tx, _ = channel int
+  var out = tx
+  let _ = std.mailbox.share out "data" storage
+}"""),
                 ("device_split", """type Notice = rec value byte
 fn take x T = { }
 fn main m cap Mailbox = {
@@ -3383,6 +3413,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
+                                     "mail_post", "mail_packet", "mail_offer", "mail_share",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
