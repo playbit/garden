@@ -6,45 +6,75 @@ type Seen = rec
   count u32,
   previous u32
 
--- Sibling fields can pass the same type arguments on different
--- paths. A new syntax site for each copy would double the work at
--- every forwarding layer. Compare resolved type syntax in lockstep.
--- At most two siblings wait at each of the 64 parser levels.
-fn same_site p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left u32, right u32 -> bool = {
-  if left == right then return true
-  let x = p.nodes[int left]
-  let y = p.nodes[int right]
-  if x.kind != parse.NamedType || y.kind != parse.NamedType then return false
-  if r.refs[int x.token] == 0 || r.refs[int x.token] != r.refs[int y.token] then return false
-  var lhs = arr 129 u32
-  var rhs = arr 129 u32
-  lhs[0] = x.b
-  rhs[0] = y.b
+type Argument = rec node u32, level int
+
+-- A type letter is a one-based parameter slot. Resolve it at
+-- the application that supplied it. A construction instead infers
+-- its arguments from values, so it retains its syntax identity.
+fn follow p ref parse.Parser, r ref resolve.Scope, path slice u32, cursor Argument -> Argument = {
+  var pos = cursor
+  while pos.level > 0 {
+    let n = p.nodes[int pos.node]
+    let slot = r.refs[int n.token]
+    if n.kind != parse.NamedType || slot <= 0x80000000 then break
+    let parent = resolve.application p p.nodes[int path[pos.level - 1]]
+    if parent.kind != parse.NamedType then break
+    pos.level = pos.level - 1
+    pos.node = parent.b
+    var i = slot - 0x80000001
+    while i != 0 && pos.node != 0 {
+      pos.node = p.nodes[int pos.node].next
+      i = i - 1
+    }
+  }
+  pos
+}
+
+-- A diamond of generic calls can reorder or replace earlier
+-- arguments. Compare the arguments still used by the terminal
+-- type. Visit the siblings at their original level before following
+-- a letter into its enclosing application.
+fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left slice u32, right slice u32 -> bool = {
+  if left.len == 0 || right.len == 0 then return left.len == right.len
+  if left[0] != right[0] && (p.nodes[int left[0]].kind == parse.Construct || p.nodes[int right[0]].kind == parse.Construct) then return false
+  let x = left[left.len - 1]
+  let y = right[right.len - 1]
+  let a = resolve.application p p.nodes[int x]
+  let b = resolve.application p p.nodes[int y]
+  if a.kind != parse.NamedType || b.kind != parse.NamedType then return x == y
+  if r.refs[int a.token] == 0 || r.refs[int a.token] != r.refs[int b.token] then return false
+  var lhs = arr 129 Argument
+  var rhs = arr 129 Argument
+  lhs[0] = Argument { a.b, left.len - 1 }
+  rhs[0] = Argument { b.b, right.len - 1 }
   var top = 1
   while top != 0 {
     top = top - 1
-    let a = lhs[top]
-    let b = rhs[top]
-    if a == b then continue
-    if a == 0 || b == 0 then return false
-    let u = p.nodes[int a]
-    let v = p.nodes[int b]
+    let l = lhs[top]
+    let h = rhs[top]
+    if l.node == 0 || h.node == 0 then {
+      if l.node != h.node then return false
+      continue
+    }
+    let first = follow p r left l
+    let second = follow p r right h
+    if first.node == 0 || second.node == 0 then return false
+    let u = p.nodes[int first.node]
+    let v = p.nodes[int second.node]
     if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
     if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
     if top + 3 > lhs.len then return false
-    lhs[top] = u.next
-    rhs[top] = v.next
-    lhs[top + 1] = u.b
-    rhs[top + 1] = v.b
-    lhs[top + 2] = u.a
-    rhs[top + 2] = v.a
+    lhs[top] = Argument { p.nodes[int l.node].next, l.level }
+    rhs[top] = Argument { p.nodes[int h.node].next, h.level }
+    lhs[top + 1] = Argument { u.b, first.level }
+    rhs[top + 1] = Argument { v.b, second.level }
+    lhs[top + 2] = Argument { u.a, first.level }
+    rhs[top + 2] = Argument { v.a, second.level }
     top = top + 3
   }
   true
 }
 
--- Two projections may reach the same field declaration through
--- different type arguments. Compare the full path for aggregates.
 -- Scalars of a given kind always select the same printer.
 fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
   var key = r.origin
@@ -59,12 +89,9 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
   while old != 0 {
     let entry = seen[int old - 1]
     old = entry.previous
-    if entry.parameter != arg.parameter || entry.origin != key || int entry.count != count then continue
-    var j = 0
-    while j < count && same_site p input r paths[int entry.start + j] r.applications[j] {
-      j = j + 1
-    }
-    if j == count then return false
+    if entry.parameter != arg.parameter || entry.origin != key then continue
+    let start = int entry.start
+    if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return false
   }
   push seen Seen { arg.callee, arg.parameter, key, u32 paths.len, u32 count, head }
   for j in 0..count { push paths r.applications[j] }

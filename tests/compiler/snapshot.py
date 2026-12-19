@@ -603,6 +603,14 @@ fn contextual = { print (same 1) }
             (tree / "probe.g").write_text(forwarders + f"type R18 T = rec v T\nfn f18 x T = print {value}\n"
                                          "fn main x R0 bool = f0 x\n")
             yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
+        # Only two argument lists survive each layer, even when
+        # one letter stays live or the two trade places.
+        for label, left, right in (("mixed", "T bool", "T byte"), ("swap", "T U", "U T")):
+            forwarders = "".join(f"type R{i} T U = rec a R{i+1} {left}, b R{i+1} {right}\n"
+                                 f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
+            (tree / "probe.g").write_text(forwarders + "type R18 T U = rec v U\nfn f18 x T = print x.v\n"
+                                         "fn main x R0 bool byte = f0 x\n")
+            yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
         forwarders += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
                          f"fn b{i} x T = f{i+1} x\n" for i in range(35))
