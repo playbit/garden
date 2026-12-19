@@ -165,6 +165,7 @@ struct def {
                             D_TYPE with parameters: the instance made of it last, a definition,
                             or 0 (lang/check.c type_instance) */
     union {
+        uint32_t program_index;     /* D_GLOBAL: position in checker.prog */
         uint32_t vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped
                                        parameter; D_TYPE with parameters: each one's token */
         /* D_TYPE without parameters: of is 0 for a type as it is written. An

@@ -12,7 +12,8 @@ fn one -> int = 1
 fn get -> int = { let tx, rx = channel int 1; try send tx 3; try recv rx; }
 fn idle = { }
 global init opt int = await (spawn coro one)
-global later int = get ()
+global later int = { let _ = another; get () }
+global another int = get ()
 global cell int = { let _ = try spawn cell idle; 1; }
 global task int = { let _ = spawn coro get; 1; }
 fn start -> task int = spawn coro get

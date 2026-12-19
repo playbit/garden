@@ -416,6 +416,19 @@ static uint32_t call_result(
     return r;
 }
 
+/* Reading a later global can check its initializer first. Keep the
+ * diagnostic at the first ordinary caller in program order. */
+static void initializer_call(struct checker* ck, uint32_t g, int start) {
+    if (!g || ck->gnode || !ck->def || ck->defs[ck->def].kind != D_GLOBAL)
+        return;
+    struct gnode* gn = &ck->gnodes[g];
+    gn->init = 1;
+    if (!start
+        && (!gn->init_call
+            || ck->defs[ck->def].program_index < ck->defs[gn->init_call].program_index))
+        gn->init_call = ck->def;
+}
+
 /* A call of a function of the program: its instance for these bindings and
  * blocks, and an edge to it, marked when spawn coro starts it (the callee runs as a
  * coroutine root, lang/stacks.c). spawn adds no edge, since the function
@@ -467,11 +480,7 @@ static uint32_t call_fn(
     } else {
         spawn_add(ck, ck->gnode, g);
     }
-    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL) {
-        ck->gnodes[g].init = 1;
-        if (!start && !ck->gnodes[g].init_call)
-            ck->gnodes[g].init_call = ck->def;
-    }
+    initializer_call(ck, g, start);
     return r;
 }
 
@@ -563,11 +572,7 @@ static void print_edge(struct checker* ck, const char* name) {
     uint32_t none[FN_VARS_MAX] = { 0 };
     uint32_t g = instance_get(ck, d, none, NULL, 0);
     edge_add(ck, ck->gnode, g, 0);
-    if (g && !ck->gnode && ck->def && ck->defs[ck->def].kind == D_GLOBAL) {
-        ck->gnodes[g].init = 1;
-        if (!ck->gnodes[g].init_call)
-            ck->gnodes[g].init_call = ck->def;
-    }
+    initializer_call(ck, g, 0);
 }
 
 /* The gift of sendraw is a Memory capability, which crosses as a READ clone
