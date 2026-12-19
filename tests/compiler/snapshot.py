@@ -2479,6 +2479,30 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("named_record", "type Packet = rec n int, ok bool\nfn main x Packet = { }"),
+                ("named_rename", "type Other = rec count int, yes bool\nfn main x Other = { }"),
+                ("named_change", "type Packet = rec n u32, ok bool\nfn main x Packet = { }"),
+                ("named_tag", "type Mode = enum#byte Off#0 | On#3\nfn main x Mode = { }"),
+                ("named_payload", "type Mode = enum#byte Off#0 | On#3 v int\nfn main x Mode = { }"),
+                ("named_plain", "type Mode = enum Off | On v int\nfn main x Mode = { }"),
+                ("named_generic", """type Box T = rec v T
+type Pair = rec one Box int, two Box bool
+fn save x T = { }
+fn main x Pair = save x"""),
+                ("named_packed", """type Mode = enum#byte Off#0 | On#3
+type Bit = packed Mode
+fn main x packed Bit = { }"""),
+                ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
+                ("named_callbacks", """type Message T = enum Idle | Work cb T
+fn main x Message (fn byte, int -> bool, u16) = { }"""),
+                ("named_global", """type Count = int
+type Slot = rec values arr 2 Count
+global slot Slot
+fn main = { let _ = slot }"""),
+                ("named_mutual", """type Request = rec reply wchan Reply
+type Reply = rec next rchan Request
+fn main x Request = { }"""),
+                ("named_recursive", "type Job = rec next wchan Job, id int\nfn main x rchan Job = { }"),
                 ("push_count", """type Count = int
 fn main n Count = { var xs = buffer int; push xs n }"""),
                 ("push_byte", """fn main = {
@@ -3212,6 +3236,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "named_record", "named_rename", "named_change", "named_tag", "named_payload", "named_plain", "named_generic", "named_recursive",
+                                     "named_mutual", "named_global", "named_packed", "named_callback", "named_callbacks",
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
@@ -3250,6 +3276,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["named_packed"] == hashes["named_tag"]
+    assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]
     assert hashes["each_recv"] != hashes["each_var"]
