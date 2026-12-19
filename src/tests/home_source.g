@@ -82,6 +82,7 @@ fn main = {
   availability ()
   discovery ()
   admission ()
+  windowtrial ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -532,4 +533,45 @@ fn admission = {
   launch.open None
   assert launch.owner == 0 && home.real.starts (home.finder.page frame.FILES).message "The program could not start"
   print "home_source: startup failures and pending scenes preserve other windows\n"
+}
+
+-- The selected helper, the branch's tree and its runnable entry are
+-- distinct. Reopening the branch must restore the original entry.
+fn windowtrial = {
+  use sys.home sys.home.real sys.home.revision sys.home.sharing sys.home.data
+  let branch = home.look.words "private-south-pier"
+  let entry = "tide_clock.main"
+  let original = sha256 "North Beach"
+  var item = home.programs.Origin { branch = branch, pin = original }
+  for c in entry { push item.entry c }
+  push home.programs.origins item
+  real.nasks = 0
+  real.nsent = 0
+  revision.reopen branch
+  let id = home.frame.opening
+  assert home.frame.iscode id
+  let p = revision.page id
+  assert data.same p.entry entry && std.ap.equal p.pin original
+  p.step = revision.Testing
+  trim p.selected
+  for c in "tide_clock.caption" { push p.selected c }
+  p.draft.root = sha256 "South Pier"
+  let tx, rx = channel std.scene.Msg 1
+  var g = std.gateway.Gateway { out = tx, inbox = rx }
+  assert revision.sendone (ref g) id
+  if let msg = recv g.inbox then {
+    assert load u32 msg 8 == u32 std.gateway.SourceHash
+    assert load u32 msg 12 == std.gateway.SOURCE_IF_SESSION
+    assert data.same msg[24..56] (sha256 (encode p.draft))
+    assert data.same msg[200..200 + entry.len] entry
+  } else panic "missing draft check"
+  real.nasks = 0
+  revision.answer id 0 "1020304050607080900010203040506070809000102030405060708090000000 - tide_clock.main" ""
+  assert sharing.action == sharing.Window && home.finder.owner == id
+  assert real.nasks == 1 && real.asks[0].kind == real.AskStatus
+  let pending = real.asks[0]
+  assert revision.canclose id
+  sharing.answer pending 0 "installed 0 objects" ""
+  assert sharing.phase == sharing.Closed && home.launch.owner == 0
+  print "home_source: private window trials follow the exact entry and draft\n"
 }

@@ -67,21 +67,44 @@ fn pretty branch str -> buffer 64 byte = {
   name
 }
 
-fn copies = {
+-- Source owns the working tree. A private session alone does not say
+-- which of its definitions opened the window, or which pin it came from.
+type Origin = rec branch buffer 64 byte, entry buffer 592 byte, pin arr 32 byte
+
+persist origins buffer Origin
+
+fn origin branch str -> int = {
+  for i in 0..origins.len { if data.same origins[i].branch branch then return i }
+  -1
+}
+
+fn record p ref revision.Page = {
+  let item = Origin { p.branch, p.entry, p.pin }
+  let i = origin p.branch
+  if i < 0 then push origins item else origins[i] = item
+  commit origins
+}
+
+fn copies sketch bool = {
   use std.ui
   load ()
+  var shown = 0
   for i in 0..branches.len {
+    let j = origin branches[i]
+    let window = j >= 0 && !data.same origins[j].entry "sketch.window.main"
+    if sketch && window then continue
+    shown = shown + 1
     let p = ui.press (920 + i) { row = true, h = 36, w = ui.FILL, padx = 8, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
       ui.icon ui.icons.Branch false
       ui.cut (pretty branches[i]) look.BLACK ui.Start
-      ui.label "Private draft" look.GREY 11 false
+      ui.label (if window then finder.title origins[j].entry else look.words "Private draft") look.GREY 11 false
       ui.icon ui.icons.ChevronRight false
     }
     if p.clicked then revision.reopen branches[i]
   }
   if requested then ui.text "Checking private branches..." look.GREY
   if problem then ui.para "Some revisions could not be listed." look.GREY
-  if !requested && !problem && branches.len == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.GREY
+  if !requested && !problem && shown == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.GREY
   if look.button 916 "Refresh" false then refresh ()
 }
 
@@ -326,6 +349,6 @@ fn sketch pane ref files.Browser = {
   files.rule ()
   ui.box { w = ui.FILL, pad = 16, gap = 10 } {
     ui.title "My private branches" look.BLACK
-    copies ()
+    copies true
   }
 }

@@ -36,11 +36,13 @@ global input arr 40 byte
 global grab bool
 
 fn page id int -> ref Page = ref pages[frame.CODE - id]
+fn standalone p ref Page -> bool = p.entry.len > 0 && !data.same p.entry "sketch.window.main"
 
 fn title id int -> buffer 64 byte = {
   let p = page id
   if p.branch.len > 0 then return programs.pretty p.branch
-  var t = look.words (if real.starts p.entry "sketch." || std.ap.equal p.pin files.source then "Sketch   ·   " else "Program   ·   ")
+  var t = if standalone p then finder.title p.entry else look.words (if p.entry.len > 0 || std.ap.equal p.pin files.source then "Sketch" else "Program")
+  data.add (ref t) "   ·   "
   let hash = std.base58.encode p.pin
   data.add (ref t) hash[0..look.min 9 hash.len]
   t
@@ -130,7 +132,14 @@ fn reopen branch str = {
   if raise branch then return
   let id = slot ()
   if id == 0 then return
-  ask (begin id (arr 32 byte) 0 branch) Reading
+  let p = begin id (arr 32 byte) 0 branch
+  let i = programs.origin branch
+  if i >= 0 then {
+    p.entry = programs.origins[i].entry
+    p.pin = programs.origins[i].pin
+    if standalone p then p.selected = p.entry
+  }
+  ask p Reading
 }
 
 fn request p ref Page, step Step, path str = {
@@ -158,7 +167,7 @@ fn sendone g ref std.gateway.Gateway, id int -> bool = {
     }
     Creating => gateway.sourceat g gateway.SourceOpen gateway.SOURCE_BASE p.session p.branch "" "" "" 0 p.pin
     Reading => gateway.source g gateway.SourceSessions 0 p.session "" "" "" ""
-    Testing => gateway.sourceat g gateway.SourceHash gateway.SOURCE_IF_SESSION p.session p.branch "sketch.window.main" "" "" 0 check
+    Testing => gateway.sourceat g gateway.SourceHash gateway.SOURCE_IF_SESSION p.session p.branch (if standalone p then p.entry else "sketch.window.main") "" "" 0 check
     Saving => gateway.sourceat g gateway.SourcePut (gateway.SOURCE_IF_SESSION | gateway.SOURCE_DEFINITION) p.session p.branch p.selected "" p.code[0..p.field.len] 0 check
     Idle => false
   }
@@ -190,7 +199,18 @@ fn answer id int, result int, text str, err str = {
     return
   }
   if step == Testing then {
-    if text.len < 65 || text[64] != 32 || !look.ishex text[0..64] then tell p "No Sketch entry in this draft." else trial.choose p (look.unhex text[0..64])
+    if text.len < 65 || text[64] != 32 || !look.ishex text[0..64] then return tell p "Cannot find the program entry in this draft."
+    let hash = look.unhex text[0..64]
+    if !standalone p then return trial.choose p hash
+    if launch.owner != 0 || sharing.phase != sharing.Closed then return tell p "Finish the current program request first."
+    for i in 0..files.VIEWS {
+      let app = ref launch.windows[i]
+      if app.scene != 0 && data.same app.branch p.branch && std.ap.equal app.hash hash then return frame.open (frame.APP - i)
+    }
+    finder.owner = id
+    sharing.start sharing.Window
+    data.add (ref sharing.root) (fs.shared.hex hash)
+    sharing.submit ()
     return
   }
   if step == Creating || step == Saving then {
@@ -201,6 +221,7 @@ fn answer id int, result int, text str, err str = {
     p.draft.root = look.unhex text[0..64]
     if step == Creating then {
       p.draft.base = arr 32 byte
+      programs.record p
       programs.refresh ()
       request p Showing p.selected
     } else {
@@ -267,7 +288,7 @@ fn answer id int, result int, text str, err str = {
   let _ = std.ui.set (ref p.field) p.code text[start..text.len]
   p.field.anchor = 0
   p.field.caret = 0
-  let parent = copy (if p.overview then source.space (source.space p.selected) else source.space p.selected)
+  let parent = copy (if p.overview && !standalone p then source.space (source.space p.selected) else source.space p.selected)
   if p.contents.len == 0 || !data.same parent p.folder then request p Listing parent
 }
 
@@ -278,6 +299,7 @@ fn canclose id int -> bool = {
     tell p "Save or cancel this edit before closing."
     return false
   }
+  finder.leave id
   true
 }
 
@@ -346,7 +368,7 @@ fn dialog = {
   ui.press 683 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
     ui.box { w = ui.min 476 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
       ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        ui.title (if naming == 0 then "Source" else if real.starts (page naming).entry "sketch." then "Customize Sketch" else "Customize Program") look.BLACK
+        ui.title (if naming == 0 then "Source" else if standalone (page naming) then "Customize Program" else "Customize Sketch") look.BLACK
       }
       ui.box { w = ui.FILL, pad = 20, gap = 14 } {
         var submit = false
@@ -368,7 +390,7 @@ fn dialog = {
               what != ui.edit.PASTE && clip.publish text
             }
           }
-          ui.para "You can edit this draft without changing the original program or any existing drawings." look.BLACK
+          ui.para (if standalone p then "Try your edits in a separate window. The original program stays unchanged." else "You can edit this draft without changing the original program or any existing drawings.") look.BLACK
         }
         if warning.len > 0 then ui.para warning look.BLACK
         ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
@@ -408,7 +430,7 @@ fn sidebar p ref Page, width int, h int = {
     ui.box { w = ui.FILL, h = 40, padx = 10, gap = 6, row = true, across = ui.Center } {
       if files.navbutton 31 icons.ChevronUp (p.folder.len > 0 && p.step == Idle && !p.editing) then request p Listing (source.space p.folder)
       if look.button 32 "Programs" false then {
-        files.reveal (files.bywindow frame.FILES) files.SKETCH
+        files.reveal (files.bywindow frame.FILES) (if standalone p then files.PROGRAMS else files.SKETCH)
         frame.open frame.FILES
       }
     }
@@ -508,6 +530,24 @@ fn definition p ref Page, width int = {
   }
 }
 
+fn running p ref Page = {
+  programs.load ()
+  for i in 0..files.VIEWS {
+    use std.ui
+    let app = ref launch.windows[i]
+    if app.scene == 0 || !data.same app.branch p.branch then continue
+    files.rule ()
+    ui.title "Running trial" look.BLACK
+    ui.para (std.base58.encode app.hash) look.GREY
+    ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+      if look.button (2200 + i * 2) "Show Window" false then frame.open (frame.APP - i)
+      if finder.kept app.hash then ui.text "Kept offline" look.GREY else if !programs.requested && sharing.phase == sharing.Closed then {
+        if look.button (2201 + i * 2) "Keep Offline" false then sharing.pin app.hash
+      }
+    }
+  }
+}
+
 fn view p ref Page, w int, h int = {
   use std.ui
   let saved = p.branch.len == 0
@@ -529,12 +569,19 @@ fn view p ref Page, w int, h int = {
           }
           if look.button 7 "Save Draft" true && p.step == Idle then ask p Saving
         } else if !saved && p.field.len > 0 then {
-          if !(trial.preparing () && data.same trial.branch p.branch) && look.button 8 "Edit Definition" false then {
-            p.editing = true
-            p.focus = true
-            tell p ""
+          if launch.owner == p.id then {
+            ui.text "Preparing..." look.GREY
+            if look.button 16 "Cancel" false then launch.cancel ()
+          } else if standalone p && sharing.receiving () && finder.owner == p.id then sharing.progress () else {
+            if !(trial.preparing () && data.same trial.branch p.branch) && look.button 8 "Edit Definition" false then {
+              p.editing = true
+              p.focus = true
+              tell p ""
+            }
+            if standalone p then {
+              if launch.owner == 0 && sharing.phase == sharing.Closed && look.button 18 "Try Privately" true then ask p Testing
+            } else if files.available () then trial.button p
           }
-          if files.available () then trial.button p
         }
       }
       ui.box { w = ui.FILL, h = ui.FILL, clip = true, color = look.WHITE } {
@@ -552,7 +599,12 @@ fn view p ref Page, w int, h int = {
             ui.label (if saved then "Read only" else if p.editing then "Editing" else "Local draft") look.GREY 11 false
           }
           if saved then ui.para (std.base58.encode p.pin) look.GREY else if !p.editing then {
-            ui.para (std.base58.encode p.draft.root) look.GREY
+            if standalone p then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+              ui.cut (finder.title p.entry) look.GREY ui.Start
+              ui.label "From" look.GREY 11 false
+              ui.label (look.short (std.base58.encode p.pin)) look.GREY 11 false
+              if look.button 17 "Show Base" false then show p.pin 0
+            } else ui.para (std.base58.encode p.draft.root) look.GREY
           }
           if p.file > 0 && files.findfile p.file >= 0 && p.overview then {
             files.rule ()
@@ -578,6 +630,7 @@ fn view p ref Page, w int, h int = {
             files.rule ()
             ui.title "Source" look.BLACK
             definition p (w - side - 40)
+            if !saved && standalone p then running p
             if p.overview && std.ap.equal p.pin files.source then {
               if row 13 "sketch.client.radius" ui.icons.Fn 0 false false then request p Showing "sketch.client.radius"
             }

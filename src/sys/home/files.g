@@ -1233,7 +1233,7 @@ fn category pane ref Browser, id int = {
         if button 41 "Open Source" ui.icons.Binary true then activate pane
         rule ()
         ui.title "My private branches" look.BLACK
-        programs.copies ()
+        programs.copies false
       } else if id == SETTINGS then {
         heading "Browser"
         if button 42 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") ui.icons.Table2d false then {
