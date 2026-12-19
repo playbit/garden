@@ -196,7 +196,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
   let integer = types.intern t types.Int 0 0
   var inferred = buffer u32
   for _ in tree.nodes { push inferred 0 }
-  var q = instance.Queue { }
+  var q = instance.Queue { clock = instance.clock_type t tree b snapshot_data }
   var f = Func { }
   var sites = buffer instance.Call
   var calls = buffer u32

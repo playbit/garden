@@ -565,6 +565,8 @@ fn each xs arr 3 bool = { for x in xs { print x } }
 fn item xs arr 3 bool = { print xs[0..1][0] }
 fn same x Count -> Count = x
 fn contextual = { print (same 1) }
+fn counter = { let hz = cpuHz (); print hz }
+fn tick = helper (monotime ())
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
@@ -579,7 +581,7 @@ fn contextual = { print (same 1) }
                       "via", "generic_size", "generic_field", "generic_index",
                       "forwarded_index", "wrapped", "wrapped_named", "init_jump", "field_jump", "omitted", "declared", "inferred",
                       "draft", "boxed", "optional", "saved", "scoped",
-                      "size", "named_size", "sliced", "each", "item", "contextual"):
+                      "size", "named_size", "sliced", "each", "item", "contextual", "counter", "tick"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         # Following bindings can cross more conditionals than syntax can nest.
@@ -926,6 +928,15 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # All builtin signatures are checked before checking calls.
+    clock = b"\x01type MonoTime = int\n"
+    binding = group(member(b"MonoTime", clock))
+    main = b"\x01fn main x @MonoTime = { let _ = cpuHz () }\n"
+    root = group(member(b"main", main, (b"MonoTime", digest(binding))))
+    packet = lex.unit(root, main, binding, clock)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                  "expected an integer point for MonoTime")
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))
@@ -1252,6 +1263,11 @@ def bad_bindings(peer):
             (b'fn main = { for i in 0..2 { } }', "unused loop variable"),
             (b'fn main i int = { for i in 0..2 { let _ = i } }', "name already bound"),
             (b'fn main = {\n  let r = 0..2\n  for i in r { let _ = i }\n}', "a range is not a value"),
+            (b'fn main = { write 1 }', "incompatible argument"),
+            (b'fn main = { exit true }', "incompatible argument"),
+            (b'fn main = { nop 1 }', "wrong number of arguments"),
+            (b'fn main = { write () }', "wrong number of arguments"),
+            (b'fn main = { let _ = exit 1 }', "binding has no value"),
             (b'fn main x int = { x = 1 }', "immutable binding"),
             (b'fn main = {\n  let x = 1\n  x = 2\n}', "immutable binding"),
             (b'fn main = {\n  var x = 1\n  x = 2\n}', "unused binding"),
@@ -1843,6 +1859,22 @@ fn main = { var x = arr 2 byte; edit x[0] }"""),
   dst[0] = 1
 }
 fn main = { var x = arr 2 byte; pick x }"""),
+                ("system", """fn main = {
+  write "hello"
+  let hz = cpuHz ()
+  let before = cpuTicks ()
+  for _ in 0..10 { nop () }
+  let _ = nop () == 0
+  let _ = (cpuTicks () - before) / hz
+  let _ = walltime () - monotime ()
+  exit 0
+}"""),
+                ("clock", """fn elapsed t MonoTime -> Duration = monotime () - t
+fn main = { let _ = elapsed (monotime ()) }"""),
+                ("clock_only", "fn main = { let _ = monotime () - monotime () }"),
+                ("print_tick", "fn main = { print (cpuTicks ()) (walltime ()) (nop ()) }"),
+                ("system_shadow", """fn cpuHz -> bool = true
+fn main = { let _ = cpuHz () }"""),
                 ("loop_blank", "fn main = { for _ in 0..3 { } }"),
                 ("runtime", runtime),
                 ("runtime_edit", runtime),
@@ -2218,7 +2250,9 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             if label in ("runtime", "runtime_edit"):
                 (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
-            if label == "print_global_pin":
+            if label in ("clock", "clock_only"):
+                prelude.write_text("type Duration = int\ntype MonoTime = point Duration\n")
+            elif label == "print_global_pin":
                 prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
                                    'global digest arr 32 byte = binary PIN\n'
                                    'fn printbool x T = { let _ = digest }\n')
@@ -2278,7 +2312,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "literal_arms", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
-                                     "arithmetic", "quantities", "points",
+                                     "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"

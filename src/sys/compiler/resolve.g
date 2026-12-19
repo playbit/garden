@@ -368,7 +368,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             let count = declaration b s p input first
             let named = count != 0 && p.nodes[int s.definitions[int count - 1].node].kind == parse.Constant
             id = if first.next != 0 && (first.kind == parse.Integer || named) then first.next else n.b
-          } else return types.scalar name
+          } else if bind.integer_query name then return types.Int else return types.scalar name
         } else id = result b s p input n 0
       }
       parse.For | parse.Index | parse.Field => {
