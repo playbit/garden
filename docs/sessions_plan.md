@@ -227,9 +227,11 @@ scenes and route input. Neither has to interpret a session file.
    Refuse a stale source proposal. A branch advancing after preview
    cannot silently change B. Neither merging into main nor distributing
    the agent conversation is part of this operation.
-5. Each Garden decides whether to adopt B. Keep compatible old views
-   working while preparing it. A replacement gets a fresh subscription
-   and scene. Follow [existing failure semantics](source.md#replacing-an-app)
+5. Each Garden decides whether to adopt B. Check the local
+   [scene connection](m4.md#opening-a-connection) independently. A
+   replacement gets a fresh subscription and scene. Keep the working
+   view until the [replacement is shown](system.md#replace-a-view).
+   Follow [existing failure semantics](source.md#replacing-an-app)
    if wiring fails after retirement. Allow a retry against the same
    drawing. Reverting a compatible client changes the pin and preserves
    subsequent strokes. An update cannot grant itself new access.

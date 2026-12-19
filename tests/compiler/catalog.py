@@ -638,7 +638,7 @@ def home_panel(directory, versions):
             stderr=subprocess.STDOUT, text=True, timeout=90)
         assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
         lines = [line for line in log.splitlines() if line.startswith("home_panel:")]
-        assert len(lines) == 19 and lines[-1].startswith("home_panel: every 2x cursor pixel"), lines
+        assert len(lines) == 20 and lines[-1].startswith("home_panel: fixed window outline"), lines
         if reference is not None:
             assert lines == reference, lines
         reference = lines

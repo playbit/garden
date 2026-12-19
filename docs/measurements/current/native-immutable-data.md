@@ -1,6 +1,9 @@
 # Native immutable data, M5 Max
 
-Four N7 links match for 21 trailing pages. Desktop backing estimates save 315
-KiB with a suffix or 488 KiB using generated blobs.
+The production blobs save 491,175 B for 14 native executables and one
+selected catalog. The two-program dedicated archive stays the same size.
+Estimated desktop backing saves 488 KiB with one catalog. Keeping a
+private catalog per Image as well costs 12 KiB net.
 
+- [Dec 18, production generators](../generated-ui-data.md)
 - [Dec 18, linked data](../linked-data.md)

@@ -106,8 +106,8 @@ func consoleEnd(_ lines: [Substring]) -> [Substring] {
 //
 // vzrun's lines are taken out first, each from its "vzrun: " to the end
 // of its line, wherever it begins. The file has two writers: vzrun, a
-// whole line at a write, and the framework, which writes the guest's
-// bytes in the pieces Bedrock printed them in. As a run ends both have much
+// whole line at a write, and the console thread, which copies the guest's
+// byte stream from the socket. As a run ends both have much
 // to say, the one of the stream that closed and the other its counts, so
 // a line of vzrun's lands inside a line of Bedrock's, and taken out by where
 // it begins and ends, it leaves Bedrock's line whole. No cell and no Bedrock

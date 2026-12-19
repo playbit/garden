@@ -10,6 +10,9 @@ fn put out ref Text, text str = {
   for c in text { push out.bytes c }
 }
 
+-- Match tok_len in diagnostics only. Resolution compares the full name.
+fn name out ref Text, word str = put out word[0..(if word.len > 32 then 32 else word.len)]
+
 fn size out ref Text, value u32 = {
   var digits = arr 10 byte
   var start = 10
@@ -99,7 +102,7 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
       var frame = Frame { }
       match x.kind {
         types.Named | types.Alias => {
-          put out (types.spelling s s.nodes[int x.a])
+          name out (types.spelling s s.nodes[int x.a])
           if x.b == 0 then continue
           frame.named = true
           frame.list = x.b
@@ -111,7 +114,7 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
           frame.results = x.b
         }
         types.Variable => {
-          put out (parse.spelling s.input (int t.variables[int x.a]))
+          name out (parse.spelling s.input (int t.variables[int x.a]))
           continue
         }
         types.Cap => {

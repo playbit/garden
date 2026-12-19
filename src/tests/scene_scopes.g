@@ -221,6 +221,13 @@ fn edges = {
   eight 2 1
   placed 1 7
   assert frame.scopen == 8 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round / 256 == 1
+  assert putin 2 { id = 103, parent = 101, kind = scene.Group, order = 1, blend = scene.PlusDarker }
+  assert putin 2 { id = 104, parent = 103, kind = scene.Box, w = 100, h = 100, color = HALF, flags = scene.NODE_PIXEL_SHADOW }
+  placed 1 69
+  assert frame.scopen == 9 && frame.scopes[8].direct && frame.scopes[8].outer.round / 256 == 1
+  assert frame.rows[frame.rows.len - 1].clip.round == frame.scopes[8].outer.round
+  let _ = store.delete 2 104
+  let _ = store.delete 2 103
   for id in 22..25 { let _ = store.delete 2 (u32 id) }
   assert putin 2 { id = 103, parent = 101, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
   assert putin 2 { id = 104, parent = 103, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }

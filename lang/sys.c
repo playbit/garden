@@ -45,7 +45,6 @@ static const struct builtin builtins[] = {
     { "std.mailbox.post", "wchan T, T -> bool", SB_NONE },
     { "std.mailbox.packets", "cap Mailbox -> wchan arr byte, rchan Packet", SB_NONE },
     { "std.mailbox.split", "cap Mailbox -> wchan T, rchan T", SB_SPLIT },
-    { "std.mailbox.padded", "ref rchan T, int, u32 -> bool", SB_NONE },
     { "std.mailbox.valid", "ref rchan T -> bool", SB_NONE },
     { "std.mailbox.offer", "ref wchan arr byte, str -> int, opt cap Mailbox", SB_NONE },
     { "std.mailbox.prefetch", "ref rchan arr byte, int -> bool", SB_NONE },
@@ -61,9 +60,7 @@ static const struct builtin builtins[] = {
     { "std.instance.spaces",
       "ref cap Instance, str -> int, opt cap Space, opt cap Space",
       SB_NONE },
-    { "std.instance.open_boot",
-      "ref cap Instance, str, ref opt cap Memory, int, ref opt cap prog T -> int",
-      SB_NONE },
+    { "std.instance.open_boot", "ref cap Instance, str, ref opt cap prog T -> int", SB_NONE },
     { "std.instance.start_program",
       "ref cap Instance, str, ref cap prog T, int, ref opt cap Space, ref opt cap Space, "
       "ref opt T -> int, u64, opt cell",

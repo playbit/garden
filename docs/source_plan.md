@@ -159,6 +159,14 @@ previous view on refusal under both cache key policies.
    empty message. Refuse unsupported transfer shapes explicitly.
 6. Run the [two-Garden opening test](sharing_plan.md#opening-software-received-from-another-garden).
    Change the file during preparation and refuse a mixed revision.
+7. Reopen a saved drawing across a [scene protocol change](m4.md#outline-and-state-changes).
+   Exercise the retained build and a rebuild of the pinned closure on
+   the newer display. Check Sketch palette hover and, separately, the
+   original Gallery's image crop on press. Try a collection writer on
+   the older display. Check [refusal and handover](system.md#replace-a-view)
+   without changing the program hash, artwork, file contents, revision
+   or working view.
+   Reopen the matched earlier system offline without rewriting the drawing.
 
 **Scope.** Keep application-specific assembly in authored G. A generated
 intermediate program can add a build, change the data identity of the
@@ -219,11 +227,11 @@ self edges. An installed root refuses test inputs.
    the global program array and lookup with their last callers.
 3. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
-   allocation and queue reservation, init's `target_request` handlers
+   allocation, init's `target_request` handlers
    and the [compiler and runtime wait](lang_plan.md#starting-a-prepared-child)
    together. Drop any miss status used only for retry. Keep explicit
    staging and build requests. [Global exits](cells_plan.md#23-retire-global-exit-reporting)
-   can retire independently.
+   and their reserved queue slot can retire independently.
 
 **Collection.** Mark every digest in a saved selection directly, plus
 its runtime and asset backing. No walk of child edges is needed for a
@@ -319,7 +327,10 @@ for the whole interaction without host commands. First installation uses managem
 
 1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
    source in the distributed graph. The build supplies [two native
-   identities](source.md#c-content-leaves). Desktop fixtures call the same entry.
+   identities](source.md#c-content-leaves). The entry selects
+   [Home with Drawings](running.md#drawings-in-home). It keeps the Home
+   grant and the `sys.home` entry namespace for conversation continuity
+   with the checkout.
 2. **Seed once.** [The installation test](../tests/installed-garden.py)
    imports the full graph, starts `main` and `upstream` together and confirms
    Home. It reopens a personal choice after a compatible rebuild and checks
@@ -424,6 +435,41 @@ separate approval.
    edges or grant new access. Verify old readers and rollback before
    changing any durable layout. Measure reads, writes and retained bytes.
 
+#### Supervise each launch once
+
+**G4 target.** Init starts A in slot 12. A finishes. Bedrock starts B
+in slot 12 before init handles A's completion. Init can still collect
+A. No late cleanup, control or reply for A may reach B.
+
+Prefer one bounded record per launch in the existing table. Associate
+the owning handle with the full target before draining events. Keep
+only required policy, attachments and an optional [reply destination](m6.md#targeted-completion-and-live-inspection).
+Let completed A and live B coexist. Test collecting B first. Compare
+with collecting A synchronously on slot reuse if that simplifies init
+and preserves the startup phase and resource ordering. Remove `park`,
+`pending_behind`, `latest` and deferred replies tied solely to slot
+history. Keep real waits such as vault retirement before regrant.
+
+Audit every event drain, including the build preface. Today init can
+discard ENDED because it hears a separate exit. Use [Cell completion](mailbox.md#6-cell_fork-and-the-cell-object)
+once even on immediate failure. ENDED carries readiness and CELL_TAKE
+returns only the code. Preserve the phase across handoff. Test taking
+both together only if a caller needs it. Keep G's ordinary await.
+Where cleanup needs completion, request an authorized stop of the exact
+incarnation and retain the handle. Dropping it abandons the result.
+Keep role failure, filesystem recovery and boot confirmation policy.
+
+For [Home](system.md#one-display-attempt), exercise a fault after first
+presentation with two clients, one closed during recovery. Check the
+surviving session, fresh connections and stale replies. Fail an attempt
+that ends before its first frame. The G root decides whether to try
+again. C supervises only launches it still owns. This can land before
+client replay moves to G or privileged program lookup disappears.
+[Live executable holds](system.md#executable-lifetime) end with ordinary
+teardown, including cancelled preparation and abandoned replies. Preserve
+independent durable pins. Transfer a child to another owner and verify
+it can still start its own dependencies after the first supervisor exits.
+
 #### Remaining work
 
 Remove each path with its last caller. Keep the [packaged desktop](vzrun.md#9-gardenapp-by-itself)
@@ -436,7 +482,8 @@ working during the switch. Freeze the desktop `Services` record.
 | A second installation [starts the exact result offline](sharing_plan.md#two-installation-experiment) | Rediscovery and recompilation of an already approved build on the destination. Keep explicit binary export for its own callers. |
 | The running owner chooses the reviewed build and acknowledges it before restart | Routine activation boots, activation-specific receipt and retry logic, and gateway polling for confirmation as each caller moves |
 | The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
-| G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |
+| [Supervisors collect their own launches](#supervise-each-launch-once) and resources retire independently | Init's slot-based pending chains and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for supervision |
+| G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop and client replay. Keep shared filesystem recovery. |
 | The launcher keeps the checked H through admission | Repeated closure walks and history searches for an already selected function |
 | Managed and offline starts hold [verified program references](#retiring-the-executable-catalog) | [Publication, the boot-wide table and privileged resolution](#retiring-the-executable-catalog) as each loses its last caller |
 | The installed G first cell delivers restricted grants directly and the desktop wires its own services | Special desktop handoffs, role lines for new boots, obsolete fixtures and finally [C init](../apps/init.c) |
