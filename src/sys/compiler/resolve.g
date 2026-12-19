@@ -604,6 +604,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.String | parse.Blob | parse.Primitive => {
         if n.kind == parse.Primitive && !lex.same word "str" then {
+          if lex.same word "cell" && depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then return types.Int
           if lex.same word "prog0" then return types.Prog
           return types.scalar word
         }
@@ -615,6 +616,22 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
       parse.Prefix => {
+        if op == lex.Spawn then {
+          if n.flags != 1 then return if depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then types.Int else types.Cell
+          if depth != 0 then {
+            let selector = p.nodes[int selectors[depth - 1]]
+            if selector.kind == parse.Await || selector.kind == parse.Constructor && lex.same (parse.spelling input (int selector.token)) "task" then depth = depth - 1
+          }
+          let call = invocation p.nodes[0..p.nodes.len] n
+          let owner = declaration b s p input p.nodes[int call.a]
+          if owner == 0 then return types.Invalid
+          if p.nodes[int s.definitions[int owner - 1].node].b == 0 then return types.Bool
+          r.remaining = remaining
+          let value, top = result r b s p input id selectors depth
+          depth = top
+          id = value
+          continue
+        }
         if op != lex.Try && op != lex.Copy && op != lex.Ref then return types.Invalid
         id = n.a
       }
@@ -641,17 +658,21 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           id = value
         }
       }
-      parse.Multi => {
-        if depth == 0 then {
-          r.whole = n.a
-          r.remaining = remaining
-          return types.Invalid
-        }
-        depth = depth - 1
-        let index = component r p input selectors[depth]
-        if index < 0 then return types.Invalid
+      parse.Multi | parse.Await => {
+        let list = id
         id = n.a
-        for _ in 0..index { id = p.nodes[int id].next }
+        if n.kind == parse.Multi || p.nodes[int id].next != 0 then {
+          if depth == 0 then {
+            r.whole = n.a
+            r.remaining = remaining
+            return types.Invalid
+          }
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 then return types.Invalid
+          for _ in 0..index { id = p.nodes[int id].next }
+        }
+        if n.kind == parse.Await then { depth = instance.save selectors depth list }
       }
       parse.For | parse.Index | parse.Field => {
         if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
