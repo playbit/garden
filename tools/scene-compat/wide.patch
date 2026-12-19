@@ -1,0 +1,60 @@
+--- a/src/std/scene.g
++++ b/src/std/scene.g
+@@ -12,7 +12,7 @@
+ -- RING's cell word declares the writer's scene layout. COMMON promises
+ -- neither OUTLINE nor state records. Zero is an unidentified old peer.
+ const COMMON u32 = 1
+-const WIRE u32 = 3
++const WIRE u32 = 6
+
+ fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
+
+@@ -171,7 +171,7 @@
+   head u64,
+   pad arr 48 byte
+
+-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeList#5 | NodeTexture#6 | NodeState#7
++type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeList#5 | NodeTexture#6 | NodeState#4
+ type Record = rec size u32, kind RecordKind, seq u64
+
+ -- A Box is a rectangle with four corner
+@@ -255,7 +255,10 @@
+
+ const STATE_HOVER u16 = 1
+ const STATE_PRESS u16 = 2
+-const STATE_BYTES int = 16
++-- The old body only at the wire boundary.
++type WireState = rec id u32, state u32, fields u32, reserved u32, color u64, source arr 4 f32
++
++const STATE_BYTES int = 40
+
+ -- How what a put changes of a node that is already there reaches the
+ -- put's value (docs/scene.md 3.4): at once; over duration
+@@ -419,8 +422,8 @@
+   let pos = reserve ring STATE_BYTES
+   if pos < 0 then return false
+   seq = seq + 1
+-  store ring (RING_HEADER + pos) Record { 32, NodeState, seq }
+-  store ring (RING_HEADER + pos + 16) s
++  store ring (RING_HEADER + pos) Record { 64, NodeState, seq }
++  store ring (RING_HEADER + pos + 16) WireState { id = s.id, state = u32 s.state, fields = u32 s.present, color = s.color }
+   publish ring pos STATE_BYTES
+   true
+ }
+--- a/src/std/scene/host.g
++++ b/src/std/scene/host.g
+@@ -735,8 +735,12 @@
+     return if store.delete k (load u32 v off) then NoReason else BadId
+   }
+   if r.kind == u32 NodeState then {
+-    if size != STATE_BYTES then return BadText
+-    if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
++    if size < STATE_BYTES then return BadText
++    if let st = decode WireState v[off..off + STATE_BYTES] then {
++      if st.state > 2 || st.fields > 1 || st.reserved != 0 then return BadKind
++      for i in 0..4 { if st.source[i] != 0 then return BadKind }
++      return store.state k State { st.id, u16 st.state, u16 st.fields, st.color }
++    }
+     return BadKind
+   }
+   if r.kind == u32 NodeList then {

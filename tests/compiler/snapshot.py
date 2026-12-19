@@ -373,27 +373,47 @@ fn pass x T = helper x
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_" + label, "probe.main", freeze(tree, "probe.main")
-        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-        (tree / "probe.g").write_text(f"""const N0 int = 1
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\n"
+                                        "fn printint x T = { }\nfn printflush = { }\n")
+        for label, pattern, calls in (
+                ("order", "let _, y = p", "fn main x Queue = forward 1 true"),
+                ("swap", "let _, y = p", "fn main x Queue = { forward true 1; forward 1 true }"),
+                ("nested", "let _, z = p; let _, y = z", """fn main x Queue = {
+  let a, _ = { { 1, true }, 0 }
+  let b, _ = { { 1, 2 }, 0 }
+  forward a b
+  forward b a
+}"""),
+                ("sites", "let _, z = p; let _, y = z", """fn swap x T = {
+  let t, _ = { { 1, x }, 0 }
+  let fixed, _ = { { 1, 0 }, 0 }
+  show (pair t fixed)
+  show (pair fixed t)
+}
+fn main x Queue = { swap 1; swap true }""")):
+            (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job
 fn pair x A, y B -> A, B = x, y
-fn show p T = {{ let _, y = p; print y }}
+fn show p T = {{ {pattern}; print y }}
 fn relay p T = show p
 fn forward a A, b B = relay (pair a b)
-fn main x Queue = forward 1 true
+{calls}
 """)
-        yield "forwarded_result_order", "probe.main", freeze(tree, "probe.main")
-        with (tree / "prelude.g").open("a") as out:
-            out.write("fn printint x T = { }\n")
-        body = (tree / "probe.g").read_text().replace("= forward 1 true", "= { forward true 1; forward 1 true }")
-        (tree / "probe.g").write_text(body)
-        yield "forwarded_result_swap", "probe.main", freeze(tree, "probe.main")
-        nested = body.replace("let _, y = p", "let _, z = p; let _, y = z").replace(
-            "forward true 1; forward 1 true",
-            "let a, _ = { { 1, true }, 0 }; let b, _ = { { 1, 2 }, 0 }; forward a b; forward b a")
-        (tree / "probe.g").write_text(nested)
-        yield "forwarded_nested_swap", "probe.main", freeze(tree, "probe.main")
+            yield "forwarded_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printer, functions in (
+                ("later_index", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
+fn show ys T = print ys[0]
+fn relay xs arr 1 T = { let ys, _ = pair xs; show ys }
+fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("earlier_array", "uint", """fn pair x T -> int, T = 0, x
+fn relay xs arr 1 T, x T = { let _, y = pair x; print y }
+fn main x Queue = relay (arr 1 byte) 1""")):
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\n"
+                                            "fn printint x T = { }\nfn printflush = { }\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          f"type Queue = wchan Job\n{functions}\n")
+            yield "forwarded_" + label, "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
@@ -2661,7 +2681,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
                                      "many_names", "many_argument", "many_nested", "many_join", "many_generic", "many_return", "many_concrete", "many_context", "many_branch", "many_unused",
-                                     "option_local_narrow", "option_full_blocks", "option_inner_blank", "option_inner_guard",
+                                     "option_local_narrow", "option_full_blocks", "option_inner_blank", "option_inner_guard", "option_inner_named", "option_inner_payload",
                                      "option_block_narrow", "option_block", "convert_block", "option_block_write",
                                      "option_jump", "option_later", "option_some", "option_none", "option_scope", "option_nested", "option_reverse",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",

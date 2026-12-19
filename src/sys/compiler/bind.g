@@ -32,6 +32,7 @@ type Argument = rec
   callee u32,
   parameter u32,
   value u32,
+  application u32,
   sources u64
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge

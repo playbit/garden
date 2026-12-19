@@ -1,7 +1,8 @@
 type Seen = rec
   callee u32,
   parameter u32,
-  input_node u32,
+  prefix u32,
+  first u32,
   origin u32,
   start u32,
   count u32,
@@ -80,9 +81,10 @@ fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, lef
 }
 
 -- Scalars of a given kind always select the same printer.
--- Keep the inputs of a tuple separate. Swapping int and bool
--- changes each selected result but leaves the set of kinds intact.
-fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind, source u32 -> bool = {
+-- A tuple is identified by its ordered inputs. Each entry extends
+-- a prefix by one input. The first child position also distinguishes
+-- shared nested inputs from separate ones.
+fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind, prefix u32, first u32 -> u32 = {
   var key = r.origin
   var count = r.levels
   if kind != types.Invalid && byte kind <= byte types.Cell then {
@@ -93,35 +95,34 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
   let head = s.definitions[i].mark
   var old = head
   while old != 0 {
-    let entry = seen[int old - 1]
+    let id = old
+    let entry = seen[int id - 1]
     old = entry.previous
-    if entry.parameter != arg.parameter || entry.input_node != source || entry.origin != key then continue
+    if entry.parameter != arg.parameter || entry.prefix != prefix || entry.first != first || entry.origin != key then continue
     let start = int entry.start
-    if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return false
+    if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return id
   }
-  push seen Seen { arg.callee, arg.parameter, source, key, u32 paths.len, u32 count, head }
+  push seen Seen { arg.callee, arg.parameter, prefix, first, key, u32 paths.len, u32 count, head }
   for j in 0..count { push paths r.applications[j] }
   s.definitions[i].mark = u32 seen.len
-  true
+  u32 seen.len
 }
 
--- A relay can pass the same tuple expression at several concrete
--- types. Remember each input and its origin, including the connection
--- from an outer component to a nested tuple. Swapping two nested
--- tuples leaves their individual scalar inputs unchanged.
+-- Decide replay once for the whole argument. A changing input
+-- can reach different result positions at two sites in one caller.
 fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
   var inputs = buffer resolve.Input
-  var changed = false
-  var node = arg.value
+  let before = u32 seen.len
+  var prefix = u32 0
+  var node = arg
   var depth = chain.len
   var i = 0
   loop {
     let kind = resolve.value_kind r b s p input node args chain[0..depth]
-    let source = if i == 0 then u32 0 else node
-    if remember s p input seen paths arg r kind source then changed = true
-    if r.whole != 0 then resolve.expand r p inputs
-    if i == inputs.len then return changed
-    node = inputs[i].node
+    let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs
+    prefix = remember s p input seen paths arg r kind prefix first
+    if i == inputs.len then return prefix > before
+    node = bind.Argument { value = inputs[i].node }
     depth = inputs[i].depth
     i = i + 1
   }
@@ -161,7 +162,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value args chain[0..depth])
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth])
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue
