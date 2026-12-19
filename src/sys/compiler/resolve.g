@@ -372,14 +372,11 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
 fn delayed r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, remaining int = {
   if r.levels == 0 then return
   let site = p.nodes[int r.applications[0]]
-  if site.kind == parse.Call then {
-    if r.levels == 2 && p.nodes[int r.applications[1]].kind == parse.NamedType then {
-      r.whole = p.nodes[int r.applications[1]].b
-      r.supplier = r.applications[0]
-      r.levels = 0
-    } else r.whole = site.b
-  }
-  if site.kind == parse.Construct then {
+  if (site.kind == parse.Call || site.kind == parse.Construct) && r.levels == 2 && p.nodes[int r.applications[1]].kind == parse.NamedType then {
+    r.whole = p.nodes[int r.applications[1]].b
+    r.supplier = r.applications[0]
+    r.levels = 0
+  } else if site.kind == parse.Call then r.whole = site.b else if site.kind == parse.Construct then {
     let member = declaration b s p input site
     if member != 0 && r.levels == 1 then {
       r.whole = p.nodes[int s.definitions[int member - 1].node].b
@@ -466,7 +463,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
-        if lex.same name "arr" || lex.same name "buffer" || lex.same name "slice" || lex.same name "view" then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
+        if parse.constructor name then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
       }
     }
     let token = int n.token
@@ -629,7 +626,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
-          if depth == 0 && replay && (n.kind == parse.Fixed || lex.same word "arr" || lex.same word "buffer" || lex.same word "slice" || lex.same word "view") then {
+          if depth == 0 && replay && !lex.same word "cap" then {
             r.elements = r.elements + 1
             id = if n.kind == parse.Fixed then n.b else n.a
             continue
@@ -1338,6 +1335,56 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
   ""
 }
 
+-- Replay only parameters that can select a printer. Walk back
+-- from print expressions through the argument lists. Each bit can
+-- become live once, even in mutually recursive declarations.
+type Caller = rec owner u32, previous u32
+
+fn printer_inputs s ref snapshot.Snapshot, args ref buffer bind.Argument = {
+  var needed = buffer u64
+  var callers = buffer Caller
+  var queue = buffer u32
+  for i in 0..s.definitions.len {
+    s.definitions[i].mark = 0
+    push needed 0
+  }
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    for j in int d.first_arg..int d.end_arg {
+      let arg = args[j]
+      var link_id = u32 0
+      if arg.callee == 0 then needed[i] = needed[i] | arg.sources else {
+        let target = int arg.callee - 1
+        link_id = s.definitions[target].mark
+        s.definitions[target].mark = u32 (j + 1)
+      }
+      push callers Caller { u32 i, link_id }
+    }
+    if needed[i] != 0 then push queue (u32 i)
+  }
+  var cursor = 0
+  while cursor < queue.len {
+    let target = int queue[cursor]
+    cursor = cursor + 1
+    var link_id = s.definitions[target].mark
+    while link_id != 0 {
+      let j = int link_id - 1
+      let arg = args[j]
+      let owner = int callers[j].owner
+      link_id = callers[j].previous
+      if needed[target] & u64 1 << u64 arg.parameter == 0 then continue
+      let mask = needed[owner] | arg.sources
+      if mask == needed[owner] then continue
+      needed[owner] = mask
+      push queue (u32 owner)
+    }
+  }
+  for j in 0..args.len {
+    let arg = args[j]
+    if arg.callee != 0 && needed[int arg.callee - 1] & u64 1 << u64 arg.parameter == 0 then args[j].sources = 0
+  }
+}
+
 fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
@@ -1362,5 +1409,6 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }
+  printer_inputs s args
   ""
 }
