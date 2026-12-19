@@ -168,14 +168,16 @@ static void answer_take(const struct time_record* r) {
 }
 
 uint64_t time_from_host(uint64_t uptime_ns) {
-    /* Window events can already be in the pipe when the VM boots. */
-    if (uptime_ns <= host_origin_ns)
-        return 0;
-    /* A buffered sample can beat the first time reply after VM resume.
-     * The old offset then includes time the guest clock stood still. */
-    uint64_t sample = uptime_ns - host_origin_ns;
-    uint64_t now = bedrock_now_ns();
-    return sample < now ? sample : now;
+    /* A burst buffered during a VM pause can straddle the first time
+     * reply after resume. The old offset includes time the guest clock
+     * stood still, and the new one puts those samples before the pause.
+     * Keep this stream between its last timestamp and receipt. */
+    static uint64_t last;
+    uint64_t        sample = uptime_ns > host_origin_ns ? uptime_ns - host_origin_ns : 0;
+    uint64_t        now = bedrock_now_ns();
+    if (sample > last)
+        last = sample < now ? sample : now;
+    return last;
 }
 
 static void record_take(const struct time_record* r) {

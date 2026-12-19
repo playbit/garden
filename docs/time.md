@@ -68,9 +68,10 @@ answer, is not within a second.
   each Mac pointer timestamp. The offset stays fixed while the translated
   uptime of later answers fits within their round trips. A pause or clock
   drift can move it outside, in which case Bedrock pairs the clocks again.
-  Events older than guest boot receive time zero. A sample translated
-  into the future, e.g. while waiting for the first time reply after a
-  VM pause, is capped at the time Bedrock receives it.
+  Samples before guest boot start at zero. Bedrock bounds each timestamp
+  between the previous pointer timestamp and receipt. Several samples
+  buffered across a pause may therefore share a timestamp even if a time
+  reply arrives in the middle of the burst.
 
 - **An answer** is a record with Bedrock's 8 bytes. An answer to an ask
   Bedrock does not have out, one of its life before a restart, is dropped.
