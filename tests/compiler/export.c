@@ -3338,6 +3338,12 @@ static bool loop(struct writer* w, const struct node* e) {
     uint32_t           mark = w->depth;
     uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
     bool               counted = e->kind == N_FOR;
+    /* A while condition may itself break or continue. Its cleanup
+     * starts at the loop, leaving enclosing owners and borrows live. */
+    uint32_t saved = w->loop_mark;
+    uint32_t prepared = w->loop_prepared;
+    w->loop_prepared = w->nprepared;
+    w->loop_mark = mark;
     if (counted && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN) {
         uint32_t  elem = w->ck->types[w->ck->ntype[e->a]].a;
         uint32_t  opt = type_new(w->ck, TY_OPT, elem, 0);
@@ -3378,10 +3384,6 @@ static bool loop(struct writer* w, const struct node* e) {
     {
         return false;
     }
-    uint32_t saved = w->loop_mark;
-    uint32_t prepared = w->loop_prepared;
-    w->loop_prepared = w->nprepared;
-    w->loop_mark = mark;
     uint32_t first = nodes[block].b;
     bool     pushed = first != 0;
     for (uint32_t s = first; pushed && s; s = nodes[s].next)

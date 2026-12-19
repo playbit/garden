@@ -11,7 +11,24 @@ fn prefix n ref int, stop bool = {
 fn task_prefix n ref int, stop bool = {
   let _ = spawn coro unreachable (mark n) (if stop then return else return) (late ())
 }
+fn value n int -> int = n
+fn pred n int -> bool = n == 0
+fn dropped = {
+  let _ = if true then value (if true then return else return) else return
+}
+fn bound = {
+  let x = if true then return else value (if true then return else return)
+  print x
+}
+fn condition = {
+  var n = 0
+  while pred (if (mark n) == 1 then continue else break) { panic "unexpected body" }
+  assert n == 2
+}
 fn main = {
+  dropped ()
+  bound ()
+  condition ()
   var hits = 0
   prefix hits true
   assert hits == 1

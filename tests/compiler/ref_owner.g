@@ -8,9 +8,11 @@ fn interrupted stop bool = {
   var m = try memcreate 4096
   set m (if stop then return else return)
 }
+fn ready n int -> bool = n == 0
 fn main = {
   for i in 0..512 { interrupted (i == 0) }
   var m = try memcreate 4096
+  while ready (if true then break else continue) { }
   check m
   assert memsize m == 4096
   for _ in 0..65536 { set m 4096 }
