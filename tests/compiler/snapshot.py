@@ -2075,6 +2075,15 @@ def bad_bindings(peer):
             (b'fn main x int = { x = 1 }', "immutable binding"),
             (b'fn main = {\n  let x = 1\n  x = 2\n}', "immutable binding"),
             (b'fn main = {\n  var x = 1\n  x = 2\n}', "unused binding"),
+            (b'fn main = { bedrock (1 + true) }', "incompatible operands"),
+            (b'fn main = { bedrock (binary "x") }', "binary needs a named string constant"),
+            (b'fn main = { bedrock (1 + 2) }', "invalid bedrock digest"),
+            (b'fn main = bedrock (1 + true)', "bedrock takes one digest"),
+            (b'fn main = { bedrock "' + b"0" * 64 + b'" }', "invalid bedrock digest"),
+            (b'fn main = { bedrock "' + b"F" * 64 + b'" }', "invalid bedrock digest"),
+            (b'fn main = {\n  let _ = 1\n  bedrock "x"\n}', "bedrock takes one digest"),
+            (b'fn main = bedrock "x"', "bedrock takes one digest"),
+            (b'fn main = { bedrock "x" "y" }', "bedrock takes one digest"),
             (b'fn main x str = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 int = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 byte = {\n  var y = x\n  y[0] = true\n}', "incompatible assignment"),
@@ -2775,6 +2784,11 @@ fn main x Job = { let _ = spawn prog x.p }""", "")
         compare_rows("spawn_pin", """const PIN str = "1111111111111111111111111111111111111111111111111111111111111111"
 fn child = { }
 fn main = { let _ = binary PIN; let _ = spawn prog child }""", "BP")
+        first, _ = compare_rows("bedrock_literal", 'fn main = { bedrock "' + "1" * 64 + '" }', "")
+        second, _ = compare_rows("bedrock_changed", 'fn main = { bedrock "' + "2" * 64 + '" }', "")
+        assert first != second
+        compare_rows("bedrock_name", 'const PIN str = "' + "1" * 64 + '"\nfn main = { bedrock PIN }', "")
+        compare_rows("bedrock_binary", 'const PIN str = "' + "1" * 64 + '"\nfn main = { bedrock PIN; let _ = binary PIN }', "B")
         compare_rows("prog_received", "fn main x cap prog byte = { }", "")
         compare_rows("prog_helper", """fn child x byte = { }
 fn helper x T = { let _ = prog child }
