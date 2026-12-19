@@ -1900,8 +1900,10 @@ def bad_bindings(peer):
     packet = lex.unit(root, source, target, printer, record, box, flush_group, flush)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "unbound type argument")
 
-    for name, ty in ((b"NAME", b"bool"), (b"label", b"str")):
-        broken = b"\x01const " + name + b" " + ty + b' = "abc"\n'
+    for name, ty, value in (
+            (b"NAME", b"bool", b'"abc"'), (b"label", b"str", b'"abc"'),
+            (b"BODY", b"int", b'blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"')):
+        broken = b"\x01const " + name + b" " + ty + b" = " + value + b"\n"
         target = group(member(name, broken))
         source = b"\x01fn main = print @" + name + b"\n"
         entry = group(member(b"main", source, (name, digest(target))))
@@ -3281,6 +3283,16 @@ fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
 fn main = { print "a" "b"; print NAME "c" }"""),
                 ("print_values", """fn show x T = print "v=" x
 fn main data arr 4 byte = { show 1; show true; show data; show data[1] }"""),
+                ("print_blob", """const NAME str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+fn main = print NAME"""),
+                ("blob_data", """type Data = str
+const BODY Data = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+global length int = BODY.len
+fn main = { assert length == BODY.len; let _ = BODY[0] }"""),
+                ("blob_changed", """type Data = str
+const BODY Data = blob "2ETuiwvua3swKgv5od7jTL1q4nsZQdNhk7CgfwhY9vZ5"
+global length int = BODY.len
+fn main = { assert length == BODY.len; let _ = BODY[0] }"""),
                 ("print_constant", """type Label = str
 const NAME Label = "abc"
 fn save x T = { }
@@ -3396,7 +3408,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
-                                     "print_text", "print_constant", "nested", "pinned",
+                                     "print_text", "print_constant", "print_blob", "blob_data", "blob_changed", "nested", "pinned",
                                      "print_concrete", "print_edited", "print_sparse", "print_sparse_edit", "print_draft",
                                      "print_values", "print_forward", "print_never",
                                      "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
@@ -3498,6 +3510,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
     assert hashes["count_literal"] == hashes["count_unit"] == hashes["count_folded"] != hashes["count_changed"]
     assert hashes["print_concrete"] != hashes["print_edited"]
+    assert hashes["blob_data"] != hashes["blob_changed"]
     assert hashes["print_sparse"] == hashes["print_sparse_edit"]
     assert hashes["source_a"] != hashes["source_b"]
     assert hashes["local_a"] == hashes["local_b"]
