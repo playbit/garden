@@ -3662,7 +3662,7 @@ fn pin_error q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     if state != 0 then {
       if state == 1 && data.kind == parse.Constant then {
         trim t.error
-        t.member = item.member
+        t.member = index
         t.statement = 1
         types.reject t 17 "constant contains itself"
         return

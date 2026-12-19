@@ -233,12 +233,12 @@ type Frame = rec
 -- remaining signs would restore its original value.
 -- A lowercase constant can only follow a number. Check its use
 -- before reusing a value folded at another site.
-fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
+fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expected types.Kind -> Number = {
   var stack = buffer Frame
   var depth = 0
   var active = enclosing
   var id = start
-  var kind = types.U32
+  var kind = expected
   var result = Number { }
   while t.error.len == 0 {
     if id != 0 then {
@@ -276,19 +276,19 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
             let parent = if depth == 0 then parse.Node { } else s.nodes[int stack[depth - 1].id]
             if parent.kind != parse.Integer && parent.kind != parse.Decimal || parent.a != frame.id then {
               types.fail t "a unit must follow a number"
-              return 0
+              return Number { }
             }
           }
           let index = if n.kind == parse.Constant then types.member s.definitions n.token else declaration s n
           if index < 0 then {
             types.fail t "expected an integer constant"
-            return 0
+            return Number { }
           }
           let item = t.values[index]
           let decl = s.nodes[int s.definitions[index].node]
           if decl.kind != parse.Constant then {
             types.fail t "expected an integer constant"
-            return 0
+            return Number { }
           }
           let declared = scalar t s decl.a (active + 1) false
           if declared == types.Bool then {
@@ -297,22 +297,22 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
               let yes = s.input.tokens[int value.token].kind == lex.True
               t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED }
             }
-            return 0
+            return Number { }
           }
           if n.kind == parse.Name && floating declared != floating kind then {
             types.fail t "incompatible constant initializer"
-            return 0
+            return Number { }
           }
           if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
             kind = declared
             if maximum kind == 0 && !floating kind then {
-              if n.kind == parse.Constant then return 0
+              if n.kind == parse.Constant then return Number { }
               types.fail t "expected an integer constant"
-              return 0
+              return Number { }
             }
             if active == 64 then {
               types.fail t "definitions nest deeper than 64"
-              return 0
+              return Number { }
             }
             active = active + 1
             t.values[index].state = EVALUATING
@@ -329,21 +329,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
         continue
       }
     }
-    if t.error.len != 0 then return 0
-    if depth == 0 then {
-      if s.nodes[int start].kind == parse.Constant then return 0
-      if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
-      if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
-      types.fail t "expected a positive count"
-      return 0
-    }
+    if t.error.len != 0 then return Number { }
+    if depth == 0 then return result
     depth = depth - 1
     let frame = stack[depth]
     let n = s.nodes[int frame.id]
     if n.kind == parse.Name || n.kind == parse.Constant then {
       if !valid result kind then {
         types.fail t "integer constant overflow"
-        return 0
+        return Number { }
       }
       active = active - 1
       t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, 0 }
@@ -354,10 +348,10 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       let index = declaration s s.nodes[int n.a]
       if index < 0 then {
         types.fail t "expected a unit constant"
-        return 0
+        return Number { }
       }
       let unit = scalar t s s.nodes[int s.definitions[index].node].a active true
-      if t.error.len != 0 then return 0
+      if t.error.len != 0 then return Number { }
       result = scale t (types.spelling s n) result unit
       if !valid result unit || !valid result kind then types.fail t "integer constant overflow"
       continue
@@ -382,6 +376,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
     result = combine t kind s.input.tokens[int n.token].kind frame.left result
     if !valid result kind then types.fail t "integer constant overflow"
   }
+  Number { }
+}
+
+fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
+  let result = numeric t s start enclosing types.U32
+  if t.error.len != 0 || s.nodes[int start].kind == parse.Constant then return 0
+  if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
+  if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
+  types.fail t "expected a positive count"
   0
 }
 
@@ -678,6 +681,35 @@ fn compare op lex.Kind, a Number, b Number, kind types.Kind -> bool = {
   }
 }
 
+-- Follow the same first operand as the checker. A literal on the
+-- left takes its type from a nonliteral on the right. Every numeric
+-- operation in a comparison operand uses that scalar representation.
+fn operands t ref types.Table, s ref types.Source, expr parse.Node -> types.Kind = {
+  var n = expr
+  loop {
+    var id = n.a
+    if resolve.literal s.nodes s.input id && !resolve.literal s.nodes s.input n.b then id = n.b
+    n = s.nodes[int id]
+    while n.kind == parse.Unary {
+      if s.input.tokens[int n.token].kind == lex.Bang then return types.Bool
+      n = s.nodes[int n.a]
+    }
+    if n.kind == parse.Binary then {
+      let op = s.input.tokens[int n.token].kind
+      if instance.comparison op || op == lex.And || op == lex.Or then return types.Bool
+      continue
+    }
+    if n.kind == parse.Integer || n.kind == parse.Decimal then {
+      if n.a == 0 then return if n.kind == parse.Decimal then types.Float else types.Int
+      n = s.nodes[int n.a]
+    }
+    if n.kind != parse.Name then return types.Bool
+    let index = declaration s n
+    if index < 0 then return types.Bool
+    return scalar t s s.nodes[int s.definitions[index].node].a 0 false
+  }
+}
+
 -- Boolean expressions are checked before folding. A comparison
 -- changes the result kind, keeping arithmetic in the operand type.
 fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
@@ -686,7 +718,6 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
   var depth = 0
   var id = decl.b
   var value = Number { }
-  var kind = types.Bool
   t.values[int t.member].state = EVALUATING
   while t.error.len == 0 {
     if id != 0 then {
@@ -703,10 +734,11 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
           let d = s.nodes[int s.definitions[i].node]
           let item = t.values[i]
           if item.state == EVALUATING then {
+            t.member = u32 i
             types.reject t 17 "constant contains itself"
             return
           }
-          kind = scalar t s d.a 0 false
+          let kind = scalar t s d.a 0 false
           if item.state != FOLDED then {
             if kind != types.Bool then {
               types.reject t 10 "expected a scalar constant"
@@ -720,26 +752,22 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
           }
           value = Number { item.magnitude, item.negative }
         }
-        parse.Boolean => {
-          kind = types.Bool
-          value = truth (s.input.tokens[int n.token].kind == lex.True)
-        }
-        parse.Integer | parse.Decimal => {
-          if n.a != 0 then {
-            let ty, quantity = instance.quantity t s n
-            kind = (instance.outer t ty).kind
-            value = quantity
-          } else if n.kind == parse.Decimal then {
-            kind = types.Float
-            value = Number { magnitude = decimal.read (types.spelling s n) }
-          } else {
-            kind = types.Int
-            let digits, ok = parse.unsigned (types.spelling s n) 0xffffffffffffffff
-            if !ok then types.reject t 10 "integer constant overflow"
-            value = Number { magnitude = digits }
-          }
-        }
+        parse.Boolean => value = truth (s.input.tokens[int n.token].kind == lex.True)
         parse.Unary | parse.Binary => {
+          let op = s.input.tokens[int n.token].kind
+          if instance.comparison op then {
+            let kind = operands t s n
+            if kind != types.Bool then {
+              let left = numeric t s n.a 0 kind
+              let right = numeric t s n.b 0 kind
+              if t.error.len != 0 then {
+                t.code = 10
+                return
+              }
+              value = truth (compare op left right kind)
+              continue
+            }
+          }
           depth = instance.save stack depth Frame { id = node }
           id = n.a
           continue
@@ -762,29 +790,14 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
       t.values[int t.member] = Entry { magnitude = value.magnitude, state = FOLDED }
       t.member = u32 frame.member
     } else if n.kind == parse.Unary then {
-      if op == lex.Bang then value = truth (value.magnitude == 0) else if floating kind then value.magnitude = value.magnitude ^ 0x8000000000000000 else value = number value.magnitude (1 - value.negative)
+      value = truth (value.magnitude == 0)
     } else if !frame.right then {
       stack[depth].left = value
-      stack[depth].kind = kind
       stack[depth].right = true
       depth = depth + 1
       id = n.b
-    } else {
-      var left = frame.left
-      if floating frame.kind && !floating kind then {
-        value.magnitude = decimal.bits (float value.magnitude) | u64 value.negative << 63
-        kind = frame.kind
-      } else if !floating frame.kind && floating kind then {
-        left.magnitude = decimal.bits (float left.magnitude) | u64 left.negative << 63
-      } else if frame.kind != types.Int then kind = frame.kind
-      if instance.comparison op then {
-        value = truth (compare op left value kind)
-        kind = types.Bool
-      } else if op == lex.And then value = truth (left.magnitude != 0 && value.magnitude != 0) else if op == lex.Or then value = truth (left.magnitude != 0 || value.magnitude != 0) else {
-        value = combine t kind op left value
-        if !valid value kind then types.reject t 10 "integer constant overflow"
-        if t.error.len != 0 then t.code = 10
-      }
+    } else if op == lex.And then value = truth (frame.left.magnitude != 0 && value.magnitude != 0) else if op == lex.Or then value = truth (frame.left.magnitude != 0 || value.magnitude != 0) else {
+      value = truth (compare op frame.left value types.Bool)
     }
   }
 }

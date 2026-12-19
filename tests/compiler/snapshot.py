@@ -1455,8 +1455,20 @@ def bad_bindings(peer):
                  dependency=b"global foo bool = true\n")
     for value in (b"true", b"!false", b"1 == 1", b"1 / 0 == 1", b"1"):
         compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
-    for expr in (b"1 / 0 == 0", b"1 % 0 == 0", b"9223372036854775807 + 1 == 0"):
+    for expr in (b"1 / 0 == 0", b"1 % 0 == 0", b"9223372036854775807 + 1 == 0",
+                 b"-(-9223372036854775807 - 1) == 0"):
         compare_site(b"fn main = { let _ = @FLAG }", b"const FLAG bool = " + expr + b"\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @Z == 255 + 1\n",
+                 dependency=b"const Z byte = 0\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = -@Z == 0\n",
+                 dependency=b"const Z i8 = -128\n")
+    a, b = b"\x01const A bool = @B\n", b"\x01const B bool = @A\n"
+    pair = group(member(b"A", a, (b"B", bytes(32))), member(b"B", b, (b"A", bytes(32))))
+    source = b"\x01fn main = { let _ = binary @A }\n"
+    selector = b"\x05" + digest(pair) + bytes(4)
+    root = group(member(b"main", source, (b"A", digest(selector))))
+    data = lex.unit(root, source, selector, pair, a, b)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E017 A:1 ")
     cycle = b"\x01const PIN bool = @PIN\n"
     callee = group(member(b"PIN", cycle, (b"PIN", bytes(32))))
     source = b"\x01fn main = { let _ = binary @PIN }\n"
@@ -3548,6 +3560,7 @@ const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
                 ("bool_logic", "const X bool = !false && 1 + 2 == 3\nfn main = { let _ = X }"),
+                ("bool_half", "const HALF float = 0.5\nconst X bool = HALF == 1 / 2\nfn main = { let _ = X }"),
                 ("bool_chain", "const Y bool = 1 > 2\nconst X bool = Y || 2.5 < 1.5\nfn main = { let _ = X }"),
                 ("bool_true", "const X bool = true\nfn main = { let _ = X }"),
                 ("bool_false", "const X bool = false\nfn main = { let _ = X }"),
