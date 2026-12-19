@@ -1444,6 +1444,37 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
   parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
 }
 
+-- A plain assignment does not read its local. Check other places
+-- as expressions before giving the right side its context.
+fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, inferred opt view u32 -> u32, u32 = {
+  let target = types.operand tree n.a
+  if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then return n.a, 0
+  if target.kind != parse.Name then {
+    types.fail t "expected an assignment target"
+    return 0, 0
+  }
+  let index = fold.declaration tree target
+  if index >= 0 then {
+    let kind = tree.nodes[int tree.definitions[index].node].kind
+    if kind != parse.Global && kind != parse.Persist then types.fail t "expected a writable global"
+    return n.a, 0
+  }
+  let slot = local_slot tree locals target
+  if slot < 0 then {
+    types.fail t "expected a local"
+    return 0, 0
+  }
+  frame.mark = slot + 1
+  frame.param = locals[slot].ty
+  if let result_types = inferred then result_types[int n.a] = frame.param
+  var expected = frame.param
+  if reference t frame.param then {
+    let ty = outer t frame.param
+    expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
+  } else if !locals[slot].mutable then types.fail t "immutable binding"
+  return n.b, expected
+}
+
 fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
   var place = target
   var expected = place
@@ -1954,6 +1985,20 @@ fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32
   program.a
 }
 
+fn loop_element t ref types.Table, value u32, mutable bool -> u32 = {
+  let source = outer t value
+  if source.kind == types.Receive then return source.a
+  if mutable then {
+    types.fail t "for var needs a receive channel"
+    return 0
+  }
+  if source.kind == types.Range then return types.intern t types.Int 0 0
+  let base = through t value
+  if sized base.kind then return read_type t base.a
+  types.fail t "expected a range, collection or receive channel"
+  0
+}
+
 -- Keep the collection's place while checking the bounds.
 fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, place Place -> u32 = {
   let index = tree.nodes[int n.b]
@@ -2312,47 +2357,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Assign => {
-          let target = types.operand tree n.a
-          if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then {
-            depth = save stack depth frame
-            id = n.a
-            context = 0
-            continue
-          }
-          if target.kind != parse.Name then {
-            types.fail t "expected an assignment target"
-            return
-          }
-          let index = fold.declaration tree target
-          if index >= 0 then {
-            let kind = tree.nodes[int tree.definitions[index].node].kind
-            if kind != parse.Global && kind != parse.Persist then {
-              types.fail t "expected a writable global"
-              return
-            }
-            depth = save stack depth frame
-            id = n.a
-            context = 0
-            continue
-          }
-          let at_slot = local_slot tree locals[0..count] target
-          if at_slot < 0 then {
-            types.fail t "expected a local"
-            return
-          }
-          frame.mark = at_slot + 1
-          frame.param = locals[at_slot].ty
-          if let result_types = inferred then result_types[int n.a] = frame.param
-          context = frame.param
-          if reference t frame.param then {
-            let ty = outer t frame.param
-            context = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
-          } else if !locals[at_slot].mutable then {
-            types.fail t "immutable binding"
-            return
-          }
+          let next, expected = assignment_target t tree frame n locals[0..count] inferred
+          if t.error.len != 0 then return
           depth = save stack depth frame
-          id = n.b
+          id = next
+          context = expected
           continue
         }
         parse.Range => {
@@ -2895,17 +2904,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.For => {
         if frame.param == 0 then {
-          let source = outer t value
-          let base = through t value
           let mutable = n.flags != 0
-          var ty = u32 0
-          if source.kind == types.Receive then ty = source.a else if mutable then {
-            types.fail t "for var needs a receive channel"
-            return
-          } else if source.kind == types.Range then ty = types.intern t types.Int 0 0 else if sized base.kind then ty = read_type t base.a else {
-            types.fail t "expected a range, collection or receive channel"
-            return
-          }
+          let ty = loop_element t value mutable
+          if t.error.len != 0 then return
           frame.mark = count
           frame.param = value
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
