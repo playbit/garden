@@ -548,6 +548,9 @@ fn relay x T = show (Item { flag = x })
 fn main = relay true"""),
                 ("send", "fn main tx wchan int = print (send tx 1)"),
                 ("recv", "fn main rx rchan bool = { if let ok = recv rx then print ok }"),
+                ("recv_deep", "type Inner = " + "arr 1 " * 32 + "bool\ntype Outer = " + "arr 1 " * 32 +
+                 "Inner\nfn main rx rchan Outer = { if let ys = recv rx then { let x = ys" + "[0]" * 32 +
+                 "; print x" + "[0]" * 32 + " } }"),
                 ("param_it", "fn show it T = print { it }\nfn main = show true"),
                 ("outer_it", "fn main = { var dst = arr 1 byte; let it = randombytes dst; print { it } }"),
                 ("random", "fn main = { var dst = arr 1 byte; print (randombytes dst) }"),

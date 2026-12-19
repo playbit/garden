@@ -183,7 +183,7 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
 
 -- Follow the selected result before substituting its letters.
 -- Indexing an arr 1 T result can demand T after leaving the call.
-fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref arr 64 u32, depth int -> u32, int = {
+fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref buffer u32, depth int -> u32, int = {
   let call = p.nodes[int site]
   let member = declaration b s p input p.nodes[int call.a]
   if member == 0 then return 0, depth
@@ -274,7 +274,7 @@ fn mentions p ref parse.Parser, input ref parse.Input, start u32, word str, list
 
 -- Follow the path to a letter through a field or parameter type.
 -- Apply the same projections to its initializer or actual argument.
-fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, word str, value u32, selectors ref arr 64 u32, depth int -> u32, int = {
+fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, word str, value u32, selectors ref buffer u32, depth int -> u32, int = {
   var id = start
   var top = depth
   loop {
@@ -295,11 +295,9 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
       }
       break
     }
-    if top == selectors.len then break
     if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
       if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "packed" then {
-        selectors[top] = id
-        top = top + 1
+        top = instance.save selectors top id
       }
       id = if ty.kind == parse.Fixed then ty.b else ty.a
     } else if ty.kind == parse.NamedType && ty.b != 0 then {
@@ -313,8 +311,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
         arg = p.nodes[int arg].next
       }
       if param == 0 || arg == 0 then break
-      selectors[top] = param
-      top = top + 1
+      top = instance.save selectors top param
       id = arg
     } else break
   }
@@ -324,7 +321,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
 -- Resolve one letter at a time. A construction infers it from the
 -- first producing initializer, even when we are looking at a different
 -- variant. Follow the same element or type parameter on that value.
-fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site parse.Node, word str, resume_at u32, selectors ref arr 64 u32, depth int -> u32, int, u32 = {
+fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site parse.Node, word str, resume_at u32, selectors ref buffer u32, depth int -> u32, int, u32 = {
   let head = if site.kind == parse.Call then p.nodes[int site.a] else site
   let member = declaration b s p input head
   if member == 0 then return 0, depth, 0
@@ -410,7 +407,7 @@ fn sequence b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, in
 -- A letter in an expression like arr 1 T belongs to the enclosing
 -- function. Find the formal and project its actual argument just
 -- as for a letter in the result of a generic call.
-fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, token u32, word str, selectors ref arr 64 u32, depth int -> u32, int = {
+fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, token u32, word str, selectors ref buffer u32, depth int -> u32, int = {
   let index = types.member s.definitions[0..s.definitions.len] token
   let decl = p.nodes[int s.definitions[index].node]
   if decl.kind != parse.Function then return 0, depth
@@ -499,7 +496,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.nominal = 0
   r.elements = 0
   r.whole = 0
-  var selectors = arr 64 u32
+  var selectors = buffer u32
   var alternatives = buffer Alternative
   var seen = buffer Alternative
   var paths = buffer u32
@@ -515,7 +512,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var depth = 0
   var steps = 0
   while id != 0 {
-    if steps == lex.MAX || paths.len > lex.MAX then {
+    if steps == lex.MAX || paths.len > lex.MAX || depth > lex.MAX then {
       r.exhausted = true
       return types.Invalid
     }
@@ -577,9 +574,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
           if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
-            if depth == selectors.len then return types.Invalid
-            selectors[depth] = id
-            depth = depth + 1
+            depth = instance.save selectors depth id
             id = n.b
           } else if lex.same name "sha256" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
             if depth == 0 then return types.Array
@@ -615,9 +610,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if member == 0 then return types.Invalid
           id = s.definitions[int member - 1].node
         } else {
-          if depth == selectors.len then return types.Invalid
-          selectors[depth] = id
-          depth = depth + 1
+          depth = instance.save selectors depth id
           id = n.a
         }
       }
@@ -646,17 +639,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
             let arm = p.nodes[int r.refs[input.tokens.len + int origin.token]]
             if arm.kind == parse.Let then {
-              if depth == selectors.len then return types.Invalid
-              selectors[depth] = id
-              depth = depth + 1
+              depth = instance.save selectors depth id
               id = arm.b
               continue
             }
             if arm.kind != parse.Arm then return types.Invalid
             if !lex.same (parse.spelling input (int arm.token)) "Some" || p.nodes[int arm.c].a != 0 then {
-              if depth == selectors.len then return types.Invalid
-              selectors[depth] = id
-              depth = depth + 1
+              depth = instance.save selectors depth id
             }
             id = r.refs[input.tokens.len + int arm.token]
             continue
@@ -664,9 +653,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Case then {
             if origin.b != 0 then return types.Bool
             if input.tokens[int origin.token].kind == lex.Await then return types.Int
-            if depth == selectors.len then return types.Invalid
-            selectors[depth] = id
-            depth = depth + 1
+            depth = instance.save selectors depth id
             id = origin.a
             continue
           }
