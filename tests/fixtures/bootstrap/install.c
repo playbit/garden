@@ -2,6 +2,7 @@
  * the test binary. Keep the actual staged closure and pinned Bedrock.
  * Production staging always binds its own verified bootstrap. */
 #include "cell/cell.h"
+
 #include "cell/boot.h"
 
 /* Seed the exact two fields of C init's heap record on the empty
@@ -50,7 +51,7 @@ void cell_main(const struct sys_boot_info* boot) {
             struct sys_boot_slot* s = (struct sys_boot_slot*)block;
             cell_assert(
                 s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_SELECTION
-                && s->state == SYS_BOOT_SLOT_ROOT && s->program_count == 3);
+                && s->state == SYS_BOOT_SLOT_ROOT && s->program_count == 3u + s->has_catalog);
             uint8_t* init = block + SYS_BOOT_SLOT_INIT;
             memset(init, 0, SYS_BOOT_SLOT_INIT_MAX);
             s->init_size = (uint64_t)m.code;

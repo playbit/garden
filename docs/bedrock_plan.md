@@ -139,7 +139,10 @@ G supports [independent start](lang.md#independent-starts) and
 [stop by incarnation](../src/std/instance.g). The packaged desktop still
 uses [C init](../apps/init.c). Follow [G4](source_plan.md#g4-the-root-function-in-the-language)
 for the conversion. Expose halt when its authorized caller moves. Keep
-desktop choices in the desktop.
+desktop choices in the desktop. [Retire global reports](cells_plan.md#23-retire-global-exit-reporting)
+independently. Verify the execution slot is reusable after teardown
+even with the boot reader stalled and the owner's completion queue full.
+Retain the result on the Cell through reuse.
 
 Once C1 covers the starter, prove that reopening a label returns the same
 Spaces, distinct labels select distinct Spaces and a [child name chain](system.md#two-ways-to-start-a-program)

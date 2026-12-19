@@ -479,18 +479,19 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "DCW6q5rUYUPNEMaP8JfcXZ63pc53mfththGRsKmTyEDN"
+const BLEND str = blob "4soXvuxxz23GWUgjKsAyuysPpCny6PpRGcLyXMSGT8eC"
 
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
 -- it with the composite in a single draw. The inspector can show the
 -- group at a different scale from the picture it reads.
-fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, mode u32, rounds slice Round = {
+-- A single borderless box can supply the source in the blend draw.
+fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, fill u64, dim u32, mode u32, rounds slice Round = {
   let s = batch.screen
   let x = batch.ox
   let y = batch.oy
   let gone = batch.fade
-  let area = clipto k b.x b.y b.w b.h
+  let area = cut k (edges b s.scale) s.scale 0
   if area.x1 <= area.x0 || area.y1 <= area.y0 then return
   let left = int (high 0 ((area.x0 - x) * s.scale))
   let top = int (high 0 ((area.y0 - y) * s.scale))
@@ -509,7 +510,19 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   batch.cleared = true
   fade gone
   let origin = u64 left | u64 top << 32
-  if quad k b { fill = origin, stepx = src.w / b.w, stepy = src.h / b.h, limx1 = src.w, limy1 = src.h, kind = u32 ImageQuad | FLAG_ENCODED, first = mode } group then {
+  var q = Instance { fill = origin, first = mode }
+  if group.id == 0 then {
+    q.kind = u32 BoxQuad | dim
+    q.radii = b.radii
+    q.border = fill
+  } else {
+    q.kind = u32 ImageQuad | FLAG_ENCODED
+    q.stepx = src.w / b.w
+    q.stepy = src.h / b.h
+    q.limx1 = src.w
+    q.limy1 = src.h
+  }
+  if quad k b q group then {
     batch.pipes[0] = renderer.composite
     submit g under.view patch.group
   }

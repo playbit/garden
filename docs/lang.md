@@ -977,7 +977,6 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative Bedrock status identifies a refusal. |
 | `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
-| `std.mailbox.padded input prefix fullKind` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record whose first little-endian u32 equals `fullKind` must arrive at full size. Other kinds must have exactly `prefix` bytes (4 through the record size minus one). The shorter form is zero-extended before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
 | `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with Bedrock. The value moves on success and is dropped on refusal. |
 | `std.mailbox.prefetch input count` | `bool` | Request up to `count` byte messages (1–16) on a cross-cell reader. Reads already in progress on this reader finish first. A batch requires room for every message. The runtime grows the reader’s stash from a separate 64 KiB pool. The sole nondelegable reader of a device port can reserve future arrivals when imported without outstanding credit. Other readers poll the messages already queued and can find zero. Returns false for an invalid request, a closed or local reader, insufficient space, or a poll refused because another handle owns the pending demand. |
@@ -1021,7 +1020,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.open_boot instance header assets size target` | `int` | Open the v4 selection with the public asset catalog into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.open_boot instance header target` | `int` | Open the v4 selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
@@ -2136,8 +2135,8 @@ caller retains both Memory handles and the Instance.
 
 With Instance WRITE, the first cell can open a [retained boot
 selection](system.md#booting-a-staged-system-offline) with
-`std.instance.open_boot`. Pass the exact header as bytes, the optional
-public asset Memory and its byte count, and an empty optional Program.
+`std.instance.open_boot`. Pass the exact header as bytes and an empty
+optional Program. The header names any required public catalog.
 The declared argument type must match the root trailer. Failure leaves
 the destination unchanged. The opened Program holds the verified
 executable, asset bindings and direct dependencies.
