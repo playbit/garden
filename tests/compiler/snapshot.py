@@ -3852,6 +3852,18 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_expect_pushed", deep + invoke + "fn main x Queue = { var xs = buffer bool; let _ = push xs (invoke { loop { } }) }"),
+                ("callback_expect_send", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; try send tx (invoke { loop { } }) }"),
+                ("callback_expect_select", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; select { send tx (invoke { loop { } }) ok => { let _ = ok }; default => { } } }"),
+                ("callback_expect_index", deep + invoke + "fn main x Queue = { let a = arr 2 bool; let _ = a[invoke { loop { } }] }"),
+                ("callback_expect_call", deep + invoke + "fn main x Queue = { let _ = memcreate (invoke { loop { } }) }"),
+                ("callback_expect_prior_call", deep + invoke + "fn pair -> int, bool = 1, true\nfn main x Queue = { let _, _ = if true then pair () else { 1, invoke { loop { } } } }"),
+                ("callback_expect_prior", deep + invoke + "fn main x Queue = { let _, _ = if true then { 1, true } else { 1, invoke { loop { } } } }"),
+                ("callback_expect_some", deep + invoke + "fn main x Queue = { let _ = if true then Some true else Some (invoke { loop { } }) }"),
+                ("callback_expect_cast", deep + invoke + "fn main x Queue = { let _ = byte (invoke { loop { } }) }"),
+                ("callback_expect_range", deep + invoke + "fn main x Queue = { let a = arr 3 bool; let _ = a[0..(invoke { loop { } })] }"),
+                ("callback_expect_explicitret", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then return true; return invoke { loop { } } }"),
+                ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
@@ -3955,9 +3967,9 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
-            elif label == "callback_match_int":
+            elif label in ("callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
                 prelude.write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-            elif label in ("callback_byte", "callback_match_byte"):
+            elif label in ("callback_byte", "callback_match_byte", "callback_expect_cast"):
                 prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label.startswith("callback_"):
                 # Only the selected printer warms N0 before Queue hits the depth limit.

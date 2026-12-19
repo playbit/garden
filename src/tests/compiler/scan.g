@@ -164,9 +164,10 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var issue = bind.read bindings s source parser
   var args = buffer bind.Argument
   var sites = buffer bind.Call
+  var types = compiler.types.create s.definitions.len
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb
-  if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
+  if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser source
   if issue.len == 0 && (runtime || op == 0xffffffff) then {
     for d in s.definitions {
       if !d.unresolved then continue
@@ -208,7 +209,6 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       sendbytes (clone tx) issue
       return
     }
-    var types = compiler.types.create s.definitions.len
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], order[0..order.len] }
     let error = reach.read manifest tree calls
     if error.len != 0 then {
