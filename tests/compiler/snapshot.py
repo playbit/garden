@@ -1101,6 +1101,72 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    draft = b"\x01fn draft = { }\n"
+    target = group(member(b"draft", draft))
+    for count in (16384, 16385):
+        source = b"\x01fn main = {\n" + b"  sourceof @draft\n" * count + b"}\n"
+        root = group(member(b"main", source, (b"draft", digest(target))))
+        packet = lex.unit(root, source, target, draft)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024,
+                      "sourceof exceeds" if count > 16384 else None)
+
+    helper = source.replace(b"fn main", b"fn helper")
+    callee = group(member(b"helper", helper, (b"draft", digest(target))))
+    child = b"\x01fn child = @helper ()\n"
+    program = group(member(b"child", child, (b"helper", digest(callee))))
+    main = b"\x01fn main = { let _ = prog @child }\n"
+    entry = group(member(b"main", main, (b"child", digest(program))))
+    packet = lex.unit(entry, main, program, child, callee, helper, target, draft)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "sourceof exceeds")
+
+    item = b"\x01type Item = rec x int\n"
+    rec = group(member(b"Item", item))
+    record_source = b"\x01const FIRST @Item = @Item { 1 }\n"
+    const = group(member(b"FIRST", record_source, (b"Item", digest(rec))))
+    printer = b"\x01fn printbool x T = { let _ = @FIRST }\n"
+    deferred = group(member(b"printbool", printer, (b"FIRST", digest(const))))
+    for count in (16383, 16384):
+        main = b'\x01fn main = {\n  print "hi"\n' + b"  sourceof @draft\n" * count + b"}\n"
+        entry = group(member(b"main", main, (b"draft", digest(target)), (b"printbool", digest(deferred))))
+        packet = lex.unit(entry, main, target, draft, deferred, printer, const, record_source, rec, item)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 1024,
+                      "record constants and sourceof" if count == 16384 else None)
+
+    # The declaration of a deferred printer can still reach blob constants.
+    alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    assets, edges, reads = [], [], []
+    for i in range(1, 62):
+        name = f"A{i:02}".encode()
+        blob = b"1" * 31 + (b"2" if i >= 58 else b"") + bytes([alphabet[i % 58]])
+        text = b"\x01const " + name + b' str = blob "' + blob + b'"\n'
+        asset = group(member(name, text))
+        assets.extend((asset, text))
+        edges.append((name, digest(asset)))
+        reads.append(b"  let _ = @" + name + b"\n")
+        if i >= 60:
+            printer = b"\x01fn printbool x T = {\n" + b"".join(reads) + b"}\n"
+            target = group(member(b"printbool", printer, *edges))
+            source = b'\x01fn main = print "hi"\n'
+            root = group(member(b"main", source, (b"printbool", digest(target))))
+            packet = lex.unit(root, source, target, printer, *assets)
+            test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024,
+                          "more than 60 assets" if i > 60 else None)
+
+    for name, decl, op, reason in (
+            (b"child", b"fn child x int, y int = { }", b"prog", "at most one transferable"),
+            (b"child", b"fn child x ref int = { }", b"prog", "invalid program argument"),
+            (b"child", b"fn child -> int = 1", b"prog", "no result"),
+            (b"PIN", b"const PIN int = 1", b"sourceof", "sourceof needs a function or type"),
+            (b"pin", b'const pin str = "' + b"1" * 64 + b'"', b"binary", "binary needs a named string"),
+            (b"PIN", b"const PIN int = 1", b"binary", "binary needs a named string"),
+            (b"PIN", b'const PIN str = "' + b"0" * 64 + b'"', b"binary", "invalid binary digest"),
+            (b"PIN", b'const PIN str = "' + b"F" * 64 + b'"', b"binary", "invalid binary digest")):
+        text = b"\x01" + decl + b"\n"
+        target = group(member(name, text))
+        source = b"\x01fn main = { let _ = " + op + b" @" + name + b" }\n"
+        entry = group(member(b"main", source, (name, digest(target))))
+        packet = lex.unit(entry, source, target, text)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     flush = b"\x01fn printflush = { }\n"
     flush_group = group(member(b"printflush", flush))
     for head, arg, reason in (
@@ -1535,11 +1601,47 @@ fn main b Bag = { print b.old[0..2]; print { b.old[0..2] } }"""),
                 ("print_later_binding", "fn main = print true"),
                 ("print_empty_buffer", "fn main = print true"),
                 ("print_implicit", """fn main = { print true; print false }"""),
+                ("print_global_pin", 'fn main = print "hi"'),
+                ("print_separate", 'fn child = { }\nfn main = { let _ = prog child; print "hi" }'),
+                ("print_selected", 'fn main = print "hi"'),
+                ("print_deferred", 'fn main = print "hi"'),
+                ("named_child", """fn save x T = { }
+fn child x byte = { }
+fn helper = save (prog child)
+fn main = { helper (); let _ = prog child }"""),
+                ("direct_child", """fn child = { }
+fn main = { let _ = prog child; child () }"""),
+                ("source_only", """fn draft = bad_operation ()
+fn bad_operation = { }
+fn save x T = { }
+type Item = rec n int
+fn main = { save (sourceof draft); save (sourceof Item) }"""),
+                ("pinned", """const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn save x T = { }
+fn helper x T = { save (binary PIN); save x }
+fn main = { helper true; helper 1 }"""),
+                ("received_cap", """fn save x T = { }
+fn main x cap prog byte = save x"""),
+                ("received", """fn save x T = { }
+fn main x prog byte = save x"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")
             prelude = tree / "prelude.g"
-            if label == "print_forward_letter":
+            if label == "print_global_pin":
+                prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
+                                   'global digest arr 32 byte = binary PIN\n'
+                                   'fn printbool x T = { let _ = digest }\n')
+            elif label in ("print_selected", "print_separate"):
+                prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
+                                   'fn draft = { let _ = binary PIN }\n'
+                                   'fn printbool x T = { let _ = prog draft.foo }\n')
+            elif label == "print_deferred":
+                prelude.write_text("""fn draft = { }
+const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn printbool x T = { let _ = prog draft; let _ = binary PIN }
+""")
+            elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
             elif label == "print_lower_unit":
                 prelude.write_text('fn printbool x T = { let _ = label }\nconst label str = "abc"\n')
@@ -1566,10 +1668,16 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
                 prelude.unlink()
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--instances"])
             expected, pack = output.split(b"\0", 1)
-            root, data, _, _ = unpack(pack)
+            count = len(expected.splitlines())
+            root, data, _, manifest = unpack(pack)
+            for name, flags in manifest[2].items():
+                if flags & 2:
+                    expected += b"P " + name + b"\n"
+                if flags & 4:
+                    expected += b"B " + name + b" " + manifest[3][name].hex().encode() + b"\n"
             actual = test.exchange(peer, struct.pack("<I", 0xfffffffc) + root + data, 1 << 20)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
-            print(label, len(expected.splitlines()), "function instances")
+            print(label, count, "function instances", "references", len(expected.splitlines()) - count)
 
 
 def check(peer, cases):
