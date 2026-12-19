@@ -1,6 +1,7 @@
 type Seen = rec
   callee u32,
   parameter u32,
+  input_node u32,
   origin u32,
   start u32,
   count u32,
@@ -79,7 +80,10 @@ fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, lef
 }
 
 -- Scalars of a given kind always select the same printer.
+-- Keep the inputs of a tuple separate. Swapping int and bool
+-- changes each selected result but leaves the set of kinds intact.
 fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
+  let source = if arg.value == arg.origin then u32 0 else arg.origin
   var key = r.origin
   var count = r.levels
   if kind != types.Invalid && byte kind <= byte types.Cell then {
@@ -92,11 +96,11 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
   while old != 0 {
     let entry = seen[int old - 1]
     old = entry.previous
-    if entry.parameter != arg.parameter || entry.origin != key then continue
+    if entry.parameter != arg.parameter || entry.input_node != source || entry.origin != key then continue
     let start = int entry.start
     if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return false
   }
-  push seen Seen { arg.callee, arg.parameter, key, u32 paths.len, u32 count, head }
+  push seen Seen { arg.callee, arg.parameter, source, key, u32 paths.len, u32 count, head }
   for j in 0..count { push paths r.applications[j] }
   s.definitions[i].mark = u32 seen.len
   true
@@ -107,35 +111,37 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
 -- A recursive call to the same parameter closes that path.
 -- A diamond of unchanged arguments reaches the same parameter
 -- once. A projection starts a new value for its descendants.
-fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, paths ref buffer u32, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first int, seen ref buffer Seen, paths ref buffer u32, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
   trim chain
-  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
+  push chain resolve.Cursor { u32 first, u32 (first + 1), s.definitions[int args[first].callee - 1].first_arg }
   var depth = 1
   while depth != 0 {
     let frame = chain[depth - 1]
-    if frame.next == s.definitions[int frame.callee - 1].end_arg then {
+    let current = args[int frame.first]
+    if frame.next == s.definitions[int current.callee - 1].end_arg then {
       depth = depth - 1
       continue
     }
     chain[depth - 1].next = frame.next + 1
     let use_arg = args[int frame.next]
-    if use_arg.source != frame.parameter then continue
+    if use_arg.source != current.parameter then continue
     if use_arg.callee != 0 then {
       var cycle = false
       for j in 0..depth {
-        if chain[j].callee == use_arg.callee && chain[j].parameter == use_arg.parameter then cycle = true
+        let prior = args[int chain[j].first]
+        if prior.callee == use_arg.callee && prior.parameter == use_arg.parameter then cycle = true
       }
       if cycle then continue
       let i = int use_arg.callee - 1
-      let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
+      let kind = resolve.value_kind r b s p input use_arg.origin args chain[0..depth]
       if !remember s p input seen paths use_arg r kind then continue
       let next = s.definitions[i].first_arg
-      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
+      let more = resolve.Cursor { frame.next, frame.next + 1, next }
       if depth == chain.len then push chain more else chain[depth] = more
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value chain[0..depth])
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value args chain[0..depth])
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue
@@ -176,7 +182,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
         if arg.source != 0 then continue
-        printers s b p r input args arg seen paths chain queue
+        printers s b p r input args i seen paths chain queue
       }
     }
     for i in 0..d.count {

@@ -377,15 +377,32 @@ fn main x Queue = {{ {body} }}
         (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job
-fn pair x T -> int, T = 0, x
+fn pair x A, y B -> A, B = x, y
 fn show p T = {{ let _, y = p; print y }}
-fn forward x T = show (pair x)
-fn main x Queue = forward true
+fn forward a A, b B = show (pair a b)
+fn main x Queue = forward 1 true
 """)
         yield "forwarded_result_order", "probe.main", freeze(tree, "probe.main")
+        with (tree / "prelude.g").open("a") as out:
+            out.write("fn printint x T = { }\n")
+        body = (tree / "probe.g").read_text().replace("= forward 1 true", "= { forward true 1; forward 1 true }")
+        (tree / "probe.g").write_text(body)
+        yield "forwarded_result_swap", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("two", """fn pair x A, y B -> A, B = x, y
+fn show p T = { let _, y = p; print y }
+fn forward a A, b B = show (pair a b)
+fn main = forward 1 true"""),
+                ("later", """fn pair x A, y B -> A, B = x, y
+fn show p T = { let _, y = p; print y }
+fn forward x T = show (pair 1 x)
+fn main = forward true"""),
+                ("nested", """fn pair xs arr 1 T -> int, arr 1 T = 0, xs
+fn show p T = { let _, y = p; print y[0] }
+fn forward xs T = show (pair xs)
+fn main = forward (arr 1 bool)"""),
                 ("second", """fn pair x T -> int, T = 0, x
 fn show p T = { let _, y = p; print y }
 fn forward x T = show (pair x)

@@ -5,11 +5,10 @@ type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restor
 
 type Task = rec op Op, id u32
 
-type Cursor = rec
-  value u32,
-  callee u32,
-  parameter u32,
-  next u32
+-- The manifest follows one argument at a time. Folding already
+-- knows the whole call site. Both choose the argument only when
+-- a projection reaches a specific formal parameter.
+type Cursor = rec first u32, end u32, next u32
 
 const LOCALS int = 4096
 
@@ -27,6 +26,7 @@ type Scope = rec
   used int,
   parameter u32,
   origin u32,
+  whole u32,
   applications arr 64 u32,
   levels int,
   work buffer Task
@@ -170,9 +170,6 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
 
 -- Follow the selected result before substituting its letters.
 -- Indexing an arr 1 T result can demand T after leaving the call.
--- Forwarding a whole tuple has no selector yet. Keep the source
--- of its generic result even if a concrete result precedes it.
--- The consumer supplies the actual selector when it prints.
 fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref arr 64 u32, depth int -> u32, int = {
   let call = p.nodes[int site]
   let member = declaration b s p input p.nodes[int call.a]
@@ -189,14 +186,8 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
     }
   }
   if depth == 0 && p.nodes[int out].next != 0 then {
-    var item = out
-    while item != 0 {
-      if mentions p input item "" false then {
-        out = item
-        break
-      }
-      item = p.nodes[int item].next
-    }
+    r.whole = site
+    return 0, top
   }
   if out != 0 && mentions p input out "" false then {
     if r.levels == r.applications.len then return 0, top
@@ -375,9 +366,10 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
 -- including through nested blocks, before selecting a printer.
 -- A leading literal takes its type from the first producing
 -- nonliteral arm. Keep it if every other arm jumps.
-fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
+fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, args slice bind.Argument, chain slice Cursor -> types.Kind = {
   r.parameter = 0
   r.origin = 0
+  r.whole = 0
   var selectors = arr 64 u32
   var alternatives = buffer u32
   var pending = 0
@@ -496,7 +488,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then {
             if remaining != 0 then {
               remaining = remaining - 1
-              id = chain[remaining].value
+              let frame = chain[remaining]
+              var a = int frame.first
+              while a < int frame.end && args[a].parameter != target - 0x80000000 { a = a + 1 }
+              if a == int frame.end then return types.Invalid
+              id = args[a].value
               continue
             }
             if target <= 0x80000020 then r.parameter = target - 0x80000000
@@ -605,6 +601,9 @@ fn printer kind types.Kind -> str = match kind {
   _ => ""
 }
 
+-- A forwarded tuple has no selector yet. Follow each supplying
+-- argument for replay, but keep the whole value for the eventual
+-- consumer. Its destructuring name chooses the result and letter.
 -- Later literals take their context from the first binding of T.
 -- Only the whole-program check queues a named child's body. The
 -- signature is required at first use, the body at this exact site.
@@ -646,8 +645,16 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
         let index = int (parse.spelling input (int ty.token))[0] - 65
         if bound[index] != 0 then value = bound[index]
       }
-      let _ = value_kind r b s p input value empty[0..0]
-      push args bind.Argument { member, position, value, r.parameter }
+      let _ = value_kind r b s p input value args[0..0] empty[0..0]
+      var source = p.nodes[int r.whole].b
+      if source == 0 then push args bind.Argument { member, position, value, value, r.parameter }
+      var supplied = 0
+      while source != 0 && supplied < 32 {
+        supplied = supplied + 1
+        let _ = value_kind r b s p input source args[0..0] empty[0..0]
+        push args bind.Argument { member, position, value, source, r.parameter }
+        source = p.nodes[int source].next
+      }
     }
     position = position + 1
     param = p.nodes[int param].next
@@ -672,7 +679,7 @@ fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindin
   if first != 0 && id == 0 then return
   id = first
   while id != 0 {
-    let name = printer (value_kind r b s p input id empty[0..0])
+    let name = printer (value_kind r b s p input id args[0..0] empty[0..0])
     if name.len != 0 then {
       let target = (bind.lookup b s input name).owner
       reach r s target Head
@@ -1024,6 +1031,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       }
       Actuals => {
         actuals r b args sites s p input n
+        if args.len > lex.MAX then return "too many deferred arguments"
         continue
       }
       Print => {

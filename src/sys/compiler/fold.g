@@ -411,30 +411,24 @@ type Demand = rec
   site u32,
   parent u32
 
--- Collect actuals from the caller back to the first concrete
--- argument. The same chain selects a printer and identifies a call.
-fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.Call, args slice bind.Argument, caller u32, source u32 -> bool = {
+-- Keep the caller sites until the printer has selected a result.
+-- Different results can lead back to different caller parameters.
+fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.Call, caller u32 = {
   trim path
   var link_id = caller
-  var parameter = source
-  while link_id != 0 && parameter != 0 {
+  while link_id != 0 {
     let body = bodies[int link_id - 1]
     if body.site == 0 then break
     let site = sites[int body.site - 1]
-    var arg = int site.first
-    while arg < int site.end && args[arg].parameter != parameter { arg = arg + 1 }
-    if arg == int site.end then break
-    push path resolve.Cursor { value = args[arg].value }
-    parameter = args[arg].source
+    if site.first == site.end then break
+    push path resolve.Cursor { first = site.first, end = site.end }
     link_id = body.parent
   }
-  if parameter != 0 then return false
   for j in 0..path.len / 2 {
     let tmp = path[j]
     path[j] = path[path.len - 1 - j]
     path[path.len - 1 - j] = tmp
   }
-  true
 }
 
 -- A call needs the signature before its arguments.
@@ -474,10 +468,10 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         if job.action == Body && job.site != 0 then {
           let site = sites[int job.site - 1]
           var replay = false
+          if site.first != site.end then trace path bodies[0..bodies.len] sites job.parent
           for a in int site.first..int site.end {
             let arg = args[a]
-            if !trace path bodies[0..bodies.len] sites args job.parent arg.source then continue
-            let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
+            let kind = resolve.value_kind r b snapshot_data p input arg.origin args path[0..path.len]
             if reach.remember snapshot_data p input seen_args applications arg r kind then replay = true
             if seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
@@ -541,8 +535,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           if call.program && !r.with_children then continue
           var target = call.target
           if call.expression != 0 then {
-            if !trace path bodies[0..bodies.len] sites args caller call.target then continue
-            let name = resolve.printer (resolve.value_kind r b snapshot_data p input call.expression path[0..path.len])
+            trace path bodies[0..bodies.len] sites caller
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p input call.expression args path[0..path.len])
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
             if sym.owner == 0 then continue
