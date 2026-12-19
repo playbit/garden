@@ -1070,6 +1070,19 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    for call, worker, reason in (
+            (b"cell @worker", b"-> int = 1", "spawn cell starts a function with no result"),
+            (b'cell @worker "bad name"', b"= { }", "invalid cell name"),
+            (b'cell @worker ""', b"= { }", "invalid cell name"),
+            (b'cell @worker "' + b"a" * 64 + b'"', b"= { }", "invalid cell name"),
+            (b"coro @worker", b"x bool = { }", "wrong number of arguments")):
+        fn = b"\x01fn worker " + worker + b"\n"
+        declaration = group(member(b"worker", fn))
+        main = b"\x01fn main = spawn " + call + b"\n"
+        root = group(member(b"main", main, (b"worker", digest(declaration))))
+        packet = lex.unit(root, main, declaration, fn)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+
     for source, reason in (
             (b"commit ()", "commit takes at least one persistent root"),
             (b"commit 1", "commit takes persistent roots by name"),
@@ -2692,6 +2705,16 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("start_task", "fn work = { }\nfn main = { let _ = spawn coro work }"),
+                ("start_cell", "fn work = { }\nfn main = { let _ = spawn cell work }"),
+                ("start_name", 'persist doc int\nfn work = { let _ = doc }\nfn main = { let _ = spawn cell work "worker-1" }'),
+                ("start_generic", """fn identity x T -> T = x
+fn run x T -> task T = spawn coro identity x
+fn main = { let _ = run 1; let _ = run true }"""),
+                ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("start_bound", """persist doc int in shared
+fn work x byte = { assert doc == int x }
+fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
                 ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
                 ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
                 ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
@@ -3201,6 +3224,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
                                      "persist_change", "persist_boot", "persist_cycle", "persist_names",
@@ -3267,6 +3291,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
     assert len({hashes[key] for key in ("global_name", "persist_local", "persist_shared", "persist_other")}) == 4
+    assert len({hashes[key] for key in ("start_task", "start_cell", "start_name")}) == 3
     assert hashes["commit_pair"] != hashes["commit_reverse"]
     assert hashes["persist_field"] == hashes["persist_rename"] != hashes["persist_change"]
     assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3

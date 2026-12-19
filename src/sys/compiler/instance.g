@@ -79,7 +79,7 @@ fn call q ref Queue, t ref types.Table, edges ref buffer Call, node u32, f Funct
 -- instance worklist for the edge cursors (lang/check.c check_cycles).
 type Visit = rec index u32, end int
 
-fn cycles q ref Queue, t ref types.Table, edges slice Call = {
+fn cycles q ref Queue, t ref types.Table, tree ref types.Source, edges slice Call = {
   var stack = buffer Visit
   for root in 0..q.functions.len {
     if q.functions[root].color != 0 then continue
@@ -94,7 +94,10 @@ fn cycles q ref Queue, t ref types.Table, edges slice Call = {
         continue
       }
       stack[depth - 1].end = end - 1
-      let dest = edges[end - 1].target - 1
+      let edge = edges[end - 1]
+      let n = tree.nodes[int edge.node]
+      if n.kind == parse.Prefix && n.flags == 2 then continue
+      let dest = edge.target - 1
       let color = q.functions[int dest].color
       if color == 1 then {
         types.fail t "recursive call"
@@ -927,6 +930,24 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
+-- A bare function starts with no arguments. A leading string
+-- names a cell and is never passed to its entry function.
+fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
+  var target = tree.nodes[int n.a]
+  if target.kind != parse.Call then target = parse.Node { kind = parse.Call, a = n.a }
+  if n.flags == 2 && tree.nodes[int target.b].kind == parse.String then {
+    let name = types.spelling tree tree.nodes[int target.b]
+    var valid = name.len >= 3 && name.len <= 65
+    for c in name[1..name.len - 1] { if !lex.word c && c != 45 then valid = false }
+    if !valid then types.fail t "invalid cell name"
+    target.b = tree.nodes[int target.b].next
+  }
+  let head = types.operand tree target.a
+  let i = fold.declaration tree head
+  if head.kind != parse.Name || i < 0 || tree.nodes[int tree.definitions[i].node].kind != parse.Function || tree.nodes[int tree.definitions[i].node].c == 0 then types.fail t "spawn requires a function of the program"
+  target
+}
+
 fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, ordinals slice u32, calls ref buffer u32 = {
   let head = tree.nodes[int n.a]
   let token = tree.refs[int head.token]
@@ -1724,6 +1745,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Prefix => {
           let op = tree.input.tokens[int n.token].kind
+          if op == lex.Spawn && n.flags != 3 then {
+            let target = start_call t tree n
+            if t.error.len != 0 then return
+            begin_call q t tree frame target 0 ordinals[0..26] calls
+            depth = save stack depth frame
+            value = 0
+            continue
+          }
           if op != lex.Try && op != lex.Copy && op != lex.Ref then {
             types.fail t "unsupported expression in specialization"
             return
@@ -1945,9 +1974,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     var frame = stack[depth]
     completed = frame.node
     let n = tree.nodes[int frame.node]
+    let start = n.kind == parse.Prefix && n.flags != 0
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Block then all_literal = false
-    match n.kind {
+    match if start then parse.Call else n.kind {
       parse.Index => {
         let index = tree.nodes[int n.b]
         let range = index.kind == parse.Range
@@ -2430,7 +2460,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "atomic operation takes an integer"
             return
           }
-          if !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+          if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+          if start then {
+            if n.flags == 1 then value = types.intern t types.Task value 0 else {
+              if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
+              value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
+            }
+          }
           access = Access { }
         }
       }
@@ -2596,7 +2632,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   constants q t tree b s sites calls pins
   trim t.variables
-  if t.error.len == 0 then cycles q t sites[0..sites.len]
+  if t.error.len == 0 then cycles q t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
   types.normalize t tree start
 }
