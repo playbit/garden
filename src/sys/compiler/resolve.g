@@ -14,11 +14,15 @@ type Input = rec node u32, depth int
 
 const LOCALS int = 4096
 
+-- Each nested argument block can reserve a position for it
+-- without consuming a checked binding. See lang/check.h.
+const POSITIONS int = LOCALS + 64
+
 type Scope = rec
   memory cap Memory,
   refs view u32 in memory,
-  locals arr LOCALS u32,
-  values arr LOCALS u32,
+  locals arr POSITIONS u32,
+  values arr POSITIONS u32,
   count int,
   top int,
   current u32,
