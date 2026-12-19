@@ -366,6 +366,24 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   0, depth
 }
 
+-- An explicit slice is the result of map. Any other type
+-- operand describes one element of the returned view.
+fn mapped b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 -> u32 = {
+  var id = first
+  for _ in 0..64 {
+    let n = p.nodes[int id]
+    let word = parse.spelling input (int n.token)
+    if lex.same word "str" then return 0
+    if lex.same word "slice" then return if n.kind == parse.Name then n.next else n.a
+    let member = declaration b s p input n
+    if member == 0 then break
+    let decl = p.nodes[int s.definitions[int member - 1].node]
+    if decl.kind != parse.Type || decl.b != 0 then break
+    id = decl.a
+  }
+  first
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -389,6 +407,24 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     steps = steps + 1
     r.origin = id
     var n = p.nodes[int id]
+    if n.kind == parse.Call then {
+      let head = p.nodes[int n.a]
+      if head.kind == parse.Name && r.refs[int head.token] == 0 then {
+        let name = parse.spelling input (int head.token)
+        if lex.same name "load" || lex.same name "decode" then {
+          id = n.b
+          continue
+        }
+        if lex.same name "map" && p.nodes[int n.b].next != 0 then {
+          if depth == 0 then return types.View
+          depth = depth - 1
+          if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+          id = mapped b s p input n.b
+          if id == 0 then return types.Byte
+          continue
+        }
+      }
+    }
     if n.kind == parse.Call && depth != 0 then {
       let owner = declaration b s p input p.nodes[int n.a]
       if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then n = application p n

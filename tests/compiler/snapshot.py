@@ -425,6 +425,18 @@ fn relay xs arr 1 T = { let y, _ = first xs; print y }
 fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printer, body in (
+                ("load", "uint", 'print (load u32 "abcd" 0)'),
+                ("local", "float", 'let v = load f32 "abcd" 0; print v'),
+                ("try", "bool", 'print (try decode bool "x")'),
+                ("some", "bool", 'if let v = decode bool "x" then print v'),
+                ("map", "uint", "if let m = memcreate 32 then { if let v = map u32 m then print v[0] }"),
+                ("alias", "uint", "if let m = memcreate 32 then { let v = map Bytes m; print v[0] }"),
+                ("slice", "uint", "if let m = memcreate 32 then { let v = map slice byte m; print v[0] }")):
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          f"type Queue = wchan Job\ntype Bytes = slice byte\nfn main x Queue = {{ {body} }}\n")
+            yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
@@ -2133,6 +2145,11 @@ fn main m cap Memory = { let data = map Bytes m; write data }"""),
   let data = map slice byte m
   write data
 }"""),
+                ("typed_blocks", """fn main = {
+  let _ = load u32 ({ "abcd" }) 0
+  let _ = load u32 "abcd" ({ let offset = 0; offset })
+  let _ = decode bool ({ "x" })
+}"""),
                 ("typed_load", """fn read bytes str, offset int -> u32 = load u32 bytes offset
 fn main = { let _ = read "abcd" 0; let _ = load f32 "abcd" 0 }"""),
                 ("typed_decode", """fn main = {
@@ -2813,7 +2830,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
-                                     "typed_map", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",

@@ -2173,7 +2173,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           return
         }
         if frame.arg != 0 then {
-          if tree.nodes[int frame.arg].kind == parse.Block then {
+          let head = tree.nodes[int n.a]
+          let name = types.spelling tree head
+          let expression = head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
+          if tree.nodes[int frame.arg].kind == parse.Block && !expression then {
             types.fail t "block argument not supported"
             return
           }
