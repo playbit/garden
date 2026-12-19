@@ -494,7 +494,7 @@ type El = rec
   floats bool,
   version u64
 
-global els arr 4096 El = arr 4096 El
+global els arr 4096 El
 global count int = 0
 global current int = 0
 
@@ -645,7 +645,7 @@ fn enter b Box = {
 -- what scopes goes through, so that a description that names none
 -- pays nothing for them. Each once: an element is named by the call
 -- that made it or by std.ui.states calls right after it.
-global lookers arr 4096 int = arr 4096 int
+global lookers arr 4096 int
 
 global nlookers int = 0
 
@@ -759,7 +759,7 @@ global cutrows int = 0
 
 const LISTS int = 64
 
-global lists arr 64 Rows = arr 64 Rows
+global lists arr 64 Rows
 global nlists int = 0
 
 -- The list that element i is, among this description's, or -1.
@@ -907,8 +907,8 @@ type Memo = rec
   paint u64,
   lit bool
 
-global memos arr 64 Memo = arr 64 Memo
-global keptels arr 8192 El = arr 8192 El
+global memos arr 64 Memo
+global keptels arr 8192 El
 global kepttop int = 0
 
 -- The lists in kept blocks, in two halves as keptels: each as the
@@ -919,7 +919,7 @@ global kepttop int = 0
 -- when it gets one (group). One that was scrolled when its node went is
 -- described anew (recall): a new node starts at its top, where the
 -- rows kept are not.
-global keptlists arr 128 Rows = arr 128 Rows
+global keptlists arr 128 Rows
 
 global keptliststop int = 0
 
@@ -1592,7 +1592,7 @@ type Key = rec
   textsize u32,
   text arr 32 byte
 
-global keyevents arr KEYS Key = arr KEYS Key
+global keyevents arr KEYS Key
 global keyn int = 0
 
 -- A field stopped at an Enter in this description with keys after it:
@@ -1928,9 +1928,9 @@ type Sent = rec
   texture u32,
   texturegen u32
 
-global sent buffer 4097 Sent = buffer 4097 Sent
-global senttext arr 1048576 byte = arr 1048576 byte
-global slots arr 8192 u16 = arr 8192 u16
+global sent buffer 4097 Sent
+global senttext arr 1048576 byte
+global slots arr 8192 u16
 
 -- The ids no node has, in a ring: one is taken at its head and given
 -- back at its tail, so that an id is used again as late as may be. A
@@ -1939,11 +1939,11 @@ global slots arr 8192 u16 = arr 8192 u16
 -- ids are free here: leaving marks the id of such a node and of each
 -- node under it, and the description that takes one of them first has
 -- whatever the scene still holds under it go (changes).
-global free arr 4096 u16 = arr 4096 u16
+global free arr 4096 u16
 
 global freehead int = 0
 global freecount int = 0
-global leaving arr 4097 bool = arr 4097 bool
+global leaving arr 4097 bool
 global stamp int = 0
 
 -- The records the last description sent: node puts and deletes. dropped
@@ -2078,7 +2078,7 @@ type Out = rec
   flip bool,
   flipy f32
 
-global outs buffer 4096 Out = buffer 4096 Out
+global outs buffer 4096 Out
 global nout int = 0
 
 -- The canvases of this description that show a texture
@@ -2101,7 +2101,7 @@ global saidtextures int = 0
 -- the colour or the source.
 type Look = rec fields u32, color u64, source arr 4 f32
 
-global looks arr 8194 Look = arr 8194 Look
+global looks arr 8194 Look
 
 -- The node of element i queued last shows the element's states, when
 -- it names any: a box its hover and pressed fills, a text's nodes its
@@ -2137,7 +2137,7 @@ fn samelook a Look, b Look -> bool = {
 -- changes to write after the nodes' own (frame): a node's look in each
 -- state where it is not the one last sent, hovered and pressed
 -- (docs/scene.md 3.9), none taking one back. Two a node at most.
-global stateouts arr 8192 scene.State = arr 8192 scene.State
+global stateouts arr 8192 scene.State
 
 global nstates int = 0
 
@@ -2193,8 +2193,8 @@ fn queue id u32, n scene.Node, off int, len int -> bool = {
 -- once.
 const STEP int = 65536
 
-global lastorder arr 4097 int = arr 4097 int
-global nextsame arr 4096 int = arr 4096 int
+global lastorder arr 4097 int
+global nextsame arr 4096 int
 
 fn orders = {
   for p in 0..NODES + 1 { lastorder[p] = -1 }
@@ -3274,7 +3274,7 @@ type Input = rec
 -- would leave its menu open in the program and gone from the display.
 const INPUTS int = 132
 
-global inputs arr INPUTS Input = arr INPUTS Input
+global inputs arr INPUTS Input
 global inputn int = 0
 global saidinputs bool = false
 

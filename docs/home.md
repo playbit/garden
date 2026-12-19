@@ -502,11 +502,12 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Startup plan.** Apply the [scene storage measurement](scene.md#node-payloads)
-to the kit independently. Check which explicit zero initializers on
-element, sent and outgoing arrays actually touch pages in a fresh cell.
-Remove redundant writes. Keep the resets that let a second frame or a
-reused element start clean. Measure Home and a small standalone client.
+**Startup.** Like the [scene store](scene.md#node-payloads), the kit
+leaves unused pages untouched. Element arrays start zeroed. The sent
+and outgoing buffers start empty. Each description still resets its
+counts and replaces the records it reuses.
+[Startup measurements](measurements/scene-startup.md) separate the kit
+from the store in Home and a standalone client.
 
 **Elements.** Six kinds:
 
