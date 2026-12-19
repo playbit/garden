@@ -1101,6 +1101,87 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    flush = b"\x01fn printflush = { }\n"
+    flush_group = group(member(b"printflush", flush))
+    for head, arg, reason in (
+            (b"x bool = print true", b"true", "recursive call"),
+            (b"x T, x T = { }", b'"literal"', "duplicate parameter")):
+        printer = b"\x01fn printbool " + head + b"\n"
+        edges = ((b"printbool", bytes(32)), (b"printflush", digest(flush_group))) if arg == b"true" else ()
+        target = group(member(b"printbool", printer, *edges))
+        source = b"\x01fn main = print " + arg + b"\n"
+        root = group(member(b"main", source, (b"printbool", digest(target)), (b"printflush", digest(flush_group))))
+        packet = lex.unit(root, source, target, printer, flush_group, flush)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
+    # The last print crosses the call budget while still using only two printers.
+    printer = b"\x01fn printint x int = { }\n"
+    target = group(member(b"printint", printer))
+    source = b"\x01fn main = {\n" + (b"  print" + b" 1" * 32 + b"\n") * 7944 + b"}\n"
+    root = group(member(b"main", source, (b"printflush", digest(flush_group)), (b"printint", digest(target))))
+    packet = lex.unit(root, source, target, printer, flush_group, flush)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "too many calls")
+
+    identity = b"\x01fn identity x T -> T = x\n"
+    helper = group(member(b"identity", identity))
+    printer = b"\x01fn printbool x T = { let _ = @identity x }\n"
+    target = group(member(b"printbool", printer, (b"identity", digest(helper))))
+    source = b"\x01fn main = print true\n"
+    root = group(member(b"main", source, (b"printbool", digest(target)), (b"printflush", digest(flush_group))))
+    packet = lex.unit(root, source, target, printer, helper, identity, flush_group, flush)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "unbound type variable")
+
+    # The old C checker silently omitted save. A concrete result still
+    # needs a callee with every type variable bound (E011).
+    save = b"\x01fn save xs buffer A = { }\n"
+    helper = group(member(b"save", save))
+    printer = b"\x01fn printbool x T = @save (buffer T)\n"
+    target = group(member(b"printbool", printer, (b"save", digest(helper))))
+    root = group(member(b"main", source, (b"printbool", digest(target)), (b"printflush", digest(flush_group))))
+    packet = lex.unit(root, source, target, printer, helper, save, flush_group, flush)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "unbound type variable")
+
+    save = b"\x01fn save x opt A, y A = { }\n"
+    helper = group(member(b"save", save))
+    printer = b"\x01fn printbool x T = {\n  let xs = buffer opt T\n  @save xs[0] true\n}\n"
+    target = group(member(b"printbool", printer, (b"save", digest(helper))))
+    root = group(member(b"main", source, (b"printbool", digest(target)), (b"printflush", digest(flush_group))))
+    packet = lex.unit(root, source, target, printer, helper, save, flush_group, flush)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "incompatible argument")
+
+    bad = b'\x01const BAD bool = "abc"\n'
+    constant = group(member(b"BAD", bad))
+    printer = b"\x01fn printbool x T = { let _ = @BAD }\n"
+    target = group(member(b"printbool", printer, (b"BAD", digest(constant))))
+    source = b'\x01fn main = print "literal"\n'
+    root = group(member(b"main", source, (b"printbool", digest(target))))
+    packet = lex.unit(root, source, target, printer, constant, bad)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "expected a string constant")
+
+    box = b"\x01type Box A = rec value A\n"
+    record = group(member(b"Box", box))
+    printer = b"\x01fn printbool x T = {\n  let xs = buffer (@Box T)\n  let _ = xs[0].value\n}\n"
+    target = group(member(b"printbool", printer, (b"Box", digest(record))))
+    source = b"\x01fn main = print true\n"
+    root = group(member(b"main", source, (b"printbool", digest(target)), (b"printflush", digest(flush_group))))
+    packet = lex.unit(root, source, target, printer, record, box, flush_group, flush)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "unbound type argument")
+
+    for name, ty in ((b"NAME", b"bool"), (b"label", b"str")):
+        broken = b"\x01const " + name + b" " + ty + b' = "abc"\n'
+        target = group(member(name, broken))
+        source = b"\x01fn main = print @" + name + b"\n"
+        entry = group(member(b"main", source, (name, digest(target))))
+        packet = lex.unit(entry, source, target, broken)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected a string constant")
+    for main, reason in (
+            (b"fn main xs arr 4 int = print xs", "cannot print this type"),
+            (b"fn main = print" + b" 1" * 33, "more than 32 print arguments"),
+            (b"fn main = { let _ = print 1 }", "print is a statement")):
+        source = b"\x01" + main + b"\n"
+        entry = group(member(b"main", source))
+        packet = lex.unit(entry, source)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
@@ -1425,9 +1506,64 @@ fn main a arr 4 u32 = { change a[1..3]; borrow a[1..3][0..1] }"""),
                 ("selected_index", """type Item = rec flags arr 2 bool
 fn save x T = { }
 fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
+                ("print_concrete", """fn main = print "literal" """),
+                ("print_text", """const NAME str = "abc"
+fn main = { print "a" "b"; print NAME "c" }"""),
+                ("print_values", """fn show x T = print "v=" x
+fn main data arr 4 byte = { show 1; show true; show data; show data[1] }"""),
+                ("print_constant", """type Label = str
+const NAME Label = "abc"
+fn save x T = { }
+fn main = { save NAME; save "abc"; print NAME }"""),
+                ("print_mixed", """type Sample = rec enabled bool, level float
+fn main x Sample = { print x.level x.enabled; print x.level }"""),
+                ("print_forward", """fn show x T = print x
+fn relay x T = show x[0]
+fn main = { relay (arr 2 byte); relay (arr 2 bool); relay (arr 3 int) }"""),
+                ("print_named", """type Pos = int
+type Row = arr 4 Pos
+fn show x T = print x
+fn main r Row = { show r[0]; show r.len }"""),
+                ("print_buffer", """fn show x T = print (buffer T)
+fn main n byte = show n"""),
+                ("print_read", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { print b.old[0..2]; print { b.old[0..2] } }"""),
+                ("print_forward_letter", "fn main = print true"),
+                ("print_lower_unit", 'fn main = print "literal"'),
+                ("print_typed_buffer", "fn main = print true"),
+                ("print_phantom", "fn main = print true"),
+                ("print_later_binding", "fn main = print true"),
+                ("print_empty_buffer", "fn main = print true"),
+                ("print_implicit", """fn main = { print true; print false }"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")
+            prelude = tree / "prelude.g"
+            if label == "print_forward_letter":
+                prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
+            elif label == "print_lower_unit":
+                prelude.write_text('fn printbool x T = { let _ = label }\nconst label str = "abc"\n')
+            elif label == "print_typed_buffer":
+                prelude.write_text("fn printflush = { }\nfn printbool x T = { let _ = identity (buffer T) }\n"
+                                   "fn identity x T -> T = x\n")
+            elif label == "print_phantom":
+                prelude.write_text("type Handle A = rec id u32\nfn printflush = { }\n"
+                                   "fn printbool x T = save (buffer (Handle T))\nfn save xs buffer A = { }\n")
+            elif label == "print_later_binding":
+                prelude.write_text("fn printflush = { }\nfn printbool x T = { let xs = buffer T; save xs[0] true }\n"
+                                   "fn save x A, y A = { }\n")
+            elif label == "print_empty_buffer":
+                prelude.write_text("fn printflush = { }\nfn printbool x T = { let xs = buffer T; let _ = xs[0] }\n")
+            elif label.startswith("print_"):
+                # A concrete printer gets an instance by declaration.
+                # Deferred printers expose which calls print actually adds.
+                params = (("bool", "bool"), ("int", "int"), ("uint", "u64"),
+                          ("float", "float"), ("bytes", "str"))
+                prelude.write_text("fn printflush = { }\n" + "".join(
+                    f"fn print{name} x {ty if label == 'print_concrete' else 'T'} = {{ }}\n"
+                    for name, ty in params))
+            elif prelude.exists():
+                prelude.unlink()
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--instances"])
             expected, pack = output.split(b"\0", 1)
             root, data, _, _ = unpack(pack)

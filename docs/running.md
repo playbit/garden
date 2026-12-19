@@ -1490,7 +1490,10 @@ to a constructor, a field that supplies the next literal's type and omitted
 fields with and without zero values. Check arrays and buffers whose element
 type is written in a call, including nested generic applications. Compare
 the instances reached by lengths, indexes and ranges of those values and
-of strings. Block parameters, ownership and code hashes remain separate work.
+of strings. Compare the implicit calls in a print with both concrete and
+generic prelude printers. A literal-only print skips the calls, even though
+the concrete printer bodies are checked. Block parameters, ownership and
+code hashes remain separate work.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

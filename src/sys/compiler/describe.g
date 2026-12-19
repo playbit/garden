@@ -40,6 +40,7 @@ fn capability id u32 -> str = match id {
 }
 
 fn word kind types.Kind -> str = match kind {
+  types.Unbound => "none"
   types.Unit => "no value"
   types.Never => "never"
   types.Int => "int"
@@ -74,7 +75,7 @@ fn word kind types.Kind -> str = match kind {
 
 fn single t ref types.Table, x types.Type -> bool = match x.kind {
   types.Named => x.b == 0
-  types.Alias | types.Variable => true
+  types.Alias | types.Variable | types.Unbound => true
   types.Slice => t.items[int x.a].kind == types.Byte
   _ => byte x.kind <= byte types.Cell
 }
@@ -114,7 +115,7 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
           frame.results = x.b
         }
         types.Variable => {
-          name out (parse.spelling s.input (int t.variables[int x.a]))
+          if int x.a < t.variables.len then name out (parse.spelling s.input (int t.variables[int x.a])) else put out (if x.a == 0 then "T" else "U")
           continue
         }
         types.Cap => {
