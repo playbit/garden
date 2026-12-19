@@ -834,6 +834,16 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # A constant can mention a record before any other demand for it.
+    text = b"\x01type Doc = rec x int, x int\n"
+    record = group(member(b"Doc", text))
+    decl = b"\x01const FIRST @Doc = @Doc { 1, 2 }\n"
+    first = group(member(b"FIRST", decl, (b"Doc", digest(record))))
+    main = b"\x01fn main = { let _ = @FIRST }\n"
+    root = group(member(b"main", main, (b"FIRST", digest(first))))
+    pack = lex.unit(root, main, first, decl, record, text)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
+
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
     main = b"\x01fn main = { let _ = @probe.doc }\n"
@@ -1088,6 +1098,23 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for decl, fields, reason in (
+            (b" = rec x int, y int", b"1", "wrong number of fields"),
+            (b" = rec x int, y int", b"x = 1, 2", "mixed field syntax"),
+            (b" = rec x int, x int", b"x = 1", "duplicate field name"),
+            (b" = rec x int", b"x = 1, x = 2", "duplicate field"),
+            (b" = rec x int", b"y = 1", "unknown field"),
+            (b" = rec x int deprecated", b"1", "deprecated field"),
+            (b" = rec x byte", b"256", "integer literal out of range"),
+            (b" = rec x cap prog0", b"", "missing field without a zero value"),
+            (b" A = rec x A, y A", b"1, true", "incompatible field"),
+            (b" A = rec x A", b"", "unbound type variable")):
+        record = b"\x01type Box" + decl + b"\n"
+        group_box = group(member(b"Box", record))
+        source = b"\x01fn main = @Box { " + (fields + b" " if fields else b"") + b"}\n"
+        entry = group(member(b"main", source, (b"Box", digest(group_box))))
+        packet = lex.unit(entry, source, group_box, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     user = b"\x01type User = rec age int deprecated\n"
     person = group(member(b"User", user))
     for param in (b"ref int", b"ref T", b"opt ref T"):
@@ -1126,6 +1153,39 @@ def bad_bindings(peer):
         root = group(member(b"main", source, (b"Data", digest(data_type)), (b"take", digest(callee))))
         packet = lex.unit(root, source, data_type, record, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "field only set at construction")
+
+    def omitted(fields, deps, reason):
+        record = b"\x01type Box = rec " + fields + b"\n"
+        box = group(member(b"Box", record, *((name, digest(g)) for name, g, _ in deps if b"@" + name in fields)))
+        source = b"\x01fn main = @Box { }\n"
+        entry = group(member(b"main", source, (b"Box", digest(box))))
+        packet = lex.unit(entry, source, box, record, *(item for _, g, text in deps for item in (g, text)))
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+
+    state = b"\x01type State = enum#byte A#0 | B#0\n"
+    omitted(b"state @State", [(b"State", group(member(b"State", state)), state)], "duplicate enum tag")
+    state = b"\x01type State = enum Good | Bad x packed int\n"
+    omitted(b"s @State", [(b"State", group(member(b"State", state)), state)], "packed needs an enum")
+    alias = b"\x01type Maybe A = opt A\n"
+    omitted(b"x @Maybe byte", [(b"Maybe", group(member(b"Maybe", alias)), alias)], "takes no parameters")
+    for span in (b"int", b"cap Memory"):
+        alias = b"\x01type Bad = point " + span + b"\n"
+        omitted(b"x opt @Bad", [(b"Bad", group(member(b"Bad", alias)), alias)], "named numeric span")
+    omitted(b"x int in missing", [], "in needs a view")
+    record = b"\x01type Box = rec x ref int\n"
+    box = group(member(b"Box", record))
+    source = b"\x01fn main = {\n  var i = 1\n  @Box { i }\n}\n"
+    entry = group(member(b"main", source, (b"Box", digest(box))))
+    packet = lex.unit(entry, source, box, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible field")
+    nested = b"arr 1 " * 32
+    leaf = b"\x01type Leaf = rec a " + nested + b"int\n"
+    leaf_group = group(member(b"Leaf", leaf))
+    deep = b"\x01type Deep = rec a " + nested + b"@Leaf\n"
+    deep_group = group(member(b"Deep", deep, (b"Leaf", digest(leaf_group))))
+    for fields in (b"warm @Leaf, deep @Deep", b"deep @Deep, warm @Leaf"):
+        omitted(fields, [(b"Deep", deep_group, deep), (b"Leaf", leaf_group, leaf)],
+                "missing field without a zero value")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1142,6 +1202,11 @@ def instances(peer):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         for label, source in (
+                ("packed_field", """type Mode = enum#byte Idle#0 | Busy#1
+type Box = rec state packed Mode, other Mode
+fn main = Box { other = (Box { state = Idle }).state }"""),
+                ("cap_field", """type Box = rec h opt cap Any
+fn main m cap Memory = { let _ = Box { h = m } }"""),
                 ("context", """fn second x T, y T -> T = y
 fn identity x T -> T = x
 fn main x u32 = { let a = second x 1; let _ = identity a; let _ = identity x; let _ = identity true }"""),
@@ -1225,6 +1290,55 @@ fn take x T, y T = { }
 fn main x Count = take x 1"""),
                 ("option_hint", """fn take x T, y opt T = { }
 fn main x u32 = take x 1"""),
+                ("construct", """type Pair A B = rec a A, b B
+fn save x T = { }
+fn main x byte = {
+  save (Pair { x, true })
+  save (Pair { b = true, a = 1 })
+  save (Pair { a = x, b = true })
+}"""),
+                ("field_hint", """type Pair A = rec a A, b A
+fn save x T = { }
+fn main x u32 = { save (Pair { x, 1 }); save (Pair { b = x, a = 2 }) }"""),
+                ("empty", """type Box A = rec value A
+fn take x Box u32 = { }
+fn main = { take (Box { 1 }); take (Box { }); take { value = 2 } }"""),
+                ("optional_record", """type Box A = rec value A
+type Maybe = opt Box byte
+fn take x Maybe = { }
+fn main = take (Box { })"""),
+                ("return_record", """type Box A = rec value A
+fn wrap x T -> Box T = Box { value = x }
+fn save x T = { }
+fn main x byte = { save (wrap x); save (wrap 1).value }"""),
+                ("variant", """type Result A B = enum Ok value A | Err reason B
+fn save x T = { }
+fn take x Result u32 bool = save x
+fn main = { take (Ok { 1 }); take (Err { reason = true }) }"""),
+                ("no_payload", """type Value A = enum Num x A | Missing
+fn take x Value byte = { }
+fn main = { take (Num { 255 }); take Missing; take (Missing { }) }"""),
+                ("packed_hint", """type Value A = enum Num x A | Missing
+type Packet = rec field packed Value byte
+fn save x T = { }
+fn main = save (Packet { field = Num { 255 } })"""),
+                ("high_field", "type Many A = rec " + ", ".join(f"f{i} A" for i in range(256))
+                 + "\nfn save x T = { }\nfn main = save (Many { f255 = true, f0 = false })"),
+                ("wide_zero", """type Id = enum#u64 Big#0x100000000 | Empty#0
+type Box = rec id Id
+fn main = Box { }"""),
+                ("selected_hint", """type Count = u16
+type Data = rec n Count
+type Pair A = rec a A, b A
+fn fresh x int -> Data = Data { }
+fn save x T = { }
+fn main = { save (Pair { a = (fresh 1).n }); save (Pair { (fresh 1).n, 2 }) }"""),
+                ("defaults", """type Count = u16
+type Value = enum#u32 First#1 | Empty#0
+type Inner = rec tag Value, n Count
+type Outer A = rec old int deprecated, a A, b A, inner arr 2 Inner
+fn save x T = { }
+fn main = save (Outer { a = true })"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")

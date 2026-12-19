@@ -251,7 +251,194 @@ type Frame = rec
   param u32,
   expected u32,
   mark int,
+  fields u32,
+  given arr 4 u64,
   call Function
+
+-- A field can introduce a named scalar before that name has
+-- appeared in a signature. Resolve it before the next literal.
+fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u32 -> u32 = {
+  let start = t.items.len
+  let ty = types.read t tree f.a bindings
+  types.normalize t tree start
+  ty
+}
+
+-- Each completed type is visited once even when several fields
+-- share the same nested record. Only the zero variant contributes.
+-- A cached subtree has to fit at its new depth. A leaf has height
+-- one, leaving zero for an uncached type.
+type Zero = rec ty u32, field u32, height int
+
+fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
+  var stack = arr 65 Zero
+  var depth = 0
+  var id = root
+  while t.error.len == 0 {
+    if depth == stack.len then return false
+    let x = t.items[int id]
+    var height = int x.zero_height
+    if height == 0 then {
+      height = 1
+      match x.kind {
+        types.Int | types.Byte | types.Float | types.Bool | types.I8 | types.I16 | types.I32 | types.U16 | types.U32 | types.U64 | types.F32 | types.Optional | types.Array | types.Bound | types.Buffer | types.Slice | types.Object | types.Prog => { }
+        types.Fixed | types.Packed => {
+          stack[depth] = Zero { id, 0, 1 }
+          depth = depth + 1
+          id = x.a
+          continue
+        }
+        types.Alias => {
+          id = x.plain
+          continue
+        }
+        types.Named => {
+          let body = tree.nodes[int tree.nodes[int x.a].a]
+          var head = body.a
+          if body.kind == parse.Enumeration then {
+            if body.b != 0 then {
+              while head != 0 {
+                let v = tree.nodes[int head]
+                let tag, ok = parse.unsigned (types.spelling tree tree.nodes[int v.b]) 0xffffffffffffffff
+                if !ok then return false
+                if tag == 0 then break
+                head = v.next
+              }
+            }
+            if head == 0 then return false
+            head = tree.nodes[int head].a
+          }
+          if head != 0 then {
+            let field = tree.nodes[int head]
+            stack[depth] = Zero { id, field.next, 1 }
+            depth = depth + 1
+            id = field_type t tree field x.b
+            continue
+          }
+        }
+        _ => return false
+      }
+    }
+    if depth + height > stack.len then return false
+    loop {
+      if depth == 0 then return true
+      let frame = stack[depth - 1]
+      if height + 1 > frame.height then stack[depth - 1].height = height + 1
+      if frame.field != 0 then {
+        let f = tree.nodes[int frame.field]
+        stack[depth - 1].field = f.next
+        id = field_type t tree f t.items[int frame.ty].b
+        break
+      }
+      height = stack[depth - 1].height
+      t.items[int frame.ty].zero_height = byte height
+      depth = depth - 1
+    }
+  }
+  false
+}
+
+-- The name identifies the field list. Its owner supplies both the
+-- type parameters and the nominal result, also for an enum variant.
+fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, expected u32 = {
+  let token = tree.refs[int n.token]
+  if token == 0 || token >= 0x80000000 then {
+    types.fail t "expected a constructor"
+    return
+  }
+  let owner = types.member tree.definitions (token - 1)
+  let def = tree.definitions[owner].node
+  let decl = tree.nodes[int def]
+  let body = tree.nodes[int decl.a]
+  if decl.kind != parse.Type then {
+    types.fail t "expected a type"
+    return
+  }
+  if t.values[owner].state != fold.VISITED then fold.require t tree def 0
+  var fields = body.a
+  if body.kind == parse.Enumeration then {
+    while fields != 0 && tree.nodes[int fields].token != token - 1 {
+      fields = tree.nodes[int fields].next
+    }
+    if fields == 0 then {
+      types.fail t "expected a variant"
+      return
+    }
+    fields = tree.nodes[int fields].a
+  } else if body.kind != parse.Record then {
+    types.fail t "expected a record"
+    return
+  }
+  if n.kind == parse.Name && (body.kind != parse.Enumeration || fields != 0) then {
+    types.fail t "expected a variant without fields"
+    return
+  }
+  let count = boot.count tree fields
+  if count > 256 then {
+    types.fail t "more than 256 fields"
+    return
+  }
+  if n.kind == parse.Construct && n.a != 0 && tree.nodes[int n.a].kind != parse.Named && boot.count tree n.a != count then {
+    types.fail t "wrong number of fields"
+    return
+  }
+  let vars = types.parameters t tree decl
+  frame.call.signature = types.intern t types.Named def vars
+  var want = outer t expected
+  for _ in 0..2 {
+    if want.kind == types.Optional || want.kind == types.Packed then want = outer t want.a
+  }
+  if want.kind == types.Named && want.a == def then { let _ = unify t frame.call vars want.b }
+  frame.fields = fields
+  if n.kind == parse.Construct then frame.arg = n.a
+}
+
+fn next_field t ref types.Table, tree ref types.Source, frame ref Frame -> u32 = {
+  let a = tree.nodes[int frame.arg]
+  let named = a.kind == parse.Named
+  if named != (tree.nodes[int tree.nodes[int frame.node].a].kind == parse.Named) then {
+    types.fail t "mixed field syntax"
+    return 0
+  }
+  var field = frame.fields
+  var i = 0
+  while field != 0 {
+    let f = tree.nodes[int field]
+    if named && lex.same (types.spelling tree f) (types.spelling tree a) || !named && i == frame.mark then {
+      let bit = u64 1 << u64 (i % 64)
+      if frame.given[i / 64] & bit != 0 then types.fail t "duplicate field"
+      if f.flags & 2 != 0 then types.fail t "deprecated field"
+      frame.given[i / 64] = frame.given[i / 64] | bit
+      frame.mark = frame.mark + 1
+      frame.param = field_type t tree f t.items[int frame.call.signature].b
+      return if named then a.a else frame.arg
+    }
+    i = i + 1
+    field = f.next
+  }
+  types.fail t "unknown field"
+  0
+}
+
+fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 = {
+  let ty = subst t frame.call frame.call.signature
+  if t.items[int ty].variable then {
+    types.fail t "unbound type variable"
+    return 0
+  }
+  var field = frame.fields
+  var i = 0
+  while field != 0 && t.error.len == 0 {
+    let f = tree.nodes[int field]
+    if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then {
+      let ft = field_type t tree f t.items[int ty].b
+      if !has_zero t tree ft then types.fail t "missing field without a zero value"
+    }
+    i = i + 1
+    field = f.next
+  }
+  ty
+}
 
 -- A mapped view and the handle that owns its storage
 -- are initialized together. Neither may be retargeted.
@@ -275,10 +462,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then access.made = true
           other = f.next
         }
-        let start = t.items.len
-        let ty = types.read t tree n.a x.b
-        types.normalize t tree start
-        return ty
+        return field_type t tree n x.b
       }
       id = n.next
     }
@@ -319,6 +503,7 @@ fn discard t ref types.Table, value u32 = {
   if k == types.Bool || k == types.Optional then types.fail t "discarded result"
 }
 
+-- Only a call can take an implicit reference.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var locals = arr 4096 u32
   var mutable = arr 4096 bool
@@ -346,13 +531,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
       match n.kind {
         parse.Name => {
           let slot = tree.refs[int n.token]
-          if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
+          if slot != 0 && slot < 0x80000000 then {
+            construct t tree frame n context
+            value = constructed t tree frame
+          } else if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
             types.fail t "expected a local"
             return
+          } else {
+            let at_slot = int (slot - 0x80000001)
+            value = locals[at_slot]
+            access.writable = mutable[at_slot] || reference t value
           }
-          let at_slot = int (slot - 0x80000001)
-          value = locals[at_slot]
-          access.writable = mutable[at_slot] || reference t value
         }
         parse.Field => {
           depth = save stack depth frame
@@ -362,6 +551,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         }
         parse.Boolean => value = types.intern t types.Bool 0 0
         parse.Integer => value = literal t tree n context
+        parse.Construct => {
+          construct t tree frame n context
+          depth = save stack depth frame
+          value = 0
+        }
         parse.Call => {
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
@@ -450,6 +644,25 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         locals[count] = value
         count = count + 1
         value = types.intern t types.Unit 0 0
+      }
+      parse.Construct => {
+        if value != 0 then {
+          access.writable = false
+          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
+            types.fail t "incompatible field"
+            return
+          }
+          frame.arg = tree.nodes[int frame.arg].next
+        }
+        if frame.arg != 0 then {
+          id = next_field t tree frame
+          let wanted = subst t frame.call frame.param
+          context = if t.items[int wanted].variable then u32 0 else wanted
+          depth = save stack depth frame
+        } else {
+          access = Access { }
+          value = constructed t tree frame
+        }
       }
       parse.Call => {
         if value != 0 then {
