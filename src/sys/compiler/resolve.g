@@ -1138,7 +1138,15 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       r.count = int id
       continue
     }
-    let n = invocation p.nodes[0..p.nodes.len] p.nodes[int id]
+    var n = p.nodes[int id]
+    if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
+      let call = invocation p.nodes[0..p.nodes.len] n
+      let member = declaration b s p input p.nodes[int call.a]
+      if member != 0 then {
+        let entry = p.nodes[int s.definitions[int member - 1].node]
+        if entry.kind == parse.Function && entry.c != 0 then n = call
+      }
+    }
     match task.op {
       List | Arguments | Params | Locals | Blocks | Values => {
         push_task r task.op n.next

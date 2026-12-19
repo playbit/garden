@@ -2581,6 +2581,8 @@ fn main = { take 64minus; take 1low; take (-1low) }"""),
                 ("clock", """fn elapsed t MonoTime -> Duration = monotime () - t
 fn main = { let _ = elapsed (monotime ()) }"""),
                 ("clock_only", "fn main = { let _ = monotime () - monotime () }"),
+                ("clock_draft", "fn draft = { let _ = spawn coro monotime }\n"
+                 "fn main = { let _ = monotime (); let _ = sourceof draft }"),
                 ("print_tick", "fn main = { print (cpuTicks ()) (walltime ()) (nop ()) }"),
                 ("system_shadow", """fn cpuHz -> bool = true
 fn main = { let _ = cpuHz () }"""),
@@ -3180,7 +3182,7 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             if label in ("runtime", "runtime_edit"):
                 (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
-            if label in ("clock", "clock_only"):
+            if label in ("clock", "clock_only", "clock_draft"):
                 prelude.write_text("type Duration = int\ntype MonoTime = point Duration\n")
             elif label == "print_global_pin":
                 prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
@@ -3274,7 +3276,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
-                                     "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
+                                     "arithmetic", "quantities", "points", "clock", "clock_only", "clock_draft", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
