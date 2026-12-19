@@ -817,6 +817,68 @@ fn same_fields tree ref types.Source, left u32, right u32 -> bool = {
 
 fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Float || kind == types.F32
 
+fn hint t ref types.Table, expected u32 -> u32 = {
+  let x = outer t expected
+  if x.kind == types.Optional && t.items[int x.a].kind == types.Alias && numeric (outer t x.a).kind then return x.a
+  if numeric x.kind then expected else u32 0
+}
+
+fn span t ref types.Table, ty u32 -> u32 = {
+  let x = t.items[int ty]
+  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias then x.first else u32 0
+}
+
+fn comparison op lex.Kind -> bool = op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge
+
+-- A product expects a scalar on either side. A point supplies its
+-- span to adjacent arithmetic and its own type to a comparison.
+fn beside t ref types.Table, op lex.Kind, ty u32 -> u32 = {
+  if op == lex.Star || op == lex.Slash then return unnamed t ty
+  let step = span t ty
+  if step != 0 && !comparison op then step else ty
+}
+
+fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right u32, a bool, b bool, expected u32 -> u32 = {
+  let compare = comparison op
+  let x = outer t left
+  let y = outer t right
+  if op == lex.And || op == lex.Or then {
+    if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.fail t "expected boolean operands"
+    return types.intern t types.Bool 0 0
+  }
+  if span t left != 0 || span t right != 0 then {
+    let point = if span t left != 0 then left else right
+    let step = span t point
+    let sum = op == lex.Plus || op == lex.Minus
+    let literal = if sum then step else point
+    let l = if a && left == unnamed t point then literal else left
+    let r = if b && right == unnamed t point then literal else right
+    if compare && l == r then return types.intern t types.Bool 0 0
+    if op == lex.Minus && l == r then return step
+    if sum && l == point && r == step || op == lex.Plus && l == step && r == point then return point
+    types.fail t "incompatible point operands"
+    return 0
+  }
+  let bits = op == lex.Amp || op == lex.Bar || op == lex.Caret || op == lex.Shl || op == lex.Shr
+  if bits && (fold.maximum x.kind == 0 || fold.signed x.kind) then types.fail t "expected unsigned operands"
+  let scale = op == lex.Star || op == lex.Slash
+  let named_left = t.items[int left].kind == types.Alias
+  let named_right = t.items[int right].kind == types.Alias
+  var result = left
+  if left != right then {
+    if named_left == named_right || !numeric x.kind || x.kind != y.kind then types.fail t "incompatible operands" else if scale then {
+      if !named_left && op == lex.Slash then types.fail t "cannot divide a scalar by a quantity"
+    } else if !(if named_left then b else a) then types.fail t "incompatible operands"
+    if named_right then result = right
+  } else if !numeric x.kind then {
+    if !(op == lex.Eq || op == lex.Ne) || !(x.kind == types.Bool || tag_only tree x) then types.fail t "expected numeric operands"
+  } else if scale && named_left then {
+    if op == lex.Star then types.fail t "cannot multiply two quantities"
+    result = unnamed t left
+  } else if a && b && (scale && unnamed t expected == left || span t expected == left) then result = expected
+  if compare then types.intern t types.Bool 0 0 else result
+}
+
 -- An instance can use a type letter in a value such as buffer T.
 -- The code hash uses the signature position of a written
 -- letter even when two bindings have the same type.
@@ -975,8 +1037,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
           let inner, negative = resolve.signed_atom tree.nodes tree.input frame.node
           if inner.kind != parse.Integer then {
-            types.fail t "expected a negative integer literal"
-            return
+            depth = save stack depth frame
+            context = hint t context
+            id = n.a
+            continue
           }
           value = literal t tree inner context negative
           all_literal = true
@@ -987,8 +1051,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             lex.Eq | lex.Ne | lex.Lt | lex.Le | lex.Gt | lex.Ge => context = 0
             lex.And | lex.Or => context = types.intern t types.Bool 0 0
             _ => {
-              types.fail t "unsupported binary operation"
-              return
+              frame.expected = hint t context
+              context = beside t op frame.expected
             }
           }
           let reverse = resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
@@ -1129,7 +1193,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     completed = frame.node
     let n = tree.nodes[int frame.node]
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Index then place = Temporary
-    if n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Block then all_literal = false
+    if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Block then all_literal = false
     match n.kind {
       parse.Index => {
         let index = tree.nodes[int n.b]
@@ -1180,8 +1244,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       parse.Unary => {
         access = Access { }
         let kind = (outer t value).kind
-        if kind != types.Bool && kind != types.Never then types.fail t "expected a boolean operand"
-        value = types.intern t types.Bool 0 0
+        if tree.input.tokens[int n.token].kind == lex.Bang then {
+          if kind != types.Bool && kind != types.Never then types.fail t "expected a boolean operand"
+          all_literal = false
+          value = types.intern t types.Bool 0 0
+        } else if !numeric kind || span t value != 0 && !all_literal then types.fail t "expected a numeric operand"
       }
       parse.Binary => {
         access = Access { }
@@ -1192,22 +1259,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           frame.literal = all_literal
           depth = save stack depth frame
           id = frame.arg
-          context = if logical then types.intern t types.Bool 0 0 else value
+          context = if logical then types.intern t types.Bool 0 0 else beside t op value
         } else {
-          let x = outer t frame.param
-          let y = outer t value
-          let equality = op == lex.Eq || op == lex.Ne
-          if logical then {
-            if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.fail t "expected boolean operands"
-          } else if frame.param != value then {
-            let left = t.items[int frame.param].kind == types.Alias
-            let right = t.items[int value].kind == types.Alias
-            if left == right || !numeric x.kind || x.kind != y.kind || !(if left then all_literal else frame.literal) then types.fail t "incompatible operands"
-          } else if !numeric x.kind && !(equality && (x.kind == types.Bool || tag_only tree x)) then {
-            types.fail t "expected numeric operands"
-          }
-          all_literal = false
-          value = types.intern t types.Bool 0 0
+          if frame.arg == n.a then value = binary t tree op value frame.param all_literal frame.literal frame.expected else value = binary t tree op frame.param value frame.literal all_literal frame.expected
+          all_literal = all_literal && frame.literal && !logical && !comparison op
         }
       }
       parse.If => {
