@@ -8,24 +8,39 @@ type Seen = rec
 
 -- Sibling fields can pass the same type arguments on different
 -- paths. A new syntax site for each copy would double the work at
--- every forwarding layer. Only share equal names and simple arguments.
+-- every forwarding layer. Compare resolved type syntax in lockstep.
+-- At most two siblings wait at each of the 64 parser levels.
 fn same_site p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left u32, right u32 -> bool = {
   if left == right then return true
   let x = p.nodes[int left]
   let y = p.nodes[int right]
   if x.kind != parse.NamedType || y.kind != parse.NamedType then return false
   if r.refs[int x.token] == 0 || r.refs[int x.token] != r.refs[int y.token] then return false
-  var a = x.b
-  var b = y.b
-  while a != 0 && b != 0 {
+  var lhs = arr 129 u32
+  var rhs = arr 129 u32
+  lhs[0] = x.b
+  rhs[0] = y.b
+  var top = 1
+  while top != 0 {
+    top = top - 1
+    let a = lhs[top]
+    let b = rhs[top]
+    if a == b then continue
+    if a == 0 || b == 0 then return false
     let u = p.nodes[int a]
     let v = p.nodes[int b]
-    if u.kind != v.kind || u.kind != parse.Primitive && u.kind != parse.NamedType || u.b != 0 || v.b != 0 then return false
-    if r.refs[int u.token] != r.refs[int v.token] || !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
-    a = u.next
-    b = v.next
+    if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
+    if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
+    if top + 3 > lhs.len then return false
+    lhs[top] = u.next
+    rhs[top] = v.next
+    lhs[top + 1] = u.b
+    rhs[top + 1] = v.b
+    lhs[top + 2] = u.a
+    rhs[top + 2] = v.a
+    top = top + 3
   }
-  a == b
+  true
 }
 
 -- Two projections may reach the same field declaration through
