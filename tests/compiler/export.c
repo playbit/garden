@@ -1041,9 +1041,22 @@ static bool release_value(struct writer* w, const struct node* e, uint32_t id, e
     return !opt || (record(w, e, ELSE, UNIT, 0, 0) && record(w, e, END_IF, UNIT, 0, 0));
 }
 
-static bool release_binding(struct writer* w, const struct node* e, uint32_t id) {
+/* A fixed aggregate is still an address on the operand stack. Its
+ * backing can be a local Memory mapping or an opened child object.
+ * Capture its value before the first drop can unmap that storage. */
+static bool release_binding(struct writer* w, const struct node* e, uint32_t id, uint32_t* result) {
     if (!w->held[id])
         return true;
+    if (result && *result && w->program) {
+        enum kind t = wire_type(w, *result);
+        if (t >= AGGREGATE && t != UNSUPPORTED) {
+            const struct tinfo* info = tinfo_get(w->st, *result, 0);
+            if (info->shape == SH_FIXED && !info->has_handle && !info->has_ref && !info->has_slice
+                && !info->any_link && !record(w, e, COPY, t, 0, t))
+                return false;
+        }
+        *result = 0;
+    }
     if (w->declared[id] == CAP)
         return release_value(w, e, id, CAP);
     return record(w, e, LOCAL, BOOL, w->held[id], 0) && record(w, e, IF, UNIT, 0, 0)
@@ -1051,10 +1064,11 @@ static bool release_binding(struct writer* w, const struct node* e, uint32_t id)
         && record(w, e, END_IF, UNIT, 0, 0);
 }
 
-static bool release(struct writer* w, const struct node* e, uint32_t mark) {
-    for (uint32_t k = w->depth; k > mark; k--)
-        if (!release_binding(w, e, w->local[k]))
+static bool release(struct writer* w, const struct node* e, uint32_t mark, uint32_t result) {
+    for (uint32_t k = w->depth; k > mark; k--) {
+        if (!release_binding(w, e, w->local[k], &result))
             return false;
+    }
     return true;
 }
 
@@ -1069,14 +1083,34 @@ static bool release_prepared(struct writer* w, const struct node* e, uint32_t ma
     return true;
 }
 
+/* A projection directly through a borrowed parameter is backed by
+ * the caller. Dropping a local owner cannot unmap it. Keep the copy
+ * for inline calls, where a parameter may refer to this frame. */
+static bool caller_projection(struct writer* w, uint32_t n) {
+    if (!w->program || !w->instance || w->inline_depth || !n)
+        return false;
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    if (nodes[n].kind != N_INDEX && nodes[n].kind != N_FIELD)
+        return false;
+    uint32_t base = nodes[n].a;
+    if (nodes[base].kind != N_NAME || !type_is_reference(ck, ck->ntype[base]))
+        return false;
+    uint32_t slot = ck->u->tok_local[nodes[base].tok];
+    uint32_t fn = ck->defs[ck->gnodes[w->instance].def].node;
+    return slot && slot <= count_list(ck, nodes[fn].a);
+}
+
 static bool release_all(struct writer* w, const struct node* e) {
     if (!release_prepared(w, e, 0))
         return false;
-    if (!release(w, e, w->inline_floor))
-        return false;
+    uint32_t result = caller_projection(w, e->a) ? 0 : w->result;
+    for (uint32_t k = w->depth; k > w->inline_floor; k--)
+        if (!release_binding(w, e, w->local[k], &result))
+            return false;
     for (const struct inline_frame* f = w->caller; f; f = f->parent)
         for (uint32_t k = f->depth; k > f->floor; k--)
-            if (!release_binding(w, e, f->local[k]))
+            if (!release_binding(w, e, f->local[k], &result))
                 return false;
     return true;
 }
@@ -1392,7 +1426,7 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
         for (uint32_t p = e->b; p; p = nodes[p].next)
             if (!(nodes[p].next ? body(w, p, true) : stack_field(w, p, t, parent, id)))
                 return false;
-        if (!release(w, e, mark))
+        if (!release(w, e, mark, 0))
             return false;
         w->depth = mark;
         return true;
@@ -1443,7 +1477,7 @@ static bool stack_record(
         if (pass && place) {
             if (slot) {
                 uint32_t owner = w->local[ck->u->tok_local[nodes[place].tok]];
-                if (!release_binding(w, &nodes[n], owner))
+                if (!release_binding(w, &nodes[n], owner, NULL))
                     return false;
             } else if (!address(w, place, type_new(ck, TY_REF, t, 0)))
                 return false;
@@ -2712,7 +2746,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     if (!record(w, &nodes[n], INLINE_SCOPE, wire_type(w, result), 0, 0)
         || !(
             nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
-        || (ck->ntype[code] != TY_NEVER && !release(w, &nodes[n], w->inline_floor))
+        || (ck->ntype[code] != TY_NEVER && !release(w, &nodes[n], w->inline_floor, result))
         || !record(w, &nodes[n], END_INLINE, UNIT, 0, 0))
         return false;
     w->inline_result = outer_result;
@@ -3082,6 +3116,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
+    uint32_t           tail_value = 0;
     bool               discard = w->inline_depth && result == TY_UNIT;
     if (discard)
         result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
@@ -3089,6 +3124,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
         i++;
         if (n == w->top)
             w->statement = i;
+        tail_value = s;
         /* An early local return in a one-armed if makes the remaining
          * statements its else arm. This gives both paths the callback's
          * result type, including any implicit conversions. */
@@ -3143,7 +3179,13 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     for (uint32_t i = 0; i < returns; i++)
         if (!record(w, &nodes[n], END_IF, UNIT, 0, 0))
             return false;
-    if (w->ck->ntype[n] != TY_NEVER && !release(w, &nodes[n], mark))
+    /* An implicit array-to-slice return lends the caller's storage.
+     * The body still has the array type until value forms the slice. */
+    uint32_t outgoing = result ? result : w->ck->ntype[n];
+    if ((!w->inline_depth && n == w->top && type_is_reference(w->ck, w->result))
+        || (!returns && caller_projection(w, tail_value)))
+        outgoing = 0;
+    if (w->ck->ntype[n] != TY_NEVER && !release(w, &nodes[n], mark, dest || discard ? 0 : outgoing))
         return false;
     /* A unit block carries no storage out. Offer only private buffers
      * with no borrow hold or outstanding stored-tuple source. */
@@ -3312,7 +3354,7 @@ static bool loop(struct writer* w, const struct node* e) {
     } else if (!body(w, block, true)) {
         return false;
     }
-    if (e->kind == N_FOR && !counted && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark))
+    if (e->kind == N_FOR && !counted && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
         return false;
     w->depth = mark;
     w->loop_mark = saved;
@@ -3479,7 +3521,8 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
             }
         }
         if (!arm_value(w, a->b, ck->ntype[e - nodes], dest)
-            || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark)))
+            || (ck->ntype[a->b] != TY_NEVER
+                && !release(w, e, mark, dest ? 0 : ck->ntype[e - nodes])))
             return false;
         w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
@@ -3735,7 +3778,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 return false;
         }
         if (!arm_value(w, a->c, ck->ntype[e - nodes], dest)
-            || (ck->ntype[a->c] != TY_NEVER && !release(w, a, mark)))
+            || (ck->ntype[a->c] != TY_NEVER
+                && !release(w, a, mark, dest ? 0 : ck->ntype[e - nodes])))
             return false;
         w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
@@ -3836,7 +3880,7 @@ static bool assign_owner(struct writer* w, uint32_t n) {
                 if (slot > w->depth)
                     return false;
                 uint32_t id = w->local[slot];
-                return w->held[id] && release_binding(w, e, id) && local(w, a, LOCAL, type)
+                return w->held[id] && release_binding(w, e, id, NULL) && local(w, a, LOCAL, type)
                     && record(w, e, TRIM, UNIT, 1, type) && retain(w, e, id);
             }
             uint32_t old = temporary(w, e->a);
@@ -3861,7 +3905,7 @@ static bool assign_owner(struct writer* w, uint32_t n) {
         if (slot > w->depth)
             return false;
         uint32_t id = w->local[slot];
-        return w->held[id] && release_binding(w, e, id) && local(w, a, SET, type)
+        return w->held[id] && release_binding(w, e, id, NULL) && local(w, a, SET, type)
             && retain(w, e, id);
     }
     uint32_t old;
@@ -3980,7 +4024,7 @@ static bool conditional(struct writer* w, uint32_t n, uint32_t dest) {
     } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
         return false;
     if (!(dest ? place_value(w, e->b, dest) : branch_value(w, e->b, ck->ntype[n]))
-        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark)))
+        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : ck->ntype[n])))
         return false;
     w->depth = mark;
     if (!record(w, e, ELSE, UNIT, 0, 0)
@@ -4007,7 +4051,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_BREAK:
         case N_CONTINUE:
             return w->program && release_prepared(w, e, w->loop_prepared)
-                && release(w, e, w->loop_mark)
+                && release(w, e, w->loop_mark, 0)
                 && record(w, e, e->kind == N_BREAK ? BREAK : CONTINUE, UNIT, 0, 0);
         case N_ASSERT:
         case N_PANIC:
@@ -4023,7 +4067,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->inline_depth && !e->b) {
                 uint32_t t = w->inline_result;
                 return (e->a ? branch_value(w, e->a, t) : t == TY_UNIT)
-                    && release_prepared(w, e, w->inline_prepared) && release(w, e, w->inline_floor)
+                    && release_prepared(w, e, w->inline_prepared)
+                    && release(w, e, w->inline_floor, t)
                     && record(w, e, LEAVE_INLINE, wire_type(w, t), 0, 0);
             }
             if (w->inline_depth && !w->return_from)
@@ -4609,7 +4654,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     uint32_t start = w->count;
     if (!(result == UNIT ? body(w, fn->c, true) : value(w, fn->c, w->result, false)))
         return false;
-    if (ck->ntype[fn->c] != TY_NEVER && (!transfer(w, fn->c) || !release(w, fn, 0)))
+    if (ck->ntype[fn->c] != TY_NEVER && (!transfer(w, fn->c) || !release(w, fn, 0, w->result)))
         return false;
     if (w->app && id == IMPORT)
         w->count = start; /* Retain only the signature after checking the body. */
