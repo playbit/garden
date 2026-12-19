@@ -1511,6 +1511,29 @@ retry or revert explicitly. Choosing a default leaves existing sessions,
 aliases and open views alone. A duplicate inherits its source drawing's
 program. Later edits to the branch or `main` cannot move the saved hash.
 
+**Review Existing Drawings** takes the selected Sketch revision as its
+target, independently of the default. Each browser keeps its own checklist.
+Home lists Personal again without combining conflicting saves. It lists a
+drawing once even if Desktop has aliases to it. A duplicate has its own row.
+Open owners, conflicts and unrecognized programs stay out of the selection.
+Thumbnails come from validated saved strokes and can arrive after the list.
+
+```mermaid
+flowchart TD
+  Target[Pen width at H] -->|Prepare once| Opener[Local opener]
+  Row[Summer House at V] -->|Check identity, revision and program| Copy[Disposable copy with H]
+  Opener -->|Fresh grant to copy| Copy
+  Copy -->|Opened successfully| Check[Read Summer House again]
+  Check -->|Still at V| Save[Conditionally replace V with the same artwork and H]
+  Check -->|Changed or conflicted| Skip[Leave the newer save alone]
+```
+
+Each selected drawing has its own result. Stop leaves completed updates
+in place. A write already in progress can finish. **Revert...** checks one
+drawing against Original through the same path. It keeps the current artwork,
+including strokes added since the earlier change. This operation is local
+to Personal and provides no coordination with other participants.
+
 Each drawing shows its saved hash and, while open, the hash
 used by its view. **Show Source** in the inspector follows the saved hash
 through an alias. The Drawing menu follows the open view instead. Neither

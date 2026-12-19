@@ -269,8 +269,10 @@ fn main = {
 
 -- An upgrade can make the launcher and the pin identical while the
 -- latest successful trial is a different, locally installed revision.
+-- A browser owns its selection. A reordered listing cannot move the
+-- checkmark to another file. A new save invalidates the checked row.
 fn defaults = {
-  use sys.home sys.home.programs sys.home.files sys.home.trial std.ui
+  use sys.home sys.home.files sys.home.programs sys.home.updates sys.home.trial std.ui
   trim files.rows
   files.source[0] = 1
   programs.preferred = programs.Version { files.source, home.look.words "private-wide" }
@@ -279,7 +281,7 @@ fn defaults = {
   programs.remember ()
   programs.listed = true
   push programs.installed trial.hash
-  var pane = files.Browser { }
+  var pane = files.Browser { window = home.frame.FILES }
   ui.describe { programs.sketch (ref pane) }
   var revert = false
   var installed = 0
@@ -294,6 +296,24 @@ fn defaults = {
     if said text hash then original = original + 1
   }
   assert revert && installed == 1 && original == 1
+  push files.rows files.Entry { id = 9, program = files.source }
+  push files.rows files.Entry { id = 10, program = files.source }
+  push files.rows files.Entry { id = 11, desktop = true, target = 9 }
+  let plan = updates.get (ref pane)
+  plan.phase = updates.Reading
+  plan.target = programs.tested
+  updates.finished (ref pane) std.fs.Ok
+  assert plan.items.len == 2
+  plan.items[0].checked = true
+  let other = updates.get (files.bywindow (home.frame.FILES - 1))
+  assert updates.count other == 0
+  files.rows[0].id = 10
+  files.rows[1].id = 9
+  assert (updates.reason plan (ref plan.items[0])).len == 0
+  files.rows[1].revision.serial = 1
+  assert (updates.reason plan (ref plan.items[0])).len > 0
+  assert (updates.reason plan (ref plan.items[1])).len == 0
+  print "home_panel: drawing review tracks identities and skips aliases and changed saves\n"
   trial.hash = files.source
   programs.remember ()
   assert !programs.candidate () && programs.custom ()
