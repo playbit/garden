@@ -462,6 +462,18 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                           f"type Queue = wchan Job\ntype Bytes = slice byte\nfn main x Queue = {{ {body} }}\n")
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for kind in ("coro", "cell"):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}global key int = N63\n"
+                                          "fn work = { let _ = N0 }\nfn cold = { let _ = key }\n"
+                                          f"fn main = {{ let _ = spawn {kind} work; cold () }}\n")
+            yield "bare_" + kind, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, params, args in (("first", "x T", "true"), ("second", "a int, x T", "1 true")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\npersist doc int\n"
+                                          f"fn work {params} = {{ let _ = doc; print x }}\n"
+                                          f'fn main x Queue = {{ let _ = spawn cell work "worker" {args} }}\n')
+            yield "named_cell_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),

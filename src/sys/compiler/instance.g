@@ -933,14 +933,13 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
 -- A bare function starts with no arguments. A leading string
 -- names a cell and is never passed to its entry function.
 fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
-  var target = tree.nodes[int n.a]
-  if target.kind != parse.Call then target = parse.Node { kind = parse.Call, a = n.a }
-  if n.flags == 2 && tree.nodes[int target.b].kind == parse.String then {
-    let name = types.spelling tree tree.nodes[int target.b]
+  let target = resolve.invocation tree.nodes n
+  let original = tree.nodes[int n.a]
+  if original.kind == parse.Call && original.b != target.b then {
+    let name = types.spelling tree tree.nodes[int original.b]
     var valid = name.len >= 3 && name.len <= 65
     for c in name[1..name.len - 1] { if !lex.word c && c != 45 then valid = false }
     if !valid then types.fail t "invalid cell name"
-    target.b = tree.nodes[int target.b].next
   }
   let head = types.operand tree target.a
   let i = fold.declaration tree head
