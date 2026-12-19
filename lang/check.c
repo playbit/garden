@@ -877,12 +877,9 @@ uint32_t block_gnode(struct checker* ck, uint32_t block, uint32_t lexical) {
     return g;
 }
 
-/* The first check builds the call graph. After check_structural the
- * hash, ownership and emission passes revisit instances to refresh
- * node types. Count each edge only during the initial check. */
 void edge_add(struct checker* ck, uint32_t from, uint32_t to, int go) {
-    if (ck->structural || from == 0 || to == 0) {
-        return;
+    if (from == 0 || to == 0) {
+        return; /* a failed node: already reported */
     }
     if (ck->edge_count == EDGES_MAX) {
         check_error(ck, 4, "Limit", "more than %u calls", EDGES_MAX);
@@ -900,8 +897,8 @@ void edge_add(struct checker* ck, uint32_t from, uint32_t to, int go) {
 /* A spawn runs in another cell. Keep its edge on a separate list for
  * lang/croot.c to determine which spawns name a cell. */
 void spawn_add(struct checker* ck, uint32_t from, uint32_t to) {
-    if (ck->structural || from == 0 || to == 0) {
-        return;
+    if (from == 0 || to == 0) {
+        return; /* a failed node, or a spawn outside a function: reported */
     }
     if (ck->edge_count == EDGES_MAX) {
         check_error(ck, 4, "Limit", "more than %u calls", EDGES_MAX);

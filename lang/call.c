@@ -481,7 +481,9 @@ static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32
     uint32_t sig = ck->scope[b].type;
     uint32_t none[FN_VARS_MAX] = { 0 };
     check_args(ck, args, sig, none, NULL, NULL, name, 0);
-    if (ck->scope[b].node != 0) {
+    /* Rechecking this instance after name erasure cannot change its
+     * bound block. Named calls can select a different specialization. */
+    if (!ck->structural && ck->scope[b].node != 0) {
         edge_add(ck, ck->gnode, ck->scope[b].node, 0);
     }
     return type_results(ck, ck->types[sig].b);
