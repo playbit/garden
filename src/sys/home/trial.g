@@ -365,10 +365,10 @@ fn compare = {
     frame.bring right
     let original = ref frame.stack[frame.count - 1]
     original.zoom = false
-    original.area = frame.area (ui.winw - x - width) y width height
+    original.area = frame.fit (frame.area (ui.winw - x - width) y width height) true
   }
   frame.bring (frame.SHEET - slot)
-  frame.stack[frame.count - 1].area = frame.area (if pair then x else (ui.winw - width) / 2) y width height
+  frame.stack[frame.count - 1].area = frame.fit (frame.area (if pair then x else (ui.winw - width) / 2) y width height) true
 }
 
 fn panel i int, w int, h int -> int = {
