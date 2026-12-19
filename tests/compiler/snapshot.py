@@ -515,6 +515,8 @@ fn copied = { alias true }
 fn pass x T = { helper x }
 fn forwarded = { pass true }
 type Wrap T = rec on T
+type Outer T = rec extra T, fixed Wrap u32
+fn concrete_nested = { let x = Outer { true, Wrap { 1 } }; print x.fixed.on }
 fn projected x Wrap bool = { print x.on }
 fn via x Wrap bool = projected x
 fn length x T = { print x.len }
@@ -554,7 +556,7 @@ fn contextual = { print (same 1) }
                       "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
-                      "copied", "forwarded", "projected",
+                      "copied", "forwarded", "projected", "concrete_nested",
                       "via", "generic_size", "generic_field", "generic_index",
                       "forwarded_index", "wrapped", "wrapped_named", "init_jump", "field_jump", "omitted", "declared", "inferred",
                       "draft", "boxed", "optional", "saved", "scoped",

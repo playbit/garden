@@ -207,7 +207,7 @@ fn constructed p ref parse.Parser, input ref parse.Input, fields u32, first u32,
   while inner.kind == parse.Fixed || inner.kind == parse.Constructor {
     inner = p.nodes[int (if inner.kind == parse.Fixed then inner.b else inner.a)]
   }
-  if !variable input inner && inner.b == 0 then return result
+  if !variable input inner then return result
   var field = fields
   var init = first
   var bound = arr 26 u32
