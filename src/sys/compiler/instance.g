@@ -1281,8 +1281,15 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
-  if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
+  if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field then {
     if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
+    return 0
+  }
+  if index < 0 then {
+    if lex.same word "binary" then {
+      let name = types.spelling tree arg
+      if lex.same name "None" then types.reject t 10 "None needs an optional context" else if bind.declarable name then types.reject t 15 "a function is not a value" else types.fail t "binary needs a named string constant"
+    } else types.fail t "expected one declaration name"
     return 0
   }
   let node = tree.definitions[index].node
