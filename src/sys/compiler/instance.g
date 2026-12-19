@@ -358,6 +358,7 @@ type Access = rec
   made bool,
   place bool,
   readonly bool,
+  persistent bool,
   range bool
 
 fn reference t ref types.Table, ty u32 -> bool = {
@@ -1454,6 +1455,52 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
   false
 }
 
+fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "openobj" || lex.same word "newobj" || lex.same word "moveobj" || lex.same word "objref"
+
+-- Only fields, single indices and a redundant ref on an existing
+-- reference preserve the persistent root through a place expression.
+fn object_field t ref types.Table, tree ref types.Source, arg u32, value u32, access Access, expected u32 -> u32 = {
+  let ty = outer t value
+  if tree.nodes[int arg].kind != parse.Field || ty.kind != types.Object || !access.persistent then {
+    types.fail t "expected a persistent object field"
+    return 0
+  }
+  if expected != 0 && ty.a != expected then types.fail t "incompatible object fields"
+  if access.deprecated then types.fail t "deprecated field"
+  if access.made then types.fail t "field only set at construction"
+  ty.a
+}
+
+-- Advance through the roots or slots in source order. Only the
+-- initializer of a new object takes its type from the previous slot.
+fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame ref Frame, value u32, access Access -> u32, u32 = {
+  let id = frame.arg
+  let arg = types.operand tree id
+  frame.arg = arg.next
+  if lex.same word "commit" then {
+    let index = fold.declaration tree arg
+    if arg.kind != parse.Name || index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Persist then {
+      types.fail t "commit takes persistent roots by name"
+    }
+  } else if lex.same word "objref" then {
+    let handle = outer t value
+    if handle.kind != types.Opened then types.fail t "expected an opened object"
+    return types.intern t types.Ref handle.a 0, 0
+  } else if frame.param != 0 && lex.same word "newobj" then {
+    lend t frame.param value access
+    if !fits t frame.param value true then types.fail t "incompatible object initializer"
+  } else {
+    let elem = object_field t tree id value access frame.param
+    if lex.same word "openobj" then {
+      let handle = types.intern t types.Opened elem 0
+      return types.intern t types.Optional handle 0, 0
+    }
+    frame.param = elem
+    if lex.same word "newobj" then return 0, elem
+  }
+  return types.intern t types.Unit 0 0, 0
+}
+
 -- A field or single index reads only the selected value. A range
 -- reads its base. Check an owned result when it leaves that place.
 -- Commit names each whole place without copying its value.
@@ -1463,7 +1510,9 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
   let parent = tree.nodes[int frame.node]
   if parent.kind == parse.Call && frame.arg == node then {
     let head = tree.nodes[int parent.a]
-    return head.kind == parse.Name && tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "commit"
+    if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
+    let word = types.spelling tree head
+    return lex.same word "commit" || lex.same word "openobj" || lex.same word "moveobj" || lex.same word "newobj" && node == parent.b
   }
   parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
 }
@@ -2035,6 +2084,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.access = access
   frame.access.place = !range
   frame.access.range = range
+  if range then frame.access.persistent = false
   let via = base.kind == types.View || (outer t value).kind == types.Ref
   if base.kind == types.Slice || range && access.readonly then {
     frame.access.readonly = true
@@ -2357,6 +2407,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               value = field_type t tree data 0
               place = Rooted
               access.place = true
+              access.persistent = data.kind == parse.Persist
               access.writable = true
             } else if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
               if !lex.upper (types.spelling tree data)[0] then types.fail t "a unit must follow a number"
@@ -2591,9 +2642,14 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             id = n.b
             depth = save stack depth frame
             continue
-          } else if head.kind == parse.Name && token == 0 && lex.same word "commit" then {
-            if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
-            if n.b == 0 then types.fail t "commit takes at least one persistent root"
+          } else if head.kind == parse.Name && token == 0 && persistent_call word then {
+            if lex.same word "commit" then {
+              if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
+              if n.b == 0 then types.fail t "commit takes at least one persistent root"
+            } else {
+              let arity = if lex.same word "moveobj" || lex.same word "newobj" then u32 2 else u32 1
+              if boot.count tree n.b != arity then types.fail t "wrong number of arguments"
+            }
             frame.arg = n.b
             depth = save stack depth frame
             id = n.b
@@ -3090,20 +3146,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             access = Access { }
             continue
           }
-          if lex.same word "commit" then {
-            let root = types.operand tree frame.arg
-            let index = fold.declaration tree root
-            if root.kind != parse.Name || index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Persist then {
-              types.fail t "commit takes persistent roots by name"
-              return
-            }
+          if persistent_call word then {
+            let result_type, expected = persistent_argument t tree word frame value access
+            value = result_type
             access = Access { }
-            if root.next != 0 then {
-              frame.arg = root.next
+            if frame.arg != 0 then {
+              id = frame.arg
+              context = expected
               depth = save stack depth frame
-              id = root.next
-              context = 0
-            } else value = types.intern t types.Unit 0 0
+            }
             continue
           }
           if !lex.same word "print" then {

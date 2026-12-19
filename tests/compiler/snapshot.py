@@ -714,6 +714,16 @@ fn main = relay (arr 1 bool)""")):
                                           f"fn main = {{ let _ = spawn {kind} work; cold () }}\n")
             yield "bare_" + kind, "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, payload, body in (
+                ("copy", "bool", "let h = try openobj doc.child; print (copy (objref h))"),
+                ("if", "bool", "if let h = openobj doc.child then print (copy (objref h))"),
+                ("field", "Child", "let h = try openobj doc.child; print (objref h).flag"),
+                ("index", "arr 3 bool", "let h = try openobj doc.child; print (objref h)[0]")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\ntype Child = rec flag bool\n"
+                                          f"type Doc = rec child obj {payload}\npersist doc Doc\n"
+                                          f"fn main x Queue = {{ {body} }}\n")
+            yield "object_print_" + label, "probe.main", freeze(tree, "probe.main")
         for label, params, args in (("first", "x T", "true"), ("second", "a int, x T", "1 true")):
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                           "type Queue = wchan Job\npersist doc int\n"
@@ -1480,7 +1490,28 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, declaration, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
 
+    for storage, fields, call, reason in (
+            (b"global", b"a obj int", b"newobj @doc.a 1", "expected a persistent object field"),
+            (b"persist", b"a int", b"let _ = openobj @doc.a", "expected a persistent object field"),
+            (b"persist", b"a obj int deprecated", b"let _ = openobj @doc.a", "deprecated field"),
+            (b"persist", b"a obj int", b"newobj @doc.a true", "incompatible object initializer"),
+            (b"persist", b"a obj int, b obj byte deprecated", b"moveobj @doc.a @doc.b", "incompatible object fields"),
+            (b"persist", b"a obj int, b obj int deprecated", b"moveobj @doc.a @doc.b", "deprecated field"),
+            (b"persist", b"a obj int", b"let _ = openobj (ref @doc).a", "cannot copy an owned object"),
+            (b"persist", b"a obj int, b obj byte", b"moveobj @doc.a @doc.b", "incompatible object fields"),
+            (b"persist", b"a obj int, b obj int", b"newobj @doc.a @doc.b", "cannot copy an owned object")):
+        record = b"\x01type Doc = rec " + fields + b"\n"
+        kind = group(member(b"Doc", record))
+        doc = b"\x01" + storage + b" doc @Doc\n"
+        declaration = group(member(b"doc", doc, (b"Doc", digest(kind))))
+        main = b"\x01fn main = { " + call + b" }\n"
+        entry = group(member(b"main", main, (b"doc", digest(declaration))))
+        packet = lex.unit(entry, main, declaration, doc, kind, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+
     for source, reason in (
+            (b"let _ = objref 1", "expected an opened object"),
+            (b"newobj 1", "wrong number of arguments"),
             (b"commit ()", "commit takes at least one persistent root"),
             (b"commit 1", "commit takes persistent roots by name"),
             (b"let doc = 1\n  commit doc", "commit takes persistent roots by name"),
@@ -3620,6 +3651,20 @@ fn main = { let _ = sourceof draft }"""),
                 ("start_bound", """persist doc int in shared
 fn work x byte = { assert doc == int x }
 fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
+                ("object_fields", """type Slot = rec child obj int
+type Doc = rec slots arr 2 Slot
+persist doc Doc
+fn main = {
+  newobj doc.slots[0].child 42
+  moveobj doc.slots[0].child doc.slots[1].child
+  let handle = try openobj doc.slots[1].child
+  let value = objref handle
+  assert (copy value) == 42
+  commit doc
+}"""),
+                ("object_option", """type Doc = rec child obj opt byte
+persist doc Doc
+fn main = { newobj doc.child 255; commit doc }"""),
                 ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
                 ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
                 ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
@@ -4257,7 +4302,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
-                                     "commit_object", "commit_nested",
+                                     "commit_object", "commit_nested", "object_fields", "object_option",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
                                      "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",

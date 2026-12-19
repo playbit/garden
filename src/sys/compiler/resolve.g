@@ -875,7 +875,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if depth == 0 then return if lex.same name "recordmap" then types.Slice else types.Fixed
             return if (selection p selectors[depth - 1]).kind == parse.Field then types.Int else types.Byte
           }
-          if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "recv" || lex.same name "push" then {
+          if lex.same name "Some" || lex.same name "clone" || lex.same name "objref" || lex.same name "openobj" then id = n.b else if lex.same name "recv" || lex.same name "push" then {
             depth = instance.save selectors depth id
             id = n.b
           } else if lex.same name "sha256" || lex.same name "sourceof" || lex.same name "binary" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
@@ -1055,7 +1055,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
-        if lex.same word "ref" || lex.same word "link" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
+        if lex.same word "ref" || lex.same word "link" || lex.same word "point" || lex.same word "opt" || lex.same word "obj" || lex.same word "opened" || lex.same word "packed" then id = n.a else {
           if depth == 0 && replay then {
             if lex.same word "cap" && !lex.same (parse.spelling input (int p.nodes[int n.a].token)) "prog" then return types.Cap
             r.elements = r.elements + 1
