@@ -474,6 +474,9 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
   false
 }
 
+-- A zero selector defers indexing a typed map until its operand
+-- is concrete. A slice is already the result, so it consumes that
+-- index itself. Other operands are the element of a new view.
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -491,6 +494,8 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- Bound the linear memo search independently from the traversal.
 -- Once full, follow every remaining path in order. Never drop a
 -- binding or merge two projections to stay within the work limit.
+-- A generic can take the whole pair and project the
+-- reader later. Its replay key still needs the payload.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -518,6 +523,45 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     }
     steps = steps + 1
     var n = p.nodes[int id]
+    if n.kind == parse.Call then {
+      let head = p.nodes[int n.a]
+      if head.kind == parse.Name && r.refs[int head.token] == 0 then {
+        let name = parse.spelling input (int head.token)
+        if lex.same name "channel" then {
+          if depth == 0 then {
+            if !replay then return types.Invalid
+            r.elements = r.elements + 2
+            id = n.b
+            continue
+          }
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 || index > 1 then return types.Invalid
+          if depth == 0 then {
+            if !replay then return if index == 0 then types.Send else types.Receive
+            r.elements = r.elements + 1
+          } else depth = depth - 1
+          id = n.b
+          continue
+        }
+        if lex.same name "load" || lex.same name "decode" then {
+          id = n.b
+          continue
+        }
+        if lex.same name "map" && p.nodes[int n.b].next != 0 then {
+          if depth == 0 then {
+            if !replay then return types.View
+            r.elements = r.elements + 1
+          } else {
+            if p.nodes[int selectors[depth - 1]].kind == parse.Field then return types.Int
+            depth = depth - 1
+          }
+          depth = instance.save selectors depth (u32 0)
+          id = n.b
+          continue
+        }
+      }
+    }
     if n.kind == parse.Call && (depth != 0 || replay) then {
       let owner = declaration b s p input p.nodes[int n.a]
       if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then n = application p n
@@ -527,7 +571,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
-        if n.kind == parse.Call && (lex.same name "sourceof" || lex.same name "binary") then n.kind = parse.Blob else if parse.constructor name then {
+        if parse.constructor name then {
           let call = n.kind == parse.Call
           n = sequence b s p input head (if call then n.b else n.next)
           if call && lex.same name "prog" then {
@@ -547,6 +591,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let op = input.tokens[token].kind
     let word = parse.spelling input token
     var retry = false
+    if depth != 0 && selectors[depth - 1] == 0 then {
+      if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
+    }
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -580,7 +627,8 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
             depth = instance.save selectors depth id
             id = n.b
-          } else if lex.same name "sha256" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
+          } else if lex.same name "sha256" || lex.same name "sourceof" || lex.same name "binary" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
+            if depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
             if depth == 0 then return types.Array
             return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
           } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" then return types.Bool else return types.scalar name
@@ -606,6 +654,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.For | parse.Index | parse.Field => {
         if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
           if depth == 0 && !replay then return types.Slice
+          if depth != 0 && selectors[depth - 1] == 0 then selectors[depth - 1] = id
           id = n.a
           continue
         }
@@ -1168,13 +1217,24 @@ fn ordered r ref Scope, start int = {
   }
 }
 
+-- Save the first value after the type words for checking. Only
+-- the two-argument form of map writes an explicit element type.
+fn typed name str, next u32 -> bool = {
+  lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && next != 0
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
   if head.kind == parse.Name && r.refs[tok] == 0 then {
     let name = parse.spelling input tok
     let count = lex.same name "arr" || lex.same name "buffer"
-    if count || lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && p.nodes[int first].next != 0 then return type_run r b s p input first count
+    if count then return type_run r b s p input first true
+    if typed name p.nodes[int first].next then {
+      let rest = type_run r b s p input first false
+      r.refs[input.tokens.len + tok] = rest
+      return rest
+    }
   }
   if head.kind == parse.Field then {
     let id = declaration b s p input head
