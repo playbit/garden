@@ -1036,13 +1036,13 @@ eligibility and crop bounds against the current paint. A dormant press
 can mask hover. Preserve transparent black, clearing a held state and
 same-kind paint changes. Clear tags on kind change, deletion and reuse.
 
-Compare direct indexing with a bounded array per scene holding only
-live glyph packets and boxes with crop overrides. A node names its
-slot and each slot names its owner. On removal, move the last slot
-into the hole and repair its owner's index. Test
-sparse high IDs and churn. Growing a table through the highest ID
-doesn't measure this choice. Require enough benefit to justify the
-extra bookkeeping. Avoid a general allocator. Keep canvas lists separate.
+The [dense array study](measurements/scene-dense.md) kept only live
+glyph packets and boxes with crop overrides together per scene. Moving
+the last slot into a hole requires an owner index and a repair on
+removal. This saved 6.97 MiB over direct when cycling through every ID
+with one live glyph, but only 28 KiB in Home and no startup blocks.
+Defer that machinery unless clients routinely scatter a small live set
+across many IDs. Avoid a general allocator. Keep canvas lists separate.
 Lists and glyphs can fill their budgets together and sharing adds
 scratch space and copying.
 

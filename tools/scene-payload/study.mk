@@ -4,6 +4,8 @@ PROGRAMS := tests.scene_capacity tests.latin_field sys.home sys.compositor tests
 .PHONY: study
 study: $(PROGRAMS:%=$(D)/%.bin)
 $(D)/tests.scene_capacity.bin: $(D)/tests/scene_capacity.g
+$(D)/tests.scene_dense.bin: $(D)/tests/scene_dense.g
+$(D)/tests.scene_sweep.bin: $(D)/tests/scene_sweep.g $(D)/tests/scene_dense.g
 $(D)/%.bin: $(D)/std/scene/store.g $(D)/std/scene/selection.g $(D)/sys/desktop.g $(D)/tests/scene_payload.g $(D)/tests/scene_list.g
 	$(APP_LANG) build $(D) $*.main > $(D)/$*.c
 	@$(APP_CC) -c $(D)/$*.c -o $(D)/$*.o
@@ -25,5 +27,5 @@ layout: $(D)/tests.scene_ink.bin
 	@for p in $(D)/*.elf; do \
 	  $(LLVM_BIN)/llvm-size -A $$p | grep -E 'elf|^\.(text|bss) '; \
 	  echo "2 MiB blocks $$(od -An -tu8 -j8 -N8 $${p%.elf}.bin)"; \
-	  $(APP_NM) -S -t d $$p | grep -E 'gv_(nodes|styles|inks|crops|payloads|lists|packing|snapshots|frames)$$'; \
+	  $(APP_NM) -S -t d $$p | grep -E 'gv_(nodes|styles|inks|crops|counts|payloads|lists|packing|snapshots|frames)$$'; \
 	done
