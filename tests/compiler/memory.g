@@ -27,10 +27,11 @@ fn row a slice arr 4 byte -> str = {
 }
 
 -- A second copy in the callee would exceed the cell stack.
-fn large a view arr 524288 byte -> arr 524288 byte = {
-  let m = try memcreate 4096
+fn large a view arr 524288 byte, m cap Memory -> arr 524288 byte = {
+  let local = try memcreate 4096
+  assert memsize local == 4096
   assert memsize m == 4096
-  a[0]
+  if a.len > 0 then a[0] else a[1]
 }
 
 -- The implicit Some is formed after the body yields its array.
@@ -71,7 +72,7 @@ fn main = {
   let big = try memcreate 524288
   let blocks = try map arr 524288 byte big
   blocks[0][1] = 7
-  assert (large blocks)[1] == 7
+  assert (large blocks (try memcreate 4096))[1] == 7
   let n = memsize m
   let words = try map u32 m
   words[0] = 42

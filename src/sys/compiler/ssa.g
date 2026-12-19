@@ -692,6 +692,25 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   symbol > 0 && invoke f s symbol (if append then 1 else op.imm) op.ty
 }
 
+-- The caller reserves a fresh slot for an aggregate result. Capture
+-- directly there when only owner drops and further captures separate
+-- this copy from return. Each drop consumes just its own local.
+fn returning data str, start int, ty int -> bool = {
+  var i = start
+  let end = input.count data
+  while i < end {
+    let op = input.read data i
+    i = i + 1
+    if op.op == input.RETURN then return op.ty == ty
+    if op.op == input.COPY && op.ty == ty then continue
+    if op.op != input.LOCAL || op.ty != input.CAP || i == end then return false
+    let drop = input.read data i
+    if drop.op != input.BUILTIN || drop.id != input.CAP_DROP then return false
+    i = i + 1
+  }
+  false
+}
+
 -- Control-flow snapshots can be much larger than the function
 -- itself. Keep them on a data stack, separate from the machine stack.
 -- Only allocate snapshots for actual nesting. The checked stream
@@ -878,8 +897,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let prev = (input.read data (j - 1)).op
       if prev == input.MAKE || prev == input.ZERO then continue
       let value = take s
-      let dstaddr = aggregate.slot f s p.table.types[op.ty].size
-      if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
+      let dstaddr = if resultaddr != 0 && (value == resultaddr || returning data (j + 1) op.ty) then resultaddr else aggregate.slot f s p.table.types[op.ty].size
+      if dstaddr != value && !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE || k == input.LEAVE then {
       if !escape f s k then return "missing loop"
@@ -1010,7 +1029,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
     } else if k == input.RETURN then {
       var result = if op.ty != input.UNIT then take s else dst
-      if resultaddr != 0 then {
+      if resultaddr != 0 && result != resultaddr then {
         if !aggregate.transfer f s p op.ty resultaddr result then return "return capacity"
         result = resultaddr
       }

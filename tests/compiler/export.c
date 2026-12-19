@@ -1083,28 +1083,10 @@ static bool release_prepared(struct writer* w, const struct node* e, uint32_t ma
     return true;
 }
 
-/* A projection directly through a borrowed parameter is backed by
- * the caller. Dropping a local owner cannot unmap it. Keep the copy
- * for inline calls, where a parameter may refer to this frame. */
-static bool caller_projection(struct writer* w, uint32_t n) {
-    if (!w->program || !w->instance || w->inline_depth || !n)
-        return false;
-    struct checker*    ck = w->ck;
-    const struct node* nodes = ck->u->nodes;
-    if (nodes[n].kind != N_INDEX && nodes[n].kind != N_FIELD)
-        return false;
-    uint32_t base = nodes[n].a;
-    if (nodes[base].kind != N_NAME || !type_is_reference(ck, ck->ntype[base]))
-        return false;
-    uint32_t slot = ck->u->tok_local[nodes[base].tok];
-    uint32_t fn = ck->defs[ck->gnodes[w->instance].def].node;
-    return slot && slot <= count_list(ck, nodes[fn].a);
-}
-
 static bool release_all(struct writer* w, const struct node* e) {
     if (!release_prepared(w, e, 0))
         return false;
-    uint32_t result = caller_projection(w, e->a) ? 0 : w->result;
+    uint32_t result = w->result;
     for (uint32_t k = w->depth; k > w->inline_floor; k--)
         if (!release_binding(w, e, w->local[k], &result))
             return false;
@@ -3116,7 +3098,6 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
-    uint32_t           tail_value = 0;
     bool               discard = w->inline_depth && result == TY_UNIT;
     if (discard)
         result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
@@ -3124,7 +3105,6 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
         i++;
         if (n == w->top)
             w->statement = i;
-        tail_value = s;
         /* An early local return in a one-armed if makes the remaining
          * statements its else arm. This gives both paths the callback's
          * result type, including any implicit conversions. */
@@ -3182,8 +3162,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     /* An implicit array-to-slice return lends the caller's storage.
      * The body still has the array type until value forms the slice. */
     uint32_t outgoing = result ? result : w->ck->ntype[n];
-    if ((!w->inline_depth && n == w->top && type_is_reference(w->ck, w->result))
-        || (!returns && caller_projection(w, tail_value)))
+    if (!w->inline_depth && n == w->top && type_is_reference(w->ck, w->result))
         outgoing = 0;
     if (w->ck->ntype[n] != TY_NEVER && !release(w, &nodes[n], mark, dest || discard ? 0 : outgoing))
         return false;
