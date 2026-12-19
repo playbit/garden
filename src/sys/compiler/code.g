@@ -541,8 +541,9 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice 
     token g tree.input.source[d.name..d.end]
     let ty = instance.field_type t tree decl 0
     put_type g t ty
-    let schema = shape.digest t tree ty
-    for c in schema { hash.put g c }
+    if let schema = shape.digest t tree ty (d.roles & resolve.LIVE != 0) then {
+      for c in schema { hash.put g c }
+    }
     return
   }
   if decl.kind == parse.Global then {

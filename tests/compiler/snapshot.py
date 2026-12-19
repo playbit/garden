@@ -2008,6 +2008,14 @@ def requirements(peer):
 
         compare_rows("hello", None, "")
 
+        # The parent and its named children have separate storage slots.
+        names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
+        reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("persist_split", names + "fn child = { let _ = v31 }\n"
+                     + "fn main = { " + reads + "let _ = prog child }", "P")
+        for label, kind in (("zero", "enum#u32 Ready#1"), ("tag", "enum#byte Ready#0")):
+            compare_rows("persist_child_" + label, f"type State = {kind}\npersist doc State\n"
+                         "fn child = { let _ = doc }\nfn main = { let _ = prog child }", "P")
         compare_rows("persist_child", """type State T = rec value T, count int
 persist doc State int in shared
 fn child = { doc.count = doc.count + 1 }
