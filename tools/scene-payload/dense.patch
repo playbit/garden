@@ -1,0 +1,138 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -53,5 +53,6 @@
+   moving bool,
+   ended bool,
+-  styles u16,
++  styles byte,
++  packet u16,
+   was i32,
+   cur arr 18 f32,
+@@ -60,11 +61,38 @@
+   tracks arr 5 Track
+
+--- One cold slot per id. A glyph put replaces all bytes. A box
+--- can only read the 16 bytes written for an explicitly tagged crop.
+-global payloads arr 28672 arr 256 byte
++-- Each scene owns a dense prefix of NODES slots. A packet number is
++-- the absolute index plus one. Only a glyph or a box with crops has one.
++type Payload = rec bytes arr 256 byte, owner u16
++
++global payloads arr 28672 Payload
++global counts arr 7 int
++
++fn claim i int -> int = {
++  if nodes[i].packet != 0 then return int nodes[i].packet - 1
++  let k = i / NODES
++  assert counts[k] < NODES
++  let j = k * NODES + counts[k]
++  counts[k] = counts[k] + 1
++  payloads[j].owner = u16 i
++  nodes[i].packet = u16 (j + 1)
++  j
++}
++
++fn releasepacket i int = {
++  if nodes[i].packet == 0 then return
++  let k = i / NODES
++  let j = int nodes[i].packet - 1
++  counts[k] = counts[k] - 1
++  let last = k * NODES + counts[k]
++  if j != last then {
++    payloads[j] = payloads[last]
++    nodes[int payloads[j].owner].packet = u16 (j + 1)
++  }
++  nodes[i].packet = 0
++}
+
+ fn crop st int -> arr 4 f32 = {
+   let off = 16 * (st % 2)
+-  try decode arr 4 f32 payloads[st / 2][off..off + 16]
++  try decode arr 4 f32 payloads[int nodes[st / 2].packet - 1].bytes[off..off + 16]
+ }
+
+@@ -113,4 +141,5 @@
+ fn clearnodes k int = {
+   roots[k] = 0
++  counts[k] = 0
+   lively[k] = false
+   barsdrop k
+@@ -126,5 +155,4 @@
+   nends = kept
+   for i in 0..NODES {
+-    unstyle (k * NODES + i)
+     nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } }
+   }
+@@ -235,5 +263,5 @@
+     nodes[i].firstchild = 0
+     nodes[i].nextsibling = 0
+-    unstyle i
++    forget i
+     unlist i
+     unshow i
+@@ -484,5 +512,5 @@
+   if same then was = look i nodes[i].n else {
+     if nodes[i].used then repoint k r.id false
+-    unstyle i
++    forget i
+     unlist i
+     unshow i
+@@ -497,5 +525,8 @@
+   nodes[i].n = r
+   nodes[i].resource = u16 resource
+-  if r.textsize != 0 then payloads[i] = payload
++  if r.textsize != 0 then {
++    let j = claim i
++    payloads[j].bytes = payload
++  }
+   nodes[i].used = true
+   link k r.id
+@@ -1388,6 +1419,9 @@
+ fn look i int, r scene.Node -> arr 18 f32 = lookas (looking i) r
+
+--- Node i has no look for either state.
+-fn unstyle i int = { nodes[i].styles = 0 }
++-- The old occupant goes away on deletion or kind change.
++fn forget i int = {
++  nodes[i].styles = 0
++  releasepacket i
++}
+
+ -- A state's record for scene k: how its node looks hovered or pressed,
+@@ -1415,7 +1449,10 @@
+   let st = 2 * i + int r.state - 1
+   if r.fields & STATE_COLOR != 0 then inks[st] = clampalpha r.color
+-  if r.fields & STATE_SOURCE != 0 then store payloads[i] (16 * (st % 2)) r.source
+   let shift = 2 * (r.state - 1)
+-  nodes[i].styles = u16 ((u32 nodes[i].styles & (0xFFFFFFFF ^ (3 << shift))) | (r.fields << shift))
++  nodes[i].styles = byte ((u32 nodes[i].styles & (0xFFFFFFFF ^ (3 << shift))) | (r.fields << shift))
++  if r.fields & STATE_SOURCE != 0 then {
++    let j = claim i
++    store payloads[j].bytes (16 * (st % 2)) r.source
++  } else if n.kind == Box && nodes[i].styles & 10 == 0 then releasepacket i
+   move i was (look i n) n.curve n.duration n.bounce
+   if nodes[i].moving then lively[k] = true
+@@ -1903,5 +1940,5 @@
+   let x = e.ox + float nodes[first].cur[0]
+   let y = e.oy + float nodes[first].cur[1]
+-  glyphshift x y payloads[first][0..PLACEMENT] scale
++  glyphshift x y payloads[int nodes[first].packet - 1].bytes[0..PLACEMENT] scale
+ }
+
+@@ -2311,5 +2348,5 @@
+       tr.vish = vis.y1 - vis.y0
+     }
+-    for t in 0..int nodes[i].n.textsize { tr.text[t] = payloads[i][t] }
++    for t in 0..int nodes[i].n.textsize { tr.text[t] = payloads[int nodes[i].packet - 1].bytes[t] }
+     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
+     let scroll = tr.node.flags & NODE_SCROLL != 0
+--- a/tests/latin_field.g
++++ b/tests/latin_field.g
+@@ -123,5 +123,6 @@
+   n.saidsize = says
+   assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
+-  let stored = ref scene.store.payloads[scene.store.node 0 n.id]
++  let i = scene.store.node 0 n.id
++  let stored = ref scene.store.payloads[int scene.store.nodes[i].packet - 1].bytes
+   for j in 0..bytes.len { assert stored[j] == bytes[j] }
+   n.weight = u32 (2 * std.text.variation.ONE + 1)

@@ -120,8 +120,9 @@ Warm put and delete took 31 and 12 ns per node on base, 34 and 14 on both.
 ## Reproducing the comparison
 
 Use the [payload study setup](scene-payload.md#reproduction) on
-`411434ab9`. Prepare base and zero, then duplicate each with this PR's
-`src/std/ui.g` for kit and both. Build the study makefile targets
+`411434ab9`. Prepare base and zero, then duplicate each with
+`src/std/ui.g` from `b5d63f983` for kit and both. That version predates
+the addition of modifiers to `Input`. Build the study makefile targets
 `_build/study/$v/sys.home.bin` and `_build/study/$v/tests.ui_assets.bin`.
 For native use the [program suite](../../tests/compiler/suite.py) path
 with the same source directories and roots. Run `_build/native/export

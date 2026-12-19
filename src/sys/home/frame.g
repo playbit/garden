@@ -5,9 +5,11 @@ const HOME int = -1
 
 const FILES int = -2
 const CODE int = FILES - files.BROWSERS
-const NONE int = CODE - revision.WINDOWS
+const APP int = CODE - revision.WINDOWS
+const NONE int = APP - files.VIEWS
 
-fn iscode id int -> bool = id <= CODE && id > NONE
+fn iscode id int -> bool = id <= CODE && id > APP
+fn isapp id int -> bool = id <= APP && id > NONE
 fn isbrowser id int -> bool = id <= FILES && id > CODE
 
 -- Each drawing keeps its own key across changes to the stacking order.
@@ -34,14 +36,16 @@ type Window = rec
   id int,
   inc u64,
   area Rect,
-  zoom bool
+  zoom bool,
+  collapsed bool
 
-const WINDOWS int = 65 + files.BROWSERS + files.VIEWS + revision.WINDOWS
+const WINDOWS int = 65 + files.BROWSERS + 2 * files.VIEWS + revision.WINDOWS
 
 global stack arr WINDOWS Window
 global count int
 global started bool
 global opening int = NONE
+global raising bool
 global clickedfield u64
 global clientpress bool
 global closing int = NONE
@@ -64,12 +68,25 @@ fn remove i int = {
 
 fn open id int = {
   opening = id
+  raising = false
   clientpress = false
   clickedfield = 0
   std.ui.again ()
 }
 
+-- A title press raises a collapsed window as it is. An explicit Open
+-- (including the Window menu) also reveals its contents.
+fn raise id int = {
+  open id
+  raising = true
+}
+
 fn close id int = {
+  if isapp id then {
+    launch.closing = APP - id
+    std.ui.again ()
+    return
+  }
   if iscode id && !revision.canclose id then return
   if id <= SHEET then {
     if trial.owns (SHEET - id) then return trial.discard ()
@@ -83,7 +100,10 @@ fn close id int = {
       files.offer = None
       files.status = std.fs.Ok
     }
-    if isbrowser id then updates.close (files.bywindow id)
+    if isbrowser id then {
+      finder.leave id
+      updates.close (files.bywindow id)
+    }
     closing = id
     std.ui.again ()
   }
@@ -96,6 +116,7 @@ fn zoom id int = {
 
 -- Count by slot so switching focus never renumbers like titles.
 fn label id int -> buffer 64 byte = {
+  if isapp id then return launch.windows[APP - id].title
   if iscode id then return revision.title id
   if isbrowser id then {
     let root = (files.bywindow id).place.root
@@ -130,6 +151,12 @@ fn bounds id int -> Rect = {
     let w = ui.min 1192 (width - gap * 2)
     let h = ui.min 796 available
     return area ((width - w) / 2) (BAR + (height - h) / 2) w h
+  }
+  if isapp id then {
+    let w = ui.min 444 (width - gap * 2)
+    let h = ui.min 359 available
+    let step = (APP - id) * 22
+    return fit (area ((width - w) / 2 + step) (BAR + (height - h) / 3 + step) w h)
   }
   let h = ui.min 750 available
   if iscode id then {
@@ -169,6 +196,7 @@ fn fit a Rect -> Rect = {
 }
 
 fn bring id int = {
+  if isapp id && launch.windows[APP - id].scene == 0 then return
   if id <= SHEET && files.sheets[SHEET - id].scene == 0 then return
   var next = Window { id = id, area = bounds id }
   let i = index id
@@ -182,6 +210,7 @@ fn bring id int = {
     next.inc = data.cells[c].incarnation
   }
   if count == stack.len then return
+  if !raising || id != opening then next.collapsed = false
   if zooming == id then next.zoom = !next.zoom
   stack[count] = next
   count = count + 1
@@ -193,9 +222,10 @@ fn activate scene u32 = {
   var id = int scene
   if scene != 0 then for i in 0..files.VIEWS {
     if files.sheets[i].scene == scene then id = SHEET - i
+    if launch.windows[i].scene == scene then id = APP - i
   }
   if index id >= 0 && (front () != id || opening != NONE) then {
-    open id
+    raise id
     clientpress = true
   }
 }
@@ -217,6 +247,7 @@ fn sync = {
       let c = data.cellindex w.id
       if c < 0 || data.cells[c].incarnation != w.inc || !data.cells[c].client then remove i
     }
+    if isapp w.id && launch.windows[APP - w.id].scene == 0 then remove i
     if w.id <= SHEET && files.sheets[SHEET - w.id].scene == 0 then remove i
   }
   if data.live then for c in 0..data.ncells {
@@ -241,6 +272,7 @@ fn sync = {
     }
   }
   opening = NONE
+  raising = false
   clickedfield = 0
   clientpress = false
   closing = NONE
@@ -249,10 +281,12 @@ fn sync = {
 
 fn focus id int = {
   keywish = HOMEKEYS
+  if count > 0 && stack[count - 1].collapsed then return
   if id >= 0 then {
     let c = data.cellindex id
     if c >= 0 && data.cells[c].state != data.Paused then keywish = id
   }
+  if isapp id then keywish = int launch.windows[APP - id].scene
   if id <= SHEET then keywish = int files.sheets[SHEET - id].scene
 }
 
@@ -265,10 +299,17 @@ fn remaining -> int = {
   var room = 32 + (count - here - 1) * 28
   for i in 0..files.BROWSERS {
     let id = FILES - i
-    if index id > here then room = room + 64 + files.listcost (files.bywindow id)
+    let j = index id
+    if j > here && !stack[j].collapsed then room = room + 64 + files.listcost (files.bywindow id)
   }
   if menuopen () then room = room + 12 + 3 * data.ncells
   room
+}
+
+fn collapse i int = {
+  stack[i].collapsed = !stack[i].collapsed
+  focus (front ())
+  std.ui.again ()
 }
 
 -- The compositor reports points relative to the captured control.
@@ -283,7 +324,8 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
     if ui.pressin.owner == key then {
       anchorx = ui.pressin.x
       anchory = ui.pressin.y
-      if !resize && ui.pressin.clicks == 2 then zoom stack[i].id
+      if i != count - 1 then raise stack[i].id
+      if !resize && ui.pressin.clicks % 2 == 0 then collapse i
     }
     if ui.dragin.owner == key && !stack[i].zoom then {
       let dx = ui.dragin.x - anchorx
@@ -298,7 +340,7 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
         a.x = a.x + dx
         a.y = a.y + dy
       }
-      stack[i].area = fit a
+      stack[i].area = a
       ui.dragin.owner = 0
       ui.again ()
     }
@@ -307,28 +349,40 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
   ui.leave ()
 }
 
-fn control right bool, active bool -> bool = {
-  let p = std.ui.press (if right then 3 else 1) { w = BAR, h = BAR, hover = look.HOVER, pressed = look.PRESS } {
-    art.button right active
+-- A background window folds and unfolds without coming forward.
+fn sizebutton i int, active bool = {
+  use std.ui
+  let collapsed = stack[i].collapsed
+  ui.press 3 { w = BAR, h = BAR, watch = true, hover = 0x2C80000000000000, pressed = look.PRESS } { p =>
+    let mods = if p.held || p.clicked then ui.pressmods else ui.modifiers
+    let compact = !collapsed && mods & std.scene.MOD_ALT != 0
+    art.sizebutton active compact (p.hovered || p.held)
+    if collapsed || compact then {
+      if ui.sunk == 0 && ui.pressin.owner == ui.els[ui.current].key then raise (front ())
+      if p.clicked then collapse i
+    } else if p.clicked then zoom stack[i].id
   }
-  p.clicked
 }
 
-fn titlebar i int, title str, active bool = {
+-- Shift only the fill down one device pixel, exposing the highlight
+-- along the rounded top edge. The controls keep their full hit area.
+fn titlebar i int, title str, active bool, dw f32 = {
   use std.ui
   let id = stack[i].id
-  ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
-    if control false active then close id
-    handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
+  ui.box { row = true, w = ui.FILL, h = BAR, trimw = dw, radius = 4, square = ui.BOTTOM, shadowpixels = true, shadowy = 1, shadowcolor = (if active then look.TITLE else 0) } {
+    let p = ui.press 1 { w = BAR, h = BAR, hover = look.HOVER, pressed = look.PRESS } {
+      art.closebutton active
+    }
+    if p.clicked then close id
+    handle i false { w = ui.FILL, h = BAR, padx = 4, along = ui.Center } {
       if isbrowser id && active then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
-    if control true active then zoom id
+    sizebutton i active
   }
-  ui.rect { w = ui.FILL, h = 1, color = (if active then 0x3C00361A361A361A else 0x3C00392839283928) }
 }
 
 -- Only the name itself opens the location menu. The rest of the
--- title bar still drags or, on a double click, zooms the window.
+-- title bar still drags or, on a double click, folds or unfolds the window.
 fn roottitle pane ref files.Browser, title str = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center } {
@@ -356,8 +410,8 @@ fn roottitle pane ref files.Browser, title str = {
 }
 
 fn contents id int, w int, h int = {
-  if id == HOME then browser w else if iscode id then revision.view (revision.page id) w h else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET then {
-    let scene = files.sheets[SHEET - id].scene
+  if id == HOME then browser w else if iscode id then revision.view (revision.page id) w h else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET || isapp id then {
+    let scene = if isapp id then launch.windows[APP - id].scene else files.sheets[SHEET - id].scene
     if scene != 0 then std.ui.show scene false { w = std.ui.FILL, h = std.ui.FILL }
   } else {
     let c = data.cellindex id
@@ -374,14 +428,21 @@ fn contents id int, w int, h int = {
 -- outside outline covers one pixel on every side.
 -- Lay out the client to cover the last pixel, then clip it to the
 -- exact frame. Keep the resize grip anchored to the same outer edge.
--- Gaussian deviations fitted to the 2× Figma exports (blur 54 and 21).
+-- Use the same Gaussian fit as the expanded shadows (54 to 22, 21 to
+-- 8.5) for the active collapsed shadow (33 to 13.5, spread 3).
+-- Fit just the visible bar during a drag. Refit the full frame on restore.
 fn window i int = {
   use std.ui
   let id = stack[i].id
   let active = i == count - 1
-  let a = if stack[i].zoom then area 0 BAR ui.winw (ui.winh - BAR) else fit stack[i].area
+  let collapsed = stack[i].collapsed
+  var a = if stack[i].zoom then area 0 BAR ui.winw (ui.winh - BAR) else stack[i].area
+  if collapsed then a.h = f32 BAR
+  a = fit a
   if a.h < f32 BAR || a.w < f32 (BAR * 2) then return
-  if !stack[i].zoom then stack[i].area = a
+  if !stack[i].zoom then {
+    stack[i].area = Rect { a.x, a.y, a.w, (if collapsed then stack[i].area.h else a.h) }
+  }
   let first = ui.count
   let press = ui.pressin.owner
   let keys = ui.keyn
@@ -400,18 +461,24 @@ fn window i int = {
   let h = full - panel
   let dw = f32 w - a.w
   let dh = f32 full - a.h
+  let blur = if !active then 8.5 else if collapsed then 13.5 else 22.0
+  let offset = if !active then 7.0 else if collapsed then 13.0 else 18.0
+  let opacity = if !active then 0.20 else if collapsed then 0.23 else 0.30
   ui.key (3000 + id)
   ui.box { overlay = true, w = w, h = h, gap = -h, offsetx = a.x, offsety = a.y } {
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 22.0 else 8.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = ui.half (if active then 0.30 else 0.20) << 48 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = f32 blur, shadowy = f32 offset, spread = (if active && collapsed then 3.0 else 0.0), shadowcolor = ui.half (f32 opacity) << 48 }
     ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 2, shadowx = 1, shadowy = 2, blend = std.scene.PlusDarker, shadowcolor = ui.half (if active then 0.08 else 0.05) << 48 }
     ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 1, shadowcolor = ui.half (if active then 0.50 else 0.40) << 48 }
     ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
-      if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active else titlebar i (label id) active
-      ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w h }
+      ui.box { w = w, h = BAR, trimw = dw, clip = true, radius = 4, square = ui.BOTTOM, color = (if active then look.TITLEHIGHLIGHT else look.PAPER) } {
+        if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active dw else titlebar i (label id) active dw
+      }
+      if !collapsed then ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w h }
     }
-    if !stack[i].zoom then ui.box { w = w, h = h, along = ui.End, across = ui.End } {
+    if !collapsed && !stack[i].zoom then ui.box { w = w, h = h, along = ui.End, across = ui.End } {
       handle i true { w = 12, h = 12, offsetx = -dw, offsety = -dh } { }
     }
+    if !collapsed && h > BAR then ui.rect { w = w, trimw = dw, h = 1, offsety = f32 BAR, color = (if active then look.PRESS else look.HOVER) }
   }
   if panel > 0 then trial.controls (SHEET - id) w panel a.x (a.y + f32 h - dh)
   let clicked = ui.focus
@@ -422,10 +489,10 @@ fn window i int = {
     ui.fieldbefore = previous
     if opening == id then clickedfield = clicked
   }
-  if (!active || id >= 0 || id <= SHEET) && press != 0 && opening == NONE && closing == NONE then {
+  if (!active || id >= 0 || id <= SHEET || isapp id) && press != 0 && opening == NONE && closing == NONE then {
     for j in first..ui.count {
       if ui.els[j].key == press then {
-        open id
+        raise id
         clickedfield = clicked
         break
       }
@@ -454,6 +521,7 @@ fn commands which int, id int = {
   if which == 0 then {
     if command 1 "Show Home" then open HOME
     if files.available () then if command 2 "Drawings" then open FILES
+    if isapp id && command 5 "Show Source" then revision.show launch.windows[APP - id].hash 0
     if id >= 0 && command 3 "Inspect Cell" then {
       selectcell id
       open HOME
@@ -498,7 +566,8 @@ fn commands which int, id int = {
     if command 5 "Drawings" then files.reveal pane files.DRAWINGS
     if command 6 "Desktop" then files.reveal pane files.DESKTOP
     if command 7 "Devices" then files.reveal pane files.DEVICES
-    if command 8 "Programs" then files.reveal pane files.SKETCH
+    if command 8 "Programs" then files.reveal pane files.PROGRAMS
+    if command 9 "Find a Program..." then files.reveal pane files.FIND
   } else if which == 1 then {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
@@ -520,6 +589,7 @@ fn commands which int, id int = {
       if index target >= 0 && command (30 + i) (label target) then open target
     }
     for i in 0..files.VIEWS {
+      if launch.windows[i].scene != 0 && command (40 + i) launch.windows[i].title then open (APP - i)
       if files.sheets[i].scene != 0 && command (3 + i) (files.sheetname i) then open (SHEET - i)
     }
     for i in 0..data.ncells {
@@ -560,7 +630,7 @@ fn desktop = {
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
-      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
+      if id >= 0 || isapp id then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
       if isbrowser id then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
       if isbrowser id then heading 4 "Go" id
@@ -571,5 +641,5 @@ fn desktop = {
       }
     }
   }
-  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id <= SHEET) then focus id
+  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id <= SHEET || isapp id) then focus id
 }

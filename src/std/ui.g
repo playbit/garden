@@ -1595,6 +1595,12 @@ type Key = rec
 global keyevents arr KEYS Key
 global keyn int = 0
 
+-- A click can wait behind another input until after a modifier is up.
+-- Keep the modifiers at button down through the matching release.
+global modifiers u32
+
+global pressmods u32
+
 -- A field stopped at an Enter in this description with keys after it:
 -- they are kept for its next description, which is then due.
 global waiting bool = false
@@ -3139,6 +3145,7 @@ fn readinputs = {
       if i.kind == PressInput then {
         held = i.owner
         pressin = i
+        pressmods = i.modifiers
       } else if i.kind == MoveInput then {
         if pressin.owner == i.owner then reading = false else dragin = i
         if !reading then take = take - 1
@@ -3257,6 +3264,7 @@ type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInpu
 type Input = rec
   kind InputKind,
   owner u64,
+  modifiers u32,
   key Key,
   composition opt scene.Composition,
   x f32,
@@ -3338,7 +3346,9 @@ fn message m scene.Msg = {
       scene.MsgKey => {
         let k = try decode scene.Key m
         if k.textsize > u32 k.text.len then panic "ui: key text exceeds the record\n"
-        if k.value != scene.KeyUp then enqueue { key = Key { k.code, k.logical, k.modifiers, k.gesture, k.time, k.textsize, k.text } } 1
+        if k.value == scene.KeyModifiers && modifiers != k.modifiers then changed = true
+        modifiers = k.modifiers
+        if k.value == scene.KeyDown || k.value == scene.KeyRepeat then enqueue { key = Key { k.code, k.logical, k.modifiers, k.gesture, k.time, k.textsize, k.text } } 1
       }
       scene.MsgScrolled => {
         let s = try decode scene.Scrolled m
@@ -3374,8 +3384,8 @@ fn message m scene.Msg = {
 -- The last press: on what, when by the pointer's clock, where, and how
 -- many presses in a row it was. A press within half a second of the one
 -- before, on the same element and no further than five units
--- from it, is one more of the row: a field's second press takes a
--- word and its third a paragraph.
+-- from it, is one more of the row. Keep the full count so a control
+-- can act on each pair. Fields select a paragraph from the third on.
 global lastdown u64 = 0
 
 global lasttime u64 = 0
@@ -3414,13 +3424,13 @@ fn pointer p scene.Pointer = {
     let dx = p.x - lastx
     let dy = p.y - lasty
     let near = dx >= -scene.CLICKNEAR && dx <= scene.CLICKNEAR && dy >= -scene.CLICKNEAR && dy <= scene.CLICKNEAR
-    clicks = if lastdown == owner && p.time >= lasttime && p.time - lasttime <= scene.CLICKTIME && near then min 3 (clicks + 1) else 1
+    clicks = if lastdown == owner && p.time >= lasttime && p.time - lasttime <= scene.CLICKTIME && near then clicks + 1 else 1
     lastdown = owner
     lasttime = p.time
     lastx = p.x
     lasty = p.y
     let before = inputn
-    enqueue { kind = PressInput, owner = owner, x = p.x, y = p.y, clicks = clicks } 2
+    enqueue { kind = PressInput, owner = owner, modifiers = modifiers, x = p.x, y = p.y, clicks = clicks } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h

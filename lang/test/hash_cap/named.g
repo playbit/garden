@@ -5,3 +5,7 @@
 type D = cap Display
 
 fn get = { let _, _ = channel D }
+
+type Boot = prog0
+
+fn program = { let _, _ = channel Boot }

@@ -188,21 +188,25 @@ fn reply out ref std.clipboard.Link, packet str = {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
+    use std.ui
     if composer then {
       if asked (ref draft) && panelshown && !sign_in.dialog && !sharing.modal () && editor.phase == editor.Closed && current == thread && !data.concluded current then {
-        let _ = std.ui.paste (ref draft) drafttext received
+        let _ = ui.paste (ref draft) drafttext received
       }
     } else if editor.phase == editor.Editing && asked (ref editor.field) then {
       let selected = look.max editor.field.anchor editor.field.caret - look.min editor.field.anchor editor.field.caret
-      if received.len > editor.LIMIT - editor.field.len + selected then editor.note "Paste is too large for this part." else if !std.ui.paste (ref editor.field) editor.code received then editor.note "Could not paste this text."
+      if received.len > editor.LIMIT - editor.field.len + selected then editor.note "Paste is too large for this part." else if !ui.paste (ref editor.field) editor.code received then editor.note "Could not paste this text."
     } else if sign_in.dialog && !sign_in.pending && sign_in.editing () then {
       if asked (ref sign_in.key) then sign_in.insert (ref sign_in.key) sign_in.keytext received true
       if asked (ref sign_in.email) then sign_in.insert (ref sign_in.email) sign_in.emailtext received false
       sign_in.error = sign_in.Clear
-    } else if asked (ref sharing.field) then sharing.paste received else revision.paste received false
+    } else if asked (ref sharing.field) then sharing.paste received else if frame.isbrowser (frame.front ()) then {
+      let p = finder.page (frame.front ())
+      if asked (ref p.field) then { let _ = ui.paste (ref p.field) p.input received }
+    } else revision.paste received false
     sign_in.pasting = false
     erasebytes received[0..received.len]
     trim received
-    std.ui.again ()
+    ui.again ()
   }
 }

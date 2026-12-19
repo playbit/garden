@@ -14,41 +14,46 @@ fn token g ref hash.Graph, text str = {
 
 -- Unlike the structural boot graph, code writes types inline and
 -- erases the argument of a program identity or capability.
+-- A generic argument may itself be the results of another call.
 fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
+  var stack = buffer u32
+  var depth = 0
   var id = start
-  while id != 0 && t.error.len == 0 {
+  while t.error.len == 0 && !g.overflow {
+    if id == 0 then {
+      if depth == 0 then return
+      depth = depth - 1
+      id = stack[depth]
+    }
     let x = t.items[int id]
     if x.kind == types.Alias then {
       id = x.first
       continue
     }
+    if x.kind == types.List then {
+      if x.b != 0 then depth = instance.save stack depth x.b
+      id = x.a
+      continue
+    }
     hash.put g (byte x.kind)
+    id = x.a
     match x.kind {
       types.Fixed | types.Bound => hash.wide g (u64 x.b)
-      types.Prog | types.Program => return
+      types.Prog | types.Program => id = 0
       types.Cap => {
         hash.put g (byte x.a)
-        return
+        id = 0
       }
-      types.Named | types.Function | types.Tuple | types.List | types.Variable | types.Invalid => {
-        types.fail t "unsupported type in code hash"
-        return
-      }
+      types.Tuple => hash.word g (types.count t x.a)
+      types.Named | types.Function | types.Variable | types.Invalid => types.fail t "unsupported type in code hash"
       _ => { }
     }
-    id = x.a
   }
 }
 
 fn signature g ref hash.Graph, t ref types.Table, head u32 = {
+  hash.word g (types.count t head)
   var list = head
-  var n = u32 0
-  while list != 0 {
-    n = n + 1
-    list = t.items[int list].b
-  }
-  hash.word g n
-  list = head
   while list != 0 {
     put_type g t t.items[int list].a
     list = t.items[int list].b
@@ -75,14 +80,26 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       if step.id != 0 then top = instance.save work top Step { step.id, Siblings }
       continue
     }
-    if step.visit == ArmValue then hash.word g 0
+    if step.visit == ArmValue then {
+      let arm = tree.nodes[int step.id]
+      hash.word g (boot.count tree arm.a)
+      top = instance.save work top Step { arm.b, Single }
+      continue
+    }
     if step.id == 0 then {
       hash.put g 0
       continue
     }
     let n = types.operand tree step.id
-    if step.visit == Heads then hash.put g 2
     if (step.visit == Siblings || step.visit == Heads) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if step.visit == Heads then {
+      if n.kind == parse.Name && tree.refs[int n.token] == 0 then {
+        hash.put g 0
+        token g (types.spelling tree n)
+        continue
+      }
+      hash.put g 2
+    }
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -148,7 +165,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.Arm => {
         hash.put g 30
-        top = instance.save work top Step { n.b, ArmValue }
+        top = instance.save work top Step { step.id, ArmValue }
         if n.c == 0 then hash.put g 3 else {
           if tree.nodes[int n.c].next != 0 then {
             hash.put g 4
@@ -157,8 +174,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           top = instance.save work top Step { n.c, Heads }
         }
       }
-      parse.If => {
-        hash.put g 27
+      parse.If | parse.IfLet => {
+        hash.put g (if n.kind == parse.If then 27 else 28)
         top = instance.save work top Step { n.c, Single }
         top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
@@ -231,6 +248,11 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         }
         hash.word g (boot.count tree n.b)
         if n.b != 0 then top = instance.save work top Step { n.b, Siblings }
+      }
+      parse.Multi => {
+        hash.put g 10
+        hash.word g (boot.count tree n.a)
+        top = instance.save work top Step { n.a, Siblings }
       }
       parse.Let => {
         hash.put g 36

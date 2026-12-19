@@ -77,11 +77,22 @@ Home rounds the inner layout up to whole units and clips the window
 at its exact bounds. The shadows and resize grip follow those edges.
 The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
 and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
-windows have an outline one device pixel wide. The hard shadow spreads two
+windows have an outline one device pixel wide. Active windows also have
+a one-device-pixel highlight inside the top edge. The hard shadow spreads two
 pixels and shifts one right and two down at every scale. Only the
-blurred shadow uses scene units.
+blurred shadow uses scene units. The title bar casts a translucent line
+one unit deep over the top of the content.
 
-Double-click the title or click its square to zoom and restore. The cross
+Double-click the title bar to [collapse a window](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=162-200754)
+or bring its contents back. Pressing the bar raises the window immediately.
+The collapsed bar keeps its width and can still move.
+An active collapsed window casts a shorter shadow with a three-unit spread.
+The inactive shadow stays the same.
+
+Click the square to zoom or restore the window. Hold Alt (Option on Mac)
+to change the square to a collapse button. On a collapsed window the
+square brings the contents back at their previous size and zoom. Both
+buttons work on a background window without raising it. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
 is a separate inspector action. A named drawing follows its program's
@@ -862,7 +873,8 @@ shows no source, do nothing.
 When the display changes size, Home fits the frames to it. A zoomed
 window fills the area under the menu bar. A press in a client gives it
 the keys. Home also requests the keys for the front client on launch
-and when switching windows. A dialog takes the keys while it is open.
+and when switching windows. Home keeps the keys while the front window
+is collapsed. A dialog takes the keys while it is open.
 
 **Text.** The kit defaults to an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
@@ -1337,6 +1349,58 @@ needs an immediate answer because the gateway waits for its `MsgDone`
 before serving Home again. The operation arguments and reply layouts are
 in [the G bindings](../src/std/gateway.g), [the agent protocol](../cell/agent.h)
 and [the source protocol](../cell/source.h).
+
+### Find a Program
+
+In **Programs → Find a Program**, type `tide` to find Tide clock.
+Home searches window entries on the local `main` ref and installed
+programs. Local candidates are `main` functions whose signature ends in
+`std.start.Grants`. Searching also includes test programs when you type
+a query. **Open by Hash** fetches a particular revision for inspection.
+Neither browsing nor inspecting starts a program.
+
+```mermaid
+sequenceDiagram
+    participant H as Home
+    participant S as Source
+    participant P as Preparation service
+    participant L as Starter cell
+    participant W as Tide clock
+    H->>S: Resolve tide_clock.main on main
+    S-->>H: Exact source hash H
+    H->>S: Retain H on demand and check entry
+    H->>P: Prepare H for std.start.Grants
+    alt Cancel
+        H->>H: Drop the pending reply
+    else Ready
+        P-->>H: Prepared entry
+        H->>L: Hand off prepared entry
+        L->>W: Start with a new scene channel pair
+        alt Startup succeeds
+            L-->>H: Child handle and scene endpoints
+            H->>H: Recheck space before showing the window
+        else Startup fails
+            L-->>H: Reply closes without a handle
+        end
+    end
+```
+
+**Open on Laptop** uses the selected hash even if the ref moves. Home
+checks the argument declaration before launch. The window receives only
+scene channels. It gets no file, clipboard or Vault grant. Preparation
+leaves other windows usable. Cancelling drops the pending launch, and
+a fetch already in progress may finish. A short-lived starter cell waits
+for the program to initialize. If an initializer fails, Home keeps the
+other windows running and reports the failure in Find a Program.
+
+**Show Source** opens the exact revision. **Keep Offline** retains it
+independently of opening a window.
+After a restart, choose the installed entry in Programs.
+
+Closing a standalone window ends that window program. A drawing
+continues to use the separate `OpenFile` session and view protocol.
+Tide clock reads UTC from the wall clock and draws an illustrative
+tide cycle. Its sample times are not predictions.
 
 ### Share a function and play a pin
 

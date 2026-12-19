@@ -856,6 +856,7 @@ differ "globals: two full names" "$(code_of hash_move_a g1.count)" "$(code_of ha
 differ "named: text of app.main" "$(text_of hash_named_a app.main)" "$(text_of hash_named_b app.main)"
 same "named: code of app.main" "$(code_of hash_named_a app.main)" "$(code_of hash_named_b app.main)"
 same "named: code of app.Node" "$(code_of hash_named_a app.Node)" "$(code_of hash_named_b app.Node)"
+same "named: program without input" "$(code_of hash_cap named.program)" "$(code_of hash_cap plain.program)"
 same "named: a capability's kind" "$(code_of hash_cap named.get)" "$(code_of hash_cap plain.get)"
 differ "named: another capability's kind" "$(code_of hash_cap named.get)" "$(code_of hash_cap any.get)"
 same "named: code of scene.Msg" "$(code_of hash_named_a scene.Msg)" \

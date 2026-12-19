@@ -1,0 +1,124 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -66,4 +66,30 @@
+ global payloads arr 28672 Payload
+ global counts arr 7 int
++global peak arr 7 int
++global highest arr 7 int
++
++-- Separate diagnostic build only. Check both directions without
++-- touching unused payload slots. Count dormant crops, too.
++fn occupancy = {
++  for k in 0..nodes.len / NODES {
++    var glyphs = 0
++    var boxes = 0
++    var used = 0
++    for i in k * NODES..(k + 1) * NODES {
++      if nodes[i].used then used = used + 1
++      let glyph = nodes[i].used && nodes[i].n.kind == GlyphRun
++      let box = nodes[i].used && nodes[i].n.kind == Box && nodes[i].styles & 10 != 0
++      if glyph then glyphs = glyphs + 1
++      if box then boxes = boxes + 1
++      assert (nodes[i].packet != 0) == (glyph || box)
++      if glyph || box then {
++        let j = int nodes[i].packet - 1
++        assert j >= k * NODES && j < k * NODES + counts[k] && int payloads[j].owner == i
++      }
++    }
++    assert glyphs + boxes == counts[k]
++    print "occupancy " k " nodes " used " runs " glyphs " crops " boxes " peak " peak[k] " highest payload id " highest[k] "\n"
++  }
++}
+
+ fn claim i int -> int = {
+@@ -73,4 +99,6 @@
+   let j = k * NODES + counts[k]
+   counts[k] = counts[k] + 1
++  if counts[k] > peak[k] then peak[k] = counts[k]
++  if i % NODES + 1 > highest[k] then highest[k] = i % NODES + 1
+   payloads[j].owner = u16 i
+   nodes[i].packet = u16 (j + 1)
+--- a/sys/desktop.g
++++ b/sys/desktop.g
+@@ -1486,3 +1486,4 @@
+   add compositeus took
++  if store.composited <= REPORTED then store.occupancy ()
+   if store.composited <= REPORTED then print "compositor: frame " store.composited " composited in " took " us\n"
+ }
+--- a/tests/scene_dense.g
++++ b/tests/scene_dense.g
+@@ -20,4 +20,5 @@
+   for j in 0..rounds { scene_payload.snapshot (j % 2) store.SCENES }
+   let end = cpuTicks ()
++  store.occupancy ()
+   print "payload count " count " top " top " stride " stride " put ns " ((made - start) * 1000000000 / cpuHz () / count / store.SCENES) " place us " ((end - begin) * 1000000 / cpuHz () / rounds) "\n"
+   for k in 0..store.SCENES { store.clearnodes k }
+@@ -66,4 +67,5 @@
+   }
+   let swapped = cpuTicks ()
++  store.occupancy ()
+   scene_payload.snapshot 0 1
+   for i in 0..2 {
+@@ -85,4 +87,5 @@
+   }
+   let after = cpuTicks ()
++  store.occupancy ()
+   print "payload ns replace tail swap crop-pair " ((replaced - start) * 1000000000 / cpuHz () / rounds) " " ((tail - replaced) * 1000000000 / cpuHz () / rounds) " " ((swapped - tail) * 1000000000 / cpuHz () / rounds) " " ((after - before) * 1000000000 / cpuHz () / rounds) "\n"
+   -- Move the box over a deleted glyph. A refused crop can't displace
+@@ -92,4 +95,5 @@
+   crop.source[0] = 1
+   assert store.state 0 crop == scene.NoReason
++  store.occupancy ()
+   assert store.delete 0 2
+   crop.source[0] = 4
+@@ -133,4 +137,5 @@
+   }
+   for f in 0..2 { scene_payload.snapshot f store.SCENES }
++  store.occupancy ()
+   print "payload lists full\n"
+   for k in 0..store.SCENES { store.clearnodes k }
+@@ -149,4 +154,5 @@
+   std.text.fontinit ()
+   for k in 0..store.SCENES { store.make k }
++  store.occupancy ()
+   print "payload empty\n"
+   spread 1 1 1
+@@ -156,6 +162,8 @@
+   churn ()
+   spread 4096 4096 1
++  store.occupancy ()
+   print "payload cleared\n"
+   canvases ()
++  store.occupancy ()
+   print "payload dense ok\n"
+ }
+--- a/tests/scene_sweep.g
++++ b/tests/scene_sweep.g
+@@ -7,7 +7,9 @@
+   var n = tests.scene_dense.glyph ()
+   let bytes = arr 256 byte
++  store.occupancy ()
+   print "payload empty\n"
+   n.id = u32 store.NODES
+   assert store.put 6 n bytes 0 scene.NoReason == scene.NoReason
++  store.occupancy ()
+   print "payload high\n"
+   assert store.delete 6 n.id
+@@ -21,4 +23,5 @@
+   }
+   let end = cpuTicks ()
++  store.occupancy ()
+   print "payload swept ns per pair " ((end - start) * 1000000000 / cpuHz () / store.NODES / store.SCENES) "\n"
+   -- All the ids of one scene can also hold two crops each. Remove
+@@ -43,4 +46,5 @@
+     crop.source[0] = 2
+   }
++  store.occupancy ()
+   print "payload crops full\n"
+   for j in 0..store.NODES {
+@@ -54,4 +58,5 @@
+     assert (store.shown j).source[0] == 0
+   }
++  store.occupancy ()
+   print "payload sweep ok\n"
+ }
