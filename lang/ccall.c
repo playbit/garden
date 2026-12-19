@@ -51,7 +51,12 @@ static uint32_t args_emit(
         if (at(em, a)->kind != N_BLOCK) {
             type_refused(em, pt);
             xas(em, a, pt, v);
-            temp_init(em, pt, v, args[count]);
+            /* After a diverging argument the call is unreachable. The
+             * argument still needs a typed name, but has no value. */
+            if (ntype(em, a) == TY_NEVER)
+                temp_new(em, pt, args[count]);
+            else
+                temp_init(em, pt, v, args[count]);
             if (tinfo_get(em->st, pt, 0)->tuple_parts) {
                 local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
             }

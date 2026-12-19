@@ -16,7 +16,13 @@ fn first xs ref arr 3 Item -> ref Item = ref xs[0]
 global log buffer int
 fn logref -> ref buffer int = ref log
 fn add xs ref buffer int = { push xs 5 }
+fn nested x opt opt ref int = { }
+fn divergent c bool = {
+  if c then nested (loop { })
+  bump (if c then { return } else { return })
+}
 fn main = {
+  divergent false
   var x = 1
   bump x
   var items = arr 3 Item

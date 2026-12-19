@@ -436,9 +436,20 @@ static uint32_t call_fn(
     uint32_t r = call_result(ck, sig, bindings, expected, name);
     ck->var_def = saved_var_def;
     for (uint32_t k = 0; k < ck->defs[d].nvars; k++) {
-        if (bindings[k] == 0 || bindings[k] == TY_ERR) {
-            ok = 0; /* reported: nothing to instantiate */
+        if (bindings[k] == 0 && ok && r != TY_ERR) {
+            /* A diverging argument fits any parameter but binds nothing. */
+            uint32_t tok = ck->defs[d].vars[k];
+            check_error(
+                ck,
+                11,
+                "Generic",
+                "%.*s is not determined by the arguments",
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+            return TY_ERR;
         }
+        if (bindings[k] == 0 || bindings[k] == TY_ERR)
+            ok = 0; /* reported: nothing to instantiate */
     }
     if (!ok) {
         return r;

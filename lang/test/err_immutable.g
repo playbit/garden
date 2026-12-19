@@ -22,8 +22,5 @@ fn m2 = { let x = 1; maybe x; }
 fn nested p opt opt ref T = { }
 fn m3 x int = nested x
 fn writable = { var x = 1; nested x; }
-fn take x opt opt ref int = { }
-fn both c bool = take (if c then { return } else { return })
-fn divergent = take (loop { })
 fn received rx rchan Item = { for item in rx { item.id = 1 } }
 fn range = { for var i in 0..1 { assert i == 0 } }
