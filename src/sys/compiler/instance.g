@@ -1299,6 +1299,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
 type Local = rec
   ty u32,
   token u32,
+  block u16,
   mutable bool,
   used bool
 
@@ -1339,7 +1340,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
     }
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
-  Local { ty, token, mutable, blank || tree.input.tokens[int token].kind == lex.Lbrace }
+  Local { ty, token, 0, mutable, blank || tree.input.tokens[int token].kind == lex.Lbrace }
 }
 
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
@@ -1847,11 +1848,20 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, pla
 fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse.Node, locals ref arr resolve.LOCALS Local, ordinals ref arr 26 u32 -> int = {
   var formal = decl.a
   var count = 0
+  var blocks = 0
   var param = t.items[int fnc.signature].a
   while param != 0 {
     let item = t.items[int param]
     let p = tree.nodes[int formal]
     locals[count] = declare t tree locals[0..count] 0 p.token item.a false
+    if (outer t item.a).kind == types.Function then {
+      if blocks == fnc.blocks.len then {
+        types.fail t "more than 4 block parameters"
+        return 0
+      }
+      locals[count].block = fnc.blocks[blocks]
+      blocks = blocks + 1
+    }
     formal = p.next
     count = count + 1
     param = item.b
@@ -2001,7 +2011,7 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
 -- The caller keeps the written block and its captures.
 -- A function-typed parameter of an uncalled literal has a
 -- signature to check but no block bound to it.
-fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, owner Function = {
+fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local = {
   let index = local_slot tree scope tree.nodes[int n.a]
   if index < 0 || (outer t scope[index].ty).kind != types.Function then {
     types.fail t "expected a function parameter"
@@ -2009,11 +2019,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].used = true
   frame.local_call = true
-  if owner.blocks[0] != 0 && index < int (types.count t t.items[int owner.signature].a) then {
-    var block = 0
-    for i in 0..index { if (outer t scope[i].ty).kind == types.Function then block = block + 1 }
-    frame.call.vertex = u32 owner.blocks[block]
-  }
+  frame.call.vertex = u32 scope[index].block
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -2558,7 +2564,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
             if head.kind == parse.Name && token > 0x80000000 then {
-              local_call t tree frame n locals[0..count] fnc
+              local_call t tree frame n locals[0..count]
             } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0

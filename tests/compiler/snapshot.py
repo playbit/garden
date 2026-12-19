@@ -2105,6 +2105,15 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    # A generic parameter may acquire a function type at specialization.
+    fake = b"\x01fn fake -> (fn) = loop { }\n"
+    factory = group(member(b"fake", fake))
+    helper = b"\x01fn take x T, a (fn), b (fn), c (fn), d (fn) = d ()\n"
+    callee = group(member(b"take", helper))
+    source = b"\x01fn main = @take (@fake ()) { } { } { } { }\n"
+    entry = group(member(b"main", source, (b"fake", digest(factory)), (b"take", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper, factory, fake)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "more than 4 block parameters")
     draft = b"\x01fn draft = { }\n"
     target = group(member(b"draft", draft))
     for count in (16384, 16385):
