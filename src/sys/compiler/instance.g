@@ -624,8 +624,13 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
 fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32, negative bool -> u32 = {
   var target = expected
   let hint = outer t target
-  if hint.kind == types.Optional then target = hint.a
+  if hint.kind == types.Optional || hint.kind == types.IntOperand then target = hint.a
   let kind = (outer t target).kind
+  if n.kind == parse.Decimal then {
+    if hint.kind == types.IntOperand || !numeric kind then return types.intern t types.Float 0 0
+    if kind != types.Float && kind != types.F32 then types.fail t "decimal needs a floating point type"
+    return target
+  }
   var limit = fold.maximum kind
   if kind == types.Float || kind == types.F32 then limit = 0xffffffffffffffff else if limit == 0 then {
     target = types.intern t types.Int 0 0
@@ -900,7 +905,24 @@ fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Flo
 fn hint t ref types.Table, expected u32 -> u32 = {
   let x = outer t expected
   if x.kind == types.Optional && t.items[int x.a].kind == types.Alias && numeric (outer t x.a).kind then return x.a
-  if numeric x.kind then expected else u32 0
+  if numeric x.kind || x.kind == types.IntOperand then expected else u32 0
+}
+
+-- A conversion types integer literals with its destination, leaving
+-- decimals floating and giving a typed arm priority over the hint.
+fn arm_hint t ref types.Table, context u32, prior u32 -> u32 = {
+  let k = t.items[int prior].kind
+  if prior == 0 || k == types.Never || k == types.Unit then return context
+  if context == 0 || t.items[int context].kind == types.IntOperand then prior else context
+}
+
+fn convertible t ref types.Table, tree ref types.Source, target u32, value u32 -> bool = {
+  var x = outer t value
+  if numeric x.kind then return true
+  if x.kind == types.Packed then x = outer t x.a
+  if x.kind != types.Named then return false
+  let body = tree.nodes[int tree.nodes[int x.a].a]
+  body.kind == parse.Enumeration && body.b != 0 && types.scalar (types.spelling tree tree.nodes[int body.b]) == t.items[int target].kind
 }
 
 fn span t ref types.Table, ty u32 -> u32 = {
@@ -1220,10 +1242,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           if n.a != 0 then {
             let ty, _ = quantity t tree n
             value = ty
-          } else if n.kind == parse.Integer then {
+          } else {
             value = literal t tree n context false
             all_literal = true
-          } else types.fail t "unsupported decimal literal"
+          }
         }
         parse.Unary => {
           if tree.input.tokens[int n.token].kind == lex.Bang then {
@@ -1233,7 +1255,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
           let inner, negative = resolve.signed_atom tree.nodes tree.input frame.node
-          if inner.kind != parse.Integer || inner.a != 0 then {
+          if inner.kind != parse.Integer && inner.kind != parse.Decimal || inner.a != 0 then {
             depth = save stack depth frame
             context = hint t context
             id = n.a
@@ -1308,6 +1330,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               let member = fold.declaration tree tree.nodes[int n.b]
               calls[int frame.node] = program q t tree s member
             }
+          } else if head.kind == parse.Name && token == 0 && numeric (types.scalar word) then {
+            if n.b == 0 || tree.nodes[int n.b].next != 0 then {
+              types.fail t "conversion takes one argument"
+              return
+            }
+            let kind = types.scalar word
+            frame.expected = types.intern t kind 0 0
+            context = if fold.maximum kind != 0 then types.intern t types.IntOperand frame.expected 0 else frame.expected
+            id = n.b
+            depth = save stack depth frame
+            continue
           } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
@@ -1350,7 +1383,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               frame.call.signature = types.declared t tree callee
               frame.call.arity = t.variables.len
             }
-            frame.expected = context
+            frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
             frame.arg = n.b
             frame.param = t.items[int frame.call.signature].a
             depth = save stack depth frame
@@ -1529,8 +1562,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             frame.arg = 0
             frame.fields = value
             frame.literal = all_literal
-            context = frame.param
-            if context == 0 && t.items[int value].kind != types.Never && t.items[int value].kind != types.Unit then context = value
+            context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
             depth = save stack depth frame
@@ -1581,8 +1613,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         if frame.arg != 0 then {
           id = tree.nodes[int frame.arg].b
-          context = frame.param
-          if context == 0 && t.items[int frame.fields].kind != types.Never then context = frame.fields
+          context = arm_hint t frame.param frame.fields
           frame.expected = context
           reading = frame.read
           depth = save stack depth frame
@@ -1750,6 +1781,12 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
       }
       parse.Call => {
+        if frame.call.signature == 0 && frame.expected != 0 then {
+          if !convertible t tree frame.expected value then types.fail t "expected a number or matching enum tag"
+          access = Access { }
+          value = frame.expected
+          continue
+        }
         if frame.call.signature == 0 then {
           if value != 0 then {
             let arg = tree.nodes[int frame.arg]

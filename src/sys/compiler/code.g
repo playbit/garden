@@ -123,9 +123,12 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             put_type g t ty
           }
           hash.wide g (if v.negative == 0 then v.magnitude else 0xffffffffffffffff - v.magnitude + 1)
+        } else if n.kind == parse.Decimal then {
+          hash.put g 3
+          token g (types.spelling tree n)
         } else {
           let v, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
-          if !ok || n.kind != parse.Integer then types.fail t "invalid integer in code hash"
+          if !ok then types.fail t "invalid integer in code hash"
           hash.put g 2
           hash.wide g v
         }
