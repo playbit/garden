@@ -746,9 +746,14 @@ static uint32_t prog_fn(struct checker* ck, uint32_t args) {
 /* The last argument of a checked std.instance.start is ref opt T.
  * Both the code hash and the emitted interface check depend on T. */
 uint32_t start_arg(const struct checker* ck, uint32_t args) {
-    while (at(ck, args)->next)
-        args = at(ck, args)->next;
-    uint32_t t = ck->ntype[args];
+    uint32_t last = args;
+    while (at(ck, last)->next)
+        last = at(ck, last)->next;
+    uint32_t t = ck->ntype[last];
+    /* Only start_program can still bind T if its final argument never
+     * returns. Its third argument is ref cap prog T. */
+    if (t == TY_NEVER)
+        t = ck->ntype[at(ck, at(ck, args)->next)->next];
     if (ck->types[t].kind == TY_REF)
         t = ck->types[t].a;
     return ck->types[t].a;
