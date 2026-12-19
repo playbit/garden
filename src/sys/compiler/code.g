@@ -392,6 +392,19 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, index int = 
   } else types.fail t "unsupported constant in code hash"
 }
 
+-- Install this instance's exceptions for one body and then restore
+-- the common decisions for the next instance, in any traversal order.
+fn swap_fields f instance.Function, slots view u32 = {
+  var i = int f.first_field
+  while i < int f.end_field {
+    let node = int slots[i]
+    let saved = slots[node]
+    slots[node] = slots[i + 1]
+    slots[i + 1] = saved
+    i = i + 2
+  }
+}
+
 -- Queue only the selected targets. A nominal instance that an
 -- erased call bypasses consumes no hash bytes or graph edges.
 -- The hash covers every rooted concrete printer even when a
@@ -420,11 +433,6 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
       boot.named g t tree t.items[int (id - NAMED)] fields[0..0]
     } else if id >= globals then data g t tree (int (id - globals)) else {
       let f = q.functions[int (id - FUNCTIONS) - 1]
-      var field = int f.first_field
-      while field < int f.end_field {
-        slots[int slots[field]] = slots[field + 1]
-        field = field + 2
-      }
       for j in f.first..f.end {
         let edge = sites[j]
         if edge.node == 0 then continue
@@ -439,7 +447,9 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         }
         slots[int edge.node] = target
       }
+      swap_fields f slots
       write g t tree f slots printers[0..printers.len] globals fields
+      swap_fields f slots
     }
     hash.finish g id
     let n = g.nodes[int id]

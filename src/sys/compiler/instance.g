@@ -10,6 +10,7 @@ type Function = rec
   end int,
   first_field u32,
   end_field u32,
+  previous u32,
   color byte,
   live bool,
   next u32
@@ -18,6 +19,7 @@ const BUCKETS int = 4096
 
 type Queue = rec
   clock u32,
+  used int,
   cursor int,
   buckets arr BUCKETS u32,
   functions buffer Function
@@ -606,6 +608,22 @@ fn read_type t ref types.Table, ty u32 -> u32 = {
     return types.intern t types.Optional elem 0
   }
   ty
+}
+
+-- A generic x.len can select a record field or a collection length.
+-- Keep the first decision in the syntax slot. Only differing instances
+-- need an override, even when many aliases reach a large body.
+fn selection q ref Queue, t ref types.Table, tree ref types.Source, calls ref buffer u32, node u32, value u32 = {
+  if calls.len == 0 then return
+  let common = calls[int node]
+  if common == 0 then calls[int node] = value else if common != value then {
+    if q.used - tree.nodes.len == 2 * lex.MAX then {
+      types.fail t "too many field selections"
+      return
+    }
+    q.used = save calls q.used node
+    q.used = save calls q.used value
+  }
 }
 
 -- Positions are one-based. Zero is an unchecked expression.
@@ -1475,9 +1493,6 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- a supplied slice context makes a range read-only.
 -- A view can make this element writable without giving
 -- a later, read-only element a binding at its root.
--- A generic x.len can select a record field or the length
--- of a collection. Append the node and position after the
--- shared syntax slots until we know which instances survive.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -2064,16 +2079,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         let ty, position = field t tree value (types.spelling tree n) access
         value = ty
-        if calls.len != 0 then {
-          if fnc.arity == 0 then calls[int frame.node] = position else {
-            if calls.len - tree.nodes.len == 2 * lex.MAX then {
-              types.fail t "too many field selections"
-              return
-            }
-            push calls frame.node
-            push calls position
-          }
-        }
+        selection q t tree calls frame.node position
         if place == Immutable && narrowed != 0 && (outer t value).kind == types.Optional then {
           value = refined tree facts[0..narrowed] frame.node value
         }
@@ -2427,9 +2433,37 @@ fn constants q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.B
   }
 }
 
+-- Aliases can repeat an entire set of overrides before erasure.
+-- The declaration slot links only distinct runs for this body.
+-- Reuse the scratch tail when an earlier run matches.
+fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int = {
+  if start == q.used then return
+  let count = q.used - start
+  var prior = calls[decl]
+  while prior != 0 {
+    let f = q.functions[int prior - 1]
+    if int (f.end_field - f.first_field) == count then {
+      var i = 0
+      while i < count && calls[int f.first_field + i] == calls[start + i] { i = i + 1 }
+      if i == count then {
+        q.functions[index].first_field = f.first_field
+        q.functions[index].end_field = f.end_field
+        q.used = start
+        return
+      }
+    }
+    prior = f.previous
+  }
+  q.functions[index].first_field = u32 start
+  q.functions[index].end_field = u32 q.used
+  q.functions[index].previous = calls[decl]
+  calls[decl] = u32 (index + 1)
+}
+
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
+  q.used = calls.len
   var i = 0
   var cursor = 0
   while t.error.len == 0 {
@@ -2442,10 +2476,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     let f = q.functions[i]
     q.functions[i].first = sites.len
-    q.functions[i].first_field = u32 calls.len
+    let start_field = q.used
     body q t tree f b s sites calls pins None
     q.functions[i].end = sites.len
-    q.functions[i].end_field = u32 calls.len
+    selections q calls (int tree.definitions[int f.member].node) i start_field
     i = i + 1
   }
   constants q t tree b s sites calls pins
