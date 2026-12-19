@@ -59,7 +59,7 @@ slot into another launch. Removing the separate ordinary-start flag
 lets the record fit in 296 bytes. The 64 records use 18,944 bytes,
 3,712 bytes less than the original two tables. The desktop replay
 array still uses 17,920 bytes. The flat init image went from 176,528
-to 176,120 bytes. Bedrock went from 422,152 to 422,168 bytes with
+to 176,056 bytes. Bedrock went from 422,152 to 422,168 bytes with
 the legacy forwarding change. The timing samples above belong to
 the comparison builds.
 
@@ -69,7 +69,9 @@ After `gmake`, run `python3 tests/start/check.py`. The permanent
 [fixture](../../tests/start/init.c) strengthens the ordering check by
 returning 7 before READY and 9 after it. The first notice survives
 the private compiler preface. Both complete before init reads either
-global report. The [desktop test](../../tests/desktop-start.py)
+global report. With a display stop requested, the fixture checks both
+a clean exit and an actual stop. The [desktop test](../../tests/desktop-start.py)
 stops one paused client between display attempts and checks that a
-client lost with the scene reopens on its previous state. These tests run the production path. The experimental take
-encoding is local to the comparison.
+client lost with the scene reopens on its previous state. These tests
+run the production path. The experimental take encoding is local to
+the comparison.

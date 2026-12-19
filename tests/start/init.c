@@ -604,6 +604,26 @@ static void completions(void) {
     ended(unwired, SYS_EXIT_STOPPED, false, true);
     drop(tx);
     cell_assert(!live_count);
+    /* Model a stop accepted during reaping, after the client chose exit 0.
+     * Compare with a client actually stopped by display retirement. */
+    pair_or_fail(&tx, &rx);
+    struct cell* closing = launch(SYS_CELL_DISCARD, rx, 0);
+    closing->client = 1;
+    closing->replacing = STOP_FOR_DISPLAY;
+    desktop_count = 1;
+    ended(closing, 0, true, true);
+    cell_assert(desktop_count == 1);
+    drop(tx);
+    desktop_count = 0;
+    pair_or_fail(&tx, &rx);
+    struct cell* client = launch(0, rx, 0);
+    client->client = 1;
+    struct cell display_cell = { .index = 1 };
+    retire_desktop(&display_cell);
+    cell_assert(desktop_count == 1);
+    ended(client, SYS_EXIT_STOPPED, false, true);
+    cell_assert(desktop_count == 2 && !live_count);
+    drop(tx);
     SAY("start: successor collected first, failed wiring collected\n");
 }
 

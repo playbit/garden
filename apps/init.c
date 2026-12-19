@@ -127,6 +127,8 @@ struct launch {
     char                 name[SYS_BOOT_PATH_MAX];
 };
 
+enum { STOP_FOR_LABEL = 1, STOP_FOR_DISPLAY };
+
 struct cell {
     struct launch launch;     /* the exact binary and label for a desktop restart */
     bool          displaced;  /* no longer a control target */
@@ -3857,8 +3859,8 @@ static int64_t retire_label(
     }
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
-        if (c->handle && !memcmp(c->launch.name, name, SYS_BOOT_PATH_MAX))
-            c->replacing |= stop_launch(c) == 0;
+        if (c->handle && !memcmp(c->launch.name, name, SYS_BOOT_PATH_MAX) && stop_launch(c) == 0)
+            c->replacing = STOP_FOR_LABEL;
     }
     uint64_t until = cell_ticks() + 5 * cell_ticks_per_second();
     while (live_label(name)) {
@@ -6214,7 +6216,8 @@ static void remember_client(const struct cell* c) {
 }
 
 static void retire_desktop(struct cell* comp) {
-    if (awaiting_frame || (desktop_count && !system_root.replies)) {
+    /* A saved client may precede G's request. Never replace a partial replay. */
+    if (awaiting_frame || desktop_next || (desktop_count && !system_root.replies)) {
         SAY("init: the replacement compositor failed during startup\n");
         leave(1);
     }
@@ -6225,10 +6228,8 @@ static void retire_desktop(struct cell* comp) {
         desktop_count = 1;
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
-        if (c->client && stop_launch(c) == 0) {
-            c->replacing = true;
-            remember_client(c);
-        }
+        if (c->client && stop_launch(c) == 0)
+            c->replacing = STOP_FOR_DISPLAY;
     }
     drop(to_display);
     to_display = 0;
@@ -6574,15 +6575,17 @@ static void completed(struct cell* c, struct sys_ended end) {
     } else if (is_display && (awaiting_frame || desktop_count)) {
         leave(1);
     }
-    if (c->client && end.code == SYS_EXIT_FAULTED && !c->replacing
-        && ((!to_display && desktop_count)
-            || (system_root.attempt && to_display && !attempt_live(false))))
-    {
-        remember_client(c);
-        recovering = 1;
+    if (c->client) {
+        /* A stop can be accepted while Bedrock is reaping a clean exit.
+         * Only the result tells us whether we actually stopped this client. */
+        bool stopped = c->replacing == STOP_FOR_DISPLAY && end.code == SYS_EXIT_STOPPED;
+        bool lost = end.code == SYS_EXIT_FAULTED && c->replacing != STOP_FOR_LABEL
+                 && ((!to_display && desktop_count)
+                     || (system_root.attempt && to_display && !attempt_live(false)));
+        if (stopped || lost)
+            remember_client(c);
+        recovering = lost || (desktop_count && !to_display);
     }
-    if (desktop_count && !to_display && c->client)
-        recovering = 1;
     garbage |= c->launch.object != 0; /* its binary may be no root now */
     live_count--;
     int            replace_fs = role == ROLE_FS;
@@ -6606,7 +6609,7 @@ static void completed(struct cell* c, struct sys_ended end) {
     {
         first_code = end.code < 0 ? 1 : end.code;
     }
-    if (c->client && to_display != 0 && !recovering) {
+    if (c->client && !c->displaced && to_display != 0 && !recovering) {
         tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
     }
     if (c->gpu_client && to_gpu != 0) {
@@ -6814,11 +6817,8 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
     struct cell* prior = cell_of(r);
     /* The scene still identifies GONE by slot. Reuse proves teardown,
      * so retire that attachment before publishing the next CLIENT. */
-    if (prior && prior->client) {
-        if (to_display)
-            tell_or_say(to_display, SYS_BOOT_GONE, r, NULL);
-        prior->client = 0;
-    }
+    if (prior && prior->client && to_display)
+        tell_or_say(to_display, SYS_BOOT_GONE, r, NULL);
     struct cell* c = cell_add(r, &made);
     if (c == NULL) {
         fail("bug: no record for a started cell after start_prepare found one");
