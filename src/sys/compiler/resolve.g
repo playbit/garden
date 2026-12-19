@@ -391,13 +391,29 @@ fn infer_result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref
 
 -- A divergent optional payload can leave a letter unbound. Resume
 -- within the tuple before moving to later returns and callbacks.
-type Retry = rec node u32, position u32
+-- Keep the block and its return cursor together. A zero exit is
+-- the tail expression. A zero position marks an ordinary argument.
+type Retry = rec
+  node u32,
+  field u32,
+  exit_id u32,
+  position u32
+
+fn initializers p ref parse.Parser, input ref parse.Input, decl parse.Node, site parse.Node -> u32 = {
+  let body = p.nodes[int decl.a]
+  if body.kind != parse.Enumeration then return body.a
+  let variant = named p.nodes[0..p.nodes.len] input body.a (parse.spelling input (int site.token))
+  p.nodes[int variant].a
+}
 
 -- Resolve one letter at a time. A construction infers it from the
 -- first producing initializer, even when we are looking at a different
 -- variant. Follow the same element or type parameter on that value.
 -- Ordinary arguments bind letters before any block, even when
 -- written last. Only an unbound letter needs the block's result.
+-- Like finish_call, use the result context only after all the
+-- arguments failed to bind this letter. A callback's inputs
+-- must already be known when that callback is checked.
 fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, application_id u32, word str, resume_at Retry, selectors ref buffer u32, depth int -> u32, int, Retry = {
   var site = invocation p.nodes[0..p.nodes.len] p.nodes[int application_id]
   if site.kind == parse.Block then {
@@ -420,21 +436,14 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
     }
     return 0, depth, Retry { }
   }
-  var fields = decl.a
-  var init = site.b
-  if decl.kind != parse.Function then {
-    let body = p.nodes[int decl.a]
-    fields = body.a
-    if body.kind == parse.Enumeration then {
-      let variant = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int site.token))
-      fields = p.nodes[int variant].a
-    }
-    init = site.a
-  }
+  let fields = if decl.kind == parse.Function then decl.a else initializers p input decl site
+  var init = if decl.kind == parse.Function then site.b else site.a
+  let expected = if p.nodes[int application_id].kind == parse.Call && decl.kind == parse.Function && decl.b != 0 && p.nodes[int decl.b].next == 0 then r.refs[input.tokens.len + int head.token] else u32 0
   var field = fields
-  var blocks = false
+  let resuming = resume_at.position != 0
+  var blocks = resuming
   var ready = resume_at.node == 0
-  while init != 0 {
+  while !resuming && init != 0 {
     let current = init
     let item = p.nodes[int init]
     if item.kind == parse.Named then field = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int item.token))
@@ -456,29 +465,28 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
     if source != 0 then {
       let ty = p.nodes[int id]
       let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
-      return source, top, if optional && (init != 0 || blocks) then Retry { current, 0 } else Retry { }
+      return source, top, if optional && (init != 0 || blocks || expected != 0) then Retry { node = current } else Retry { }
     }
   }
   if blocks then {
-    field = fields
-    init = site.b
+    field = if resuming then resume_at.field else fields
+    init = if resuming then resume_at.node else site.b
     while init != 0 && init != application_id && field != 0 {
       let arg = p.nodes[int init]
       if arg.kind == parse.Block then {
         let tag = r.refs[input.tokens.len + int arg.token]
         if tag >= 0x80000000 then {
           let block = r.blocks[int (tag & 0x7fffffff)]
-          var exit_id = block.first
+          var exit_id = if init == resume_at.node then resume_at.exit_id else block.first
+          var skip = if init == resume_at.node then resume_at.position else u32 0
           loop {
-            let current = if exit_id == 0 then init else exit_id
             let value = if exit_id == 0 then init else p.nodes[int exit_id].a
-            if !ready then ready = current == resume_at.node
-            if ready && supplies p value then {
-              let skip = if current == resume_at.node then resume_at.position else u32 0
+            if supplies p value then {
               let source, top, retry = infer_result r b s p input p.nodes[int field].a word value skip selectors depth
-              if source != 0 then return source, top, if retry != 0 then Retry { current, retry } else Retry { }
+              if source != 0 then return source, top, if retry != 0 then Retry { init, field, exit_id, retry } else Retry { }
             }
             if exit_id == 0 then break
+            skip = 0
             exit_id = r.refs[input.tokens.len + int p.nodes[int exit_id].token]
           }
         }
@@ -486,6 +494,10 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
       field = p.nodes[int field].next
       init = arg.next
     }
+  }
+  if expected != 0 then {
+    let source, top = infer b s p input decl.b word expected selectors depth
+    return source, top, Retry { }
   }
   0, depth, Retry { }
 }
@@ -724,7 +736,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
     }
     match n.kind {
-      parse.Boolean => return types.Bool
+      parse.Boolean | parse.Assert => return types.Bool
       parse.Integer | parse.Decimal => {
         if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
         id = n.a
@@ -1489,6 +1501,42 @@ fn components r ref Scope, p ref parse.Parser, input ref parse.Input, value u32 
   if n.kind == parse.Multi then n.a else 0
 }
 
+-- The second token slot is the origin of a local. For a named
+-- function call it can instead point to the expected result type
+-- or the assignment target supplying it.
+fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, expected u32 = {
+  if expected == 0 then return
+  var n = p.nodes[int value]
+  while n.kind == parse.Block {
+    n = p.nodes[int n.b]
+    while n.next != 0 { n = p.nodes[int n.next] }
+  }
+  if n.kind == parse.Call then {
+    let head = p.nodes[int n.a]
+    if head.kind == parse.Name || head.kind == parse.Field then r.refs[input.tokens.len + int head.token] = expected
+  }
+}
+
+fn expect_fields r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node = {
+  let member = declaration b s p input n
+  if member == 0 then return
+  let decl = p.nodes[int s.definitions[int member - 1].node]
+  if decl.kind != parse.Type then return
+  let fields = initializers p input decl n
+  var field = fields
+  var arg = n.a
+  while arg != 0 {
+    let item = p.nodes[int arg]
+    if item.kind == parse.Named then field = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int item.token))
+    if field == 0 then break
+    let ty = p.nodes[int field].a
+    let value = if item.kind == parse.Named then item.a else arg
+    if !mentions p input ty "" false then expect r p input value ty
+    field = p.nodes[int field].next
+    arg = item.next
+  }
+}
+
 -- Use a work stack so prefix chains and long statement lists have
 -- no effect on the host or guest call stack. A restore task closes
 -- exactly the bindings introduced inside one lexical scope.
@@ -1662,6 +1710,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
     let mark = u32 r.count
     match n.kind {
       parse.Function => {
+        if p.nodes[int n.b].next == 0 then expect r p input n.c n.b
         push_task w Visit n.c
         push_task w List n.b
         push_task w Params n.a
@@ -1683,7 +1732,10 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
           if r.refs[int n.token] == 0 then s.definitions[int r.current - 1].deferred = true
           push_task w List n.b
         }
-        if n.kind == parse.Construct then push_task w List n.a
+        if n.kind == parse.Construct then {
+          expect_fields r b s p input n
+          push_task w List n.a
+        }
       }
       parse.Call => {
         if n.flags == 1 then {
@@ -1733,6 +1785,9 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
                   r.refs[input.tokens.len + int p.nodes[int name].token] = tag
                   name = p.nodes[int name].next
                 }
+              } else {
+                let ty = p.nodes[int param].a
+                if !mentions p input ty "" false then expect r p input arg ty
               }
               arg = block.next
               param = p.nodes[int param].next
@@ -1808,6 +1863,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
       }
       parse.Record | parse.Enumeration | parse.Variant | parse.Multi | parse.Await | parse.Select => push_task w List n.a
       parse.Index | parse.Range | parse.Binary | parse.Assign | parse.At | parse.Fixed => {
+        if n.kind == parse.Assign then expect r p input n.b n.a
         push_task w Visit n.b
         push_task w Visit n.a
       }
@@ -1830,6 +1886,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         } else push_task w task.op n.a
       }
       parse.Return => {
+        if (active == 0 || n.b != 0) && current_decl.kind == parse.Function && p.nodes[int current_decl.b].next == 0 then expect r p input n.a current_decl.b
         if active != 0 && n.b == 0 && n.a != 0 then {
           let block = ref r.blocks[int (active & 0x7fffffff)]
           if block.first == 0 then block.first = id else r.refs[input.tokens.len + int p.nodes[int block.last].token] = id
@@ -1837,7 +1894,11 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         }
         push_task w Visit n.a
       }
-      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Assert | parse.Panic => push_task w Visit n.a
+      parse.Assert => {
+        expect r p input n.a id
+        push_task w Visit n.a
+      }
+      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Panic => push_task w Visit n.a
       _ => { }
     }
   }

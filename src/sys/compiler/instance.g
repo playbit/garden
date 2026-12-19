@@ -1296,11 +1296,13 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   types.intern t types.Fixed elem 32
 }
 
+type Binding = enum#byte Let#0 | Var#1 | BlockParam#2
+
 type Local = rec
   ty u32,
   token u32,
   block u16,
-  mutable bool,
+  binding Binding,
   used bool
 
 -- The opening brace is the binding site for an implicit parameter.
@@ -1340,7 +1342,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
     }
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
-  Local { ty, token, 0, mutable, blank || tree.input.tokens[int token].kind == lex.Lbrace }
+  Local { ty, token, 0, (if mutable then Var else Let), blank || tree.input.tokens[int token].kind == lex.Lbrace }
 }
 
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
@@ -1471,7 +1473,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
-  } else if !locals[slot].mutable then types.fail t "immutable binding"
+  } else if locals[slot].binding != Var then types.fail t "immutable binding"
   return n.b, expected
 }
 
@@ -1482,7 +1484,7 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
     expected = 0
     let local = ref locals[slot - 1]
     if reference t value then {
-      if !local.mutable then types.fail t "immutable binding"
+      if local.binding != Var then types.fail t "immutable binding"
     } else {
       let ty = outer t place
       if ty.kind != types.Ref then {
@@ -2063,13 +2065,14 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
 -- The caller keeps the written block and its captures.
 -- A function-typed parameter of an uncalled literal has a
 -- signature to check but no block bound to it.
-fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, decl parse.Node = {
+fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, facts slice Narrowing = {
   let index = local_slot tree scope tree.nodes[int n.a]
-  if index < 0 || (outer t scope[index].ty).kind != types.Function then {
+  let ty = if index < 0 then u32 0 else refined tree facts n.a scope[index].ty
+  if index < 0 || (outer t ty).kind != types.Function then {
     types.fail t "expected a function parameter"
     return
   }
-  if scope[index].block == 0 && decl.kind == parse.Function && index < int (boot.count tree decl.a) then {
+  if scope[index].block == 0 && (scope[index].binding != BlockParam || ty != scope[index].ty) then {
     types.fail t "a function-typed value has no block to call"
     return
   }
@@ -2236,6 +2239,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let item = t.items[int list]
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
+    scope[end].binding = BlockParam
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b
@@ -2352,8 +2356,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             if (outer t value).kind == types.Function then types.fail t "a function is not a value"
             locals[at_slot].used = true
             access.place = true
-            access.writable = locals[at_slot].mutable || reference t value
-            place = if locals[at_slot].mutable then Rooted else Immutable
+            access.writable = locals[at_slot].binding == Var || reference t value
+            place = if locals[at_slot].binding == Var then Rooted else Immutable
           }
         }
         parse.Assign => {
@@ -2584,7 +2588,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
             if head.kind == parse.Name && token > 0x80000000 then {
-              local_call t tree frame n locals[0..count] decl
+              local_call t tree frame n locals[0..count] facts[0..narrowed]
             } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0

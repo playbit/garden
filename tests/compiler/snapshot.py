@@ -2116,6 +2116,15 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"fake", digest(factory)), (b"take", digest(callee))))
     packet = lex.unit(entry, source, callee, helper, factory, fake)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "no block to call")
+    # Locals and narrowed values have a type but no literal or call edge.
+    for ty, body in ((b"(fn -> int)", b"{\n  let y = @empty\n  let _ = y ()\n}"),
+                     (b"opt (fn -> int)", b"{\n  let x = @empty\n  let _ = if x then x () else 0\n}")):
+        data = b"\x01global empty " + ty + b"\n"
+        glob = group(member(b"empty", data))
+        source = b"\x01fn main = " + body + b"\n"
+        entry = group(member(b"main", source, (b"empty", digest(glob))))
+        packet = lex.unit(entry, source, glob, data)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "no block to call")
     # Only f consumes a literal, regardless of its position after substitution.
     for params, args in ((b"x T, f (fn)", b"(@fake ()) { @main () }"),
                          (b"f (fn), x T", b"{ @main () } (@fake ())")):
@@ -2745,6 +2754,7 @@ def instances(peer):
     hashes = {}
     runtime_rows = {}
     hashed_instances = 0
+    invoke = "fn invoke f (fn -> T) -> T = { let v = f (); print v; v }\n"
     deep = "const N0 int = 1\n" + "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
     deep += "type Job = rec data arr N63 byte\ntype Queue = wchan Job\n"
     # A shared tuple can have more paths than tokens. None feeds a printer.
@@ -3842,10 +3852,16 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_context", deep + invoke + "fn usevalue v bool = { }\nfn main x Queue = usevalue (invoke { loop { } })"),
+                ("callback_result_context", deep + invoke + "fn yes -> bool = invoke { return true from yes }\nfn main x Queue = { let _ = yes () }"),
+                ("callback_field", deep + invoke + "type Pair = rec ok bool\nfn main x Queue = { let _ = Pair { invoke { loop { } } } }"),
+                ("callback_assign", deep + invoke + "fn main x Queue = { var ok = true; ok = invoke { loop { } }; assert ok }"),
                 ("callback_loop", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { loop { return true } })"),
                 ("callback_escape", deep + 'fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { if true then return true; panic "no" })'),
                 ("callback_element", deep + "fn invoke f (fn -> T) = { let ys = arr 1 T; print ys[0] }\nfn main x Queue = invoke { true }"),
                 ("callback_optional", deep + "fn invoke a (fn -> opt T), b (fn -> T) -> T = b ()\nfn main x Queue = print (invoke { Some (loop { }) } { true })"),
+                ("callback_exits", deep + "fn invoke f (fn -> opt T) -> T = try f ()\n"
+                 "fn main x Queue = print (invoke { " + "if false then return Some (loop { }); " * 45 + "Some true })"),
                 ("callback_tail", deep + "fn invoke a (fn -> opt T) -> T = try a ()\nfn main x Queue = print (invoke { if false then return Some (loop { }); Some true })"),
                 ("callback_position", deep + "fn invoke a (fn -> opt T, T) -> T = { let _, v = a (); v }\nfn main x Queue = print (invoke { Some (loop { }), true })"),
                 ("callback_both", deep + "fn invoke a (fn -> opt T, opt T) -> T = { let _, v = a (); try v }\nfn main x Queue = print (invoke { Some (loop { }), Some true })"),
