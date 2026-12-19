@@ -2831,6 +2831,21 @@ global data arr PAGE byte
 global used int
 fn append c byte = { data[used] = c; used = used + 1 }
 fn main = { for c in "hi" { append c }; write data[0..used] }"""),
+                ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
+                ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
+                ("global_call", """fn identity x T -> T = x
+global first int = identity 1
+global other bool = identity true
+fn main = { let _ = first; let _ = other }"""),
+                ("global_record", """type Pair = rec x int, y int
+global point Pair = Pair { y = 3 }
+fn main = { let _ = point.y }"""),
+                ("global_cycle", """fn read -> int = first
+global first int = read ()
+fn main = { let _ = first }"""),
+                ("global_effect", """global earlier int
+global later int = { earlier = 2; earlier }
+fn main = { let _ = later }"""),
                 ("global_name", "global first int\nfn main = { first = first + 1 }"),
                 ("global_other", "global second int\nfn main = { second = second + 1 }"),
                 ("global_named", "type Count = int\nglobal first Count\nfn main = { first = first + 1 }"),
@@ -3282,6 +3297,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
                                      "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
+                                     "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
@@ -3341,6 +3357,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["field_first"] != hashes["field_second"] == hashes["field_renamed"]
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
+    assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]
     assert hashes["each_recv"] != hashes["each_var"]
