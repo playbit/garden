@@ -463,6 +463,8 @@ fn main = relay (arr 1 bool)""")):
                                           f"type Queue = wchan Job\ntype Bytes = slice byte\nfn main x Queue = {{ {body} }}\n")
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, body in (
+                ("wait", "bytes", "let a = spawn coro work (arr 4 byte); print (wait a)"),
+                ("relay", "int", "let a = relay (spawn coro work (arr 1 bool)); let vals = try await a; print vals.len"),
                 ("unit", "bool", "let a = spawn coro nop (); print (await a)"),
                 ("cell", "int", "let a = try spawn cell nop; print (try await a)"),
                 ("generic", "uint", "let a = spawn coro work (byte 1); print (try await a)"),
@@ -473,6 +475,7 @@ fn main = relay (arr 1 bool)""")):
             (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                           "type Queue = wchan Job\nfn nop = { }\nfn work x T -> T = x\n"
+                                          "fn wait t task T -> T = try await t\nfn relay t task T -> task T = t\n"
                                           f"fn main x Queue = {{ {body} }}\n")
             yield "await_print_" + label, "probe.main", freeze(tree, "probe.main")
         for kind in ("coro", "cell"):
@@ -1359,6 +1362,11 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    draft = b"\x01fn draft = { a = 1 }\n"
+    target = group(member(b"draft", draft))
+    live = b"\x01fn main = { @draft () }\n"
+    entry = group(member(b"main", live, (b"draft", digest(target))))
+    reject("unresolved source name", entry, live, target, draft)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
@@ -2770,6 +2778,13 @@ fn main = {
   try send tx (lend m)
   await m
 }"""),
+                ("start_draft", """type Item = rec a int
+fn work x Item = { }
+fn draft = {
+  let _ = spawn cell work "worker" { }
+  let _ = spawn cell work "worker" { a = 1 }
+}
+fn main = { let _ = sourceof draft }"""),
                 ("start_bound", """persist doc int in shared
 fn work x byte = { assert doc == int x }
 fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
@@ -3287,8 +3302,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
-                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound",
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
+                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",

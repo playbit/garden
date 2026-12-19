@@ -507,7 +507,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Prefix => {
         if op == lex.Spawn then {
           if n.flags != 1 then return if depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then types.Int else types.Cell
-          if depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then depth = depth - 1
+          if depth != 0 then {
+            let selector = p.nodes[int selectors[depth - 1]]
+            if selector.kind == parse.Await || selector.kind == parse.Constructor && lex.same (parse.spelling input (int selector.token)) "task" then depth = depth - 1
+          }
           let call = invocation p.nodes[0..p.nodes.len] n
           let owner = declaration b s p input p.nodes[int call.a]
           if owner == 0 then return types.Invalid
@@ -926,6 +929,8 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- as soon as the enclosing block has ended.
 -- A qualified name may end before the last selector. In
 -- prog @draft.foo the base is live but does not name a child.
+-- A source-only draft can contain unbound names. Never let that
+-- hide a known declaration or an omitted absolute reference.
 fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
@@ -963,7 +968,11 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
     return ""
   }
-  if !intrinsic word then return "unresolved source name"
+  if !intrinsic word then {
+    if visible r b s p input word field != 0 then return "expected an absolute source reference"
+    s.definitions[int r.current - 1].unresolved = true
+    return ""
+  }
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
   if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
@@ -1147,6 +1156,8 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
 -- the pattern leaves scope, including generic payloads.
+-- Stored braces use the written argument positions. Only
+-- specialization skips the optional cell name.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   while r.top != 0 {
     r.top = r.top - 1
@@ -1166,7 +1177,11 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       let member = declaration b s p input p.nodes[int call.a]
       if member != 0 then {
         let entry = p.nodes[int s.definitions[int member - 1].node]
-        if entry.kind == parse.Function && entry.c != 0 then n = call
+        if entry.kind == parse.Function && entry.c != 0 then {
+          let written = p.nodes[int n.a]
+          n = call
+          if task.op != Actuals && written.kind == parse.Call then n.b = written.b
+        }
       }
     }
     match task.op {
