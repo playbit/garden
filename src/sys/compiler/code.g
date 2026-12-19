@@ -101,6 +101,103 @@ fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n par
   types.fail t "unknown variant in code hash"
 }
 
+fn word g ref hash.Graph, name str = {
+  hash.put g 9
+  token g name
+}
+
+-- A named alias in an operand list expands to the words of its
+-- structure, including counts as integer literals. The list length
+-- precedes the words. Walk the same structure to count and emit them.
+fn words g ref hash.Graph, t ref types.Table, start u32, emit bool -> u32 = {
+  var pending = buffer u32
+  var depth = 0
+  var id = start
+  var count = u32 0
+  while t.error.len == 0 && !g.overflow {
+    if count > u32 hash.MAX_BYTES then {
+      g.overflow = true
+      break
+    }
+    if id == 0 then {
+      if depth == 0 then break
+      depth = depth - 1
+      id = pending[depth]
+      if id == 0 then {
+        if emit then word g "->"
+        count = count + 1
+        continue
+      }
+    }
+    let x = t.items[int id]
+    id = x.a
+    if x.kind == types.List then {
+      if x.b != 0 then depth = instance.save pending depth x.b
+      continue
+    }
+    count = count + 1
+    match x.kind {
+      types.Named => {
+        if emit then {
+          hash.put g 6
+          hash.edge g (NAMED + x.plain)
+        }
+        id = 0
+      }
+      types.Function => {
+        if emit then word g "fn"
+        if x.b != 0 then depth = instance.save pending depth x.b
+        depth = instance.save pending depth 0
+      }
+      types.Cap => {
+        if emit then {
+          word g "cap"
+          word g (describe.capability x.a)
+        }
+        count = count + 1
+        id = 0
+      }
+      types.Program | types.Prog => {
+        if x.kind == types.Program then {
+          if emit then word g "cap"
+          count = count + 1
+        }
+        if t.items[int id].kind == types.Unit then id = 0
+        if emit then word g (if id == 0 then "prog0" else "prog")
+      }
+      types.Invalid | types.Unit | types.Never | types.Range | types.Tuple | types.Variable | types.Unbound | types.IntOperand | types.Alias => types.fail t "unsupported type word in code hash"
+      _ => {
+        if emit then {
+          let text = describe.word x.kind
+          word g (if text[text.len - 1] == 32 then text[0..text.len - 1] else text)
+        }
+        if x.kind == types.Fixed || x.kind == types.Bound then {
+          if emit then {
+            hash.put g 2
+            hash.wide g (u64 x.b)
+          }
+          count = count + 1
+        }
+      }
+    }
+  }
+  count
+}
+
+fn list_length g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, start u32 -> u32 = {
+  var count = u32 0
+  var id = start
+  while id != 0 && !g.overflow && t.error.len == 0 {
+    let slot = calls[int id]
+    if slot >= instance.TYPE_WORD && slot != instance.LENGTH then {
+      count = count + words g t (slot - instance.TYPE_WORD) false
+      if count > u32 hash.MAX_BYTES then g.overflow = true
+    } else count = count + 1
+    id = tree.nodes[int id].next
+  }
+  count
+}
+
 type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6 | Arguments#7
 type Step = rec id u32, visit Visit
 
@@ -140,13 +237,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
     if step.visit == Siblings then {
       let slot = calls[int step.id]
       if slot >= instance.TYPE_WORD && slot != instance.LENGTH then {
-        let ty = slot - instance.TYPE_WORD
-        if t.items[int ty].kind != types.Named then {
-          types.fail t "unsupported type word in code hash"
-          return
-        }
-        hash.put g 6
-        hash.edge g (NAMED + ty)
+        let _ = words g t (slot - instance.TYPE_WORD) true
         continue
       }
     }
@@ -331,7 +422,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             return
           }
         }
-        hash.word g (boot.count tree n.b)
+        hash.word g (list_length g t tree calls n.b)
         if n.b != 0 then top = instance.save work top Step { n.b, Siblings }
       }
       parse.Multi => {

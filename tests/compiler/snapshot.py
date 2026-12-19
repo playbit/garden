@@ -1062,10 +1062,12 @@ fn main = {
 }
 """)
         yield "generic_signatures", "probe.main", freeze(tree, "probe.main")
-        params = ", ".join(f"x{i} arr 3 byte" for i in range(32))
-        args = " ".join("(arr 3 byte)" for _ in range(32))
-        (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
-        yield "long_signature", "probe.main", freeze(tree, "probe.main")
+        # At offset 249 the complete "arr " prefix no longer fits.
+        for pos in (-1, 20):
+            params = ", ".join(f"x{i} int" if i == pos else f"x{i} arr 3 byte" for i in range(32))
+            args = " ".join("0" if i == pos else "(arr 3 byte)" for i in range(32))
+            (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
+            yield "long_signature" if pos < 0 else "long_prefix", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_text("""const pair int = 2
 const N int = 3pair
 fn take x arr N byte -> byte = x[0]
@@ -2487,6 +2489,23 @@ fn main = { make true; make 1 }"""),
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),
+                ("alias_fixed", """type Packet = rec id int
+type Items = arr 3 arr 2 Packet
+type Group = buffer 4 int
+fn main = { let _, _ = channel Items 2; let _ = buffer Group }"""),
+                ("alias_handles", """type MemoryHandle = cap Memory
+type Launch = cap prog0
+type Worker = cap prog bool
+type Entry = prog bool
+fn main = {
+  let _, _ = channel MemoryHandle
+  let _, _ = channel Launch
+  let _, _ = channel Worker
+  let _, _ = channel Entry
+}"""),
+                ("alias_callback", """type Filter = (fn int, bool -> byte)
+fn main = { let _, _ = channel Filter }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
                 ("build_named", "type Pair = rec a int, b int\nfn main = { let _ = Pair { b = 1 } }"),
@@ -3270,6 +3289,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
+                                     "typed_alias", "alias_plain", "alias_fixed", "alias_handles", "alias_callback",
                                      "typed_record", "typed_enum", "typed_box", "typed_reused",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "build_named", "build_other", "build_first", "build_left", "build_right",
@@ -3315,6 +3335,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["typed_alias"] == hashes["alias_plain"]
     assert hashes["build_named"] == hashes["build_other"] != hashes["build_first"]
     assert hashes["build_left"] != hashes["build_right"]
     assert hashes["field_first"] != hashes["field_second"] == hashes["field_renamed"]
