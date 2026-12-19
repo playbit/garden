@@ -26,7 +26,10 @@ fn named g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Type,
   var pos = int ty.first
   while v != 0 {
     let item = s.nodes[int v]
-    if body.b != 0 then hash.wide g (types.literal t s item.b 0xffffffffffffffff)
+    if body.b != 0 then {
+      let tag, ok = parse.unsigned (types.spelling s s.nodes[int item.b]) 0xffffffffffffffff
+      if !ok then types.fail t "invalid enum tag" else hash.wide g tag
+    }
     if !tags then {
       let n = count s item.a
       hash.word g n

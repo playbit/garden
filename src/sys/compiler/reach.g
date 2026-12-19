@@ -4,6 +4,22 @@ type Seen = rec
   origin u64,
   previous u32
 
+-- A printer depends on one parameter, independent of the
+-- other arguments in the call that supplied its value.
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, key u64 -> bool = {
+  let i = int arg.callee - 1
+  let head = s.definitions[i].mark
+  var old = head
+  while old != 0 {
+    let entry = seen[int old - 1]
+    if entry.parameter == arg.parameter && entry.origin == key then return false
+    old = entry.previous
+  }
+  push seen Seen { arg.callee, arg.parameter, key, head }
+  s.definitions[i].mark = u32 seen.len
+  true
+}
+
 -- Follow a concrete argument through forwarded calls only when
 -- its caller is active. Keep intermediate projections on the path.
 -- A recursive call to the same parameter closes that path.
@@ -29,18 +45,8 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       }
       if cycle then continue
       let i = int use_arg.callee - 1
-      let head = s.definitions[i].mark
       let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
-      let key = resolve.origin r kind
-      var old = head
-      while old != 0 {
-        let entry = seen[int old - 1]
-        if entry.parameter == use_arg.parameter && entry.origin == key then break
-        old = entry.previous
-      }
-      if old != 0 then continue
-      push seen Seen { use_arg.callee, use_arg.parameter, key, head }
-      s.definitions[i].mark = u32 seen.len
+      if !remember s seen use_arg (resolve.origin r kind) then continue
       let next = s.definitions[i].first_arg
       let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
       if depth == chain.len then push chain more else chain[depth] = more
@@ -67,7 +73,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
 -- pins in it take effect only when an instance is needed.
 -- An inner prog can trigger a separate executable walk. That
 -- walk skips the whole outer operand, including the inner pin.
-fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool -> bool = {
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
   var chain = buffer resolve.Cursor
   var seen = buffer Seen
   var named = false
@@ -76,7 +82,6 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     s.definitions[i].roles = 0
     s.definitions[i].mark = 0
   }
-  var queue = buffer u32
   s.definitions[s.root].roles = resolve.LIVE
   push queue (u32 s.root)
   var next = 0
@@ -92,7 +97,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       }
     }
     for i in 0..d.count {
-      let e = b.edges[int d.edge + i]
+      let offset = b.edges[int d.edge + i].written
+      let e = b.edges[int d.edge + int offset]
       let old = s.definitions[int e.target].roles
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
       if e.roles & (resolve.CONDITIONAL | resolve.NESTED_PROGRAM) != 0 then {
@@ -118,11 +124,17 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
 -- An unchecked prog operand that is not a function has only an
 -- ordinary source edge. When a named child requires a separate
 -- executable walk, prog never contributes an ordinary edge.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument = {
-  if walk s b p r input args false then { let _ = walk s b p r input args true }
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument -> buffer u32 = {
+  var queue = buffer u32
+  if walk s b p r input args false queue then {
+    var executable = buffer u32
+    let _ = walk s b p r input args true executable
+    queue = executable
+  }
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }
+  queue
 }
 
 type Manifest = rec assets buffer 60 arr 32 byte, pins buffer arr 32 byte

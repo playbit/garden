@@ -6,7 +6,8 @@ type Source = rec
   input parse.Input,
   nodes slice parse.Node,
   definitions slice snapshot.Definition,
-  refs slice u32
+  refs slice u32,
+  program slice u32
 
 type Type = rec
   kind Kind,
@@ -17,7 +18,18 @@ type Type = rec
   first u32,
   count u32
 
-type Table = rec buckets arr 4096 u32, error buffer 128 byte, items buffer Type
+type Table = rec
+  memory cap Memory,
+  values view fold.Entry in memory,
+  buckets arr 4096 u32,
+  error buffer 128 byte,
+  items buffer Type
+
+fn create count int -> Table = {
+  let memory = try memcreate ((count * 16 + 4095) / 4096 * 4096)
+  let values = try map fold.Entry memory
+  Table { memory = memory, values = values }
+}
 
 fn fail t ref Table, message str = {
   if t.error.len == 0 then { for c in message { push t.error c } }
@@ -91,36 +103,17 @@ fn capability word str -> u32 = {
 
 -- Tokens are allocated in member order, even when namespaces are
 -- parsed in a different order. A variant belongs to its enum's member.
-fn owner s ref Source, token u32 -> u32 = {
+fn member definitions slice snapshot.Definition, token u32 -> int = {
   var lo = 0
-  var hi = s.definitions.len
+  var hi = definitions.len
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    if s.definitions[mid].token <= int token then lo = mid else hi = mid
+    if definitions[mid].token <= int token then lo = mid else hi = mid
   }
-  s.definitions[lo].node
+  lo
 }
 
 fn spelling s ref Source, n parse.Node -> str = parse.spelling s.input (int n.token)
-
-fn literal t ref Table, s ref Source, id u32, maximum u64 -> u64 = {
-  var n = s.nodes[int id]
-  for _ in 0..s.definitions.len + 1 {
-    if n.kind == parse.Integer && n.a == 0 then {
-      let value, ok = parse.unsigned (spelling s n) maximum
-      if ok then return value
-      break
-    }
-    if n.kind != parse.Name then break
-    let target = s.refs[int n.token]
-    if target == 0 || target >= 0x80000000 then break
-    let d = s.nodes[int (owner s (target - 1))]
-    if d.kind != parse.Constant then break
-    n = s.nodes[int d.b]
-  }
-  fail t "expected an unsigned integer constant"
-  0
-}
 
 type Frame = rec
   node u32,
@@ -148,7 +141,8 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "unbound type"
     return 0
   }
-  let def = owner s (target - 1)
+  let index = member s.definitions (target - 1)
+  let def = s.definitions[index].node
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
     fail t "expected a type"
@@ -164,6 +158,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
+  if t.values[index].state != fold.VISITED then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -238,8 +233,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          f.size = u32 (literal t s n.a 0xffffffff)
-          if f.size == 0 then fail t "expected a positive count"
+          f.size = fold.count t s n.a 1
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -442,5 +436,6 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
     return 0
   }
   if d.a == 0 then return intern t Unit 0 0
-  read t s s.nodes[int d.a].a 0
+  let ty = s.nodes[int d.a].a
+  read t s ty 0
 }

@@ -1474,6 +1474,8 @@ A helper can name a child without incorporating its body or assets.
 Check both a direct call of the same child and a source-only reference.
 Include concrete generic records, channel and Program cycles up to
 256 hash nodes, explicit tags and nested Program capabilities.
+Exercise folded array and buffer counts, shared constant expressions,
+overflow, division by zero, invalid shifts and cycles in constants.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
