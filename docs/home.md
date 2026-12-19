@@ -502,10 +502,10 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Startup.** Like the [scene store](scene.md#node-payloads), the kit
-leaves unused pages untouched. Element arrays start zeroed. The sent
-and outgoing buffers start empty. Each description still resets its
-counts and replaces the records it reuses.
+**Startup.** Like the [scene store](scene.md#node-payloads), the
+[kit](../src/std/ui.g) relies on zero-filled storage for its element
+arrays and its initially empty sent and outgoing buffers. Each
+description still resets its counts and replaces the records it reuses.
 [Startup measurements](measurements/scene-startup.md) separate the kit
 from the store in Home and a standalone client.
 

@@ -51,7 +51,7 @@ use fixed storage. The [linker](../../cell/cell.ld) leaves .bss in
 zero-filled RAM. An explicit empty array or buffer can still write
 every byte before the cell signals readiness.
 
-| Startup clears | Bytes in Home | Bytes in tests.ui_assets |
+| Removed startup clears | Bytes in Home | Bytes in tests.ui_assets |
 |---|---:|---:|
 | nodes, styles | 26,378,248 + 1,835,008 | absent |
 | els | 3,112,960 | 3,112,960 |
@@ -62,11 +62,15 @@ every byte before the cell signals readiness.
 | stateouts | 327,680 | 327,680 |
 | keptels, memos, keptlists | 6,239,744 | absent |
 | lookers, lists, keyevents, slots, free, leaving, lastorder, nextsame, inputs | 178,473 | 178,473 |
-| Kit total | 13,496,497 | 7,256,753 |
+| Removed in `src/std/ui.g` | 13,496,497 | 7,256,753 |
 
-These are the clear lengths on both backends for kit arrays and buffers of
-at least one guest page and the two scene globals. Each reached the
-linked AArch64 code. Before entry, Home loses 2 scene and 18 kit
+These are the clear lengths on both backends for arrays and buffers of
+at least one guest page in `src/std/ui.g` and the two scene globals.
+Other modules still write at startup. For example, Home still clears
+`tables` and `undone` in [the editor](../../src/std/ui/edit.g).
+
+Each removed clear reached the linked AArch64 code. Before entry,
+Home loses 2 scene and 18 kit
 calls to `memset`. The client loses 15 kit calls. It never reaches
 the scene store or the three memo tables. Clang can now drop its
 4,096-byte `lists` symbol, saving 4,032 bytes after alignment.
