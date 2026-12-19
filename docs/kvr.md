@@ -255,6 +255,15 @@ admission still depends on EXITED. After [reclamation and volume
 growth](measurements/storage-admission.md), a final refusal needs its own
 observation of the allocator. Section 5 describes the owner signal.
 
+**Remaining K4 experiment.** Compare and arm against an opaque local
+observation taken at physical refusal. Test using the existing coalesced
+wake path. Keep transaction limits, RAM exhaustion and owner quotas
+distinct. A failed attempt must not wake itself by returning its own
+reservations. Preserve independent relief between failure, temporary
+grant cleanup and arming, including while an owner reply is in flight.
+Test cancellation and replacement. Keep the experimental counter, ACK
+encoding and spare revision bit out of the contract.
+
 The leader can start another round. A follower can request one by
 repeating CHANGED for a known store, even with the same root. The leader
 grants a turn independently of whether it needs to pull. A fresh hint
@@ -311,9 +320,11 @@ behind the cursor still earns a fresh pass from zero.
 
 #### Retirement order
 
-1. Prove that releasing reservations while the pressure cell lives and
-   dropping the last conflicting grant each resume a direct pull on
-   an otherwise quiet link. Keep these tests separate from owner Retry.
+1. On an idle link free capacity in a different, still-running app.
+   Resume both direct and owner-mediated physical refusals. Exercise
+   last-grant release, owner Retry, closure and discovery separately.
+   Check deferred snapshot reads still progress when a window frees.
+   Unrelated worker exits must trigger no rounds.
 2. With all paths working together, delete raw `EXITED` handling,
    [init's forwarding and name test](../apps/init.c) and tests waiting
    for exit log lines. Keep other [exit consumers](cells_plan.md#23-retire-global-exit-reporting)

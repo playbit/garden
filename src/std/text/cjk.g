@@ -109,24 +109,19 @@ fn ready -> bool = {
   family.tt.units != 0
 }
 
-fn packed d str, p int, size int -> int = {
-  var result = 0
-  for i in p..p + size { result = result * 64 + int d[i] - 48 }
-  result
-}
-
+-- Each record gives a scalar, a u16 index into SPELLINGS, a byte
+-- count of scalars and one padding byte.
 fn decompose cp u32, out ref buffer latin.Mark = {
-  use unicode.data
-  let d = data.DECOMPOSITIONS
+  let d = unicode.data.DECOMPOSITIONS
   var lo = 0
   var hi = d.len / 8
   while lo < hi {
     let mid = (lo + hi) / 2
-    let v = packed d (mid * 8) 4
-    if int cp < v then hi = mid else if int cp > v then lo = mid + 1 else {
-      let first = packed d (mid * 8 + 4) 3
-      let count = int d[mid * 8 + 7] - 48
-      for j in first..first + count { latin.append out (u32 (packed data.SPELLINGS (j * 4) 4)) }
+    let v = load u32 d (mid * 8)
+    if cp < v then hi = mid else if cp > v then lo = mid + 1 else {
+      let first = int (load u16 d (mid * 8 + 4))
+      let count = int d[mid * 8 + 6]
+      for j in first..first + count { latin.append out (load u32 unicode.data.SPELLINGS (j * 4)) }
       return
     }
   }
@@ -141,9 +136,9 @@ fn compose a u32, b u32 -> u32 = {
   var hi = d.len / 12
   while lo < hi {
     let mid = (lo + hi) / 2
-    let first = u32 (packed d (mid * 12) 4)
-    let second = u32 (packed d (mid * 12 + 4) 4)
-    if a < first || a == first && b < second then hi = mid else if a != first || b != second then lo = mid + 1 else return u32 (packed d (mid * 12 + 8) 4)
+    let first = load u32 d (mid * 12)
+    let second = load u32 d (mid * 12 + 4)
+    if a < first || a == first && b < second then hi = mid else if a != first || b != second then lo = mid + 1 else return load u32 d (mid * 12 + 8)
   }
   0
 }

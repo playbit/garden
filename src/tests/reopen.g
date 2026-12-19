@@ -2,7 +2,8 @@
 -- Instance WRITE. Neither display knows how to open an application.
 type Image = rec binary cap Memory, size int
 
-type Machine = rec authority cap Instance, catalog sys.bootstrap.Catalog, gpu wchan sys.gpu.Ask
+type Catalog = rec memory opt cap Memory, size int
+type Machine = rec authority cap Instance, catalog Catalog, gpu wchan sys.gpu.Ask
 
 fn image events rchan std.instance.Boot -> Image = {
   var b = try recv events
@@ -15,7 +16,7 @@ fn start m ref Machine, program ref Image, label str, budget int, input T -> int
   let opened, heap, data = std.instance.spaces m.authority label
   assert opened == 0
   var grants = sys.bootstrap.Grants { heap, data, Some input }
-  var empty = sys.bootstrap.Catalog { }
+  var empty = Catalog { }
   let slots = std.binary_cache.assets program.binary program.size m.catalog.memory m.catalog.size
   assert slots >= 0
   let index, incarnation, child = std.instance.start m.authority label program.binary program.size (if slots == 0 then ref empty.memory else ref m.catalog.memory) budget grants.heap grants.data grants.argument
@@ -65,7 +66,7 @@ fn main events rchan std.instance.Boot = {
   let requests, input = channel gpu.Ask
   let replies, _ = channel std.wgpu.Note
   try send admin gpu.Boot { kind = u32 sys.BootClient, tx = Some replies, rx = Some input }
-  var m = Machine { try authority, sys.bootstrap.Catalog { assets.memory, assets.code }, requests }
+  var m = Machine { try authority, Catalog { assets.memory, assets.code }, requests }
   session (ref m) (try output) (ref compositor) (ref workerprogram) (ref padprogram)
 }
 

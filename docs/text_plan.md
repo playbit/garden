@@ -8,7 +8,8 @@ emoji. The remaining experiment concerns GPU shaping.
 
 | Path | Contract and checks |
 |---|---|
-| Outlines and icons | G prepares closed quadratic contours and indexed bands once. The coverage shader draws glyphs and UI icons at multiple sizes. [World-space text](running.md#world-space-text-and-depth) · [UI asset test](../src/tests/ui_assets.g) |
+| Outlines | G prepares closed quadratic contours and indexed bands. The coverage shader draws glyphs and [custom paths](../src/std/ui/vector.g) at multiple sizes. [World-space text](running.md#world-space-text-and-depth) |
+| Stock icons | The kit still samples [raster tiles](scene.md#icons-on-first-use). [M4](scene.md#outline-collections) moves them to the contour painter with a separate immutable texture. [UI asset test](../src/tests/ui_assets.g) |
 | Shaping and editing | The client shapes a whole run before splitting it into scene records. Glyph IDs, advances, offsets and UTF-8 clusters drive wrapping, hit testing and grapheme editing. [Shaper](../src/std/text.g) · [Home acceptance](../tests/home-latin.py) |
 | Variable weight | Inter supports weights 100–900 with optical size fixed at 14. Shaping and painting use the same normalized weight. Prepared outlines are keyed by face, weight and glyph. [Variable text fixture](running.md#animated-variable-text) |
 | Color emoji | The renderer prepares visible glyphs on demand. The full-face suite checks the runtime painter against HarfBuzz/Cairo for all 4,012 Noto base glyphs at two sizes. [Gradient, mask and flag checks](../tests/noto/README.md#pixel-acceptance) · [Font identity and reuse](../tests/noto/README.md#runtime-cache) · [Changing GUI text measurements](measurements/gui-color-text.md) |

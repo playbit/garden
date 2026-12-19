@@ -819,7 +819,9 @@ SYSTEM_ASSETS := $(B)/wallpaper.rgba src/std/text/inter.ttf src/sys/ap/amazon-ro
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/std/paint/blend.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
     src/sys/llm/qwen4.wgsl src/tests/llm_engine.ids src/tests/llm_tok/corpus.txt \
-    src/tests/wgpu_limits.wgsl
+    src/tests/wgpu_limits.wgsl src/std/ui/icons.bin src/std/text/unicode/ranges.bin \
+    src/std/text/unicode/cjk_scripts.bin src/std/text/unicode/decompositions.bin \
+    src/std/text/unicode/spellings.bin src/std/text/unicode/compositions.bin
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif

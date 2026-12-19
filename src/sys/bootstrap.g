@@ -2,7 +2,6 @@
 -- selection as C init and keep this exact header for confirmation.
 type Startup = rec ready wchan int
 
-type Catalog = rec memory opt cap Memory, size int
 type Choice = rec entry opt cap prog Startup
 
 fn selected slots ref cap Space, index u32 -> opt arr 1280 byte = {
@@ -11,10 +10,9 @@ fn selected slots ref cap Space, index u32 -> opt arr 1280 byte = {
   Some header
 }
 
-fn install authority ref cap Instance, header str, supplied Catalog -> opt cap prog Startup = {
-  var assets = supplied
+fn install authority ref cap Instance, header str -> opt cap prog Startup = {
   var choice = Choice { }
-  if std.instance.open_boot authority header assets.memory assets.size choice.entry < 0 then return None
+  if std.instance.open_boot authority header choice.entry < 0 then return None
   choice.entry
 }
 
@@ -83,12 +81,11 @@ fn supervise slots ref cap Space, promote bool, running arr 32 byte, replies rch
 }
 
 fn main events rchan std.instance.Boot = {
-  var catalog = Catalog { }
   var grants = std.instance.Boot { }
   var words = std.instance.Boot { }
   for _ in 0..16 {
     var grant = try recv events
-    if grant.kind == 23 then catalog = Catalog { grant.memory, grant.code } else if grant.kind == 7 then grants = grant else if grant.kind == 11 then {
+    if grant.kind == 7 then grants = grant else if grant.kind == 11 then {
       words = grant
       break
     }
@@ -98,10 +95,15 @@ fn main events rchan std.instance.Boot = {
   var slots = if let h = words.space then h else panic "missing boot Space"
   var authority = if let h = grants.instance then h else panic "missing Instance"
   let header = try selected slots words.index
-  var root = try install authority header[0..header.len] catalog
-  drop events
-  let ready, replies = channel int 1
-  let _, owner = start authority root (64 * 1024 * 1024) Startup { ready }
-  drop root
-  supervise slots (words.index == 0 && words.flags & 4 != 0) (sha256 header) replies (try owner)
+  if let entry = install authority header[0..header.len] then {
+    var root = entry
+    drop events
+    let ready, replies = channel int 1
+    let _, owner = start authority root (64 * 1024 * 1024) Startup { ready }
+    drop root
+    supervise slots (words.index == 0 && words.flags & 4 != 0) (sha256 header) replies (try owner)
+  } else {
+    print "bootstrap: cannot open selected program\n"
+    exit 1
+  }
 }

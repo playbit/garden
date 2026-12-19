@@ -47,3 +47,8 @@ native-link: $(APP_OBJS) $(NATIVE_SUPPORT) $(NATIVE_OBJ)
 native-count: $(APP_OBJS) $(NATIVE_SUPPORT) $(B)/native/observe.o $(NATIVE_OBJ)
 	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(NATIVE_SUPPORT) $(B)/native/observe.o \
 	  -Wl,--wrap=task_doorbell,-Map=$(COUNT_DIR)/$(COUNT_NAME).map -o $(COUNT_DIR)/$(COUNT_NAME).elf
+
+$(B)/native/select_frame.elf: tests/compiler/select_frame.c $(APP_OBJS) $(NATIVE_SUPPORT) tests/compiler/hello.mk
+	@$(APP_CC) -c $< -o $(@:.elf=.o)
+	@$(APP_LD) $(APP_OBJS) $(NATIVE_SUPPORT) $(@:.elf=.o) \
+	  -Wl,--wrap=cell_event_next,--wrap=cell_event_done,--wrap=cell_wait -o $@

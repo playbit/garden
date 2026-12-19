@@ -44,6 +44,12 @@ fn main = {
   bad = box
   bad.source[2] = 8
   assert store.put 0 bad "" 0 scene.NoReason == scene.BadKind
+  bad.flags = scene.NODE_PIXEL_SHADOW
+  bad.source[2] = -1
+  assert store.put 0 bad "" 0 scene.NoReason == scene.BadKind
+  bad.source[2] = 1
+  bad.source[0] = 0.5
+  assert store.put 0 bad "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 { id = 5, kind = scene.GlyphRun, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 { id = 5, kind = scene.Group, w = 100, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 box "" 0 scene.NoReason == scene.NoReason

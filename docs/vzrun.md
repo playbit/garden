@@ -98,15 +98,13 @@ or for USB.
   unknown content. The host refuses other unknown replacement ranges.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
-  the axis. `isMouseCoalescingEnabled` is off, so that AppKit does not
-  put together moves that wait while the main thread is busy: a guest
-  that draws the pointer shows it only as often as it is told. With it
-  off the reports came at the screen's rate, 117 to 120 a second with
-  the pointer posted at 250; a run with it on was not counted. The
-  run's end says how many reports of the pointer
-  there were, how many in their busiest second, the same of those
-  with a button held, and how often the Mac's pointer was hidden;
-  `scrollWheel` gives the distance the content is to move, in pixels
+  the axis. The runner turns off `isMouseCoalescingEnabled` at
+  `didFinishLaunching` so AppKit keeps pending moves and drags separate.
+  On macOS 27.2 AppKit resets the flag during launch. Bedrock keeps the
+  latest unread move and queues wheel events. At exit the runner
+  reports total and peak per-second counts for all pointer events and for
+  drags, and how often it hid the Mac's pointer.
+- `scrollWheel` gives the distance the content is to move, in pixels
   of the screen, in the kernel's sense, positive away from the hand: a
   trackpad's or a Magic Mouse's precise deltas, momentum included, are
   points, and a notched wheel's lines are the event's point delta, what
@@ -190,6 +188,13 @@ or for USB.
   launchd's child and not `garden`'s. Without `display=` there is no
   window. Headless runs keep the `.prohibited` policy, and
   `garden boot offscreen=1` also uses `open -g`.
+- The guest console reads stdin. A Unix socket pair connects its output
+  to one thread that copies up to 16 KiB at a time to stdout. This lets
+  the VM service return a small write to `hvc0` while stdout is busy.
+  Linux waits for that return with interrupts disabled (section 8).
+  Once the socket fills, further output waits for the reader. On normal
+  power-off the runner closes the sending direction and allows up to ten
+  seconds for accepted bytes to reach stdout. Failure to drain fails the run.
 - A serial queue drives the VM and receives its start, pause, resume and
   stop callbacks. An ordinary boot starts the VM while the main thread
   initializes AppKit. The time-port reader starts before the VM so it can
