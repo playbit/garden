@@ -418,7 +418,7 @@ if let g = gpuPort {
 }
 do {
     // One console device for our ports. Port 0, with the window: the
-    // Mac's keyboard and pointer as evdev-shaped records from the view,
+    // Mac's keyboard from the view and pointer from the Quartz tap,
     // which Bedrock reads as /dev/vport<n>p0 (docs/vzrun.md 1). Port 1, with
     // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
@@ -505,13 +505,10 @@ do {
 }
 
 // An input record starts with an 8-byte evdev header. PORT_KEY adds 44 bytes
-// of ticket, logical key and counted text. EV_SYN ends the report (docs/vzrun.md 1).
-let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
+// of ticket, logical key and counted text. EV_SYN ends a keyboard report.
+// Each Quartz pointer sample is a complete report (pointer.swift, docs/vzrun.md 1).
+let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1
 let PORT_KEY: UInt16 = 0x8001 // bedrock/input.c, struct port_key
-let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
-let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
-let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
-let axisMax = 32767.0
 
 // The peer port's bridge (docs/kvts.md 5): a Unix socket that garden link
 // connects to, one connection at a time, and a pipe each way to the port.
@@ -985,41 +982,26 @@ final class EventView: NSView, NSTextInputClient {
     var forwardCommand = false
     var discarding = false
     var rejectedMark = false
-    let writer: Int32
+    let pointer: PointerInput
     var report = [UInt8]()
     var keys = GuestKeys()
     var modifiers = GuestModifiers()
-    var wheelRest = 0.0 // of a pixel, from a trackpad's fractions
-    var hwheelRest = 0.0
 
     init(frame: NSRect, writer: Int32) {
-        self.writer = writer
+        pointer = PointerInput(writer: writer)
         super.init(frame: frame)
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow,
+                                   .inVisibleRect, .enabledDuringMouseDrag],
             owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { false }
 
-    // While a stream has the window's surface (SurfaceView.taken), the
-    // Mac's pointer is hidden over the view: the cell that draws there
-    // draws its own, in the frame of what it drags, and the Mac's
-    // beside it would be some frames ahead of both. It is hidden for the
-    // application (NSCursor.hide), which one unhide undoes, and the Mac
-    // itself while another application is in front: whenever the pointer
-    // is reported from inside the view it is hidden, and when a stream
-    // takes the surface or the window gets the keyboard back with the
-    // pointer standing inside the view and over this window, which
-    // reports nothing until it moves (hideIfInside); it is shown again when it
-    // leaves the view, when a button comes up outside it, when the
-    // window loses the keyboard and when the stream gives the surface
-    // up. Only while the window has the keyboard: a drag goes on
-    // reporting after the window lost it, and a right click reaches a
-    // window of an application that is not in front, and a hide made
-    // then would have nothing to undo it, since every way back above
-    // comes to the key window alone.
+    // A stream draws its own cursor. AppKit tracks entry and exit for
+    // NSCursor visibility only. Balance each hide before losing focus or
+    // giving up the surface, even if the pointer has stood still.
     var pointerHidden = false {
         didSet {
             if pointerHidden {
@@ -1064,92 +1046,16 @@ final class EventView: NSView, NSTextInputClient {
     // The report, with its EV_SYN, to the port in one write.
     func syn() {
         record(EV_SYN, 0, 0)
-        report.withUnsafeBytes { buf in
-            var done = 0
-            while done < buf.count {
-                let n = write(writer, buf.baseAddress! + done, buf.count - done)
-                if n <= 0 { fail("the input port's pipe is closed") }
-                done += n
-            }
-        }
+        pointer.writeKeys(report)
         report.removeAll(keepingCapacity: true)
     }
-    // The pointer's reports, how many came in their busiest second, and
-    // the same of those with a button held, said at the run's end: a
-    // guest that draws the pointer itself shows it no more often.
-    var pointerReports = 0, pointerMost = 0
-    var pointerSecond = 0.0, pointerInSecond = 0
-    var dragReports = 0, dragMost = 0, dragInSecond = 0
-    func pointer(_ event: NSEvent) {
-        let now = CACurrentMediaTime().rounded(.down)
-        if now != pointerSecond {
-            pointerSecond = now
-            pointerInSecond = 0
-            dragInSecond = 0
-        }
-        pointerReports += 1
-        pointerInSecond += 1
-        pointerMost = max(pointerMost, pointerInSecond)
-        if event.type == .leftMouseDragged || event.type == .rightMouseDragged || event.type == .otherMouseDragged {
-            dragReports += 1
-            dragInSecond += 1
-            dragMost = max(dragMost, dragInSecond)
-        }
-        let p = convert(event.locationInWindow, from: nil)
-        // Inside the view, or dragged out of it with a button held: the
-        // cell's pointer stands for the Mac's. A button that comes up
-        // outside ends that.
-        let up = event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp
-        hide(pointerHidden && !(up && !bounds.contains(p)))
-        let x = min(max(p.x / bounds.width, 0), 1)
-        let y = min(max(1 - p.y / bounds.height, 0), 1) // AppKit's y is up, the axis's down
-        record(EV_ABS, ABS_X, Int32((x * axisMax).rounded()))
-        record(EV_ABS, ABS_Y, Int32((y * axisMax).rounded()))
-        syn()
-    }
-    func button(_ code: UInt16, _ down: Bool) {
-        record(EV_KEY, code, down ? 1 : 0)
-        syn()
-        // Hit-test the displayed mark before cancelling it.
-        if down { discardComposition(notify: true) }
-    }
-    override func mouseMoved(with event: NSEvent) { pointer(event) }
-    override func mouseDragged(with event: NSEvent) { pointer(event) }
-    override func rightMouseDragged(with event: NSEvent) { pointer(event) }
-    override func otherMouseDragged(with event: NSEvent) { pointer(event) }
-    override func mouseDown(with event: NSEvent) { pointer(event); button(BTN_LEFT, true) }
-    override func mouseUp(with event: NSEvent) { pointer(event); button(BTN_LEFT, false) }
-    override func rightMouseDown(with event: NSEvent) { pointer(event); button(BTN_RIGHT, true) }
-    override func rightMouseUp(with event: NSEvent) { pointer(event); button(BTN_RIGHT, false) }
-    override func otherMouseDown(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, true) }
-    override func otherMouseUp(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, false) }
-    // The distance the content is to move, in pixels of the screen,
-    // positive away from the hand, scrolling up, as a window of the Mac's
-    // would move it (cell/sys.h, SYS_INPUT_WHEEL): a device with precise
-    // deltas, a trackpad or a Magic Mouse, says points, its momentum
-    // included, since that comes as events; a notched wheel says lines,
-    // and the event's point delta is what macOS makes of them. Points
-    // are the screen's pixels to a point times as many pixels; what is
-    // less than a pixel waits for the next event.
-    override func scrollWheel(with event: NSEvent) {
-        let factor = window?.backingScaleFactor ?? 1
-        var dy = event.scrollingDeltaY
-        var dx = event.scrollingDeltaX
-        if !event.hasPreciseScrollingDeltas, let cg = event.cgEvent {
-            dy = Double(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
-            dx = Double(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis2))
-        }
-        wheelRest += dy * factor
-        hwheelRest += dx * factor
-        let pixels = wheelRest.rounded(.towardZero)
-        let hpixels = hwheelRest.rounded(.towardZero)
-        wheelRest -= pixels
-        hwheelRest -= hpixels
-        if pixels == 0 && hpixels == 0 { return }
-        if pixels != 0 { record(EV_REL, REL_WHEEL, Int32(pixels)) }
-        if hpixels != 0 { record(EV_REL, REL_HWHEEL, Int32(hpixels)) }
-        syn()
-    }
+
+    // Quartz sends the press before AppKit cancels the native mark, so
+    // the guest can hit-test the displayed text. Never send a second press.
+    override func mouseDown(with event: NSEvent) { discardComposition(notify: true) }
+    override func rightMouseDown(with event: NSEvent) { discardComposition(notify: true) }
+    override func otherMouseDown(with event: NSEvent) { discardComposition(notify: true) }
+
     func recordKey(_ key: GuestKey, ticket: UInt32 = 0) {
         record(PORT_KEY, key.code, key.value)
         for word in [ticket, key.logical, UInt32(key.text.count)] {
@@ -1352,20 +1258,23 @@ final class EventView: NSView, NSTextInputClient {
     // keyboard again is up for the guest until the modifiers next change
     // or a key is pressed, and is then said down first, since it is.
     override func viewDidMoveToWindow() {
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        if let w = window {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(released(_:)), name: NSWindow.didResignKeyNotification, object: w)
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(regained(_:)), name: NSWindow.didBecomeKeyNotification, object: w)
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                     NSWindow.didChangeBackingPropertiesNotification, NSWindow.didChangeScreenNotification,
+                     NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let w = window {
+                center.addObserver(self, selector: #selector(windowChanged(_:)), name: name, object: w)
+            }
         }
     }
-    // The keyboard back, with the pointer perhaps standing over the view.
-    @objc func regained(_ notification: Notification) {
-        hideIfInside()
+    @objc func windowChanged(_ notification: Notification) {
+        let resigning = notification.name == NSWindow.didResignKeyNotification
+        pointer.update(self, resigning: resigning)
+        if resigning { released() }
+        if notification.name == NSWindow.didBecomeKeyNotification { hideIfInside() }
     }
-    @objc func released(_ notification: Notification) {
+    func released() {
         discardComposition(notify: true)
         hide(false) // the Mac's pointer is the person's again
         clipboard?.disarm()
@@ -1513,9 +1422,10 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
                     .data(using: .utf8)!)
         }
         surfaceView?.taken(false)
-        if let e = eventView, e.pointerReports != 0 || e.hides != 0 {
+        if let e = eventView {
+            let counts = e.pointer.totals
             FileHandle.standardError.write(
-                "vzrun: input: \(e.pointerReports) reports of the pointer, \(e.pointerMost) in their busiest second; \(e.dragReports) of them with a button held, \(e.dragMost) in their busiest second; the Mac's pointer hidden \(e.hides) times\n"
+                "vzrun: input: \(counts.reports) reports of the pointer, \(counts.most) in their busiest second; \(counts.drags) of them with a button held, \(counts.dragMost) in their busiest second; the Mac's pointer hidden \(e.hides) times\n"
                     .data(using: .utf8)!)
         }
         if let a = agent, a.dropped != 0 {
@@ -1684,8 +1594,8 @@ if let size = displaySize {
     let surface = surfaceView!
     surface.autoresizingMask = [.width, .height]
     container.addSubview(surface)
-    // The events are ours: a view that draws nothing and turns what the
-    // hand does into records on the input port.
+    // The event view supplies the Quartz tap with the surface bounds
+    // and handles native text and keyboard events.
     let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
     events.autoresizingMask = [.width, .height]
     container.addSubview(events)
@@ -1708,8 +1618,7 @@ if let size = displaySize {
     // while no stream has the surface.
     window.collectionBehavior = [.fullScreenPrimary]
     window.backgroundColor = .black
-    // Never resized to nothing, where a pointer's place in the picture is
-    // no number (EventView.pointer).
+    // Keep the coordinate transform defined even at minimum size.
     window.contentMinSize = NSSize(width: 64, height: 64)
     window.delegate = windowDelegate
     app.mainMenu = applicationMenu()
@@ -1721,6 +1630,8 @@ if let size = displaySize {
         // AppKit resets mouse coalescing during launch on macOS 27.2.
         // Keep moves and drags separate until they reach Bedrock.
         NSEvent.isMouseCoalescingEnabled = false
+        events.pointer.update(events)
+        events.pointer.start()
         guard background else { return }
         // Shown, not activated: an inactive application's orderFront keeps
         // the window behind the active application's, and the keyboard

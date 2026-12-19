@@ -16,7 +16,7 @@ import Virtualization
 
 final class TimePort {
     static let periodSeconds = 60 // a notice this often: what bounds the drift (docs/time.md 4)
-    static let recordSize = 64 // sizeof(struct time_record)
+    static let recordSize = 72 // sizeof(struct time_record)
     static let zoneSize = 40 // its zone name, NUL included
 
     let toGuest = Pipe()
@@ -53,8 +53,10 @@ final class TimePort {
         record.replaceSubrange(24..<24 + name.count, with: name)
         var ts = timespec()
         clock_gettime(CLOCK_REALTIME, &ts)
+        let uptime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) // CGEvent.timestamp's clock
         let wall = UInt64(ts.tv_sec) * 1_000_000_000 + UInt64(ts.tv_nsec)
         withUnsafeBytes(of: wall.littleEndian) { record.replaceSubrange(0..<8, with: $0) }
+        withUnsafeBytes(of: uptime.littleEndian) { record.replaceSubrange(64..<72, with: $0) }
         if !PortBridge.writeAll(toGuest.fileHandleForWriting.fileDescriptor, record, record.count) {
             fail("the time port's pipe is closed")
         }

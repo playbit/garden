@@ -1991,7 +1991,7 @@ struct sys_input {                     /* 240 bytes */
         uint32_t paste_ticket;    /* one physical Paste, from the input port only */
         uint32_t mark_generation; /* composition: 0 for scripts, otherwise the holder's session */
     };
-    uint64_t time_ns; /* when Bedrock read it, CLOCK_MONOTONIC */
+    uint64_t time_ns; /* CLOCK_MONOTONIC, source time for Mac pointer and wheel events */
     union {
         uint32_t logical; /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
         uint32_t before;  /* composition: whole graphemes before the caret */

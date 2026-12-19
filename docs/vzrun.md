@@ -71,15 +71,18 @@ or for USB.
   `time=host` (docs/time.md), and Bedrock looks for the port with that word
   and not without it (bedrock/main.c, `devices_open`): a run without a
   window has a script's input or none (docs/m5.md 2).
-- **The records** start with an 8-byte little-endian evdev header,
-  `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
-  `ABS_X` and `ABS_Y` in 0 to 32767, `EV_KEY` for `BTN_LEFT`, `_RIGHT`,
-  `_MIDDLE` and the `KEY_*` codes, `EV_REL` `REL_WHEEL` and `REL_HWHEEL`
-  in pixels of the screen. A resolved key uses type `0x8001`, the physical
+- **The records** start with an 8-byte little-endian header, a 16-bit
+  type and code and a signed 32-bit value. A Mac pointer sample is one
+  32-byte record of type `0x8003`. The code and value carry the evdev
+  button and state, or both zero. Four signed 32-bit words give absolute
+  x and y in 0 to 32767 and horizontal and vertical scroll in display pixels.
+  The final 64 bits are the Quartz event timestamp in nanoseconds of Mac
+  uptime. Both scroll axes share one timestamp, as do the position and
+  transition of a button. A resolved key uses type `0x8001`, the physical
   code and its up, down or repeat value. Its tail is three little-endian
   32-bit words (paste ticket, logical key and UTF-8 byte count) and 32
-  bytes of text storage. Each report ends with `EV_SYN`. `bedrock/input.c` reads the port
-  into `struct sys_input`. A port axis spans the full view extent. A USB
+  bytes of text storage. Keyboard reports end with `EV_SYN`.
+  `bedrock/input.c` reads the port into `struct sys_input`. A port axis spans the full view extent. A USB
   axis maps its endpoints to the first and last pixels. Both retain
   fractions of a Display pixel until the compositor snaps the pointer
   to a surface pixel. Finding the port at boot ends the device search.
@@ -96,20 +99,21 @@ or for USB.
   Substring queries return nil. A suffix replacement can use complete
   graphemes of text supplied by the Mac or one preceding grapheme of
   unknown content. The host refuses other unknown replacement ranges.
-- **The view's events.** `mouseMoved`, `mouseDragged` and the button
-  events give the pointer in the view's points, flipped and scaled to
-  the axis. The runner turns off `isMouseCoalescingEnabled` at
-  `didFinishLaunching` so AppKit keeps pending moves and drags separate.
-  On macOS 27.2 AppKit resets the flag during launch. Bedrock keeps the
-  latest unread move and queues wheel events. At exit the runner
-  reports total and peak per-second counts for all pointer events and for
-  drags, and how often it hid the Mac's pointer.
-- `scrollWheel` gives the distance the content is to move, in pixels
-  of the screen, in the kernel's sense, positive away from the hand: a
-  trackpad's or a Magic Mouse's precise deltas, momentum included, are
-  points, and a notched wheel's lines are the event's point delta, what
-  macOS makes of them, each times the screen's pixels to a point, what
-  is less than a pixel kept for the next event; `keyDown`, `keyUp` and
+- **Pointer delivery.** A listen-only Quartz tap for the runner's PID
+  receives moves, button changes, drags and scrolls on a dedicated run
+  loop. It needs no system-wide Input Monitoring grant. The view publishes
+  its screen rectangle, backing scale and focus changes from the main
+  thread. Presses inside the focused view can drag beyond its edge. Losing
+  focus releases held buttons. The runner disables AppKit mouse coalescing
+  after launch. AppKit handles native cursor visibility and text input.
+  The tap sends each sample directly to the port, independent of display
+  ticks. It uses the scroll event's point deltas, including momentum,
+  scaled by the window's pixels per point. Positive is away from the hand.
+  Bedrock [translates the timestamp](time.md) to the guest monotonic clock,
+  keeps the latest unread move and queues wheel events. At exit the runner
+  reports total and peak per-second counts for pointer motion and buttons,
+  for drags, and how often it hid the Mac's pointer.
+- `keyDown`, `keyUp` and
   `flagsChanged` give the Mac's virtual key codes, mapped by a table of
   physical positions to `KEY_*`, including the keypad, F13–F20, ISO and JIS keys. A press
   reports the characters and shortcut key that AppKit resolved. A physical
@@ -304,7 +308,7 @@ or for USB.
   cell that draws on the surface draws its own pointer, in the frame of
   what it drags; the Mac's, which is some frames ahead, would show the
   lag beside it. It is hidden for the application (`NSCursor.hide`)
-  whenever the pointer is reported from inside the view, and when a
+  when the pointer enters the view, and when a
   stream takes the surface or the window gets the keyboard back with
   the pointer standing inside the view, over this window and not the
   Dock or a menu, which reports nothing until it moves; it is shown again when it leaves the view, when a button

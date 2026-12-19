@@ -1,7 +1,5 @@
-/* bedrock/input.c: see bedrock/input.h. The Mac gives a Linux guest a USB keyboard
- * and a USB pointing device with absolute coordinates, which the kernel's
- * HID and evdev make /dev/input/event0 and event1; Bedrock opens what is there
- * and reads it in the main loop. A report is a run of events ending in
+/* bedrock/input.c: see bedrock/input.h. Bedrock reads the Mac input port
+ * or the hardware's evdev nodes in the main loop. An evdev report ends in
  * SYN_REPORT: the pointer's axes are gathered and become one move record
  * at the report's end; buttons, wheels and keys are records as they come.
  * Every record goes to the Input's holder through cell_input, which
@@ -14,6 +12,7 @@
 #include "bedrock/mem.h"
 #include "bedrock/port.h"
 #include "bedrock/print.h"
+#include "bedrock/time.h"
 #include "bedrock/bedrock.h"
 
 #define NAME_MAX   64
@@ -40,7 +39,7 @@ struct port_event { /* a record on the port */
 };
 
 /* A resolved key after the common port header. The ticket travels only on
- * the host's physical Paste press. Pointer and sync records have no tail. */
+ * the host's physical Paste press. */
 struct port_key {
     struct port_event event;
     uint32_t          ticket, logical, text_size;
@@ -53,8 +52,15 @@ struct port_mark {
     uint8_t           text[SYS_MARK_TEXT_MAX];
 };
 _Static_assert(sizeof(struct port_mark) == sizeof(((struct device*)0)->partial), "port mark size");
-#define PORT_MARK 0x8002u
-#define PORT_KEY  0x8001u
+#define PORT_MARK    0x8002u
+#define PORT_KEY     0x8001u
+#define PORT_POINTER 0x8003u
+struct port_pointer {
+    struct port_event event; /* button code and state, or both zero */
+    int32_t           x, y, wheel_x, wheel_y;
+    uint64_t          uptime_ns;
+};
+_Static_assert(sizeof(struct port_pointer) == 32, "Mac pointer report");
 
 static struct device     devices[INPUT_DEVICES_MAX];
 static uint32_t          count;
@@ -491,8 +497,36 @@ static void native_mark(const struct port_mark* m, uint64_t now) {
     bedrock_unlock();
 }
 
+/* The coordinates, button or wheel axes all belong to one Quartz sample.
+ * Use the same scaling and routing as evdev, with the sample's own time. */
+static void port_pointer(struct device* d, const struct port_pointer* p) {
+    uint64_t ns = time_from_host(p->uptime_ns);
+    d->x.value = p->x;
+    d->y.value = p->y;
+    d->moved_x = d->moved_y = 1;
+    if (p->wheel_x || p->wheel_y) {
+        if (p->wheel_y)
+            event(
+                d,
+                &(struct input_event){ .type = EV_REL, .code = REL_WHEEL, .value = p->wheel_y },
+                ns);
+        if (p->wheel_x)
+            event(
+                d,
+                &(struct input_event){ .type = EV_REL, .code = REL_HWHEEL, .value = p->wheel_x },
+                ns);
+        d->moved_x = d->moved_y = 0;
+        return;
+    }
+    event(d, &(struct input_event){ .type = EV_SYN, .code = SYN_REPORT }, ns);
+    uint16_t code = p->event.code;
+    if (code == BTN_LEFT || code == BTN_RIGHT || code == BTN_MIDDLE)
+        event(
+            d, &(struct input_event){ .type = EV_KEY, .code = code, .value = p->event.value }, ns);
+}
+
 /* A virtio-console read can split a record anywhere. Accumulate one
- * header and its optional key tail before delivering anything. */
+ * header and its optional tail before delivering anything. */
 static void port_read(struct device* d, uint64_t now) {
     uint8_t bytes[EVENTS_MAX * sizeof(struct port_event)];
     int64_t n = linux_read(d->fd, bytes, sizeof bytes);
@@ -506,7 +540,13 @@ static void port_read(struct device* d, uint64_t now) {
             continue;
         struct port_event h;
         memcpy(&h, d->partial, sizeof h);
-        if (h.type == PORT_KEY) {
+        if (h.type == PORT_POINTER) {
+            if (d->have != sizeof(struct port_pointer))
+                continue;
+            struct port_pointer p;
+            memcpy(&p, d->partial, sizeof p);
+            port_pointer(d, &p);
+        } else if (h.type == PORT_KEY) {
             if (d->have != sizeof(struct port_key))
                 continue;
             struct port_key k;

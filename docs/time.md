@@ -51,16 +51,24 @@ answer, is not within a second.
 
 - **An ask** is 8 bytes from Bedrock: its monotonic clock in nanoseconds,
   which is never 0 and never repeats, across a restart of Bedrock too.
-- **A record** is 64 bytes from `vzrun`, `struct time_record` in
+- **A record** is 72 bytes from `vzrun`, `struct time_record` in
   bedrock/time.h, little-endian:
 
   | Offset | Bytes | Field | |
   |---|---|---|---|
-  | 0 | 8 | `wall_ns` | the Mac's clock, ns since 1970 UTC, read last and written at once |
+  | 0 | 8 | `wall_ns` | the Mac's clock, ns since 1970 UTC |
   | 8 | 8 | `asked` | the ask this answers, or 0: a notice |
   | 16 | 4 | `utc_offset_s` | seconds east of UTC in force then, daylight saving included |
   | 20 | 4 | `reserved` | 0 |
   | 24 | 40 | `zone` | the IANA name, NUL-terminated and padded |
+  | 64 | 8 | `uptime_ns` | Mac uptime in ns, the Quartz event clock |
+
+- **Pointer time.** The first answer pairs Mac uptime with the midpoint
+  between the guest's ask and receipt. Bedrock subtracts that offset from
+  each Mac pointer timestamp. The offset stays fixed while the translated
+  uptime of later answers fits within their round trips. A pause or clock
+  drift can move it outside, in which case Bedrock pairs the clocks again.
+  Events older than guest boot receive time zero.
 
 - **An answer** is a record with Bedrock's 8 bytes. An answer to an ask
   Bedrock does not have out, one of its life before a restart, is dropped.
@@ -103,7 +111,7 @@ sequenceDiagram
   Note over S: boot, time=host
   S->>V: ask: 8 bytes, Bedrock's monotonic clock
   V->>M: read
-  V->>S: record: wall_ns, asked, offset, zone
+  V->>S: record: wall_ns, asked, offset, zone, uptime_ns
   S->>K: clock_settime(wall_ns + rt / 2)
   Note over S: the first line, then the cells start
   Note over M,V: the Mac wakes, its clock or zone is set, or a minute passes
