@@ -361,6 +361,8 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     field = p.nodes[int field].next
     init = item.next
     if !ready || !supplies p value then continue
+    let actual = p.nodes[int value]
+    if actual.kind == parse.Name && lex.same (parse.spelling input (int actual.token)) "None" then continue
     let source, top = infer b s p input id word value selectors depth
     if source != 0 then {
       let ty = p.nodes[int id]
@@ -433,8 +435,7 @@ type Alternative = rec
   next u32,
   levels int,
   depth int,
-  remaining int,
-  tagged bool
+  remaining int
 
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
@@ -521,13 +522,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then {
-            while pending > 0 && alternatives[pending - 1].site == 0 { pending = pending - 1 }
-            if pending > 0 then {
-              if alternatives[pending - 1].tagged then pending = 0 else alternatives[pending - 1].tagged = true
-            }
-            id = n.b
-          } else if bind.integer_query name then return types.Int else return types.scalar name
+          if lex.same name "Some" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
@@ -578,7 +573,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
           if resume_at != 0 && arg == 0 then return types.Never
           resume_at = 0
-          if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining, false }
+          if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining }
           id = arg
           depth = top
         } else if target >= 0x80000000 || slot != 0 then {
@@ -695,8 +690,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if n.c == 0 then return types.Invalid
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
-        pending = instance.save alternatives pending Alternative { node = other }
         id = if reverse then n.c else n.b
+        let first = p.nodes[int id]
+        let second = p.nodes[int other]
+        if first.kind == parse.Name && second.kind == parse.Name && r.refs[int first.token] > 0x80000000 && r.refs[input.tokens.len + int first.token] == r.refs[input.tokens.len + int second.token] then continue
+        pending = instance.save alternatives pending Alternative { node = other }
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => {
         if pending == 0 then return types.Never
