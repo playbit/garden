@@ -162,7 +162,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { n.a, Single }
       }
       parse.Index | parse.Range | parse.For | parse.Assign => {
-        hash.put g (if n.kind == parse.Index then 13 else if n.kind == parse.Range then 14 else if n.kind == parse.For then 35 else 37)
+        if n.kind == parse.For then hash.put g (if n.flags != 0 then 48 else 35) else hash.put g (if n.kind == parse.Index then 13 else if n.kind == parse.Range then 14 else 37)
         top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
       }

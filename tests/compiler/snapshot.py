@@ -1275,6 +1275,10 @@ def bad_bindings(peer):
             (b'fn main = {\n  loop { break }\n  continue\n}', "continue outside a loop"),
             (b'fn main x opt bool = { while x { } }', "expected a boolean condition"),
             (b'fn main = { loop { true } }', "discarded result"),
+            (b'fn main x str = { for var c in x { let _ = c } }', "for var needs a receive channel"),
+            (b'fn main x int = { for _ in x { } }', "expected a range, collection or receive channel"),
+            (b'fn main x str = { for c in x { c = 1 } }', "immutable binding"),
+            (b'fn main rx rchan int = { for i in rx { i = 1 } }', "immutable binding"),
             (b'fn main = { for i in 0..2 { } }', "unused loop variable"),
             (b'fn main i int = { for i in 0..2 { let _ = i } }', "name already bound"),
             (b'fn main = {\n  let r = 0..2\n  for i in r { let _ = i }\n}', "a range is not a value"),
@@ -1957,6 +1961,22 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("each_byte", """fn put c byte = { }
+fn main = { for c in "hello" { put c } }"""),
+                ("each_buffer", """fn take v T = { }
+fn each xs ref arr 3 u16 = { for n in xs { take n } }
+fn main = {
+  var xs = arr 3 u16
+  each xs
+  for n in xs[0..2] { take n }
+  let ys = buffer bool
+  for y in ys { take y }
+}"""),
+                ("each_recv", "fn main rx rchan int = { for n in rx { let _ = n } }"),
+                ("each_var", "fn main rx rchan int = { for var n in rx { let _ = n } }"),
+                ("each_write", "fn main rx rchan int = { for var n in rx { n = n + 1; let _ = n } }"),
+                ("each_deprecated", """type Bag = rec old arr 4 byte deprecated
+fn main x Bag = { for c in { x.old[0..2] } { let _ = c } }"""),
                 ("guards", """fn main = {
   if cpuHz () == 0 then panic "no counter"
   for _ in 0..3 { assert nop () == 0 }
@@ -2377,6 +2397,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
@@ -2415,6 +2436,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["each_recv"] != hashes["each_var"]
     assert hashes["time_unit"] == hashes["time_fraction"]
     assert hashes["unit_int"] == hashes["unit_plain"] != hashes["unit_unsigned"]
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
