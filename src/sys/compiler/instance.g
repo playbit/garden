@@ -335,6 +335,7 @@ type Frame = rec
   node u32,
   access Access,
   read bool,
+  broke bool,
   arg u32,
   param u32,
   expected u32,
@@ -823,6 +824,7 @@ fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Flo
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
+-- Only the innermost loop can acquire an exit.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -926,6 +928,26 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
           id = n.a
           context = types.intern t types.Int 0 0
+          continue
+        }
+        parse.Break | parse.Continue => {
+          var i = depth
+          while i != 0 {
+            let kind = tree.nodes[int stack[i - 1].node].kind
+            if kind == parse.Loop || kind == parse.While || kind == parse.For then break
+            i = i - 1
+          }
+          if i == 0 then {
+            types.fail t (if n.kind == parse.Break then "break outside a loop" else "continue outside a loop")
+            return
+          }
+          if n.kind == parse.Break then stack[i - 1].broke = true
+          value = types.intern t types.Never 0 0
+        }
+        parse.Loop | parse.While => {
+          depth = save stack depth frame
+          id = n.a
+          context = types.intern t (if n.kind == parse.Loop then types.Unit else types.Bool) 0 0
           continue
         }
         parse.For | parse.Field | parse.Index => {
@@ -1302,6 +1324,19 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.b
           context = frame.param
         } else value = types.intern t types.Range 0 0
+      }
+      parse.Loop | parse.While => {
+        if n.kind == parse.While && frame.param == 0 then {
+          if !fits t (types.intern t types.Bool 0 0) value true then types.fail t "expected a boolean condition"
+          frame.param = value
+          depth = save stack depth frame
+          id = n.b
+          context = types.intern t types.Unit 0 0
+        } else {
+          discard t tree value
+          access = Access { }
+          value = types.intern t (if n.kind == parse.Loop && !frame.broke then types.Never else types.Unit) 0 0
+        }
       }
       parse.For => {
         if frame.param == 0 then {

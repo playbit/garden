@@ -473,6 +473,13 @@ fn reverse x u32 = { print (x + 1) }
 fn matched = { print (match 1 { 1 => false; _ => true }) }
 fn branch = { let x = if true then { false } else { true }; print x }
 fn neither x bool = print (if x then return else return)
+fn stop x bool = loop { print (if x then break else true); break }
+fn skip x bool = loop { print (if x then continue else true); break }
+fn spin x bool = print (if x then loop { continue } else true)
+fn jumps x bool = loop { print (if x then break else continue) }
+fn matched_jump x int = loop { print (match x { 1 => break; _ => true }); break }
+fn selected_jump x rchan int = loop { print (select { recv x _ => continue; default => true }); break }
+fn match_arg x int = loop { second (match x { 1 => break; _ => continue }) true }
 fn fallthrough x bool = print (if x then { if x then return else return } else true)
 fn hint x u32 = print (if true then 1 else x)
 fn option = { if let v = Some true then print v }
@@ -484,6 +491,11 @@ fn helper x T = { print x }
 fn generic = { helper true; helper 1 }
 fn second x T, y T = { print y }
 fn repeat x u32 = { second x 1 }
+fn first x T, y T = print x
+fn choose x T, y T -> T = y
+fn first_jump x bool = loop { first (if x then break else continue) true }
+fn second_jump = second (loop { continue }) true
+fn result_jump x bool = loop { print (choose (if x then break else continue) true) }
 fn alias x T = { let local = x; print local }
 fn copied = { alias true }
 fn pass x T = { helper x }
@@ -502,6 +514,8 @@ fn forwarded_index xs arr 1 bool = { show xs }
 fn wrapped = { let x = Wrap { true }; print x.on }
 fn wrapped_named = { let x = Wrap { on = true }; print x.on }
 type Data T = rec first T, next T, n u32
+fn init_jump = { let x = Data { first = loop { continue }, next = true }; print x.next }
+fn field_jump = { let x = Data { loop { continue }, true, 0 }; print x.first }
 fn omitted = { let x = Data { first = true }; print x.next x.n }
 fn declared = { let x = Data { true, false, 1 }; print x.n }
 fn inferred a u32 = { let x = Data { first = a, next = 1, n = 2 }; print x.next }
@@ -520,10 +534,13 @@ fn same x Count -> Count = x
 fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
-                      "field", "index", "count", "sum", "reverse", "matched", "branch", "neither", "fallthrough", "hint", "option",
-                      "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
+                      "stop", "skip", "spin", "jumps", "matched_jump", "selected_jump", "match_arg",
+                      "fallthrough", "hint", "option",
+                      "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
+                      "copied", "forwarded", "projected",
                       "via", "generic_size", "generic_field", "generic_index",
-                      "forwarded_index", "wrapped", "wrapped_named", "omitted", "declared", "inferred",
+                      "forwarded_index", "wrapped", "wrapped_named", "init_jump", "field_jump", "omitted", "declared", "inferred",
                       "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
@@ -1153,6 +1170,10 @@ def bad_bindings(peer):
             (b'fn main x opt wchan int = {\n  var dst = arr 1 opt cap Channel\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt rchan int = {\n  var dst = arr 1 opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt opt cap Memory = {\n  var dst = arr 1 opt opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
+            (b'fn main = { break }', "break outside a loop"),
+            (b'fn main = {\n  loop { break }\n  continue\n}', "continue outside a loop"),
+            (b'fn main x opt bool = { while x { } }', "expected a boolean condition"),
+            (b'fn main = { loop { true } }', "discarded result"),
             (b'fn main = { for i in 0..2 { } }', "unused loop variable"),
             (b'fn main i int = { for i in 0..2 { let _ = i } }', "name already bound"),
             (b'fn main = {\n  let r = 0..2\n  for i in r { let _ = i }\n}', "a range is not a value"),
@@ -1684,6 +1705,12 @@ fn main x Pos = { var a = arr 2 opt int; store a x }"""),
                 ("loop_named", """type Pos = int
 fn update dst view int, n Pos = { for i in 0..n { dst[i] = n } }
 fn main n Pos = { var dst = arr 2 int; update dst n }"""),
+                ("loop_exit", """fn main x bool = {
+  loop { if x then continue else break }
+  while x { for _ in 0..2 { break }; continue }
+}"""),
+                ("loop_never", """fn forever -> int = loop { loop { break }; continue }
+fn main x bool = { let _ = if x then forever () else 42 }"""),
                 ("loop_blank", "fn main = { for _ in 0..3 { } }"),
                 ("runtime", runtime),
                 ("runtime_edit", runtime),
@@ -2119,7 +2146,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "literal_arms", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
-                                     "range_binding", "loop_blank", "loop_scope", "positions",
+                                     "range_binding", "loop_exit", "loop_never", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])

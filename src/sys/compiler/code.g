@@ -123,6 +123,12 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
       }
+      parse.Break | parse.Continue => hash.put g (if n.kind == parse.Break then 39 else 40)
+      parse.Loop | parse.While => {
+        hash.put g (if n.kind == parse.Loop then 33 else 34)
+        if n.kind == parse.While then top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
       parse.Return => {
         hash.put g 38
         top = instance.save work top Step { 0, Single }
