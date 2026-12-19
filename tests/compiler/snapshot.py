@@ -546,6 +546,11 @@ fn main x Item bool = relay x"""),
 fn show x T = print x.flag
 fn relay x T = show (Item { flag = x })
 fn main = relay true"""),
+                ("send", "fn main tx wchan int = print (send tx 1)"),
+                ("recv", "fn main rx rchan bool = { if let ok = recv rx then print ok }"),
+                ("param_it", "fn show it T = print { it }\nfn main = show true"),
+                ("outer_it", "fn main = { var dst = arr 1 byte; let it = randombytes dst; print { it } }"),
+                ("random", "fn main = { var dst = arr 1 byte; print (randombytes dst) }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))
@@ -574,6 +579,22 @@ fn relay xs arr 1 T = { let y, _ = first xs; print y }
 fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
+        # A missing early call leaves the declaration of N0 too deep
+        # when the deferred channel payload is finally expanded.
+        for label, printer, body in (
+                ("random", "bool", "var dst = arr 1 byte; print (randombytes dst)"),
+                ("size", "int", "if let m = memcreate 32 then { let size = memsize m; print size }"),
+                ("read", "bool", "if let m = memcreate 32 then { var dst = arr 1 byte; print (memread m 0 dst) }"),
+                ("write", "bool", 'if let m = memcreate 32 then { print (memwrite m 0 "x") }'),
+                ("map", "uint", "if let m = memcreate 32 then { if let data = map m then print data[0] }"),
+                ("hash", "bytes", 'print (sha256 "x")'),
+                ("index", "uint", 'let hash = sha256 "x"; print hash[0]'),
+                ("encode", "bytes", "let bytes = encode 1; print bytes"),
+                ("length", "int", "let bytes = encode 1; print bytes.len")):
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          f"type Queue = wchan Job\nfn main x Queue = {{ {body} }}\n")
+            yield "builtin_result_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
@@ -1574,6 +1595,13 @@ def bad_bindings(peer):
             (b'fn main = { 1, 2 }', "discarded values after a comma"),
             (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
             (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
+            (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
+            (b'fn main = { let _ = randombytes "abc" }', "incompatible argument"),
+            (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
+            (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
+            (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = { let _ = encode (yield ()) }', "incompatible argument"),
+            (b'fn main = { let _ = encode (loop { }) }', "unbound type variable"),
             (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
             (b'fn main = {\n  var n = 0\n  n = 1.25\n  let _ = n\n}', "decimal needs a floating point type"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
@@ -2285,6 +2313,26 @@ fn main = { var x = arr 2 byte; edit x[0] }"""),
   dst[0] = 1
 }
 fn main = { var x = arr 2 byte; pick x }"""),
+                ("sys_memory", """fn main m cap Memory = {
+  var dst = arr 8 byte
+  assert memsize m >= 8
+  assert memread m 0 dst
+  assert memwrite m 0 dst
+  if let bytes = map m then assert bytes.len >= 8
+}"""),
+                ("sys_bytes", """fn main = {
+  var bytes = arr 64 byte
+  assert randombytes bytes
+  let digest = sha256 bytes
+  erasebytes bytes
+  write digest
+  yield ()
+}"""),
+                ("sys_create", "fn main = { if let m = memcreate 4096 then assert memsize m == 4096 }"),
+                ("sys_encode", """fn save x T -> arr byte = encode x
+fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); write (save 1) }"""),
+                ("sys_send", "fn main tx wchan byte = { assert send tx 255 }"),
+                ("sys_recv", "fn main rx rchan bool = { if let v = recv rx then assert v }"),
                 ("system", """fn main = {
   write "hello"
   let hz = cpuHz ()
@@ -2928,6 +2976,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")

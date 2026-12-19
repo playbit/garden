@@ -576,7 +576,15 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
+          if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
+            if depth == selectors.len then return types.Invalid
+            selectors[depth] = id
+            depth = depth + 1
+            id = n.b
+          } else if lex.same name "sha256" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
+            if depth == 0 then return types.Array
+            return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" then return types.Bool else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
@@ -1216,6 +1224,8 @@ fn components r ref Scope, p ref parse.Parser, input ref parse.Input, value u32 
 -- Use a work stack so prefix chains and long statement lists have
 -- no effect on the host or guest call stack. A restore task closes
 -- exactly the bindings introduced inside one lexical scope.
+-- An ordinary argument block reserves the implicit it position
+-- for hashing. Its values still come from the enclosing scope.
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
