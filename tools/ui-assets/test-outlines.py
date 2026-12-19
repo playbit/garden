@@ -40,9 +40,10 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         raise AssertionError(names)
 
-    for unsupported in [frame + frame, frame.replace('black', 'white'), '<rect/>',
-                        frame.replace('H2Z', 'H2'), frame.replace('/>', ' stroke="black"/>')]:
-        (art / 'concept=test.svg').write_text(svg(unsupported))
+    stylesheet = '<?xml-stylesheet type="text/css" href="data:text/css,path%7Bdisplay:none%7D"?>'
+    for unsupported in [stylesheet + svg(frame), svg(frame + frame), svg(frame.replace('black', 'white')),
+                        svg('<rect/>'), svg(frame.replace('H2Z', 'H2')), svg(frame.replace('/>', ' stroke="black"/>'))]:
+        (art / 'concept=test.svg').write_text(unsupported)
         try:
             outlines.inputs(art, ['test'])
         except ValueError:

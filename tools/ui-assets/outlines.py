@@ -97,7 +97,12 @@ def commands(d):
 
 
 def drawing(file):
-    root = ET.parse(file).getroot()
+    # Parsing just the element tree would silently drop xml-stylesheet.
+    with file.open('rb') as stream:
+        document = ET.iterparse(stream, events=('pi',))
+        for _ in document:
+            raise ValueError('unexpected XML processing instruction')
+    root = document.root
     if (root.tag != SVG + 'svg' or root.get('viewBox') != '0 0 16 16' or
             root.get('width', '16') != '16' or root.get('height', '16') != '16' or
             root.get('fill', 'none') != 'none' or set(root.attrib) - {'viewBox', 'width', 'height', 'fill'}):
