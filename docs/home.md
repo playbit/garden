@@ -502,6 +502,12 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
+**Startup plan.** Apply the [scene storage measurement](scene.md#node-payloads)
+to the kit independently. Check which explicit zero initializers on
+element, sent and outgoing arrays actually touch pages in a fresh cell.
+Remove redundant writes. Keep the resets that let a second frame or a
+reused element start clean. Measure Home and a small standalone client.
+
 **Elements.** Six kinds:
 
 - `box`: a row or a column of children, which a block describes
