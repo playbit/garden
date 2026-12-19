@@ -687,6 +687,18 @@ fn main = relay (arr 1 bool)""")):
                     out.write('fn show xs view T = { print xs[0] }\n'
                               'fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then show v } }\n')
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for kind in ("coro", "cell"):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}global key int = N63\n"
+                                          "fn work = { let _ = N0 }\nfn cold = { let _ = key }\n"
+                                          f"fn main = {{ let _ = spawn {kind} work; cold () }}\n")
+            yield "bare_" + kind, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, params, args in (("first", "x T", "true"), ("second", "a int, x T", "1 true")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\npersist doc int\n"
+                                          f"fn work {params} = {{ let _ = doc; print x }}\n"
+                                          f'fn main x Queue = {{ let _ = spawn cell work "worker" {args} }}\n')
+            yield "named_cell_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
@@ -1372,6 +1384,19 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    for call, worker, reason in (
+            (b"cell @worker", b"-> int = 1", "spawn cell starts a function with no result"),
+            (b'cell @worker "bad name"', b"= { }", "invalid cell name"),
+            (b'cell @worker ""', b"= { }", "invalid cell name"),
+            (b'cell @worker "' + b"a" * 64 + b'"', b"= { }", "invalid cell name"),
+            (b"coro @worker", b"x bool = { }", "wrong number of arguments")):
+        fn = b"\x01fn worker " + worker + b"\n"
+        declaration = group(member(b"worker", fn))
+        main = b"\x01fn main = spawn " + call + b"\n"
+        root = group(member(b"main", main, (b"worker", digest(declaration))))
+        packet = lex.unit(root, main, declaration, fn)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+
     for source, reason in (
             (b"commit ()", "commit takes at least one persistent root"),
             (b"commit 1", "commit takes persistent roots by name"),
@@ -1623,6 +1648,24 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    draft = b"\x01fn draft = { a = 1 }\n"
+    target = group(member(b"draft", draft))
+    live = b"\x01fn main = { @draft () }\n"
+    entry = group(member(b"main", live, (b"draft", digest(target))))
+    reject("unresolved source name", entry, live, target, draft)
+    tick = b"\x01const tick int = 1\n"
+    unit = group(member(b"tick", tick))
+    main = b"\x01fn main = {\n  let _ = 1@tick\n  let _ = sourceof @draft\n}\n"
+    for name in (b"tick", b"tick.foo"):
+        draft = b"\x01fn draft = " + name + b"\n"
+        target = group(member(b"draft", draft))
+        entry = group(member(b"main", main, (b"draft", digest(target)), (b"tick", digest(unit))))
+        reject("expected an absolute source reference", entry, main, unit, tick, target, draft)
+    record = b"\x01type Job = rec x Missing\n"
+    job = group(member(b"Job", record))
+    main = b"\x01fn main x @Job = { }\n"
+    entry = group(member(b"main", main, (b"Job", digest(job))))
+    reject("unresolved source name", entry, main, job, record)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
@@ -2899,6 +2942,8 @@ fn main = { take 64minus; take 1low; take (-1low) }"""),
                 ("clock", """fn elapsed t MonoTime -> Duration = monotime () - t
 fn main = { let _ = elapsed (monotime ()) }"""),
                 ("clock_only", "fn main = { let _ = monotime () - monotime () }"),
+                ("clock_draft", "fn draft = { let _ = spawn coro monotime }\n"
+                 "fn main = { let _ = monotime (); let _ = sourceof draft }"),
                 ("print_tick", "fn main = { print (cpuTicks ()) (walltime ()) (nop ()) }"),
                 ("system_shadow", """fn cpuHz -> bool = true
 fn main = { let _ = cpuHz () }"""),
@@ -3048,6 +3093,23 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("start_task", "fn work = { }\nfn main = { let _ = spawn coro work }"),
+                ("start_cell", "fn work = { }\nfn main = { let _ = spawn cell work }"),
+                ("start_name", 'persist doc int\nfn work = { let _ = doc }\nfn main = { let _ = spawn cell work "worker-1" }'),
+                ("start_generic", """fn identity x T -> T = x
+fn run x T -> task T = spawn coro identity x
+fn main = { let _ = run 1; let _ = run true }"""),
+                ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("start_draft", """type Item = rec a int
+fn work x Item = { }
+fn draft = {
+  let _ = spawn cell work "worker" { }
+  let _ = spawn cell work "worker" { a = 1 }
+}
+fn main = { let _ = sourceof draft }"""),
+                ("start_bound", """persist doc int in shared
+fn work x byte = { assert doc == int x }
+fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
                 ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
                 ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
                 ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
@@ -3457,6 +3519,7 @@ fn main b Bag = {
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
                 ("print_forward_letter", "fn main = print true"),
+                ("print_cell_draft", 'type Item = rec a int\nfn work x Item = { }\nfn main = print "literal"'),
                 ("print_lower_unit", 'fn main = print "literal"'),
                 ("print_typed_buffer", "fn main = print true"),
                 ("print_phantom", "fn main = print true"),
@@ -3494,7 +3557,7 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             if label in ("runtime", "runtime_edit"):
                 (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
-            if label in ("clock", "clock_only"):
+            if label in ("clock", "clock_only", "clock_draft"):
                 prelude.write_text("type Duration = int\ntype MonoTime = point Duration\n")
             elif label == "print_global_pin":
                 prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
@@ -3511,6 +3574,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
             elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
+            elif label == "print_cell_draft":
+                prelude.write_text('fn printflush = { }\nfn printbool x T = { let _ = spawn cell probe.work "worker" { a = 1 } }\n')
             elif label == "print_lower_unit":
                 prelude.write_text('fn printbool x T = { let _ = label }\nconst label str = "abc"\n')
             elif label == "print_typed_buffer":
@@ -3545,7 +3610,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
                                      "print_text", "print_constant", "nested", "pinned",
-                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
+                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit", "print_cell_draft",
                                      "print_values", "print_forward", "print_never",
                                      "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
                                      "assign_never", "branch_loan", "nested_storage", "generic_buffer",
@@ -3562,6 +3627,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
@@ -3587,7 +3653,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
-                                     "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
+                                     "arithmetic", "quantities", "points", "clock", "clock_only", "clock_draft", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
@@ -3629,6 +3695,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
     assert len({hashes[key] for key in ("global_name", "persist_local", "persist_shared", "persist_other")}) == 4
+    assert len({hashes[key] for key in ("start_task", "start_cell", "start_name")}) == 3
     assert hashes["commit_pair"] != hashes["commit_reverse"]
     assert hashes["persist_field"] == hashes["persist_rename"] != hashes["persist_change"]
     assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3

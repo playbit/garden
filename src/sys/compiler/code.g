@@ -198,8 +198,31 @@ fn list_length g ref hash.Graph, t ref types.Table, tree ref types.Source, calls
   count
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6 | Arguments#7
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6 | Arguments#7 | StartEnd#8
 type Step = rec id u32, visit Visit
+
+-- A cell without an explicit word inherits the last component
+-- of its entry function's namespace, even across a namespace move.
+fn start_end g ref hash.Graph, tree ref types.Source, n parse.Node = {
+  if n.b != 0 then {
+    hash.word g (boot.count tree n.b)
+    var name = n.b
+    while name != 0 {
+      token g (types.spelling tree tree.nodes[int name])
+      name = tree.nodes[int name].next
+    }
+  }
+  let target = tree.nodes[int n.a]
+  if target.kind == parse.Call && tree.nodes[int target.b].kind == parse.String then return
+  let head = if target.kind == parse.Call then tree.nodes[int target.a] else target
+  let d = tree.definitions[fold.declaration tree head]
+  var end = d.end
+  while end > d.name && tree.input.source[end - 1] != 46 { end = end - 1 }
+  if end > d.name then end = end - 1
+  var first = end
+  while first > d.name && tree.input.source[first - 1] != 46 { first = first - 1 }
+  token g tree.input.source[first..end]
+}
 
 fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, body u32 = {
   var work = buffer Step
@@ -208,6 +231,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
   while top != 0 && t.error.len == 0 && !g.overflow {
     top = top - 1
     let step = work[top]
+    if step.visit == StartEnd then {
+      start_end g tree tree.nodes[int step.id]
+      continue
+    }
     if step.visit == Position then {
       hash.word g (step.id - 1)
       continue
@@ -363,6 +390,18 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { n.a, Single }
       }
       parse.Unary | parse.Binary | parse.Prefix => {
+        if n.kind == parse.Prefix && n.flags != 0 then {
+          hash.put g (if n.b == 0 then 23 else 44)
+          token g (types.spelling tree n)
+          hash.put g n.flags
+          hash.edge g (FUNCTIONS + calls[int step.id])
+          if n.flags == 2 then top = instance.save work top Step { step.id, StartEnd }
+          let target = tree.nodes[int n.a]
+          let first = if target.kind == parse.Call then target.b else u32 0
+          hash.word g (list_length g t tree calls first)
+          if first != 0 then top = instance.save work top Step { first, Siblings }
+          continue
+        }
         hash.put g (if n.kind == parse.Unary then 20 else if n.kind == parse.Binary then 21 else 22)
         token g (types.spelling tree n)
         if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
