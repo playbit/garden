@@ -35,6 +35,8 @@ type Definition = rec
   roles byte,
   deferred bool,
   projection_limit bool,
+  unresolved bool,
+  unresolved_signature bool,
   first_arg u32,
   end_arg u32,
   ns int,
