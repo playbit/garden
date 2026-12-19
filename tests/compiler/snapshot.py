@@ -1395,6 +1395,15 @@ def bad_bindings(peer):
         compare_site(source)
     compare_site(b"fn main = @helper { }", b"fn helper f (fn) = { f = 1 }\n")
     compare_site(b"fn main = @helper None", b"fn helper f opt (fn) = { if f then f = 1 }\n")
+    for target in (b"1 + true", b"byte 256", b"1"):
+        compare_site(b"fn main = { " + target + b" = 0 }")
+    for tail in (b"&& int true", b"|| ref 1", b"&& memsize ()"):
+        compare_site(b"fn main = { let _ = 9223372036854775808 " + tail + b" }")
+    for expr in (b"-x.old[0..1]", b"!x.old[0..1]", b"int x.old[0..1]",
+                 b"x.old[0..1] + 1", b"1 + x.old[0..1]",
+                 b"x.old[0..1] && true", b"true && x.old[0..1]"):
+        compare_site(b"fn main x @Bag = { let _ = " + expr + b" }",
+                     b"type Bag = rec old arr 3 int deprecated\n")
     compare_site(b"fn main x @Bag = { for i in x.old[0..1]..2 { let _ = i } }",
                  b"type Bag = rec old arr 3 int deprecated\n")
     compare_site(b'fn main x @Bag = { let _ = "a"[x.old[0..1]] }',

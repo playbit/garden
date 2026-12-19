@@ -1563,11 +1563,7 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
 -- as expressions before giving the right side its context.
 fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32 -> u32, u32 = {
   let target = types.operand tree n.a
-  if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then return n.a, 0
-  if target.kind != parse.Name then {
-    types.reject t 19 "expected an assignment target"
-    return 0, 0
-  }
+  if target.kind != parse.Name then return n.a, 0
   let index = fold.declaration tree target
   if index >= 0 then {
     let kind = tree.nodes[int tree.definitions[index].node].kind
@@ -2595,7 +2591,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               context = beside t op frame.expected
             }
           }
-          let reverse = resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
+          let reverse = op != lex.And && op != lex.Or && resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
           id = if reverse then n.b else n.a
           frame.arg = if reverse then n.a else n.b
           depth = save stack depth frame
@@ -2851,6 +2847,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = place_access
       }
       parse.Unary => {
+        lend t 0 value access
         access = Access { }
         let kind = (outer t value).kind
         if tree.input.tokens[int n.token].kind == lex.Bang then {
@@ -2860,6 +2857,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else if !numeric kind || span t value != 0 && !all_literal then types.reject t 8 "expected a numeric operand"
       }
       parse.Binary => {
+        lend t 0 value access
         access = Access { }
         let op = tree.input.tokens[int n.token].kind
         let logical = op == lex.And || op == lex.Or
@@ -3164,6 +3162,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         if frame.call.signature == 0 && frame.expected != 0 then {
+          lend t 0 value access
           if !convertible t tree frame.expected value then types.reject t 8 "expected a number or matching enum tag"
           access = Access { }
           value = frame.expected
