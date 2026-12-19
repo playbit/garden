@@ -1087,9 +1087,12 @@ def bad_bindings(peer):
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x T -> T = x", b" = @take true", "discarded result"),
             (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
+            (b"x view int = { }", b" a slice arr 2 int = @take a[0]", "cannot write through a slice"),
+            (b"x view T = { }", b" a slice arr 2 int = @take a[0]", "cannot write through a slice"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
             (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
+            (b"x opt opt ref T = { }", b" x int = @take x", "incompatible argument"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         helper = b"\x01fn take " + signature + b"\n"
@@ -1097,6 +1100,34 @@ def bad_bindings(peer):
         source = b"\x01fn main" + main + b"\n"
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
+    bag = group(member(b"Bag", record))
+    source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"),
+                       (b"opt opt view T", b"b.old"), (b"T", b"b.old[0..2]")):
+        helper = b"\x01fn fill v " + param + b" = { }\n"
+        callee = group(member(b"fill", helper))
+        source = b"\x01fn main b @Bag = @fill " + arg + b"\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag)), (b"fill", digest(callee))))
+        packet = lex.unit(entry, source, bag, record, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for expr, reason in (
+            (b"arr int", "array needs a count"),
+            (b"arr 2 cap prog0", "array element has no zero value"),
+            (b"arr 0 int", "expected a positive count"),
+            (b"buffer int byte", "extra type operand"),
+            (b"arr 2", "missing element type"),
+            (b"a[true]", "index must be an int"),
+            (b"a[true..1]", "index must be an int"),
+            (b"a[0..false]", "index must be an int"),
+            (b"a.len[0]", "expected an array")):
+        source = b"\x01fn main a arr 3 int = " + expr + b"\n"
+        entry = group(member(b"main", source))
+        packet = lex.unit(entry, source)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     for decl, fields, reason in (
             (b" = rec x int, y int", b"1", "wrong number of fields"),
@@ -1207,6 +1238,23 @@ type Box = rec state packed Mode, other Mode
 fn main = Box { other = (Box { state = Idle }).state }"""),
                 ("cap_field", """type Box = rec h opt cap Any
 fn main m cap Memory = { let _ = Box { h = m } }"""),
+                ("named_back", """type Node = rec key int
+type Back = opt link Node
+type Row = rec prev Back
+fn save x T = { }
+fn main = { let xs = arr 1 Back; save xs[0]; let row = Row { }; save row.prev }"""),
+                ("slice_context", """type Bag = rec old arr 4 byte deprecated
+type Shown T = rec s slice T
+fn main b Bag = { let x = Shown { s = { b.old[0..2] } }; let _ = x.s.len }"""),
+                ("measure_old", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { let _ = { let _ = 1; { b.old[0..2] } }.len }"""),
+                ("slice_old", """type Bag = rec old arr 4 byte deprecated
+fn inspect b slice Bag = { let _ = b[0].old[0..2] }
+fn main = { let xs = arr 1 Bag; inspect xs }"""),
+                ("read_old", """type Bag = rec old arr 4 byte deprecated
+fn read v slice byte = { }
+fn borrow v slice T = { }
+fn main b Bag = { read b.old[0..2]; borrow b.old[0..2] }"""),
                 ("context", """fn second x T, y T -> T = y
 fn identity x T -> T = x
 fn main x u32 = { let a = second x 1; let _ = identity a; let _ = identity x; let _ = identity true }"""),
@@ -1339,6 +1387,44 @@ type Inner = rec tag Value, n Count
 type Outer A = rec old int deprecated, a A, b A, inner arr 2 Inner
 fn save x T = { }
 fn main = save (Outer { a = true })"""),
+                ("built", """const N int = 3
+fn save x T = { }
+fn main = { save (arr N int); save (buffer 4 byte); save (buffer int); save (arr 2 arr 3 byte) }"""),
+                ("applications", """type Pair A B = rec a A, b B
+fn save x T = { }
+fn main = { save (arr 3 (Pair int (opt bool))); save (buffer (Pair bool int)) }"""),
+                ("nested", """fn save x T = { }
+fn main = { let xs = arr 3 opt bool; save xs[0]; save xs.len }"""),
+                ("readonly", """fn save x T = { }
+fn inspect xs slice arr 4 byte = save xs[0][1..3]
+fn main = { let rows = arr 2 arr 4 byte; inspect rows[0..2] }"""),
+                ("names", """type Pos = int
+type Row = arr 4 Pos
+fn save x T = { }
+fn consume a slice T = { }
+fn main r Row = { consume r; save r[0]; save r.len; save r[0..r[0]].len }"""),
+                ("point_index", """type Tick = int
+type Beat = point Tick
+fn take x T, y T = { }
+fn save x T = { }
+fn main b Beat = { take b 1; save "abc"[b] }"""),
+                ("named_index", """type Pos = int
+fn save x T = { }
+fn main i Pos = save "abc"[i]"""),
+                ("generic_buffer", """fn save x T = { }
+fn make x T = save (buffer T)
+fn main = { make true; make 1 }"""),
+                ("positions", """fn save x T = { }
+fn index x T -> int = 0
+fn main a arr 3 byte = { save a[index true]; save a.len; save a[0..2].len }"""),
+                ("bytes", """fn save x T = { }
+fn main = { save "g"; save "hi"[0]; save "abc"[0..2][0..1] }"""),
+                ("subranges", """fn borrow x slice T = { }
+fn change x view T = { }
+fn main a arr 4 u32 = { change a[1..3]; borrow a[1..3][0..1] }"""),
+                ("selected_index", """type Item = rec flags arr 2 bool
+fn save x T = { }
+fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")
