@@ -868,7 +868,8 @@ fn intrinsic word str -> bool = {
 
 -- A new definition can take a previously bare builtin's name. The
 -- stored form would then have an @ and an edge. A lower-case constant
--- is a unit, visible only after a number.
+-- is also a fallback for a bare name in an unchecked draft. Units
+-- never shadow builtins or type words, except for sourceof.
 fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str, field bool -> u32 = {
   if word.len > 64 then return 0
   let ns = s.spaces[s.definitions[int r.current - 1].ns]
@@ -883,7 +884,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
     if sym.owner != 0 then {
       let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
       if decl.kind == parse.Function && decl.c == 0 && end == 0 then return 0
-      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" then return sym.token + 1
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !field && !intrinsic word then return sym.token + 1
     }
     if field then {
       for child in s.spaces {
@@ -943,12 +944,11 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
     return ""
   }
+  if visible r b s p input word field != 0 then return "expected an absolute source reference"
   if !intrinsic word then {
-    if visible r b s p input word field != 0 then return "expected an absolute source reference"
     s.definitions[int r.current - 1].unresolved = true
     return ""
   }
-  if visible r b s p input word field != 0 then return "expected an absolute source reference"
   if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
@@ -1134,10 +1134,15 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- Stored braces use the written argument positions. Only
 -- specialization skips the optional cell name.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  let current_index = int r.current - 1
+  let current_decl = p.nodes[int s.definitions[current_index].node]
   while r.top != 0 {
     r.top = r.top - 1
     let task = r.work[r.top]
     let id = task.id
+    if task.op == Visit && current_decl.kind == parse.Function && id == current_decl.c then {
+      s.definitions[current_index].unresolved_signature = s.definitions[current_index].unresolved
+    }
     if task.op == RestoreOperand then {
       r.operand = if id == 0 then Visit else ProgramOperand
       continue

@@ -1351,6 +1351,13 @@ def bad_bindings(peer):
     live = b"\x01fn main = { @draft () }\n"
     entry = group(member(b"main", live, (b"draft", digest(target))))
     reject("unresolved source name", entry, live, target, draft)
+    tick = b"\x01const tick int = 1\n"
+    unit = group(member(b"tick", tick))
+    draft = b"\x01fn draft = tick\n"
+    target = group(member(b"draft", draft))
+    main = b"\x01fn main = {\n  let _ = 1@tick\n  let _ = sourceof @draft\n}\n"
+    entry = group(member(b"main", main, (b"draft", digest(target)), (b"tick", digest(unit))))
+    reject("expected an absolute source reference", entry, main, unit, tick, target, draft)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
@@ -3157,6 +3164,7 @@ fn main b Bag = {
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
                 ("print_forward_letter", "fn main = print true"),
+                ("print_draft", 'type Item = rec a int\nfn work x Item = { }\nfn main = print "literal"'),
                 ("print_lower_unit", 'fn main = print "literal"'),
                 ("print_typed_buffer", "fn main = print true"),
                 ("print_phantom", "fn main = print true"),
@@ -3211,6 +3219,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
             elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
+            elif label == "print_draft":
+                prelude.write_text('fn printflush = { }\nfn printbool x T = { let _ = spawn cell probe.work "worker" { a = 1 } }\n')
             elif label == "print_lower_unit":
                 prelude.write_text('fn printbool x T = { let _ = label }\nconst label str = "abc"\n')
             elif label == "print_typed_buffer":
@@ -3245,7 +3255,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
                                      "print_text", "print_constant", "nested", "pinned",
-                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
+                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit", "print_draft",
                                      "print_values", "print_forward", "print_never",
                                      "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
                                      "assign_never", "branch_loan", "nested_storage", "generic_buffer",

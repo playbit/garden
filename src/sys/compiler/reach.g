@@ -242,7 +242,7 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
   var fields = 0
   for d in s.definitions {
     if d.roles & resolve.LIVE == 0 then continue
-    if d.unresolved then return "unresolved source name"
+    if d.unresolved && (d.unresolved_signature || !d.deferred || d.roles & resolve.CALLED != 0) then return "unresolved source name"
     sources = sources + d.sources
     let decl = p.nodes[int d.node]
     if decl.kind != parse.Constant then continue
