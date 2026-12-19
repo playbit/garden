@@ -44,7 +44,7 @@ def unpack(data):
     return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas, signatures)
 
 
-def fixtures():
+def runtime_fixture(text):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
@@ -54,9 +54,16 @@ def fixtures():
   let _ = sourceof sys.runtime.memset
 }
 """)
-        for key, text in (("stock", test.STOCK), ("edited", test.EDITED)):
-            (tree / "sys/runtime.g").write_text(text)
-            yield key, "probe.main", freeze(tree, "probe.main")
+        (tree / "sys/runtime.g").write_text(text)
+        return freeze(tree, "probe.main")
+
+
+def fixtures():
+    for key, text in (("stock", test.STOCK), ("edited", test.EDITED)):
+        yield key, "probe.main", runtime_fixture(text)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "sys").mkdir()
         (tree / "probe.g").write_text("""fn left = { let _ = sourceof right }
 fn right = { let _ = sourceof left }
 """)
@@ -1523,6 +1530,17 @@ def requirements(peer):
             assert sorted(r[0] for r in rows) == sorted(k.encode() for k in kinds)
             print(label, count, "direct requirements")
             return actual[:32], rows
+
+        # Hash the child before separating the parent's executable.
+        # Its printer is absent from the parent's live calls.
+        prelude = tree / "prelude.g"
+        child = 'fn child = print "hi"\nfn main = { let _ = prog child }'
+        prelude.write_text("fn printint x int = { }\n")
+        first, rows = compare_rows("prog_print", child, "P")
+        prelude.write_text("fn printint x int = { let _ = 1 }\n")
+        second, more = compare_rows("prog_print_edit", child, "P")
+        assert first != second and rows[0][1] != more[0][1]
+        prelude.unlink()
 
         first, rows = compare_rows("prog_comment", """-- first
 fn child = { }

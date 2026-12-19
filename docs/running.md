@@ -1417,8 +1417,12 @@ python3 -Bu tests/source-runtime.py
 1. Exercise the SSA evaluator, both runtime revisions and both ISA
    profiles. Check a native G entry and a C caller. Inspect the linked
    objects in `_build/native/app/{main,checked}.map`.
-2. Execute the C and native runtime pages and check replacement,
-   rollback and offline restart.
+2. Freeze the stock and edited runtime definitions and send just the
+   Source pack, root and target to both builds of the G scanner. The G
+   checker feeds the three leaves directly to SSA. Compare complete
+   Mac and web pages with the checked-export control from step 1.
+   Execute the C pages and the source-built native pages on Mac and
+   check replacement, rollback and offline restart.
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
