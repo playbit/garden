@@ -198,7 +198,7 @@ fn list_length g ref hash.Graph, t ref types.Table, tree ref types.Source, calls
   count
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6 | Arguments#7 | StartEnd#8 | StartBoot#9
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Word#6 | Arguments#7 | StartEnd#8 | StartBoot#9
 type Step = rec id u32, visit Visit
 
 -- A cell without an explicit word inherits the last component
@@ -245,8 +245,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       start_end g tree tree.nodes[int step.id]
       continue
     }
-    if step.visit == Position then {
-      hash.word g (step.id - 1)
+    if step.visit == Word then {
+      hash.word g step.id
       continue
     }
     if step.visit == Printers then {
@@ -362,6 +362,18 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         hash.put g 5
         hash.put g (if tree.input.tokens[int n.token].kind == lex.True then 1 else 0)
       }
+      parse.Select => {
+        hash.put g 31
+        top = instance.save work top Step { n.a, Arms }
+      }
+      parse.Case => {
+        hash.put g 32
+        token g (types.spelling tree n)
+        top = instance.save work top Step { n.c, Single }
+        top = instance.save work top Step { boot.count tree n.d, Word }
+        top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
       parse.Match => {
         hash.put g 29
         top = instance.save work top Step { n.b, Arms }
@@ -436,7 +448,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         }
         if position == instance.LENGTH then hash.put g 12 else {
           hash.put g 11
-          top = instance.save work top Step { position, Position }
+          top = instance.save work top Step { position - 1, Word }
         }
         top = instance.save work top Step { n.a, Single }
       }
