@@ -1558,7 +1558,7 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
 
 -- A plain assignment does not read its local. Check other places
 -- as expressions before giving the right side its context.
-fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, inferred opt view u32 -> u32, u32 = {
+fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32 -> u32, u32 = {
   let target = types.operand tree n.a
   if target.kind == parse.Field || target.kind == parse.Index || target.kind == parse.Prefix && tree.input.tokens[int target.token].kind == lex.Ref then return n.a, 0
   if target.kind != parse.Name then {
@@ -1580,7 +1580,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   frame.param = locals[slot].ty
   if let result_types = inferred then result_types[int n.a] = frame.param
   var expected = frame.param
-  if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
+  if (outer t (refined tree facts n.a frame.param)).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
@@ -2480,7 +2480,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Assign => {
-          let next, expected = assignment_target t tree frame n locals[0..count] inferred
+          let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
           if t.error.len != 0 then return
           depth = save stack depth frame
           id = next
@@ -2813,7 +2813,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             context = if frame.access.range then 0 else types.intern t types.Int 0 0
           }
         } else {
-          if !frame.access.range && !fits t (types.intern t types.Int 0 0) value true then types.reject t 8 "index must be an int"
+          if !frame.access.range then {
+            let integer = types.intern t types.Int 0 0
+            lend t integer value access
+            if !fits t integer value true then types.reject t 8 "index must be an int"
+          }
           value = frame.param
           access = frame.access
           place = frame.place
@@ -3006,6 +3010,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Range => {
         let integer = types.intern t types.Int 0 0
+        lend t integer value access
         if frame.param == 0 then {
           frame.param = value
           depth = save stack depth frame
