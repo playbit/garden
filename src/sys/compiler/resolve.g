@@ -139,6 +139,11 @@ fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 
+-- A nonliteral operand supplies the type of a literal on its left.
+fn first_operand p ref parse.Parser, input ref parse.Input, n parse.Node -> u32 = {
+  if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
+}
+
 fn variable input ref parse.Input, n parse.Node -> bool = {
   if n.kind != parse.NamedType || n.a != 0 || n.token == 0 || input.tokens[int n.token - 1].kind == lex.Full then return false
   let word = parse.spelling input (int n.token)
@@ -334,17 +339,12 @@ fn callback b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, in
 
 -- The origin of a block parameter includes the particular application
 -- that bound any letters in its type. Only earlier blocks can supply it.
-fn callback_input r ref Scope, p ref parse.Parser, input ref parse.Input, block Origin, binding_id u32 -> u32 = {
+fn callback_input p ref parse.Parser, block Origin, binding_id u32 -> u32 = {
   var name = p.nodes[int block.literal].a
   var ty = block.inputs
   while name != 0 && name != binding_id {
     name = p.nodes[int name].next
     ty = p.nodes[int ty].next
-  }
-  if mentions p input ty "" false then {
-    if r.levels == r.applications.len then return 0
-    r.applications[r.levels] = block.literal
-    r.levels = r.levels + 1
   }
   ty
 }
@@ -446,6 +446,8 @@ fn initializers p ref parse.Parser, input ref parse.Input, decl parse.Node, site
 -- must already be known when that callback is checked.
 -- An unresolved formal supplies no context. A prior arm can
 -- still determine the result inside that argument.
+-- A construction takes its type arguments from context first.
+-- An unbound outer letter leaves the initializer list to try.
 fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, application_id u32, word str, resume_at Retry, selectors ref buffer u32, depth int -> u32, int, Retry = {
   var stop = u32 0
   var caller = application_id
@@ -482,9 +484,20 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   var field = fields
   let resuming = resume_at.position != 0
   var blocks = resuming
-  var ready = resume_at.node == 0
+  var ready = resume_at.node == 0 || resume_at.node == caller
+  if site.kind == parse.Construct && resume_at.node == 0 then {
+    let want = r.refs[input.tokens.len + int site.token]
+    if want != 0 then {
+      let param = named p.nodes[0..p.nodes.len] input decl.b word
+      if param != 0 then {
+        let top = instance.save selectors depth param
+        let retry = if want >= 0x80000000 && init != 0 then Retry { node = caller } else Retry { }
+        return want, top, retry
+      }
+    }
+  }
   while !resuming && init != 0 {
-    if init == stop && p.nodes[int stop].kind != parse.Block then {
+    if init == stop && (decl.kind != parse.Function || p.nodes[int stop].kind != parse.Block) then {
       blocks = false
       break
     }
@@ -541,26 +554,13 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   }
   if application_id >= 0x80000000 then {
     let context = r.origins[int (application_id & 0x7fffffff)]
-    if context.prior != 0 then {
+    if context.selector == 0 && context.prior != 0 then {
       let source, top = infer b s p input context.output word context.prior selectors depth
       return source, top, Retry { }
     }
   }
   if expected != 0 then {
-    var ty = expected
-    if expected >= 0x80000000 then {
-      let origin = r.origins[int (expected & 0x7fffffff)]
-      if origin.site == 0 then {
-        let source, top = infer b s p input decl.b word expected selectors depth
-        return source, top, Retry { }
-      }
-      ty = origin.output
-    }
-    let source, top = infer b s p input decl.b word ty selectors depth
-    if source != 0 && expected >= 0x80000000 then {
-      r.applications[r.levels] = expected
-      r.levels = r.levels + 1
-    }
+    let source, top = infer b s p input decl.b word expected selectors depth
     return source, top, Retry { }
   }
   0, depth, Retry { }
@@ -704,6 +704,8 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- binding or merge two projections to stay within the work limit.
 -- A generic can take the whole pair and project the
 -- reader later. Its replay key still needs the payload.
+-- A prior arm can supply the entire tuple or just this element.
+-- Restore its own path if the expected element is still unbound.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -736,11 +738,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         id = context.output
         continue
       }
-      if context.selector == 0 then {
+      if context.selector == 0 && context.site == 0 then {
         if depth != 0 && (context.kind == types.Slice || context.kind == types.View) then return if (selection p selectors[depth - 1]).kind == parse.Field then types.Int else types.Byte
         return context.kind
       }
-      depth = instance.save selectors depth context.selector
+      if context.selector != 0 && context.prior != 0 then {
+        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining context.prior { })
+      }
+      if context.site != 0 then {
+        if r.levels == r.applications.len then return types.Invalid
+        r.applications[r.levels] = id
+        r.levels = r.levels + 1
+      }
+      if context.selector != 0 then depth = instance.save selectors depth context.selector
       id = context.output
       continue
     }
@@ -819,8 +829,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
-        if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
-        id = n.a
+        if n.a == 0 then {
+          if n.kind == parse.Decimal then return types.Float
+          id = r.refs[input.tokens.len + token]
+          if id == 0 then return types.Int
+        } else id = n.a
       }
       parse.String | parse.Blob | parse.Primitive => {
         if n.kind == parse.Primitive && !lex.same word "str" then {
@@ -857,7 +870,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
-        id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
+        id = first_operand p input n
       }
       parse.Call => {
         let head = p.nodes[int n.a]
@@ -936,7 +949,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
           let arg, top, next = actual_type r b s p input site word resume_at selectors depth
-          retry = resume_at.node != 0 && arg == 0
+          retry = arg == 0 && (resume_at.node != 0 || pending != 0)
           resume_at = Retry { }
           if next.node != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
@@ -949,7 +962,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Block || origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
             let source = r.refs[input.tokens.len + int origin.token]
             if source >= 0x80000000 then {
-              id = callback_input r p input r.origins[int (source & 0x7fffffff)] id
+              let block = r.origins[int (source & 0x7fffffff)]
+              id = callback_input p block id
+              if mentions p input id "" false then {
+                if r.levels == r.applications.len then return types.Invalid
+                r.applications[r.levels] = block.literal
+                r.levels = r.levels + 1
+              }
               continue
             }
           }
@@ -1033,7 +1052,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
         while pending != 0 {
           let arm = alternatives[pending - 1]
-          if arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
+          if arm.next.node != 0 || arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
           pending = pending - 1
         }
         depth = depth - 1
@@ -1065,6 +1084,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if depth == 0 then {
             delayed r b s p input remaining
             return if n.kind == parse.Fixed then types.Fixed else types.constructor word
+          }
+          if lex.same word "cap" && (selection p selectors[depth - 1]).kind == parse.Prefix && lex.same (parse.spelling input (int p.nodes[int n.a].token)) "prog" then {
+            id = n.a
+            continue
           }
           depth = depth - 1
           if (selection p selectors[depth]).kind == parse.Field then return types.Int
@@ -1597,6 +1620,8 @@ type Expected = rec
 -- A nested tuple projects through the enclosing position first.
 -- An integer conversion is a hint. As in instance.arm_hint,
 -- a typed earlier branch takes precedence over that hint.
+-- Save the hint on its integer leaves so a later arm can follow
+-- the inferred type through the same path as any other value.
 fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, context Expected = {
   let expected = context.ty
   if expected == 0 then return
@@ -1611,11 +1636,14 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
     current.ty = ty
     while top != end { top = instance.save contexts top current }
     let n = p.nodes[int leaf]
-    if n.kind == parse.Multi then {
-      let project = current.site == 0 && (current.selector != 0 || p.nodes[int ty].next == 0)
+    if n.kind == parse.Integer && n.a == 0 && current.kind == types.IntOperand && current.selector == 0 then {
+      r.refs[input.tokens.len + int n.token] = ty
+    } else if n.kind == parse.Multi then {
+      let project = current.selector != 0 || p.nodes[int ty].next == 0
       if current.selector != 0 then {
         current.ty = u32 r.origins.len | 0x80000000
-        push r.origins Origin { output = ty, selector = current.selector }
+        push r.origins Origin { output = ty, selector = current.selector, site = current.site, literal = current.stop }
+        current.site = 0
       }
       var position = u32 0
       var part = n.a
@@ -1631,19 +1659,20 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
         top = instance.save contexts top current
         part = p.nodes[int part].next
       }
-    } else if n.kind == parse.Call then {
-      let head = p.nodes[int n.a]
-      if head.kind == parse.Name || head.kind == parse.Field then {
+    } else if n.kind == parse.Call || n.kind == parse.Construct then {
+      let head = if n.kind == parse.Call then p.nodes[int n.a] else n
+      if head.kind == parse.Name || head.kind == parse.Field || head.kind == parse.Construct then {
         let slot = input.tokens.len + int head.token
         let previous = r.refs[slot]
-        if previous == 0 || previous >= 0x80000000 && r.origins[int (previous & 0x7fffffff)].kind == types.IntOperand then {
+        let hint = previous >= 0x80000000 && r.origins[int (previous & 0x7fffffff)].kind == types.IntOperand
+        if previous == 0 || hint then {
           if current.kind != types.Invalid || current.selector != 0 || current.site != 0 && mentions p input ty "" false then {
             r.refs[slot] = u32 r.origins.len | 0x80000000
             push r.origins Origin { output = ty, site = current.site, literal = current.stop, kind = current.kind, selector = current.selector }
           } else r.refs[slot] = ty
         } else if r.refs[slot] >= 0x80000000 && current.site == 0 then {
-          let earlier = int (r.refs[slot] & 0x7fffffff)
-          if r.origins[earlier].site != 0 && r.origins[earlier].prior == 0 then {
+          let earlier = int (previous & 0x7fffffff)
+          if r.origins[earlier].prior == 0 && (r.origins[earlier].site != 0 || r.origins[earlier].selector != 0) then {
             if current.selector == 0 then r.origins[earlier].prior = ty else {
               r.origins[earlier].prior = u32 r.origins.len | 0x80000000
               push r.origins Origin { output = ty, selector = current.selector }
@@ -1663,7 +1692,7 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
     } else if n.kind == parse.Binary then {
       let op = input.tokens[int n.token].kind
       if !instance.comparison op && op != lex.And && op != lex.Or then {
-        id = if literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
+        id = first_operand p input n
         continue
       }
     }
@@ -1758,6 +1787,15 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
     }
     var n = p.nodes[int id]
     var written_args = n.b
+    if n.kind == parse.Prefix && n.flags == 3 && task.op == Visit then {
+      let call = invocation p.nodes[0..p.nodes.len] n
+      if call.b != 0 then {
+        let name = p.nodes[int call.a].b
+        let member = declaration b s p input p.nodes[int name]
+        let named = member != 0 && p.nodes[int s.definitions[int member - 1].node].kind == parse.Function
+        expect r p input call.b { ty = (if named then call.a else name), selector = id }
+      }
+    }
     if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
       let call = invocation p.nodes[0..p.nodes.len] n
       let member = declaration b s p input p.nodes[int call.a]
@@ -1959,15 +1997,26 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           if head.kind == parse.Name then {
             let target = r.refs[int head.token]
             if target == 0 then expect_builtin r p input t id (parse.spelling input (int head.token)) first else if target > 0x80000000 then {
-              let local_decl = p.nodes[int r.locals[int (target & 0x7fffffff) - 1]]
-              if local_decl.kind == parse.Parameter then {
-                var param = (callback b s p input local_decl.a).a
-                var arg = first
-                while arg != 0 && param != 0 {
-                  expect r p input arg { ty = param }
-                  arg = p.nodes[int arg].next
-                  param = p.nodes[int param].next
+              let binding_id = r.values[int (target & 0x7fffffff) - 1]
+              let local_decl = p.nodes[int binding_id]
+              var ty = if local_decl.kind == parse.Parameter then local_decl.a else u32 0
+              var context = Expected { }
+              if local_decl.kind == parse.Block || local_decl.kind == parse.Name then {
+                let tag = r.refs[input.tokens.len + int local_decl.token]
+                if tag >= 0x80000000 then {
+                  let block = r.origins[int (tag & 0x7fffffff)]
+                  ty = callback_input p block binding_id
+                  context.site = block.site
+                  context.stop = block.literal
                 }
+              }
+              var param = (callback b s p input ty).a
+              var arg = first
+              while arg != 0 && param != 0 {
+                context.ty = param
+                expect r p input arg context
+                arg = p.nodes[int arg].next
+                param = p.nodes[int param].next
               }
             }
           }
@@ -2053,6 +2102,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         push_task w List n.c
       }
       parse.Case => {
+        if n.d == 0 && n.a != 0 then expect r p input n.a { ty = id, kind = types.Int }
         if n.b != 0 then expect r p input n.b { ty = n.a, selector = id }
         if n.d != 0 then r.refs[input.tokens.len + int p.nodes[int n.d].token] = id
         push_task w Restore mark
