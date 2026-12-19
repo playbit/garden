@@ -426,6 +426,8 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, body in (
+                ("optional", "bool", 'print (try try decode opt bool "x")'),
+                ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
                 ("local", "float", 'let v = load f32 "abcd" 0; print v'),
                 ("try", "bool", 'print (try decode bool "x")'),
