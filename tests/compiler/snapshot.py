@@ -1399,6 +1399,9 @@ def bad_bindings(peer):
         compare_site(b"fn main = { " + target + b" = 0 }")
     for tail in (b"&& int true", b"|| ref 1", b"&& memsize ()"):
         compare_site(b"fn main = { let _ = 9223372036854775808 " + tail + b" }")
+    for op in (b"+", b"==", b"&&"):
+        compare_site(b"fn main x @Bag = { let _ = x.xs " + op + b" x.old[0..1] }",
+                     b"type Bag = rec xs slice int, old arr 3 int deprecated\n")
     for expr in (b"-x.old[0..1]", b"!x.old[0..1]", b"int x.old[0..1]",
                  b"x.old[0..1] + 1", b"1 + x.old[0..1]",
                  b"x.old[0..1] && true", b"true && x.old[0..1]"):

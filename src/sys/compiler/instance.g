@@ -2857,16 +2857,17 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else if !numeric kind || span t value != 0 && !all_literal then types.reject t 8 "expected a numeric operand"
       }
       parse.Binary => {
-        lend t 0 value access
+        lend t frame.subject value access
         access = Access { }
         let op = tree.input.tokens[int n.token].kind
         let logical = op == lex.And || op == lex.Or
         if frame.param == 0 then {
           frame.param = value
           frame.literal = all_literal
+          context = if logical then types.intern t types.Bool 0 0 else beside t op value
+          frame.subject = context
           depth = save stack depth frame
           id = frame.arg
-          context = if logical then types.intern t types.Bool 0 0 else beside t op value
         } else {
           if frame.arg == n.a then value = binary t tree op value frame.param all_literal frame.literal frame.expected else value = binary t tree op frame.param value frame.literal all_literal frame.expected
           all_literal = all_literal && frame.literal && !logical && !comparison op
