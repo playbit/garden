@@ -1023,6 +1023,8 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
+-- Breadth first visits each type on its shortest path. A handle
+-- at depth 64 counts. Stop before expanding any deeper fields.
 fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return !objects
@@ -1034,7 +1036,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
   var seen = arr 1024 u64
   push work root
   var i = 0
+  var end = work.len
+  var depth = 0
   while i < work.len && t.error.len == 0 {
+    if i == end then {
+      depth = depth + 1
+      end = work.len
+    }
     let id = int work[i]
     i = i + 1
     let mask = u64 1 << u64 (id % 64)
@@ -1046,6 +1054,10 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
         if !objects then return true
       }
       types.Object => { if objects then return true }
+      _ => { }
+    }
+    if depth == 64 then continue
+    match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
       types.Tuple => types.signature t work lex.MAX x.a
       types.Named => {
@@ -1072,6 +1084,48 @@ fn projection tree ref types.Source, stack slice Frame, node u32 -> bool = {
   if stack.len == 0 then return false
   let parent = tree.nodes[int stack[stack.len - 1].node]
   parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
+}
+
+fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
+  var place = target
+  var expected = place
+  if slot != 0 && reference t place then {
+    expected = 0
+    let local = ref locals[slot - 1]
+    if reference t value then {
+      if !local.mutable then types.fail t "immutable binding"
+    } else {
+      let ty = outer t place
+      if ty.kind != types.Ref then {
+        types.fail t "incompatible assignment"
+        return
+      }
+      local.used = true
+      place = ty.a
+    }
+  }
+  lend t expected value access
+  if !fits t place value true then types.fail t "incompatible assignment"
+}
+
+-- Check the type and binding here. Movement, the lifetime of a
+-- loan and cleanup after an early drop belong to placement.
+fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, word str, arg u32, value u32 -> u32 = {
+  let x = outer t value
+  let memory = x.kind == types.Cap && x.a == types.capability "Memory"
+  if lex.same word "clone" then {
+    if !memory && x.kind != types.Send && x.kind != types.Receive then types.fail t "clone needs a channel or Memory"
+    return value
+  }
+  let node = tree.nodes[int arg]
+  let slot = if node.kind == parse.Name then local_slot tree scope node else -1
+  let owns = slot >= 0 && !reference t scope[slot].ty
+  if lex.same word "lend" then {
+    if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.fail t "lend needs a Memory or Display binding"
+    return value
+  }
+  if !contains t tree value false then types.fail t "drop needs a handle" else if !owns then types.fail t "drop needs a local owner"
+  types.intern t types.Unit 0 0
 }
 
 fn tag_only tree ref types.Source, x types.Type -> bool = {
@@ -1322,14 +1376,15 @@ fn next_arm t ref types.Table, tree ref types.Source, frame ref Frame, patterns 
 
 -- An ordinary guard can narrow the original binding. An if let
 -- introduces its own name instead.
-fn narrow t ref types.Table, tree ref types.Source, n parse.Node, condition types.Type, place Place, access Access, count int, facts ref buffer Narrowing, start int -> int = {
+fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, place Place, access Access, count int, facts ref buffer Narrowing, start int -> int = {
   var narrowed = start
+  let condition = outer t value
   if condition.kind != types.Bool && condition.kind != types.Optional then {
     types.fail t "expected a boolean condition"
     return narrowed
   }
   let test = tree.nodes[int n.a]
-  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree condition.a false then {
+  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree value false then {
     types.fail t "discarded temporary handle"
     return narrowed
   }
@@ -1347,6 +1402,33 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, condition type
 -- letter even when two bindings have the same type.
 -- A printer letter in a type expression can stand for none even
 -- though its parameter stays symbolic. Reserve zero for missing names.
+fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse.Node, locals ref arr resolve.LOCALS Local, ordinals ref arr 26 u32 -> int = {
+  var formal = decl.a
+  var count = 0
+  var param = t.items[int fnc.signature].a
+  while param != 0 {
+    let item = t.items[int param]
+    let p = tree.nodes[int formal]
+    locals[count] = declare t tree locals[0..count] 0 p.token item.a false
+    formal = p.next
+    count = count + 1
+    param = item.b
+  }
+  for i in 0..t.letters.len { t.letters[i] = 0 }
+  if fnc.arity != 0 then {
+    let _ = types.declared t tree decl
+    for i in 0..t.variables.len {
+      let name = parse.spelling tree.input (int t.variables[i])
+      if name.len == 1 && lex.upper name[0] then {
+        ordinals[int name[0] - 65] = u32 i + 1
+        let binding = fnc.bindings[i]
+        t.letters[int name[0] - 65] = if binding == 0 then types.intern t types.Unbound 0 0 else binding
+      }
+    }
+  }
+  count
+}
+
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
@@ -1361,30 +1443,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
   var access = Access { }
   var locals = arr resolve.LOCALS Local
   let decl = tree.nodes[int tree.definitions[int fnc.member].node]
-  var formal = decl.a
-  var count = 0
-  var param = t.items[int fnc.signature].a
-  while param != 0 {
-    let item = t.items[int param]
-    let p = tree.nodes[int formal]
-    locals[count] = declare t tree locals[0..count] 0 p.token item.a false
-    formal = p.next
-    count = count + 1
-    param = item.b
-  }
   var ordinals = arr 26 u32
-  for i in 0..t.letters.len { t.letters[i] = 0 }
-  if fnc.arity != 0 then {
-    let _ = types.declared t tree decl
-    for i in 0..t.variables.len {
-      let name = parse.spelling tree.input (int t.variables[i])
-      if name.len == 1 && lex.upper name[0] then {
-        ordinals[int name[0] - 65] = u32 i + 1
-        let binding = fnc.bindings[i]
-        t.letters[int name[0] - 65] = if binding == 0 then types.intern t types.Unbound 0 0 else binding
-      }
-    }
-  }
+  var count = parameters t tree fnc decl locals ordinals
   var all_literal = false
   var values = buffer u32
   var used = 0
@@ -1641,6 +1701,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               let member = fold.declaration tree tree.nodes[int n.b]
               calls[int frame.node] = program q t tree s member
             }
+          } else if head.kind == parse.Name && token == 0 && (lex.same word "drop" || lex.same word "clone" || lex.same word "lend") then {
+            if n.b == 0 || tree.nodes[int n.b].next != 0 then {
+              types.fail t "expected one handle argument"
+              return
+            }
+            context = 0
+            id = n.b
+            depth = save stack depth frame
+            continue
           } else if head.kind == parse.Name && token == 0 && lex.same word "Some" then {
             if n.b == 0 || tree.nodes[int n.b].next != 0 then {
               types.fail t "Some takes one argument"
@@ -1858,9 +1927,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         let statement = n.c == 0 || t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          let condition = outer t value
           frame.mark = count + 1
           if n.kind == parse.IfLet then {
+            let condition = outer t value
             if condition.kind != types.Optional then {
               types.fail t "if let needs an option"
               return
@@ -1868,7 +1937,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             count = count + 1
           } else {
-            narrowed = narrow t tree n condition place access count facts narrowed
+            narrowed = narrow t tree n value place access count facts narrowed
           }
           place = Temporary
           access = Access { }
@@ -2034,25 +2103,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.b
           context = value
         } else {
-          var expected = frame.param
-          if frame.mark != 0 && reference t frame.param then {
-            expected = 0
-            let local = ref locals[frame.mark - 1]
-            if reference t value then {
-              if !local.mutable then types.fail t "immutable binding"
-            } else {
-              let ty = outer t frame.param
-              if ty.kind != types.Ref then {
-                types.fail t "incompatible assignment"
-                return
-              }
-              local.used = true
-              frame.param = ty.a
-            }
-          }
-          lend t expected value access
+          assign t locals frame.mark frame.param value access
           access = Access { }
-          if !fits t frame.param value true then types.fail t "incompatible assignment"
           value = types.intern t types.Unit 0 0
         }
       }
@@ -2138,6 +2190,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           continue
         }
         if frame.call.signature == 0 then {
+          let word = types.spelling tree tree.nodes[int n.a]
+          if !lex.same word "print" then {
+            lend t 0 value access
+            value = handle_value t tree locals[0..count] word n.b value
+            access = Access { }
+            continue
+          }
           if value != 0 then {
             let arg = tree.nodes[int frame.arg]
             if arg.kind != parse.String && !string_constant tree arg then frame.param = 1

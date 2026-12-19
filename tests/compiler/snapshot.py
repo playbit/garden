@@ -559,6 +559,7 @@ fn main = relay true"""),
                 ("param_it", "fn show it T = print { it }\nfn main = show true"),
                 ("outer_it", "fn main = { var dst = arr 1 byte; let it = randombytes dst; print { it } }"),
                 ("random", "fn main = { var dst = arr 1 byte; print (randombytes dst) }"),
+                ("clone", "fn main rx rchan bool = { let reader = clone rx; for flag in reader { print flag } }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))
@@ -1686,6 +1687,13 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = drop 1', "drop needs a handle"),
+            (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
+            (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
+            (b'fn main m cap Memory = { let _ = clone m m }', "expected one handle argument"),
+            (b'fn main d cap Display = { let _ = clone d }', "clone needs a channel or Memory"),
+            (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
+            (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
             (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
             (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
@@ -1970,10 +1978,11 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
-    source = b"\x01fn main b @Bag = { try b.old[0..2] }\n"
-    entry = group(member(b"main", source, (b"Bag", digest(bag))))
-    packet = lex.unit(entry, source, bag, record)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for op in (b"try", b"clone", b"lend", b"drop"):
+        source = b"\x01fn main b @Bag = { " + op + b" b.old[0..2] }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
@@ -2073,6 +2082,19 @@ def bad_bindings(peer):
         root = group(member(b"main", source, (b"User", digest(person)), (b"take", digest(callee))))
         packet = lex.unit(root, source, person, user, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+
+    # At 64 edges the temporary contains a handle. At 65, drop fails first.
+    inner = b"\x01type A = " + b"opt " * 32 + b"cap Memory\n"
+    inner_group = group(member(b"A", inner))
+    for depth, reason in ((32, "discarded temporary handle"), (33, "drop needs a handle")):
+        outer = b"\x01type B = " + b"opt " * depth + b"@A\n"
+        outer_group = group(member(b"B", outer, (b"A", digest(inner_group))))
+        helper = b"\x01fn take x @B = {\n  assert if true then x else x\n  drop x\n}\n"
+        callee = group(member(b"take", helper, (b"B", digest(outer_group))))
+        source = b"\x01fn main = @take None\n"
+        root = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(root, source, callee, helper, outer_group, outer, inner_group, inner)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
 
     count = b"\x01type Count = int\n"
     quantity = group(member(b"Count", count))
@@ -2435,6 +2457,28 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("clone_memory", """fn main m cap Memory = {
+  let twin = clone m
+  drop twin
+  drop m
+}"""),
+                ("drop_guard", "fn main m opt cap Memory = { if m then drop m }"),
+                ("drop_assert", "fn main m opt cap Memory = { assert m; drop m }"),
+                ("clone_channels", """fn main = {
+  let tx, rx = channel int
+  let other = clone tx
+  let reader = clone rx
+  drop other
+  drop reader
+  drop tx
+  drop rx
+}"""),
+                ("drop_nested", """fn release x T = drop x
+fn main m cap Memory = release (Some m)"""),
+                ("drop_limit", "type A = " + "opt " * 32 + "cap Memory\ntype B = " + "opt " * 32
+                 + "A\nfn take x B = drop x\nfn main = take None"),
+                ("drop_program", "fn main p cap prog0 = drop p"),
+                ("lend_memory", "fn main m cap Memory = { let tx, _ = channel cap Memory; try send tx (lend m) }"),
                 ("typed_map", """fn main m cap Memory = {
   if let words = map u32 m then words[0] = 1
   let data = map slice byte m
@@ -3132,6 +3176,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
