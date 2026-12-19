@@ -20,6 +20,7 @@ type Scope = rec
   top int,
   current u32,
   operand Op,
+  with_children bool,
   reached int,
   used int,
   parameter u32,
@@ -334,8 +335,18 @@ fn origin r ref Scope, kind types.Kind -> u64 = {
 }
 
 -- Later literals take their context from the first binding of T.
+-- Only the whole-program check queues a named child's body. The
+-- signature is required at first use, the body at this exact site.
 fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node = {
-  let member = declaration b s p input p.nodes[int call.a]
+  let head = p.nodes[int call.a]
+  if r.with_children && (call.flags == 1 || head.kind == parse.Name && r.refs[int head.token] == 0 && lex.same (parse.spelling input (int head.token)) "prog") then {
+    let owner = declaration b s p input p.nodes[int call.b]
+    if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Function then {
+      push sites bind.Call { target = owner - 1, after = u32 r.used, program = true }
+    }
+    return
+  }
+  let member = declaration b s p input head
   if member == 0 then return
   let f = p.nodes[int s.definitions[int member - 1].node]
   if f.kind != parse.Function then return
@@ -361,7 +372,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
     param = p.nodes[int param].next
     arg = p.nodes[int arg].next
   }
-  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0 }
+  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0, false }
 }
 
 fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindings, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 = {
@@ -800,6 +811,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
           let target = if owner == 0 then u32 0 else s.definitions[int owner - 1].node
           let decl = p.nodes[int target]
           let named = decl.kind == parse.Function && decl.c != 0
+          if named && r.with_children && r.operand == Visit then push_task r Actuals id
           push_task r (if named then ProgramOperand else Visit) n.b
         } else {
           let head = p.nodes[int n.a]

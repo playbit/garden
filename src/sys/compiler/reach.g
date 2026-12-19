@@ -65,9 +65,9 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
   trim seen
 }
 
--- One executable from the already verified source closure. A target
--- named by prog contributes a requirement. Its own edges matter here
--- only when an ordinary call reaches it too.
+-- The first walk includes child programs in the order their names
+-- occur. The executable walk stops at each prog operand. A child's
+-- edges matter there only when an ordinary call reaches it too.
 -- A generic or block-taking function can be reached implicitly
 -- without a checked body. Its names are live, but calls and binary
 -- pins in it take effect only when an instance is needed.
@@ -126,7 +126,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
 -- executable walk, prog never contributes an ordinary edge.
 -- C folds each syntax site once before separating child programs.
 -- Each source digest occupies four of the 65536 constant words.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, queue ref buffer u32 -> str = {
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, queue ref buffer u32, executable ref buffer u32 -> str = {
   let separate = walk s b p r input args false queue
   var sources = u32 0
   var fields = 0
@@ -154,9 +154,12 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
   if sources > 16384 then return "sourceof exceeds shared constant field space"
   if fields > 65536 - 4 * int sources then return "too many slots for record constants and sourceof"
   if separate then {
-    var executable = buffer u32
-    let _ = walk s b p r input args true executable
-    queue = executable
+    if r.with_children then {
+      let _ = walk s b p r input args true executable
+    } else {
+      trim queue
+      let _ = walk s b p r input args true queue
+    }
   }
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)

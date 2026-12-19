@@ -3,6 +3,10 @@
 -- Structural boot nodes use type IDs in the first 65536 slots.
 const FUNCTIONS u32 = 65536
 
+const CONSTANTS u32 = 131072
+
+type Requirement = rec member u32, binary bool, digest arr 32 byte
+
 fn token g ref hash.Graph, text str = {
   hash.word g (u32 text.len)
   for c in text { hash.put g c }
@@ -95,19 +99,35 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         if n.kind == parse.Block then {
           hash.put g 19
           hash.word g (boot.count tree n.a)
-        } else if calls[int step.id] != 0 then {
-          hash.put g 16
-          hash.edge g (FUNCTIONS + calls[int step.id])
         } else {
           let head = tree.nodes[int n.a]
-          if !lex.same (types.spelling tree head) "sourceof" then {
+          let word = types.spelling tree head
+          if calls[int step.id] != 0 then {
+            if tree.refs[int head.token] == 0 && lex.same word "prog" then {
+              hash.put g 43
+              hash.edge g (FUNCTIONS + calls[int step.id])
+              continue
+            }
+            hash.put g 16
+            hash.edge g (FUNCTIONS + calls[int step.id])
+          } else if lex.same word "sourceof" then {
+            let index = fold.declaration tree tree.nodes[int n.b]
+            hash.put g 49
+            for c in tree.definitions[index].hash { hash.put g c }
+            continue
+          } else if lex.same word "binary" then {
+            let index = fold.declaration tree tree.nodes[int n.b]
+            hash.put g 15
+            hash.put g 9
+            token g word
+            hash.word g 1
+            hash.put g 6
+            hash.edge g (CONSTANTS + u32 index)
+            continue
+          } else {
             types.fail t "unsupported call in code hash"
             return
           }
-          let index = fold.declaration tree tree.nodes[int n.b]
-          hash.put g 49
-          for c in tree.definitions[index].hash { hash.put g c }
-          continue
         }
         hash.word g (boot.count tree n.b)
         if n.b != 0 then top = instance.save work top Step { n.b, true }
@@ -143,6 +163,49 @@ fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.
   expression g t tree calls decl.c
 }
 
+-- Use the same declaration order as the parsed files, independent
+-- of the order in which the pack delivered the source groups.
+fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, s ref snapshot.Snapshot = {
+  var order = buffer u32
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    if d.roles & (resolve.PROGRAM | resolve.BINARY) == 0 then continue
+    var j = order.len
+    push order (u32 i)
+    while j > 0 && s.definitions[int order[j - 1]].node > d.node {
+      order[j] = order[j - 1]
+      j = j - 1
+    }
+    order[j] = u32 i
+  }
+  for member in order {
+    let d = s.definitions[int member]
+    var item = Requirement { member = member, binary = d.roles & resolve.BINARY != 0 }
+    if item.binary then {
+      if d.mark == 0 then continue
+      item.digest = pins[int d.mark - 1]
+    } else {
+      let id = FUNCTIONS + d.mark
+      if g.nodes[int id].index == 0 then {
+        let _, issue = hash.compute g id
+        if issue.len != 0 then {
+          types.fail t issue
+          return
+        }
+      }
+      item.digest = g.nodes[int id].digest
+    }
+    var found = false
+    for prev in out {
+      if prev.binary == item.binary && hash.compare prev.digest item.digest == 0 then {
+        found = true
+        break
+      }
+    }
+    if !found then push out item
+  }
+}
+
 -- C checks generic bodies again after erasing names. Lookup then
 -- selects the last structurally equivalent target. Select those
 -- edges while writing, leaving the original non-generic calls intact.
@@ -160,9 +223,10 @@ fn structural q ref instance.Queue, t ref types.Table = {
 
 -- Queue only the selected targets. A nominal instance that an
 -- erased call bypasses consumes no hash bytes or graph edges.
-fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
   var work = buffer u32
   push work 1
+  for d in s.definitions { if d.roles & resolve.PROGRAM != 0 then push work d.mark }
   var i = 0
   while i < work.len && t.error.len == 0 && !g.overflow {
     let id = work[i]
@@ -182,25 +246,42 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         }
       }
       slots[int edge.node] = target
-      push work target
     }
     hash.begin g (FUNCTIONS + id)
     write g t tree f slots fields
     hash.finish g (FUNCTIONS + id)
+    let n = g.nodes[int (FUNCTIONS + id)]
+    for j in int n.first..int n.stop {
+      let target = g.edges[j].target
+      if target > FUNCTIONS && target < CONSTANTS then push work (target - FUNCTIONS)
+    }
   }
 }
 
-fn digest digests ref buffer arr 32 byte, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, fields ref buffer u32 -> arr 32 byte = {
-  var g = hash.create (2 * int FUNCTIONS) 524288
-  var calls = buffer u32
-  for _ in 0..tree.nodes.len { push calls 0 }
+-- One call-site table for the syntax tree. Every direct call
+-- overwrites its slot before the current body is written.
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
+  var g = hash.create (int CONSTANTS + s.definitions.len) 524288
+  for member in 0..s.definitions.len {
+    let d = s.definitions[member]
+    let decl = tree.nodes[int d.node]
+    if decl.kind != parse.Constant || d.mark == 0 then continue
+    let id = CONSTANTS + u32 member
+    hash.begin g id
+    hash.put g 3
+    hash.put g (byte types.Slice)
+    hash.put g (byte types.Byte)
+    token g (types.spelling tree tree.nodes[int decl.b])
+    hash.finish g id
+  }
   structural q t
-  bodies g q t tree sites calls[0..calls.len] fields
+  bodies g q t tree s sites calls fields
   if t.error.len != 0 then return arr 32 byte
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte
   let result, issue = hash.compute g (FUNCTIONS + 1)
   if issue.len != 0 then types.fail t issue else {
+    requirements deps pins g t s
     for j in 0..q.functions.len { push digests g.nodes[int FUNCTIONS + j + 1].digest }
   }
   result

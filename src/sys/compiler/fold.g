@@ -528,6 +528,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         while end > int parent.first_call && int sites[end - 1].after == i {
           end = end - 1
           let call = sites[end]
+          if call.program && !r.with_children then continue
           var target = call.target
           if call.expression != 0 then {
             if !trace path bodies[0..bodies.len] sites args caller call.target then continue

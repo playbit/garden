@@ -61,26 +61,41 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, with_code bool = {
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32 = {
   use sys.compiler.instance sys.compiler
   var q = instance.Queue { }
   instance.seed q t tree root s
   if t.error.len != 0 then return
   var sites = buffer instance.Call
-  instance.check q t tree b s sites
+  let with_code = op != 0xfffffffc
+  var calls = buffer u32
+  var pins = buffer arr 32 byte
+  if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
+  instance.check q t tree b s sites calls pins
   if t.error.len != 0 then return
   var digests = buffer arr 32 byte
+  var deps = buffer compiler.code.Requirement
   if with_code then {
-    let digest = compiler.code.digest digests q t tree sites[0..sites.len] fields
+    let digest = compiler.code.digest digests deps q t tree s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields
     for c in digest { push out c }
+    if op == 0xfffffffa then {
+      for row in deps {
+        push out (if row.binary then 66 else 80)
+        for c in row.digest { push out c }
+        let d = tree.definitions[int row.member]
+        for c in tree.input.source[d.name..d.end] { push out c }
+        push out 10
+      }
+      return
+    }
   }
   if t.error.len != 0 then return
   for d in s.definitions {
     let named = d.roles & compiler.resolve.PROGRAM != 0
-    if !named && d.mark == 0 then continue
+    if !named && (d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
     for c in if named then "P " else "B " { push out c }
     for c in tree.input.source[d.name..d.end] { push out c }
-    if d.mark == u32 compiler.resolve.BINARY then {
+    if !named then {
       let expr = tree.nodes[int tree.nodes[int d.node].b]
       let text = compiler.types.spelling tree expr
       push out 32
@@ -149,6 +164,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var scope = compiler.resolve.create u.tokens.len
+  scope.with_children = op == 0xfffffffa || op == 0xfffffffb
   if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
@@ -158,10 +174,12 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var manifest = reach.Manifest { }
   var roots = buffer compiler.shape.Root
   var declared = buffer byte
-  let calls = op == 0xfffffffc || op == 0xfffffffb
+  let calls = op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa
   if op != 0xffffffff then {
+    use sys.compiler.fold
     var order = buffer u32
-    issue = reach.mark s bindings parser scope source args[0..args.len] order
+    var executable = buffer u32
+    issue = reach.mark s bindings parser scope source args[0..args.len] order executable
     if issue.len != 0 then {
       sendbytes (clone tx) issue
       return
@@ -173,19 +191,29 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
-    compiler.fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
-      if types.error.len == 0 && op != 0xfffffffb then {
+      if types.error.len == 0 && op >= 0xfffffffc then {
         boot = compiler.boot.digest types tree fields argument
         if types.error.len == 0 then compiler.shape.collect types tree fields roots
       }
     }
     if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields (op == 0xfffffffb) else signatures declared types tree
+      if calls then instances declared types tree s.root bindings s fields op else signatures declared types tree
     }
     compiler.types.validate types tree
+    if types.error.len == 0 && scope.with_children && executable.len != 0 then {
+      for i in 0..s.definitions.len {
+        types.values[i] = fold.Entry { }
+        s.definitions[i].mark = 0
+      }
+      scope.with_children = false
+      tree.program = executable[0..executable.len]
+      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+      compiler.types.validate types tree
+    }
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
       return
@@ -330,7 +358,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

@@ -18,7 +18,8 @@ type Call = rec
   after u32,
   first u32,
   end u32,
-  expression u32
+  expression u32,
+  program bool
 
 -- A variant has its own declaration token, but references reach
 -- its owning type when computing source identity.
