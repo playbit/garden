@@ -1341,6 +1341,13 @@ def bad_bindings(peer):
     packet = lex.unit(root, main, cycle, again, wrapper, keep)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
 
+    again = b"\x01fn again f (fn) = @again { f () }\n"
+    cycle = group(member(b"again", again, (b"again", bytes(32))))
+    main = b"\x01fn main = @again { }\n"
+    root = group(member(b"main", main, (b"again", digest(cycle))))
+    packet = lex.unit(root, main, cycle, again)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
+
     # All builtin signatures are checked before checking calls.
     clock = b"\x01type MonoTime = int\n"
     binding = group(member(b"MonoTime", clock))
@@ -2050,7 +2057,24 @@ def bad_bindings(peer):
     for signature, main, reason in (
             (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
             (b"x T = { }", b" = { x => @take 1 }", "parameterized block outside call"),
-            (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
+            (b"x T = { }", b" = @take { 1 }", "expected a value argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take 1", "expected a block argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take { true }", "wrong block result"),
+            (b"f (fn) = { let _ = f }", b" = @take { }", "a function is not a value"),
+            (b"f (fn -> view T) = { }", b" a slice arr 2 int = @take { a[0] }", "cannot write through a slice"),
+            (b"x T, f (fn -> T) = { }", b" = @take (Some true) { return true }", "wrong return type"),
+            (b"f (fn -> ref T) = { }", b" = {\n  var x = 1\n  @take { return x }\n}", "wrong return type"),
+            (b"f (fn int) = f 1", b" = @take { a b => }", "wrong number of block parameters"),
+            (b"f (fn int) = f 1", b" = @take { a => }", "unused binding"),
+            (b"f (fn int) = f 1", b" = @take { a => true }", "discarded result"),
+            (b"f (fn int) = f 1", b" it int = @take { }", "name already bound"),
+            (b"f (fn T -> T) -> T = loop { }", b" = print (@take { it })", "unknown block parameter type"),
+            (b"f (fn T) = { }", b" = @take { }", "unknown block parameter type"),
+            (b"f (fn) = f ()", b" = @take { return from take }", "not the enclosing function"),
+            (b"f (fn) = f ()", b" = @take { return true from main }", "wrong return type"),
+            (b"f (fn) = f 1", b" = @take { }", "wrong number of arguments"),
+            (b"f (fn) = f ()", b" = @take { true }", "discarded result"),
+            (b"f (fn) = f ()", b" = loop { @take { break } }", "break outside a loop"),
             (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x opt T = { }", b' = @take (Some (loop { }))', "unbound type variable"),
@@ -2083,6 +2107,40 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    # A generic parameter may acquire a function type at specialization.
+    fake = b"\x01fn fake -> (fn) = loop { }\n"
+    factory = group(member(b"fake", fake))
+    helper = b"\x01fn take x T, f (fn) = x ()\n"
+    callee = group(member(b"take", helper))
+    source = b"\x01fn main = @take (@fake ()) { }\n"
+    entry = group(member(b"main", source, (b"fake", digest(factory)), (b"take", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper, factory, fake)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "no block to call")
+    # Locals and narrowed values have a type but no literal or call edge.
+    for ty, body in ((b"(fn -> int)", b"{\n  let y = @empty\n  let _ = y ()\n}"),
+                     (b"opt (fn -> int)", b"{\n  let x = @empty\n  let _ = if x then x () else 0\n}")):
+        data = b"\x01global empty " + ty + b"\n"
+        glob = group(member(b"empty", data))
+        source = b"\x01fn main = " + body + b"\n"
+        entry = group(member(b"main", source, (b"empty", digest(glob))))
+        packet = lex.unit(entry, source, glob, data)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "no block to call")
+    # Only f consumes a literal, regardless of its position after substitution.
+    for params, args in ((b"x T, f (fn)", b"(@fake ()) { @main () }"),
+                         (b"f (fn), x T", b"{ @main () } (@fake ())")):
+        helper = b"\x01fn take " + params + b" = f ()\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main = @take " + args + b"\n"
+        entry = group(member(b"main", source, (b"fake", digest(factory)), (b"main", bytes(32)),
+                             (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper, factory, fake)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "recursive call")
+    helper = b"\x01fn take x T, a (fn), b (fn), c (fn), d (fn) = d ()\n"
+    callee = group(member(b"take", helper))
+    source = b"\x01fn main = @take (@fake ()) { } { } { } { }\n"
+    entry = group(member(b"main", source, (b"fake", digest(factory)), (b"take", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper, factory, fake)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "more than 4 block parameters")
     draft = b"\x01fn draft = { }\n"
     target = group(member(b"draft", draft))
     for count in (16384, 16385):
@@ -2696,6 +2754,9 @@ def instances(peer):
     hashes = {}
     runtime_rows = {}
     hashed_instances = 0
+    invoke = "fn invoke f (fn -> T) -> T = { let v = f (); print v; v }\n"
+    deep = "const N0 int = 1\n" + "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+    deep += "type Job = rec data arr N63 byte\ntype Queue = wchan Job\n"
     # A shared tuple can have more paths than tokens. None feeds a printer.
     quiet = "let x0 = Some (loop { }); "
     quiet += "".join(f"let x{i}, _ = {{ {{ x{i-1}, x{i-1} }}, 0 }}; " for i in range(1, 18))
@@ -2720,6 +2781,31 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("block_siblings", """fn second a (fn), b (fn) = b ()
+fn again f (fn) = second { again { main () } } { f () }
+fn main = again { }"""),
+                ("block_reuse", """fn invoke f (fn) = f ()
+fn ignore f (fn) = { }
+fn again f (fn) = ignore { invoke { f () }; again { } }
+fn main = again { }"""),
+                ("block_local", """fn ignore f (fn (fn)) = { }
+fn main = ignore { it () }"""),
+                ("block_enclosing", """fn ignore f (fn) = { }
+fn again f (fn) = ignore { again { } }
+fn main = again { }"""),
+                ("block_self", """fn ignore f (fn) = { }
+fn again f (fn) = ignore { again { f () } }
+fn main = again { }"""),
+                ("ignored_block", """fn ignore f (fn) = { }
+fn main = ignore { main () }"""),
+                ("named_block", """type Unary = (fn int -> int)
+fn invoke f Unary -> int = f 3
+fn main = { let _ = invoke { it } }"""),
+                ("block_alias", """type Count = int
+fn save x T = { }
+fn wrap x Count, f (fn) = { save x; f () }
+fn helper = save 1
+fn main x Count = { wrap x { }; helper () }"""),
                 ("mixed_alias", """type Count = int
 fn save x T = { }
 fn wrap x T = save x
@@ -3370,6 +3456,30 @@ fn main = { pages[0].data[1][2] = 42 }"""),
                 ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
 fn data -> ref Data = loop { }
 fn main = { (data ()).cells[0] = 1 }"""),
+                ("block_from", """fn invoke f (fn) = f ()
+fn escape -> int = { invoke { invoke { return 2 from escape } }; 1 }
+fn main = { let _ = escape () }"""),
+                ("block_bind", """fn invoke f (fn -> T) -> T = f ()
+fn main = { let _ = invoke { return 1 } }"""),
+                ("block_it", """fn invoke f (fn int -> int) -> int = f 3
+fn main = { let _ = invoke { it + 1 } }"""),
+                ("block_word", """fn invoke f (fn int -> int) -> int = f 3
+fn main = { let _ = invoke { n => n + 1 } }"""),
+                ("block_names", """fn invoke f (fn T, T -> int), x T -> int = f x x
+fn main = { let _ = invoke { a b => a + b } 4 }"""),
+                ("block_unused_it", """fn invoke f (fn int) = f 3
+fn main = invoke { }"""),
+                ("block_capture", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let x = 1; let _ = invoke { x + 2 }; let _ = invoke { x + 3 } }"""),
+                ("block_nested", """fn invoke f (fn -> int) -> int = f ()
+fn wrapped f (fn -> int) -> int = invoke { f () }
+fn main = { let _ = wrapped { 1 }; let _ = wrapped { 2 } }"""),
+                ("block_return", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let _ = invoke { return 123 } }"""),
+                ("block_first", """fn invoke f (fn -> T), x T -> T = f ()
+fn main = { let _ = invoke { 1 } (byte 2) }"""),
+                ("block_pair", """fn invoke a (fn), b (fn) = { a (); b () }
+fn main = { var x = 0; invoke { x = 2 } { x = x + 3 } }"""),
                 ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
                 ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
                 ("global_call", """fn identity x T -> T = x
@@ -3742,6 +3852,90 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_box", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take Box { invoke { loop { } } }"),
+                ("callback_box_byte", deep + invoke + "type Box T = rec a T, b T\nfn take v U, b Box U = { }\nfn main x Queue = take (byte 1) Box { 1, invoke { loop { } } }"),
+                ("callback_box_infer", deep + invoke + "type Box T = rec a T, b T\nfn take b Box U = { }\nfn main x Queue = take Box { true, invoke { loop { } } }"),
+                ("callback_box_block", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take Box { { invoke { loop { } } } }"),
+                ("callback_box_arm", deep + invoke + "type Box T = rec v T\nfn take b Box U = { }\nfn main x Queue = take Box { if true then true else invoke { loop { } } }"),
+                ("callback_box_named", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take (Box { v = invoke { loop { } } })"),
+                ("callback_inner_param", deep + invoke + "fn ignore g (fn (fn bool)) = { }\nfn main x Queue = ignore { it (invoke { loop { } }) }"),
+                ("callback_until", deep + "fn invoke f (fn -> T) -> opt T = { let v = f (); print v; Some v }\nfn main x Queue = select { until (invoke { loop { } }) => { }; default => { } }"),
+                ("callback_nested_result", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, { 2, true } } else { 1, { 2, invoke { loop { } } } } }"),
+                ("callback_box_item", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item T = rec flag T\ntype Box T = rec a T, b T\nfn take b Box (Item U) = { }\nfn main x Queue = take Box { Item { true }, invoke { loop { } } }"),
+                ("callback_item_result", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item = rec flag bool\nfn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, Item { true } } else { 1, invoke { loop { } } } }"),
+                ("callback_item_element", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item = rec flag bool\nfn take f (fn -> T) = { }\nfn main x Queue = take { 1, if true then Item { true } else invoke { loop { } } }"),
+                ("callback_generic_tuple", deep + invoke + "fn pair -> int, bool = 1, true\nfn take a T, f (fn -> T) = { }\nfn main x Queue = take (pair ()) { 1, invoke { loop { } } }"),
+                ("callback_cast_literal", deep + invoke + "fn main x Queue = { let _ = byte (if true then { if true then 1 + 2 else 3 } else invoke { loop { } }) }"),
+                ("callback_received", deep + invoke + 'fn main x Queue = { let _, rx = channel cap prog bool; let p = try recv rx; let _ = spawn prog p "worker" (invoke { loop { } }) }'),
+                ("start_callback", deep + invoke + "fn work v bool = { }\nfn main x Queue = { let _ = spawn prog work (invoke { loop { } }) }"),
+                ("callback_builtin_len", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.len; loop { } }\nfn main x Queue = write (invoke { loop { } })"),
+                ("callback_qualified", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v; loop { } }\nfn main x Queue = { var buf = arr 8 byte; std.blit buf (invoke { loop { } }) }"),
+                ("callback_cell_name", deep + invoke + 'persist doc int\nfn work x bool = { let _ = doc }\nfn main x Queue = { let _ = spawn cell work "worker" (invoke { loop { } }) }'),
+                ("callback_cast_arm", deep + invoke + "fn main x Queue = { let _ = byte (if true then int 1 else invoke { loop { } }) }"),
+                ("callback_nested_tuple", deep + invoke + "fn main x Queue = { let _, _ = if true then { 1, { 2, true } } else { 1, { 2, invoke { loop { } } } } }"),
+                ("callback_local_input", deep + invoke + "type Use = (fn int, bool)\nfn run f Use = f 1 (invoke { loop { } })\nfn main x Queue = run { _ b => let _ = b }"),
+                ("callback_local_generic", deep + invoke + "fn run v T, f (fn T) = { let _ = v; f (invoke { loop { } }) }\nfn main x Queue = run true { let _ = it }"),
+                ("callback_expect_pushed", deep + invoke + "fn main x Queue = { var xs = buffer bool; let _ = push xs (invoke { loop { } }) }"),
+                ("callback_expect_send", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; try send tx (invoke { loop { } }) }"),
+                ("callback_expect_select", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; select { send tx (invoke { loop { } }) ok => { let _ = ok }; default => { } } }"),
+                ("callback_expect_index", deep + invoke + "fn main x Queue = { let a = arr 2 bool; let _ = a[invoke { loop { } }] }"),
+                ("callback_expect_call", deep + invoke + "fn main x Queue = { let _ = memcreate (invoke { loop { } }) }"),
+                ("callback_expect_prior_call", deep + invoke + "fn pair -> int, bool = 1, true\nfn main x Queue = { let _, _ = if true then pair () else { 1, invoke { loop { } } } }"),
+                ("callback_expect_prior", deep + invoke + "fn main x Queue = { let _, _ = if true then { 1, true } else { 1, invoke { loop { } } } }"),
+                ("callback_expect_some", deep + invoke + "fn main x Queue = { let _ = if true then Some true else Some (invoke { loop { } }) }"),
+                ("callback_expect_cast", deep + invoke + "fn main x Queue = { let _ = byte (invoke { loop { } }) }"),
+                ("callback_expect_range", deep + invoke + "fn main x Queue = { let a = arr 3 bool; let _ = a[0..(invoke { loop { } })] }"),
+                ("callback_expect_explicitret", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then return true; return invoke { loop { } } }"),
+                ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
+                ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
+                ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
+                ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
+                ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
+                ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),
+                ("callback_some_context", deep + invoke + "fn take x opt bool = { }\nfn main x Queue = take (Some (invoke { loop { } }))"),
+                ("callback_if_in_argument", deep + invoke + "fn take x T = { }\nfn main x Queue = take (if true then true else invoke { loop { } })"),
+                ("callback_if_in_block", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then true else invoke { loop { } } }"),
+                ("callback_match_int", deep + invoke + "fn main x Queue = { let _ = match 1 { 0 => loop { }; 1 => 0; _ => invoke { loop { } } } }"),
+                ("callback_match_byte", deep + invoke + "fn main x Queue = { let _ = match 1 { 0 => 0; 1 => byte 2; _ => invoke { loop { } } } }"),
+                ("callback_select_context", deep + invoke + "fn main x Queue = { let tx, _ = channel int; let _ = select { send tx 1 ok => ok; default => invoke { loop { } } } }"),
+                ("callback_tuple_block", deep + invoke + "fn take f (fn -> int, bool) = { let _, _ = f () }\nfn main x Queue = take { 1, invoke { loop { } } }"),
+                ("callback_other_arm", deep + invoke + "fn main x Queue = { let _ = if true then true else invoke { loop { } } }"),
+                ("callback_prior_array", deep + invoke + "fn take a arr 1 T, b T = { }\nfn main x Queue = take (arr 1 bool) (invoke { loop { } })"),
+                ("callback_prior_block", deep + invoke + "fn take a (fn -> T), b (fn -> T) = { }\nfn main x Queue = take { true } { invoke { loop { } } }"),
+                ("callback_context_branch", deep + invoke + "fn yes -> bool = if true then invoke { loop { } } else false\nfn main x Queue = { let _ = yes () }"),
+                ("callback_context_nested", deep + invoke + "fn take f (fn -> bool) = { let _ = f () }\nfn main x Queue = take { invoke { loop { } } }"),
+                ("callback_context_relay", deep + invoke + "fn relay x T -> T = invoke { loop { } }\nfn main x Queue = { let _ = relay true }"),
+                ("callback_context_prior", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take true (invoke { loop { } })"),
+                ("callback_context", deep + invoke + "fn usevalue v bool = { }\nfn main x Queue = usevalue (invoke { loop { } })"),
+                ("callback_result_context", deep + invoke + "fn yes -> bool = invoke { return true from yes }\nfn main x Queue = { let _ = yes () }"),
+                ("callback_field", deep + invoke + "type Pair = rec ok bool\nfn main x Queue = { let _ = Pair { invoke { loop { } } } }"),
+                ("callback_assign", deep + invoke + "fn main x Queue = { var ok = true; ok = invoke { loop { } }; assert ok }"),
+                ("callback_loop", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { loop { return true } })"),
+                ("callback_escape", deep + 'fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { if true then return true; panic "no" })'),
+                ("callback_element", deep + "fn invoke f (fn -> T) = { let ys = arr 1 T; print ys[0] }\nfn main x Queue = invoke { true }"),
+                ("callback_optional", deep + "fn invoke a (fn -> opt T), b (fn -> T) -> T = b ()\nfn main x Queue = print (invoke { Some (loop { }) } { true })"),
+                ("callback_exits", deep + "fn invoke f (fn -> opt T) -> T = try f ()\n"
+                 "fn main x Queue = print (invoke { " + "if false then return Some (loop { }); " * 45 + "Some true })"),
+                ("callback_tail", deep + "fn invoke a (fn -> opt T) -> T = try a ()\nfn main x Queue = print (invoke { if false then return Some (loop { }); Some true })"),
+                ("callback_position", deep + "fn invoke a (fn -> opt T, T) -> T = { let _, v = a (); v }\nfn main x Queue = print (invoke { Some (loop { }), true })"),
+                ("callback_both", deep + "fn invoke a (fn -> opt T, opt T) -> T = { let _, v = a (); try v }\nfn main x Queue = print (invoke { Some (loop { }), Some true })"),
+                ("callback_retry", deep + "fn invoke f (fn -> T), x opt T -> T = f ()\nfn main x Queue = print (invoke { true } (Some (loop { })))"),
+                ("callback_before", deep + "fn invoke a (fn -> T), b (fn T) = b (a ())\nfn main x Queue = invoke { true } { print it }"),
+                ("callback_byte", deep + "fn invoke f (fn -> T), x T = print (f ())\nfn main x Queue = invoke { 1 } (byte 2)"),
+                ("callback_branch", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { if true then return true else return false })"),
+                ("callback_identity", deep + "fn invoke f (fn T -> T), x T -> T = f x\nfn main x Queue = print (invoke { y => y } true)"),
+                ("callback_outer", deep + "fn run f (fn) = f ()\nfn main x Queue = { let it = true; run { print it } }"),
+                ("callback_return", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { return true })"),
+                ("callback_early", deep + "fn invoke f (fn -> T) = print (f ())\nfn main x Queue = invoke { return true }"),
+                ("callback_tuple", deep + "fn invoke f (fn -> int, bool) = { let _, x = f (); print x }\nfn main x Queue = invoke { return 1, true }"),
+                ("callback_pair", deep + "fn invoke f (fn -> int, T) -> T = { let _, x = f (); x }\nfn main x Queue = print (invoke { 1, true })"),
+                ("callback_it", deep + "fn invoke f (fn bool) = f true\nfn main x Queue = invoke { print it }"),
+                ("callback_name", deep + "fn invoke f (fn int, bool) = f 1 true\nfn main x Queue = invoke { _ flag => print flag }"),
+                ("callback_alias", deep + "type Show = (fn bool)\nfn invoke f Show = f true\nfn main x Queue = invoke { print it }"),
+                ("callback_input", deep + "fn invoke f (fn T), y T = f y\nfn main x Queue = invoke { print it } true"),
+                ("callback_result", deep + "fn invoke f (fn -> bool) = print (f ())\nfn main x Queue = invoke { true }"),
+                ("callback_replay", deep + "fn invoke f (fn -> T) = print (f ())\nfn main x Queue = invoke { true }"),
+                ("callback_output", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { true })"),
                 ("print_forward_letter", "fn main = print true"),
                 ("print_cell_draft", 'type Item = rec a int\nfn work x Item = { }\nfn main = print "literal"'),
                 ("print_lower_unit", 'fn main = print "literal"'),
@@ -3796,6 +3990,15 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
+            elif label == "callback_qualified":
+                prelude.write_text("fn printbytes x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+            elif label in ("callback_until", "callback_builtin_len", "callback_cast_arm", "callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
+                prelude.write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+            elif label in ("callback_byte", "callback_box_byte", "callback_match_byte", "callback_expect_cast", "callback_cast_literal"):
+                prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+            elif label.startswith("callback_") or label == "start_callback":
+                # Only the selected printer warms N0 before Queue hits the depth limit.
+                prelude.write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
             elif label == "print_cell_draft":
@@ -3829,7 +4032,10 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
+            compare_code = label.startswith("callback_") or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
+                                     "ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
+                                     "block_capture", "block_nested", "block_return", "block_first", "block_pair",
+                                     "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
@@ -3908,7 +4114,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashes[label] = value
                 rows = expected.splitlines()
                 reached = [row for row in rows if not row.endswith(b"\t" + b"0" * 64)]
-                if label in ("mixed_alias", "forward_alias", "direct_alias"):
+                if label in ("block_alias", "mixed_alias", "forward_alias", "direct_alias"):
                     saves = [row for row in reached if row.startswith(b"probe.save\tint\t")]
                     assert len(saves) == (2 if label == "direct_alias" else 1)
                 if label in ("runtime", "runtime_edit"):

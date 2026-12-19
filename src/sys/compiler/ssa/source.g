@@ -203,6 +203,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
   let integer = types.intern t types.Int 0 0
   var inferred = buffer u32
   for _ in tree.nodes { push inferred 0 }
+  var graph = buffer instance.Vertex
   var q = instance.Queue { clock = instance.clock_type t tree b snapshot_data }
   var f = Func { }
   var sites = buffer instance.Call
@@ -223,7 +224,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
     let sig = types.declared t tree decl
     if t.error.len != 0 || t.variables.len != 0 || t.items[int sig].plain != types.intern t types.Function params results then return 0, "invalid runtime signature"
     let fnc = instance.Function { member = member, signature = sig }
-    instance.body q t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
+    instance.body q graph t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
     if t.error.len != 0 then return 0, "invalid runtime body"
     if q.functions.len != 0 then return 0, "runtime needs a leaf"
     let why = lower f tree t inferred[0..inferred.len] decl entry
@@ -232,7 +233,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
     if err.len != 0 then return 0, err
     if !arm64.emit page f true then return 0, "runtime encoding failed"
   }
-  instance.constants q t tree b snapshot_data sites calls pins
+  instance.constants q graph t tree b snapshot_data sites calls pins
   if t.error.len != 0 then return 0, "invalid runtime constant"
   if !linker.runtime target dst[0..page.size] then return 0, "invalid standalone runtime"
   return page.size, ""

@@ -198,7 +198,7 @@ fn list_length g ref hash.Graph, t ref types.Table, tree ref types.Source, calls
   count
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Word#6 | Arguments#7 | StartEnd#8 | StartBoot#9
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Word#6 | Arguments#7 | StartEnd#8 | StartBoot#9 | From#10
 type Step = rec id u32, visit Visit
 
 -- A cell without an explicit word inherits the last component
@@ -243,6 +243,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
     }
     if step.visit == StartEnd then {
       start_end g tree tree.nodes[int step.id]
+      continue
+    }
+    if step.visit == From then {
+      hash.put g (if step.id == 0 then 0 else 1)
       continue
     }
     if step.visit == Word then {
@@ -414,7 +418,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.Return => {
         hash.put g 38
-        top = instance.save work top Step { 0, Single }
+        top = instance.save work top Step { n.b, From }
         top = instance.save work top Step { n.a, Single }
       }
       parse.Unary | parse.Binary | parse.Prefix => {
@@ -478,6 +482,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             }
             hash.put g 16
             hash.edge g (FUNCTIONS + calls[int step.id])
+          } else if head.kind == parse.Name && tree.refs[int head.token] > 0x80000000 then {
+            hash.put g 15
+            hash.put g 1
+            hash.word g (tree.refs[int head.token] - 0x80000000)
           } else if lex.same word "print" then {
             hash.put g 17
             top = instance.save work top Step { 0, Printers }
@@ -692,7 +700,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         if edge.node == 0 then continue
         var target = edge.target
         let callee = q.functions[int target - 1]
-        if f.arity != 0 && callee.arity != 0 then {
+        if (f.arity != 0 || f.blocks[0] != 0) && (callee.arity != 0 || callee.blocks[0] != 0) then {
           target = instance.lookup q callee (instance.bucket callee)
           if target == 0 then {
             types.fail t "missing structural instance"
