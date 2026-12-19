@@ -1,0 +1,3 @@
+$ check app.main
+= 1
+E020 app.init:1 Flow a global's initializer calls printint, which suspends

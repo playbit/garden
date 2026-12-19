@@ -139,6 +139,8 @@ void program_add(struct checker* ck, uint32_t d) {
         def->same = *slot != 0 ? ck->defs[*slot].same + 1 : 0;
         *slot = d;
     }
+    if (def->kind == D_GLOBAL)
+        def->program_index = ck->prog_count;
     ck->prog[ck->prog_count++] = d; /* bounded by DEFS_MAX: each definition once */
 }
 

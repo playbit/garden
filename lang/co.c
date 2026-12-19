@@ -56,9 +56,11 @@ static void walk_block_arg(struct co* co, uint32_t block) {
     co->gnode = saved_gnode;
 }
 
-static void walk_args(struct co* co, uint32_t a) {
+static void walk_args(struct co* co, uint32_t a, uint32_t g) {
     for (; a != 0; a = at(co, a)->next) {
-        if (at(co, a)->kind == N_BLOCK) {
+        /* Ordinary fn calls only accept blocks for callback parameters.
+         * Builtins can take evaluated blocks, which run in this caller. */
+        if (at(co, a)->kind == N_BLOCK && g && co->ck->gnodes[g].nblocks) {
             walk_block_arg(co, a);
         } else {
             xwalk(co, a);
@@ -75,7 +77,7 @@ static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
     uint32_t           g = co->ck->ninst[n];
-    walk_args(co, at(co, call)->kind == N_CALL ? at(co, call)->b : 0);
+    walk_args(co, at(co, call)->kind == N_CALL ? at(co, call)->b : 0, g);
     if (g != 0)
         co->root[g] = 1;
     else
@@ -91,11 +93,7 @@ static void walk_go(struct co* co, uint32_t n) {
 static void walk_call(struct co* co, uint32_t n) {
     struct checker*    ck = co->ck;
     const struct node* e = at(co, n);
-    walk_args(co, e->b);
-    uint32_t g = ck->ninst[n];
-    if (g != 0 && co->gnode == 0 && co->called[g] == 0) {
-        co->called[g] = ck->def; /* a global's initializer: globals_calls */
-    }
+    walk_args(co, e->b, ck->ninst[n]);
     uint32_t s = builtin_of(ck, n);
     if (s == 0) {
         return;
@@ -294,7 +292,7 @@ static void globals_calls(struct co* co) {
     struct checker* ck = co->ck;
     char            name[DEF_STR_MAX];
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        uint32_t d = co->called[g];
+        uint32_t d = ck->gnodes[g].init_call;
         if (d == 0 || !co->suspends[g]) {
             continue;
         }
@@ -420,7 +418,6 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     memset(co->suspends, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
-    memset(co->called, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = ck->root && ck->defs[ck->root].kind == D_FN
             && ck->u->nodes[ck->defs[ck->root].node].a;
     co->has_go = 0;

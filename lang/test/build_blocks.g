@@ -20,6 +20,8 @@ fn main = {
   let found = find 5 3
   let missing = find 5 9
   let five = apply { 5 }
+  -- The condition's loop must not replace the outer break's cleanup boundary.
+  while (apply { loop { break }; 1 }) == 1 { break }
   let nested = fold 2 0 { acc i => { each 1 { total = total + 100 }; acc + i } }
   print a " " b " " total " " sum " " fsum " " found " " missing " " five " " nested "\n"
   exit 0

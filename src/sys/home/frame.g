@@ -16,6 +16,7 @@ fn isbrowser id int -> bool = id <= FILES && id > CODE
 const SHEET int = NONE - 1
 
 const BAR int = 24
+const MIN_TITLE_VISIBLE f32 = 40
 
 -- Run the draft window manager as an ordinary scene client. Without
 -- a gateway it uses Home's sample data and controls only its own windows.
@@ -52,6 +53,7 @@ global closing int = NONE
 global zooming int = NONE
 global anchorx f32
 global anchory f32
+global dragstart Rect
 
 fn front -> int = if count == 0 then NONE else stack[count - 1].id
 
@@ -156,13 +158,13 @@ fn bounds id int -> Rect = {
     let w = ui.min 444 (width - gap * 2)
     let h = ui.min 359 available
     let step = (APP - id) * 22
-    return fit (area ((width - w) / 2 + step) (BAR + (height - h) / 3 + step) w h)
+    return area ((width - w) / 2 + step) (BAR + (height - h) / 3 + step) w h
   }
   let h = ui.min 750 available
   if iscode id then {
     let offset = (CODE - id) * 33
     let w = ui.min 852 (width - gap * 2)
-    return fit (area (ui.min (width - w) (31 + offset)) (BAR + gap + offset) w (ui.min 934 (available - offset)))
+    return area (ui.min (width - w) (31 + offset)) (BAR + gap + offset) w (ui.min 934 (available - offset))
   }
   if id == FILES then {
     let inset = if width >= 900 then 31 else gap
@@ -171,7 +173,7 @@ fn bounds id int -> Rect = {
   if isbrowser id then {
     let w = ui.min 655 (width - 2 * gap)
     let step = (FILES - id - 1) * 32
-    return fit (area (width - w - 56 - step) (BAR + gap + step) w (ui.min 405 available))
+    return area (width - w - 56 - step) (BAR + gap + step) w (ui.min 405 available)
   }
   if id <= SHEET then {
     let slot = SHEET - id
@@ -181,29 +183,33 @@ fn bounds id int -> Rect = {
     let step = slot / 2 * 24
     let left = if slot % 2 == 0 then margin + step else width - margin - w - step
     let top = BAR + ui.min 98 (ui.max gap ((height - high - 48) / 2))
-    return fit (area left (top + slot % 2 * 48 + step) w high)
+    return area left (top + slot % 2 * 48 + step) w high
   }
   let w = ui.min 760 (width - gap * 2)
   let step = count % 5 * 18
   area (width - w - gap - step) (BAR + gap + ui.min step (available - h)) w h
 }
 
-fn fit a Rect -> Rect = {
+-- Open fully on the desktop. After that, keep enough of the title bar
+-- reachable to drag the window back from either edge.
+fn fit a Rect, initial bool -> Rect = {
   use std.ui
   let w = ui.clampf a.w 1 (f32 ui.winw)
   let h = ui.clampf a.h 1 (f32 (ui.winh - BAR))
-  Rect { ui.clampf a.x 0 (f32 ui.winw - w), ui.clampf a.y (f32 BAR) (f32 ui.winh - h), w, h }
+  let visiblew = if initial then w else MIN_TITLE_VISIBLE
+  let visibleh = if initial then h else f32 BAR
+  Rect { ui.clampf a.x (visiblew - w) (f32 ui.winw - visiblew), ui.clampf a.y (f32 BAR) (f32 ui.winh - visibleh), w, h }
 }
 
 fn bring id int = {
   if isapp id && launch.windows[APP - id].scene == 0 then return
   if id <= SHEET && files.sheets[SHEET - id].scene == 0 then return
-  var next = Window { id = id, area = bounds id }
+  var next = Window { id = id }
   let i = index id
   if i >= 0 then {
     next = stack[i]
     remove i
-  }
+  } else next.area = fit (bounds id) true
   if id >= 0 then {
     let c = data.cellindex id
     if c < 0 || !data.cells[c].client || data.cells[c].home then return
@@ -315,6 +321,8 @@ fn collapse i int = {
 -- The compositor reports points relative to the captured control.
 -- Subtracting the original grab point gives the remaining motion,
 -- even after the title bar itself has moved.
+-- The handle follows the pointer. A second grab at the same
+-- local point after a drag must start a new click sequence.
 fn handle i int, resize bool, b std.ui.Box, body (fn) = {
   use std.ui
   let _ = ui.pressed (if resize then 842 else 841) b
@@ -324,6 +332,7 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
     if ui.pressin.owner == key then {
       anchorx = ui.pressin.x
       anchory = ui.pressin.y
+      dragstart = stack[i].area
       if i != count - 1 then raise stack[i].id
       if !resize && ui.pressin.clicks % 2 == 0 then collapse i
     }
@@ -339,6 +348,10 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
       } else {
         a.x = a.x + dx
         a.y = a.y + dy
+        let x = a.x - dragstart.x
+        let y = a.y - dragstart.y
+        let near = std.scene.CLICKNEAR
+        if ui.lastdown == key && (x < -near || x > near || y < -near || y > near) then ui.lastdown = 0
       }
       stack[i].area = a
       ui.dragin.owner = 0
@@ -366,6 +379,7 @@ fn sizebutton i int, active bool = {
 
 -- Shift only the fill down one device pixel, exposing the highlight
 -- along the rounded top edge. The controls keep their full hit area.
+-- Keep the location menu out of the draggable strip beside each button.
 fn titlebar i int, title str, active bool, dw f32 = {
   use std.ui
   let id = stack[i].id
@@ -374,8 +388,10 @@ fn titlebar i int, title str, active bool, dw f32 = {
       art.closebutton active
     }
     if p.clicked then close id
-    handle i false { w = ui.FILL, h = BAR, padx = 4, along = ui.Center } {
-      if isbrowser id && active then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
+    let location = isbrowser id && active
+    let inset = if location then int MIN_TITLE_VISIBLE - BAR else 4
+    handle i false { w = ui.FILL, h = BAR, padx = inset, along = ui.Center } {
+      if location then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     sizebutton i active
   }
@@ -385,7 +401,7 @@ fn titlebar i int, title str, active bool, dw f32 = {
 -- title bar still drags or, on a double click, folds or unfolds the window.
 fn roottitle pane ref files.Browser, title str = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center } {
+  ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center, clip = true } {
     ui.press 85 { row = true, h = BAR, gap = 2, padx = 6, across = ui.Center, hover = look.HOVER, radius = 4 } { p =>
       ui.label title look.BLACK 13 false
       ui.icon ui.icons.DropDown false
@@ -430,7 +446,6 @@ fn contents id int, w int, h int = {
 -- exact frame. Keep the resize grip anchored to the same outer edge.
 -- Use the same Gaussian fit as the expanded shadows (54 to 22, 21 to
 -- 8.5) for the active collapsed shadow (33 to 13.5, spread 3).
--- Fit just the visible bar during a drag. Refit the full frame on restore.
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -438,7 +453,7 @@ fn window i int = {
   let collapsed = stack[i].collapsed
   var a = if stack[i].zoom then area 0 BAR ui.winw (ui.winh - BAR) else stack[i].area
   if collapsed then a.h = f32 BAR
-  a = fit a
+  a = fit a false
   if a.h < f32 BAR || a.w < f32 (BAR * 2) then return
   if !stack[i].zoom then {
     stack[i].area = Rect { a.x, a.y, a.w, (if collapsed then stack[i].area.h else a.h) }
