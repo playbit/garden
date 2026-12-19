@@ -1496,8 +1496,11 @@ type is written in a call, including nested generic applications. Compare
 the instances reached by lengths, indexes and ranges of those values and
 of strings. Compare the implicit calls in a print with both concrete and
 generic prelude printers. A literal-only print skips the calls, even though
-the concrete printer bodies are checked. Compare resolved prog names and
-checked binary operands, including pin bytes, against the manifest.
+the concrete printer bodies are checked. Its code hash covers all
+concrete prelude printers in order. Change an unused concrete printer and
+then an uncalled generic replacement. Only the first changes the hash.
+Compare resolved prog names and checked binary operands, including pin
+bytes, against the manifest.
 A sourceof operand adds no executable requirement. Block parameters and
 ownership remain separate work.
 

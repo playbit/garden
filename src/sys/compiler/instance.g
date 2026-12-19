@@ -1480,12 +1480,14 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 
 -- Drain each declaration's calls before starting the next body.
 -- Discovery order selects the final instance after name erasure.
+-- Hashing needs the full program before separating named children.
+-- Only the executable instance probe filters by the final live set.
 fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, calls ref buffer u32, pins ref buffer arr 32 byte, index int -> bool = {
   while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
     let d = tree.definitions[int member]
-    if member == q.functions[0].member || !d.deferred && d.roles & resolve.LIVE == 0 then continue
+    if member == q.functions[0].member || calls.len == 0 && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Global && n.b != 0 then {
       var initial = buffer Call
@@ -1498,7 +1500,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
-    if !d.deferred && d.roles & resolve.LIVE != 0 && !t.items[int sig].variable then {
+    if !d.deferred && !t.items[int sig].variable then {
       let _ = require q t { member = member, signature = sig }
     }
   }
