@@ -327,8 +327,14 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
 
 -- Only a writable place can supply an implicit reference. Its type
 -- must match the referent exactly, even for a generic parameter.
+-- Check the range in the context supplied before unification.
+-- An incompatible argument can still write through a deprecated field.
 fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
   if t.items[int actual].kind == types.Never then return true
+  if access.deprecated && access.range && (outer t (subst t f pattern)).kind != types.Slice then {
+    types.fail t "deprecated field"
+    return false
+  }
   var target = pattern
   let value = outer t actual
   loop {
@@ -925,10 +931,52 @@ fn check_gift t ref types.Table, tree ref types.Source, arg u32, value u32 = {
   types.fail t "expected a Memory or sending handle gift"
 }
 
+-- All record operations return a status or byte count first.
+-- Only hash, grant and map also return a value.
+fn record_signature t ref types.Table, word str -> u32 = {
+  let integer = types.intern t types.Int 0 0
+  let octet = types.intern t types.Byte 0 0
+  let bytes = types.intern t types.Slice octet 0
+  let dst = types.intern t types.View octet 0
+  let space = types.intern t types.Cap (types.capability "Space") 0
+  var args = buffer 5 u32
+  var results = buffer 2 u32
+  push results integer
+  if lex.same word "recordmount" then push args space else if lex.same word "recordmap" then {
+    push args space
+    push args integer
+    push results bytes
+  } else if lex.same word "recordstage" || lex.same word "recordretry" then push args integer else if lex.same word "recordwrite" then {
+    push args integer
+    push args bytes
+  } else if lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" then {
+    push args integer
+    push args integer
+    if lex.same word "recordedit" then push args bytes
+    if lex.same word "recordeditread" then push args dst
+  } else if lex.same word "recordread" then {
+    push args bytes
+    push args integer
+    push args dst
+  } else if lex.same word "recordhash" || lex.same word "recordhashstep" then {
+    let step = lex.same word "recordhashstep"
+    if step then push args integer
+    push args bytes
+    push args integer
+    push args integer
+    if step then push args dst else push results (types.intern t types.Fixed octet 32)
+  } else {
+    push args bytes
+    if lex.same word "recordgrant" then push results (types.intern t types.Optional space 0)
+  }
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
+}
+
 -- Ordinary builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
 fn system_signature t ref types.Table, clock u32, word str -> u32 = {
+  if bind.record_call word then return record_signature t word
   let integer = types.intern t types.Int 0 0
   var args = buffer 4 u32
   var output = u32 0
