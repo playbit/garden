@@ -1922,11 +1922,12 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
       }
       parse.Match => {
         var arm = n.b
+        let literals_last = literal p.nodes[0..p.nodes.len] input p.nodes[int arm].b
         var prior = u32 0
         while arm != 0 {
           let item = p.nodes[int arm]
           if prior != 0 then expect r p input item.b { ty = prior }
-          if prior == 0 && !literal p.nodes[0..p.nodes.len] input item.b && supplies p item.b then prior = item.b
+          if prior == 0 && (!literals_last || !literal p.nodes[0..p.nodes.len] input item.b) && supplies p item.b then prior = item.b
           if item.a != 0 then r.refs[input.tokens.len + int item.token] = n.a
           var name = item.a
           while name != 0 {
