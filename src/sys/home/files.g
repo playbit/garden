@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18
 
 type Entry = rec
   name buffer 255 byte,
@@ -106,7 +106,11 @@ global queries opt rchan arr 32 byte
 global replies opt wchan Binding
 global requests opt wchan Action
 
-type Answer = rec status std.fs.Status, interrupted int
+type Answer = rec
+  status std.fs.Status,
+  interrupted int,
+  thumbnails bool,
+  loaded bool
 
 global answers opt rchan Answer
 global busy bool
@@ -117,11 +121,50 @@ global source arr 32 byte
 -- Only the live desktop services the gateway and file replies.
 fn available -> bool = if requests then data.live else opening && data.live
 
+-- A custom default can need a build even after it has been tried.
+-- Prepare before creating the file. Each request owns its task and
+-- receiver so a late reply cannot reach another drawing or trial.
+type Prepared = rec program opt cap prog std.open_file.OpenFile
+
+global creating arr 32 byte
+global pinned bool
+global preparation opt task bool
+global preparing opt rchan Prepared
+global prepared Prepared
+
+fn takeprogram value ref Prepared -> opt cap prog std.open_file.OpenFile = {
+  let program = value.program
+  value.program = None
+  program
+}
+
+fn prepare entry arr 32 byte, reply wchan Prepared -> bool = send reply Prepared { drawings.prepare entry }
+
+fn built result opt Prepared = {
+  preparation = None
+  preparing = None
+  if let p = result then {
+    var r = p
+    if let program = r.program then {
+      prepared.program = Some program
+      return dispatch pending
+    }
+  }
+  done (Some std.fs.Unavailable)
+}
+
 fn retained result int, text str = {
+  if pending == UpdateDrawings && (updates.get (bywindow requester)).stopped then return done (Some std.fs.Ok)
   if result != 0 || !real.starts text "ready locally" then return done (Some std.fs.Unavailable)
   if pending == StartTrial then {
     busy = false
     trial.prepare ()
+  } else if pending == Create && pinned || pending == UpdateDrawings then {
+    let tx, rx = channel Prepared 1
+    preparing = Some rx
+    let entry = if pending == UpdateDrawings then (updates.get (bywindow requester)).target.hash else creating
+    preparation = Some (spawn coro prepare entry tx)
+    std.ui.again ()
   } else dispatch pending
 }
 
@@ -196,7 +239,7 @@ fn ask pane ref Browser, action Action = {
   }
   requester = pane.window
   offer = None
-  if action != Close then working = current pane
+  if action != Close then working = if action == CheckDrawings || action == UpdateDrawings then -1 else current pane
   if action == Review || action == Keep then {
     let i = original pane.place.id
     if i < 0 || !rows[i].pair || working >= 0 then return
@@ -228,8 +271,16 @@ fn ask pane ref Browser, action Action = {
       return
     }
   }
+  if action == UpdateDrawings then {
+    if !real.queue real.AskOnDemand (-1) "" (fs.shared.hex (updates.get pane).target.hash) "" then done (Some std.fs.Unavailable)
+    return
+  }
+  if action == Create then {
+    creating = (programs.current ()).hash
+    pinned = programs.custom ()
+  }
   if action == Create || action == Duplicate then {
-    let hash = if action == Duplicate then sheets[working].entry else source
+    let hash = if action == Duplicate then sheets[working].entry else creating
     if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
@@ -239,6 +290,13 @@ fn ask pane ref Browser, action Action = {
 fn answer result opt Answer = {
   let pane = bywindow frame.FILES
   let reply = if let r = result then r else return done None
+  if reply.thumbnails then {
+    pictures.pending = false
+    if !reply.loaded then return
+    pictures.sending = true
+    replaceimage = true
+    return std.ui.again ()
+  }
   if reply.interrupted == 0 then return done (Some reply.status)
   if reply.interrupted == trial.file then trial.interrupted ()
   let i = findfile reply.interrupted
@@ -260,6 +318,7 @@ fn answer result opt Answer = {
 fn done result opt std.fs.Status = {
   use std.fs std.ui
   let pane = bywindow requester
+  if pending == Create || pending == UpdateDrawings then prepared.program = None
   busy = false
   for i in 0..catalog.len {
     let prior = findfile catalog[i].id
@@ -277,6 +336,11 @@ fn done result opt std.fs.Status = {
     answers = None
     listed = false
     requests = None
+  }
+  if pending == CheckDrawings || pending == UpdateDrawings then {
+    updates.finished pane status
+    status = fs.Ok
+    return
   }
   if pending == StartTrial || pending == ChooseTrial || pending == KeepTrial || pending == DiscardTrial || pending == CheckUpdate || pending == Update then {
     trial.finished pending status
@@ -331,6 +395,7 @@ fn edit pane ref Browser, action Action, name str = {
     offer = None
     status = std.fs.Ok
   }
+  (updates.get pane).phase = updates.Closed
   pane.editing = action
   let _ = std.ui.set (ref pane.field) pane.input name
   pane.field.anchor = 0
@@ -344,6 +409,7 @@ fn error pane ref Browser -> str = {
   if unsaved pane && status == fs.Busy then return "Finish the stroke before saving."
   if unsaved pane then return "Changes are still in memory. Retry the save before closing."
   if committed then return "File saved. Could not open the drawing."
+  if pending == Create && status == fs.Unavailable && pinned then return "Could not prepare the default Sketch version. Retry or revert to Original. No drawing was created."
   match status {
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."
@@ -420,7 +486,9 @@ fn browser pane ref Browser, w int, h int = {
   pane.height = h
   let width = if w >= 720 then 247 else if w >= 620 then 216 else if w >= 560 then 202 else 166
   let show = !pane.hidden && w >= 480
-  if frame.front () == pane.window && pane.editing == Browse && !locked () && !dialog () then keyboard pane
+  if frame.front () == pane.window && pane.editing == Browse && !locked () && !dialog () then {
+    if (updates.get pane).phase == updates.Closed then keyboard pane else updates.keys pane
+  }
   ui.box { row = true, w = ui.FILL, h = ui.FILL } {
     if show then {
       sidebar pane width
@@ -468,6 +536,7 @@ fn feedback pane ref Browser = {
   }
   if !opening && (status != fs.Ok || unsaved pane) then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error pane) look.BLACK
+    if pending == Create && !committed && status == fs.Unavailable && programs.custom () && look.button 60 "Revert Default..." false then programs.review (programs.original ())
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
   }
   if opening then {
@@ -484,6 +553,20 @@ fn feedback pane ref Browser = {
       } else {
         caption (if requests then "Could not list Personal" else "Restart Home to reconnect to Personal") look.BLACK
         if requests then { if button 58 "Try Again" icons.Reload false then ask pane Browse }
+      }
+    }
+    return
+  }
+  if (updates.get pane).phase != updates.Closed then return
+  if preparing then {
+    ui.box { w = ui.FILL, row = true, padx = 10, pady = 10, across = ui.Center } {
+      ui.cut "Preparing Sketch..." look.GREY ui.Start
+      if look.button 61 "Cancel" false then {
+        preparation = None
+        preparing = None
+        busy = false
+        pane.focus = true
+        ui.again ()
       }
     }
     return
@@ -508,7 +591,13 @@ fn editor pane ref Browser = {
     Duplicate => "Private copy of the last save"
     _ => "Rename"
   }
-  ui.box { w = ui.FILL, padx = 10, pady = 8, color = look.WHITE } { ui.title prompt look.BLACK }
+  ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.WHITE } {
+    ui.title prompt look.BLACK
+    if pane.editing == Create && programs.custom () then {
+      ui.cut (programs.title programs.preferred) look.GREY ui.End
+      ui.label (look.short (std.base58.encode programs.preferred.hash)) look.GREY 11 false
+    }
+  }
   ui.key 80
   ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.WHITE } {
     if pane.focus then {
@@ -571,6 +660,7 @@ type Browser = rec
   focus bool,
   height int,
   full bool,
+  version arr 32 byte,
   alternate std.fs.Token
 
 global windows arr BROWSERS Browser
@@ -693,6 +783,7 @@ fn depth id int, root int -> int = {
 }
 
 fn showplace pane ref Browser, target Place = {
+  (updates.get pane).phase = updates.Closed
   pane.place = target
   if target.id == SKETCH || target.id == SOURCES then programs.refresh ()
   if pane.place.id > 0 && findfile pane.place.id < 0 then pane.place.id = DRAWINGS
@@ -754,7 +845,7 @@ fn activate pane ref Browser = {
   } else if id == SOURCES then {
     choose PageSource
     frame.open frame.HOME
-  } else if id == SKETCH then revision.show source 0
+  } else if id == SKETCH then revision.show (programs.selected pane).hash 0
 }
 
 fn disclose pane ref Browser, id int = {
@@ -956,7 +1047,7 @@ fn gallery pane ref Browser, w int = {
         let p = ui.press r.id { w = side, gap = 8 } { p =>
           ui.box { w = side, h = ui.min 144 side, pad = 9, border = 0.5, bordercolor = look.OUTLINE, color = (if p.hovered then look.PAPER else look.WHITE) } {
             ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.LIGHTGREY } {
-              largeicon (if std.ap.equal r.program source then ui.icons.PencilLine else ui.icons.File)
+              pictures.show r.id r.revision (ui.min 126 (side - 18))
             }
           }
           filename i look.BLACK
@@ -995,7 +1086,7 @@ fn property key str, value str = {
 }
 
 fn session pane ref Browser, i int, w int = {
-  use std.ui std.ui.icons std.ap
+  use std.ui std.ui.icons
   let row = rows[i]
   let t = if row.desktop then findfile row.target else i
   let id = if row.desktop then row.target else row.id
@@ -1021,7 +1112,7 @@ fn session pane ref Browser, i int, w int = {
   if compact then {
     ui.box { row = true, w = ui.FILL, pad = 18, gap = 16, across = ui.Center } {
       ui.box { w = 74, h = 92, radius = 2, border = 0.5, bordercolor = look.OUTLINE, along = ui.Center, across = ui.Center, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
-        largeicon (if ap.equal program source then icons.PencilLine else icons.File)
+        largeicon (if programs.known program then icons.PencilLine else icons.File)
       }
       ui.box { w = ui.FILL, gap = 8 } {
         ui.cuttitle row.name look.BLACK ui.Start
@@ -1042,7 +1133,7 @@ fn session pane ref Browser, i int, w int = {
   }
   ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.LIGHTGREY } {
     ui.box { w = 88, h = 106, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
-      largeicon (if ap.equal program source then icons.PencilLine else icons.File)
+      largeicon (if programs.known program then icons.PencilLine else icons.File)
     }
   }
   rule ()
@@ -1058,8 +1149,8 @@ fn session pane ref Browser, i int, w int = {
         if t >= 0 then filename t look.BLACK else ui.text "Unavailable" look.BLACK
       }
     }
-    if !ap.equal program (arr 32 byte) then {
-      if ap.equal program source then property "Program" "sketch.window.main"
+    if !std.ap.equal program (arr 32 byte) then {
+      if programs.known program then property "Program" "sketch.window.main"
       ui.box { row = w >= 500, w = ui.FILL, gap = 4, pady = 4 } {
         ui.box { w = 100 } { ui.label "Revision" look.GREY 12 false }
         let hash = std.base58.encode program
@@ -1174,11 +1265,7 @@ fn footer pane ref Browser, id int, i int, w int = {
       if w >= 475 && t >= 0 && !std.ap.equal rows[t].program (arr 32 byte) && button 46 "Show Source" icons.Binary false then revision.show rows[t].program rows[t].id
       if button 7 "Open" icons.Window true then activate pane
     } else {
-      if id == SKETCH then {
-        ui.rect { w = ui.FILL }
-        if button 46 "Show Source" icons.Binary true then revision.show source 0
-        return
-      }
+      if id == SKETCH then return programs.footer pane w
       ui.icon icons.DiskDrive false
       caption (if w >= 360 then "Personal   ·   This computer" else "Personal") look.GREY
       if id == GARDEN then {
@@ -1203,11 +1290,11 @@ fn detail pane ref Browser, w int = {
       }
     } else if pane.editing == Browse && ready () && i >= 0 then {
       if button 49 "Open in New Window" ui.icons.Window false then separate pane
-    } else if pane.editing == Browse && ready () && (id == SKETCH || (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0) then newdrawing pane
+    } else if pane.editing == Browse && ready () && (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0 then newdrawing pane
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
-    if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+    if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
@@ -1215,7 +1302,7 @@ fn detail pane ref Browser, w int = {
     }
   }
   if requester == pane.window then if offer then return
-  if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
+  if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
 -- A comparison is pinned to the complete filesystem selection.
@@ -1262,16 +1349,31 @@ fn recovered row Entry -> buffer 255 byte = {
 }
 
 fn publish = {
-  var next = std.ui.image.Image { }
-  if let memory = take (ref preview) then {
+  use std.ui.image
+  var next = image.Image { }
+  let tiles = pictures.sending
+  let source = if tiles then take (ref pictures.sheet) else take (ref preview)
+  if let memory = source then {
     if let pixels = map memory then {
       let hash = sha256 pixels
-      let desc = std.scene.Resource { kind = std.scene.ImageResource, format = std.scene.FORMAT_RGBA8, w = 512, h = 1024, size = u64 pixels.len, hash = hash }
-      next = std.ui.image.Image { hash, 512, 1024 }
+      let width = if tiles then pictures.WIDTH else 512
+      let height = pixels.len / (width * 4)
+      let desc = std.scene.Resource { kind = std.scene.ImageResource, format = std.scene.FORMAT_RGBA8, w = u32 width, h = u32 height, size = u64 pixels.len, hash = hash }
+      next = image.Image { hash, width, height }
       select { send images std.ui.Asset { desc, clone memory } ok => assert ok }
     }
+    if tiles then pictures.sheet.memory = Some memory
   }
-  pairimage = next
+  pictures.sending = false
+  if tiles then {
+    pairimage = image.Image { }
+    pictures.tiles = pictures.staged
+    pictures.image = next
+  } else {
+    pictures.image = image.Image { }
+    pictures.tiles = arr LIMIT pictures.Tile
+    pairimage = next
+  }
 }
 
 fn comparison pane ref Browser, row Entry, w int = {

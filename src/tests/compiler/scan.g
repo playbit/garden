@@ -41,6 +41,318 @@ fn check data str, tx wchan arr byte = {
   sendbytes tx out[0..size]
 }
 
+-- Compare normalized signatures by declaration. The definition index
+-- fits in two bytes, the diagnostic spelling in one length byte.
+fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source = {
+  for i in 0..tree.definitions.len {
+    let d = tree.definitions[i]
+    let n = tree.nodes[int d.node]
+    if t.values[i].state == sys.compiler.fold.NEW || n.kind != sys.compiler.parse.Function then continue
+    let sig = sys.compiler.types.function t tree n
+    if t.error.len != 0 then return
+    var text = sys.compiler.describe.Text { }
+    sys.compiler.describe.write text t tree sig
+    push out (byte (i % 256))
+    push out (byte (i / 256))
+    push out (byte text.bytes.len)
+    for c in text.bytes { push out c }
+  }
+}
+
+-- Resolution names programs even in uninstantiated printers.
+-- A pin needs a checked binary expression.
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32 = {
+  use sys.compiler.instance sys.compiler
+  var q = instance.Queue { }
+  instance.seed q t tree root s
+  if t.error.len != 0 then return
+  var sites = buffer instance.Call
+  let with_code = op != 0xfffffffc
+  var calls = buffer u32
+  var pins = buffer arr 32 byte
+  if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
+  instance.check q t tree b s sites calls pins
+  if t.error.len != 0 then return
+  var digests = buffer arr 32 byte
+  var deps = buffer compiler.code.Requirement
+  if with_code then {
+    let digest = compiler.code.digest digests deps q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields
+    for c in digest { push out c }
+    if op == 0xfffffffa then {
+      for row in deps {
+        push out (if row.binary then 66 else 80)
+        for c in row.digest { push out c }
+        let d = tree.definitions[int row.member]
+        for c in tree.input.source[d.name..d.end] { push out c }
+        push out 10
+      }
+      return
+    }
+  }
+  if t.error.len != 0 then return
+  for d in s.definitions {
+    let named = d.roles & compiler.resolve.PROGRAM != 0
+    if !named && (d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
+    for c in if named then "P " else "B " { push out c }
+    for c in tree.input.source[d.name..d.end] { push out c }
+    if !named then {
+      let expr = tree.nodes[int tree.nodes[int d.node].b]
+      let text = compiler.types.spelling tree expr
+      push out 32
+      for c in text[1..65] { push out c }
+    }
+    push out 10
+  }
+  var index = 0
+  for f in q.functions {
+    let d = tree.definitions[int f.member]
+    for c in tree.input.source[d.name..d.end] { push out c }
+    for i in 0..f.arity {
+      let ty = f.bindings[i]
+      push out 9
+      if ty == 0 then {
+        for c in "none" { push out c }
+        continue
+      }
+      var text = compiler.describe.Text { }
+      compiler.describe.write text t tree t.items[int ty].plain
+      for c in text.bytes { push out c }
+    }
+    if with_code then {
+      let hex = "0123456789abcdef"
+      push out 9
+      for c in digests[index] {
+        push out hex[int c / 16]
+        push out hex[int c % 16]
+      }
+      index = index + 1
+    }
+    push out 10
+  }
+}
+
+-- Return offsets into the original records. The host checks the views
+-- and the lexical boundaries of each definition independently.
+fn packed_source input str, op u32, tx wchan arr byte = {
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
+  var s = snapshot.create ()
+  let runtime = op == 0xfffffff9
+  let data = input[32..(if runtime then input.len - 34 else input.len)]
+  var why = snapshot.read s data input[0..32]
+  var header = arr 4 byte
+  var u = compiler.lex.Unit { }
+  var parser = parse.Parser { }
+  if why.len == 0 then why = snapshot.syntax s data u parser
+  if parser.fault != parse.OK then {
+    var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+    let message = parse.diagnostic parser source
+    sendbytes (clone tx) message[0..message.len]
+    return
+  }
+  if why.len > 0 then {
+    sendbytes (clone tx) why
+    return
+  }
+  var count = s.definitions.len
+  for n in parser.nodes { if n.kind == parse.Variant then count = count + 1 }
+  if count > 65535 then {
+    sendbytes (clone tx) "too many definitions"
+    return
+  }
+  var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var bindings = bind.create count
+  var issue = bind.read bindings s source parser
+  var args = buffer bind.Argument
+  var sites = buffer bind.Call
+  var scope = compiler.resolve.create u.tokens.len
+  scope.with_children = op == 0xfffffffa || op == 0xfffffffb
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
+  if issue.len != 0 then {
+    sendbytes (clone tx) issue
+    return
+  }
+  if runtime then {
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], scope.refs[0..0] }
+    var page = arr compiler.arm64.LIMIT byte
+    let target = guest.descriptor input[input.len - 34..input.len]
+    let size, error = compiler.ssa.source.runtime target tree bindings s page
+    if error.len != 0 then {
+      sendbytes (clone tx) error
+      return
+    }
+    try send tx (copy header[0..4])
+    sendbytes (clone tx) page[0..size]
+    return
+  }
+  var boot = arr 32 byte
+  var manifest = reach.Manifest { }
+  var roots = buffer compiler.shape.Root
+  var declared = buffer byte
+  let calls = op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa
+  if op != 0xffffffff then {
+    use sys.compiler.fold
+    var order = buffer u32
+    var executable = buffer u32
+    issue = reach.mark s bindings parser scope source args[0..args.len] order executable
+    if issue.len != 0 then {
+      sendbytes (clone tx) issue
+      return
+    }
+    var types = compiler.types.create s.definitions.len
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
+    let error = reach.read manifest tree calls
+    if error.len != 0 then {
+      sendbytes (clone tx) error
+      return
+    }
+    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+    var fields = buffer u32
+    if types.error.len == 0 then {
+      let argument = compiler.boot.check types tree s.definitions[s.root].node
+      if types.error.len == 0 && op >= 0xfffffffc then {
+        boot = compiler.boot.digest types tree fields argument
+        if types.error.len == 0 then compiler.shape.collect types tree fields roots
+      }
+    }
+    if types.error.len == 0 then {
+      if calls then instances declared types tree s.root bindings s fields op else signatures declared types tree
+    }
+    compiler.types.validate types tree
+    if types.error.len == 0 && scope.with_children && executable.len != 0 then {
+      for i in 0..s.definitions.len {
+        types.values[i] = fold.Entry { }
+        s.definitions[i].mark = 0
+      }
+      scope.with_children = false
+      tree.program = executable[0..executable.len]
+      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+      compiler.types.validate types tree
+    }
+    if types.error.len != 0 then {
+      sendbytes (clone tx) types.error[0..types.error.len]
+      return
+    }
+  }
+  try send tx (copy header[0..4])
+  if calls then {
+    sendbytes (clone tx) declared[0..declared.len]
+    return
+  }
+  let links = 12 + 100 * s.definitions.len
+  let spans = links + 4 * bindings.edges.len
+  let base = spans + 16 * u.tokens.len
+  let roles = base + 28 * parser.nodes.len
+  let assets = roles + s.definitions.len
+  let pins = assets + manifest.assets.len * 32
+  let schemas = pins + manifest.pins.len * 32
+  let start = schemas + roots.len * 36
+  let size = start + declared.len + 48
+  let mem = try memcreate ((size + 4095) / 4096 * 4096)
+  let out = try map mem
+  store out 0 (u32 s.root)
+  store out 4 (u32 u.tokens.len)
+  store out 8 (u32 s.definitions.len)
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    out[roles + i] = d.roles
+    let p = 12 + i * 100
+    store out p (u32 s.objects[d.group].start)
+    store out (p + 4) (u32 d.index)
+    store out (p + 8) (u32 d.name)
+    store out (p + 12) (u32 d.end)
+    store out (p + 16) (u32 s.objects[d.text].start)
+    store out (p + 20) (u32 s.objects[d.text].end)
+    store out (p + 24) (u32 d.first)
+    store out (p + 28) (u32 d.count)
+    store out (p + 32) d.node
+    let text = s.objects[d.text]
+    for j in 0..32 {
+      out[p + 36 + j] = text.hash[j]
+      out[p + 68 + j] = d.hash[j]
+    }
+  }
+  for i in 0..bindings.edges.len { store out (links + 4 * i) bindings.edges[i].target }
+  for i in 0..u.tokens.len {
+    let t = u.tokens[i]
+    let j = spans + 16 * i
+    store out j t.offset
+    store out (j + 4) t.length
+    store out (j + 8) (u32 (byte t.kind))
+    store out (j + 12) scope.refs[i]
+  }
+  nodes parser out base
+  for i in 0..manifest.assets.len {
+    for j in 0..32 { out[assets + i * 32 + j] = manifest.assets[i][j] }
+  }
+  for i in 0..manifest.pins.len { for j in 0..32 { out[pins + i * 32 + j] = manifest.pins[i][j] } }
+  for i in 0..roots.len {
+    let p = schemas + 36 * i
+    store out p roots[i].member
+    for j in 0..32 { out[p + 4 + j] = roots[i].digest[j] }
+  }
+  for i in 0..declared.len { out[start + i] = declared[i] }
+  store out (size - 48) (u32 declared.len)
+  store out (size - 44) (u32 roots.len)
+  store out (size - 40) (u32 manifest.assets.len)
+  store out (size - 36) (u32 manifest.pins.len)
+  for i in 0..32 { out[size - 32 + i] = boot[i] }
+  sendbytes tx out[0..size]
+}
+
+fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
+  for i in 0..p.nodes.len {
+    let n = p.nodes[i]
+    let j = start + 28 * i
+    store out j (u32 (byte n.kind) | u32 n.flags << 8)
+    store out (j + 4) n.token
+    store out (j + 8) n.a
+    store out (j + 12) n.b
+    store out (j + 16) n.c
+    store out (j + 20) n.d
+    store out (j + 24) n.next
+  }
+}
+
+fn syntax data str, tx wchan arr byte = {
+  use sys.compiler.parse sys.compiler.render sys.compiler.lex
+  var u = lex.Unit { }
+  let why = lex.scan u data
+  var header = arr 4 byte
+  if why.len > 0 then {
+    store header 0 (u32 why.len)
+    try send tx (copy header[0..4])
+    try send tx (copy why)
+    return
+  }
+  var p = parse.Parser { }
+  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  parse.file p input
+  if p.fault != parse.OK then {
+    let message = parse.diagnostic p input
+    sendbytes (clone tx) message[0..message.len]
+    return
+  }
+  var src = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len] }
+  var out_text = render.Output { }
+  var stack = render.Stack { }
+  render.file out_text src stack p.first p.comments
+  if out_text.overflow then {
+    sendbytes (clone tx) "source rendering too large"
+    return
+  }
+  try send tx (copy header[0..4])
+  let base = 4 + out_text.size
+  let size = base + 8 + 28 * p.nodes.len
+  let mem = try memcreate ((size + 4095) / 4096 * 4096)
+  let out = try map mem
+  store out 0 (u32 out_text.size)
+  for i in 0..out_text.size { out[4 + i] = out_text.bytes[i] }
+  store out base p.first
+  store out (base + 4) p.comments
+  nodes p out (base + 8)
+  sendbytes tx out[0..size]
+}
+
 fn main port cap Mailbox = {
   let tx, rx = std.mailbox.split arr byte port
   var stream = direct_link.Input { rx = rx }
@@ -52,9 +364,15 @@ fn main port cap Mailbox = {
     if n == 0 then break
     assert n <= 16 * 1024 * 1024
     let mem = try memcreate ((n + 4095) / 4096 * 4096)
-    let bytes = try map mem
-    direct_link.read stream bytes[0..n]
-    check bytes[0..n] (clone tx)
+    {
+      let dst = try map mem
+      direct_link.read stream dst[0..n]
+    }
+    let frozen = clone mem
+    drop mem
+    let bytes = map slice byte frozen
+    let op = if n >= 4 then load u32 bytes 0 else u32 0
+    if n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

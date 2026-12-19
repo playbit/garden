@@ -198,8 +198,8 @@ void bedrock_flush_due(void);
 /* A listed record lost its last holder. Wake the walk even on a clean store. */
 void bedrock_walk_due(void);
 /* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
- * a flush's begin and its end, and around every print. bedrock_locked is for
- * assertions. */
+ * a flush's begin and its end. Console records have their own lock.
+ * bedrock_locked is for assertions. */
 void bedrock_lock(void);
 void bedrock_unlock(void);
 /* Allow one slow win per contender at the start of a handoff. Called

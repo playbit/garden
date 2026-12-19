@@ -2,12 +2,14 @@
 -- expect: E037 reference:2 Deprecated User.age is read and never written
 -- expect: E037 argument:2 Deprecated User.age is read and never written
 -- expect: E037 argument:3 Deprecated User.age is read and never written
+-- expect: E037 nested:1 Deprecated User.age is read and never written
 -- expect: E037 through:3 Deprecated User.age is read and never written
 -- expect: E037 grow:2 Deprecated Bag.old is read and never written
 -- expect: E037 grow:3 Deprecated Bag.old is read and never written
 -- expect: E037 lend:2 Deprecated Bag.old is read and never written
 -- expect: E037 lend:3 Deprecated Bag.old is read and never written
 -- expect: E037 lend:4 Deprecated Bag.old is read and never written
+-- expect: E037 nested_view:1 Deprecated Bag.old is read and never written
 -- expect: E037 ranged:2 Deprecated Bag.old is read and never written
 -- expect: E037 ranged:3 Deprecated Bag.old is read and never written
 -- expect: E037 ranged:5 Deprecated Bag.old is read and never written
@@ -42,6 +44,8 @@ fn perhaps x opt ref int = { }
 fn assign = { var u = User { born = 1990 }; u.age = 3; }
 fn reference = { var u = User { born = 1990 }; let _ = ref u.age; }
 fn argument = { var u = User { born = 1990 }; bump u.age; perhaps u.age; }
+fn twice x opt opt ref int = { }
+fn nested u ref User = twice u.age
 fn through = { var u = User { born = 1990 }; var r = ref u; r.age = 1; }
 fn grow = { var b = Bag { n = 1 }; push b.old 3; trim b.old; }
 fn fill v view int = { }
@@ -50,6 +54,8 @@ fn spread v view T = { }
 fn total s slice int -> int = s.len
 fn some s slice T -> int = s.len
 fn lend = { var b = Bag { n = 1 }; fill b.old; maybe b.old; spread b.old; }
+fn wrap v opt opt view T = { }
+fn nested_view b ref Bag = wrap b.old
 fn read -> int = { let b = Bag { n = 1 }; total b.old }
 fn ranged = { var b = Bag { n = 1 }; fill b.old[0..1]; let v = b.old[0..1]; v[0] = 3; b.old[0..1][0] = 3; fill b.old[0..2][0..1]; }
 fn rebased b ref Bag, w view int, c bool = { fill { b.old[0..2] }[0..1]; fill (if c then b.old[0..2] else w)[0..1]; }

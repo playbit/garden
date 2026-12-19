@@ -1367,6 +1367,13 @@ void mapped_read(struct emitter* em, uint32_t t, char* place) {
 void xas(struct emitter* em, uint32_t n, uint32_t want, char* out) {
     xraw(em, n, out);
     uint32_t from = ntype(em, n);
+    if (from == TY_NEVER && want && !is_unit(want)) {
+        /* Unreachable after xraw. Ordinary and coroutine calls still
+         * need a well-typed expression for this argument. */
+        char cb[CX_MAX];
+        snprintf(out, CX_MAX, "(%s){0}", ctype_val(em, want, cb));
+        return;
+    }
     uint32_t via = indirect(em, n);
     if (via && (!want || !type_is_reference(em->ck, want)))
         mapped_read(em, from, out);

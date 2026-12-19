@@ -242,6 +242,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.answer result
+        recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let id = picked then frame.activate id else activations = None
@@ -289,7 +290,7 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
-fn dialog -> bool = trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+fn dialog -> bool = programs.confirming || trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
 
 global hadmodal bool
 
@@ -325,7 +326,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if trial.modal () then trial.dialog () else if revision.modal () then revision.dialog () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if programs.confirming then programs.dialog () else if trial.modal () then trial.dialog () else if revision.modal () then revision.dialog () else sharing.view ()
   }
   if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
   hadmodal = dialog ()

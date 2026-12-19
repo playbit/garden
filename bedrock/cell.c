@@ -259,7 +259,7 @@ static void ram_unshare(struct cell* c) {
 }
 
 /* The start's line: the binary, its bytes, and how many of them it shares. */
-static void say_binary(struct cell* c, const char* by) {
+void cell_say_binary(const struct cell* c, const char* by) {
     say(c, "");
     print_str(BEDROCK_STDERR, c->path);
     print_str(BEDROCK_STDERR, ", ");
@@ -274,6 +274,10 @@ static void say_binary(struct cell* c, const char* by) {
     if (by != NULL) {
         print_str(BEDROCK_STDERR, ", ");
         print_str(BEDROCK_STDERR, by);
+    } else if (c->starter) {
+        const char* what = c->named || c->unnamed ? ", spawned by cell " : ", started by cell ";
+        print_str(BEDROCK_STDERR, what);
+        print_u64(BEDROCK_STDERR, c->starter - 1);
     }
     print_str(BEDROCK_STDERR, "\n");
 }
@@ -289,7 +293,7 @@ static void load_binary(struct cell* c, uint32_t binary_object, uint64_t binary_
         c->ram + c->ram_shared,
         object_at(c->binary_object)->host + c->ram_shared,
         c->binary_size - c->ram_shared);
-    say_binary(c, NULL);
+    cell_say_binary(c, NULL);
 }
 
 /* A name into the cell's own buffer. */
@@ -728,14 +732,14 @@ static bool image_assets_fit(const uint8_t* image, uint64_t size, uint32_t bundl
 }
 
 int64_t cell_prepare(
-    struct cell*      c,
-    uint32_t          index,
-    uint32_t          binary_object,
-    uint64_t          binary_size,
-    uint32_t          blocks,
-    struct cell_entry entry,
-    const char*       name,
-    const char*       by) {
+    struct cell*       c,
+    uint32_t           index,
+    uint32_t           binary_object,
+    uint64_t           binary_size,
+    uint32_t           blocks,
+    struct cell_entry  entry,
+    const char*        name,
+    const struct cell* parent) {
     if (c->state != CELL_FREE) {
         bedrock_die("bug: a cell prepared in a slot that is not free");
     }
@@ -779,7 +783,7 @@ int64_t cell_prepare(
     c->program = entry.selected;
     if (c->program)
         program_acquire(c->program - 1);
-    say_binary(c, by);
+    c->starter = parent ? parent->index + 1 : 0;
     write_boot_state(c);
     if (entry.assets) {
         c->assets = entry.assets;
@@ -892,7 +896,14 @@ static void lend_finish(struct cell* c);
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     int64_t  code = (int64_t)s->a;
     uint64_t wall_ns = bedrock_now_ns() - bedrock_start_ns;
+    /* EXIT has won. Refuse a later stop and further deliveries through
+     * the final stdout drain, diagnostic and reap. */
+    c->stopping = 3;
     cell_out_flush_now(c);
+    /* EXIT always runs on the owner. As for stdout, keep the cell live
+     * while the console drains, before publishing its end. */
+    cell_handoff_off();
+    bedrock_unlock();
     say(c, "exit ");
     print_i64(BEDROCK_STDERR, code);
     print_str(BEDROCK_STDERR, ": exits=");
@@ -904,6 +915,7 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
         say(c, "exit code out of range, taken as 255\n");
         code = 255;
     }
+    bedrock_lock();
     cell_finish(c, code, 0);
     return 0;
 }
@@ -3980,7 +3992,7 @@ static void lend_turn(struct cell* c) {
 }
 
 /* One step of the slot's thread (docs/m3.md 1, 2), under the lock, which
- * it gives up around vm_run and bounded cell-output drains: true when the
+ * it gives up around vm_run, output drains and start and exit lines. True when the
  * thread is to sleep until c's wake moves (cell_wake). The thread runs its
  * own cell, sleeps while that cell waits or the slot is free, and in between
  * may run the cell its own cell's last doorbell woke (the hand-off,
@@ -3991,6 +4003,15 @@ static void lend_turn(struct cell* c) {
 bool cell_step(struct cell* c) {
     if (c->borrower != NULL) {
         return true; /* woken when the lend ends with the cell runnable or to stop (lend_end) */
+    }
+    if (c->starter) {
+        /* The start is fully installed. Only this thread can run or end
+         * the new cell, and its binary and origin stay fixed. Process a
+         * stop or pause that arrived during the write before running it. */
+        bedrock_unlock();
+        cell_say_binary(c, NULL);
+        bedrock_lock();
+        c->starter = 0;
     }
     if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
         lend_finish(c); /* free the peer before flushing the lender's own last line */
