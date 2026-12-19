@@ -751,15 +751,22 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         id = n.b
         let first = p.nodes[int id].b
         if literal p.nodes[0..p.nodes.len] input first then {
-          id = first
-          var arm = n.b
+          var typed = buffer u32
+          var arm = p.nodes[int id].next
           while arm != 0 {
             let value = p.nodes[int arm].b
-            if !literal p.nodes[0..p.nodes.len] input value && supplies p value then {
-              id = value
-              break
-            }
+            if !literal p.nodes[0..p.nodes.len] input value then push typed value
             arm = p.nodes[int arm].next
+          }
+          id = first
+          if typed.len != 0 then {
+            var fallback = alternative r paths selectors[0..depth] remaining first 0
+            pending = instance.save alternatives pending fallback
+            for i in 1..typed.len {
+              fallback.node = typed[typed.len - i]
+              pending = instance.save alternatives pending fallback
+            }
+            id = typed[0]
           }
         }
       }

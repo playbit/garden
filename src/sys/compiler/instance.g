@@ -1156,6 +1156,63 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
   top
 }
 
+-- Check the heads in source order, even when a leading literal
+-- needs the type of a later arm. A deferred literal cannot use its
+-- binder. Only a blank name can survive that scope check.
+fn next_arm t ref types.Table, tree ref types.Source, frame ref Frame, patterns ref buffer u64, start int, locals view Local -> int, int = {
+  let subject = outer t frame.subject
+  let count = frame.mark - 1
+  var heads = start
+  while t.error.len == 0 {
+    if frame.arg == 0 then {
+      if frame.order != TypedFirst then break
+      frame.order = LiteralsLast
+      frame.arg = tree.nodes[int frame.node].b
+    }
+    let arm = tree.nodes[int frame.arg]
+    let literal = resolve.literal tree.nodes tree.input arm.b
+    if frame.order == LiteralsLast then {
+      if literal then break
+      frame.arg = arm.next
+      continue
+    }
+    frame.blank = arm.c == 0
+    var end = count
+    if subject.kind == types.Optional && !frame.blank then {
+      var id = arm.c
+      while id != 0 && t.error.len == 0 {
+        let head = tree.nodes[int id]
+        let name = types.spelling tree head
+        let some = lex.same name "Some"
+        if head.kind != parse.Name || head.a != 0 || !some && !lex.same name "None" then {
+          types.fail t "expected Some or None"
+          break
+        }
+        let bit = if some then u64 1 else u64 2
+        if frame.given[0] & bit != 0 then types.fail t "duplicate pattern"
+        frame.given[0] = frame.given[0] | bit
+        if boot.count tree arm.a != (if some then 1 else 0) then types.fail t "wrong number of pattern bindings"
+        id = head.next
+      }
+      if t.error.len != 0 then break
+      if arm.a != 0 then {
+        locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
+        end = count + 1
+      }
+    } else if !frame.blank then heads = number_heads t tree frame patterns heads
+    if frame.order == InOrder || !literal then return heads, end
+    if end != count && !locals[count].used then types.fail t "unused binding"
+    frame.arg = arm.next
+  }
+  if frame.arg == 0 then {
+    if subject.kind == types.Optional then {
+      if frame.given[0] == 3 && frame.blank then types.fail t "duplicate pattern"
+      if frame.given[0] != 3 && !frame.blank then types.fail t "incomplete option match"
+    } else if !frame.blank then types.fail t "integer match needs a default arm"
+  }
+  return heads, count
+}
+
 -- An ordinary guard can narrow the original binding. An if let
 -- introduces its own name instead.
 fn narrow t ref types.Table, tree ref types.Source, n parse.Node, condition types.Type, place Place, access Access, count int, facts ref buffer Narrowing, start int -> int = {
@@ -1707,10 +1764,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           if !frame.read || !access.range then lend t frame.expected value access
           access = Access { }
           place = Temporary
+          if statement then discard t tree value
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark - 1
-          if statement then discard t tree value
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -1734,8 +1791,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           frame.subject = if (outer t value).kind == types.Ref then (outer t value).a else value
-          if fold.maximum (outer t frame.subject).kind == 0 || span t frame.subject != 0 then {
-            types.fail t "expected an integer match"
+          let subject = outer t frame.subject
+          if subject.kind != types.Optional && (fold.maximum subject.kind == 0 || span t frame.subject != 0) then {
+            types.fail t "expected an integer or option match"
             return
           }
           if !statement then frame.order = arm_order tree n.b
@@ -1744,27 +1802,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           frame.arg = n.b
         } else {
           if !frame.read || !access.range then lend t frame.expected value access
+          if statement then discard t tree value
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark - 1
-          if statement then discard t tree value else join_arm t frame value all_literal
+          if !statement then join_arm t frame value all_literal
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
-        loop {
-          if frame.arg == 0 then {
-            if frame.order != TypedFirst then break
-            frame.order = LiteralsLast
-            frame.arg = n.b
-          }
-          let arm = tree.nodes[int frame.arg]
-          if frame.order != LiteralsLast then {
-            frame.blank = arm.c == 0
-            heads = number_heads t tree frame patterns heads
-          }
-          if frame.order == InOrder || resolve.literal tree.nodes tree.input arm.b == (frame.order == LiteralsLast) then break
-          frame.arg = arm.next
-        }
+        let used_heads, bindings_end = next_arm t tree frame patterns heads locals[0..locals.len]
+        heads = used_heads
+        count = bindings_end
         if frame.arg != 0 then {
           id = tree.nodes[int frame.arg].b
           context = arm_hint t frame.param frame.fields
@@ -1772,7 +1820,6 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           reading = frame.read
           depth = save stack depth frame
         } else {
-          if !frame.blank then types.fail t "integer match needs a default arm"
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
           all_literal = !statement && frame.literal

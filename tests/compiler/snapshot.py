@@ -406,6 +406,12 @@ fn forward a A, b B = relay (pair a b)
         (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, arms in (("first", "None => 1; Some y => y"), ("last", "Some y => y; None => 1")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\nfn main x Queue = { let q = Some (loop { }); "
+                                          "print (match q { " + arms + " }) }\n")
+            yield "match_literal_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
                 ("some_unwrap", "bool", """fn show x opt T, y T = print y
 fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
@@ -1526,13 +1532,15 @@ def bad_bindings(peer):
     entry = group(member(b"main", full))
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, full),
                   0, "too many visible bindings")
-    helper = (b"\x01fn guard x opt int, y opt int -> int = {\n" + b"  let _ = 0\n" * 4092
-              + b"  assert x\n  if let _ = y then 0 else x\n}\n")
-    guard = group(member(b"guard", helper))
-    source = b"\x01fn main x opt int = { let _ = @guard x x }\n"
-    entry = group(member(b"main", source, (b"guard", digest(guard))))
-    packet = lex.unit(entry, source, guard, helper)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "too many visible bindings")
+    for branch in (b"  if let _ = y then 0 else x\n",
+                   b"  match y {\n    Some _ => 0\n    None => x\n  }\n"):
+        helper = (b"\x01fn guard x opt int, y opt int -> int = {\n" + b"  let _ = 0\n" * 4092
+                  + b"  assert x\n" + branch + b"}\n")
+        guard = group(member(b"guard", helper))
+        source = b"\x01fn main x opt int = { let _ = @guard x x }\n"
+        entry = group(member(b"main", source, (b"guard", digest(guard))))
+        packet = lex.unit(entry, source, guard, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "too many visible bindings")
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
@@ -1543,7 +1551,17 @@ def bad_bindings(peer):
             (b'fn main x int = {\n  let _ = match x {\n    1 | 1 => 2\n    _ => 0\n  }\n}', "duplicate pattern"),
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
-            (b'fn main x bool = { match x { _ => { } } }', "expected an integer match"),
+            (b'fn main x bool = { match x { _ => { } } }', "expected an integer or option match"),
+            (b'fn main x opt int = { match x { None => { } } }', "incomplete option match"),
+            (b'fn main x opt int = { match x { Some => { } } }', "wrong number of pattern bindings"),
+            (b'fn main x opt int = { match x { None _ => { } } }', "wrong number of pattern bindings"),
+            (b'fn main x opt int = { match x { Some v => { } } }', "unused binding"),
+            (b'fn main x opt int = {\n  match x {\n    Some v => true\n    None => { }\n  }\n}', "discarded result"),
+            (b'fn main x opt int = { if let v = x then true }', "discarded result"),
+            (b'fn main x opt int = { match x { None | 1 => { } } }', "expected Some or None"),
+            (b'fn main x opt int = { match x { None | None => { } } }', "duplicate pattern"),
+            (b'fn main x opt int = {\n  match x {\n    None => { }\n    None => { }\n  }\n}', "duplicate pattern"),
+            (b'fn main x opt int = {\n  match x {\n    Some _ => { }\n    None => { }\n    _ => { }\n  }\n}', "duplicate pattern"),
             (b'fn main = { let _ = None }', "None needs an optional context"),
             (b'fn main = { let _ = Some 1 2 }', "Some takes one argument"),
             (b'fn main = { let _ = Some ({ }) }', "Some needs a value"),
@@ -2056,6 +2074,8 @@ fn show p T = {{ let _, y = p; print y }}
 fn forward x T = show (pair x)
 fn child = forward {child_arg}
 fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
+        compare_rows("print_option_arm", """fn show x opt T = match x { Some v => print v; None => { } }
+fn main = show (Some true)""", "B")
         compare_rows("print_option_result", """fn wrap x T -> opt T = Some x
 fn main = { if let v = wrap true then print v }""", "B")
         compare_rows("print_option_argument", """fn show x opt T = { if let v = x then print v }
@@ -2426,6 +2446,18 @@ fn main = { take (-1.5); take (negative ()) }"""),
                 ("convert_tag", """type Kind = enum#byte A#0 | B#1
 fn take x T = { }
 fn main x Kind = take (byte x)"""),
+                ("match_option", """fn get x opt T, fallback T -> T = match x { None => fallback; Some v => v }
+fn main = { assert get (Some true) false; let _ = get (Some 1) 2 }"""),
+                ("match_default", "fn main x opt bool = { match x { Some yes => assert yes; _ => { } } }"),
+                ("match_option_literal", """fn read x opt byte -> byte = match x { None => 0; Some n => n }
+fn main = { let _ = read None }"""),
+                ("match_option_blank", """fn read x opt bool, b byte -> byte = match x { Some _ => 255; None => b }
+fn main = { let _ = read None 0 }"""),
+                ("match_option_nested", """fn main x opt opt int = {
+  match x { Some v => match v { Some n => assert n != 0; None => return }; None => { } }
+  let v = 42
+  assert v == 42
+}"""),
                 ("match_digits", """fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }
 fn main x u64 = { let _ = digit x }"""),
                 ("match_literal", """const TWO u32 = 2
@@ -2888,6 +2920,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "option_block_narrow", "option_block", "convert_block", "option_block_write",
                                      "option_jump", "option_later", "option_some", "option_none", "option_scope", "option_nested", "option_reverse",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
+                                     "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",

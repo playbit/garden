@@ -80,14 +80,26 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       if step.id != 0 then top = instance.save work top Step { step.id, Siblings }
       continue
     }
-    if step.visit == ArmValue then hash.word g 0
+    if step.visit == ArmValue then {
+      let arm = tree.nodes[int step.id]
+      hash.word g (boot.count tree arm.a)
+      top = instance.save work top Step { arm.b, Single }
+      continue
+    }
     if step.id == 0 then {
       hash.put g 0
       continue
     }
     let n = types.operand tree step.id
-    if step.visit == Heads then hash.put g 2
     if (step.visit == Siblings || step.visit == Heads) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if step.visit == Heads then {
+      if n.kind == parse.Name && tree.refs[int n.token] == 0 then {
+        hash.put g 0
+        token g (types.spelling tree n)
+        continue
+      }
+      hash.put g 2
+    }
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -153,7 +165,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.Arm => {
         hash.put g 30
-        top = instance.save work top Step { n.b, ArmValue }
+        top = instance.save work top Step { step.id, ArmValue }
         if n.c == 0 then hash.put g 3 else {
           if tree.nodes[int n.c].next != 0 then {
             hash.put g 4
