@@ -429,11 +429,42 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
 -- resume inference at the next argument in that same application.
 type Alternative = rec
   node u32,
-  site u32,
   next u32,
-  levels int,
-  depth int,
-  remaining int
+  remaining int,
+  elements u32,
+  start int,
+  split int,
+  end int
+
+-- The first arm can consume a caller frame or project through
+-- another application. Resume the next arm with the original path.
+fn alternative r ref Scope, paths ref buffer u32, selectors slice u32, remaining int, node u32, next u32 -> Alternative = {
+  let start = paths.len
+  for id in selectors { push paths id }
+  let split = paths.len
+  let levels = if next == 0 then r.levels else r.levels + 1
+  for i in 0..levels { push paths r.applications[i] }
+  Alternative { node, next, remaining, r.elements, start, split, paths.len }
+}
+
+-- A branch may hand on the same local through nested value blocks.
+-- Follow only already resolved initializers. A destructuring name
+-- or a parameter still identifies its own distinct projection.
+fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u32 = {
+  var id = start
+  while id != 0 {
+    let n = p.nodes[int id]
+    if n.kind == parse.Block then {
+      id = n.b
+      while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
+    } else if n.kind == parse.Name && r.refs[int n.token] > 0x80000000 then {
+      let value = r.refs[input.tokens.len + int n.token]
+      if value == 0 then break
+      id = value
+    } else break
+  }
+  id
+}
 
 -- A zero selector defers indexing a typed map until its operand
 -- is concrete. A slice is already the result, so it consumes that
@@ -455,6 +486,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.whole = 0
   var selectors = arr 64 u32
   var alternatives = buffer Alternative
+  var paths = buffer u32
   var resume_at = u32 0
   var pending = 0
   var remaining = chain.len
@@ -624,7 +656,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
           retry = resume_at != 0 && arg == 0
           resume_at = 0
-          if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining }
+          if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
         } else if target >= 0x80000000 || slot != 0 then {
@@ -680,7 +712,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
               continue
             }
             if slot <= 32 then r.parameters = r.parameters | u64 1 << u64 slot
-            while pending != 0 && alternatives[pending - 1].site == 0 { pending = pending - 1 }
             if pending == 0 then return types.Invalid
             retry = true
           }
@@ -735,10 +766,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
         id = if reverse then n.c else n.b
-        let first = p.nodes[int id]
-        let second = p.nodes[int other]
-        if first.kind == parse.Name && second.kind == parse.Name && r.refs[int first.token] > 0x80000000 && r.refs[input.tokens.len + int first.token] == r.refs[input.tokens.len + int second.token] then continue
-        pending = instance.save alternatives pending Alternative { node = other }
+        if origin r p input id != origin r p input other then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
@@ -759,7 +787,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Select => id = n.a
       parse.Arm | parse.Case => {
-        if n.next != 0 then pending = instance.save alternatives pending Alternative { node = n.next }
+        if n.next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining n.next 0)
         id = if n.kind == parse.Arm then n.b else n.c
       }
       parse.Block => {
@@ -773,13 +801,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       pending = pending - 1
       let fallback = alternatives[pending]
       id = fallback.node
-      if fallback.site != 0 then {
-        r.applications[fallback.levels] = fallback.site
-        r.levels = fallback.levels + 1
-        depth = fallback.depth
-        remaining = fallback.remaining
-        resume_at = fallback.next
-      }
+      resume_at = fallback.next
+      remaining = fallback.remaining
+      r.elements = fallback.elements
+      depth = fallback.split - fallback.start
+      r.levels = fallback.end - fallback.split
+      for i in 0..depth { selectors[i] = paths[fallback.start + i] }
+      for i in 0..r.levels { r.applications[i] = paths[fallback.split + i] }
     }
   }
   types.Invalid
