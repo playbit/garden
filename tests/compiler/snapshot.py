@@ -646,6 +646,11 @@ fn main = relay (arr 1 bool)""")):
                 ("optional", "bool", 'print (try try decode opt bool "x")'),
                 ("channel_pair", "bool", "let _, outer = channel rchan bool 1; for inner in outer { for v in inner { print v } }"),
                 ("local_recv", "bool", "let _, rx = channel bool 1; print (try recv rx)"),
+                ("record_size", "int", 'let size, _ = recordgrant "key"; print size'),
+                ("record_digest", "bytes", 'let _, digest = recordhash "key" 0 1; print digest'),
+                ("record_hash_letter", "bytes", 'let _, v = recordhash "key" 0 1; relay v'),
+                ("record_map_letter", "uint", 'let size, grant = recordgrant "key"; let _, v = recordmap (try grant) size; relay v'),
+                ("record_byte", "uint", 'let size, grant = recordgrant "key"; let _, data = recordmap (try grant) size; print data[0]'),
                 ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
                 ("local", "float", 'let v = load f32 "abcd" 0; print v'),
@@ -676,10 +681,10 @@ fn main = relay (arr 1 bool)""")):
             if label == "binary_letter":
                 with (tree / "probe.g").open("a") as out:
                     out.write('const PIN str = "' + "1" * 64 + '"\n')
-            if label in ("hash_letter", "source_letter", "binary_letter"):
+            if label in ("record_hash_letter", "hash_letter", "source_letter", "binary_letter"):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then print v[0] } }\n')
-            if label == "slice_letter":
+            if label in ("slice_letter", "record_map_letter"):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { let v = map T m; print v[0] } }\n')
             if label == "relay_map":
@@ -1962,6 +1967,9 @@ def bad_bindings(peer):
             (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
             (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main = { let _ = recordmount 0 }', "incompatible argument"),
+            (b'fn main = { let _ = recordeditread 1 2 "x" }', "incompatible argument"),
+            (b'fn main = { let _ = recordhashstep 1 "x" 2 3 }', "wrong number of arguments"),
             (b'fn main rx rchan int = { let _ = sendraw rx "x" rx }', "expected a Memory or sending handle gift"),
             (b'fn main = select { }', "select has no cases"),
             (b'fn main = select { recv 1 _ => { } }', "wrong select operand"),
@@ -2282,7 +2290,8 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
-    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1", b"match b.old[0..2] { _ => return }"):
+    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1", b"match b.old[0..2] { _ => return }",
+                 b"let _ = recordstage b.old[0..2]", b"let _ = recordeditread 1 2 b.old[0..2]"):
         source = b"\x01fn main b @Bag = { " + call + b" }\n"
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
@@ -3021,6 +3030,30 @@ fn main = { let _ = read 1 "abcdefgh"; let _ = read (byte 1) "b" }"""),
                 ("typed_nested", """fn main m cap Memory = {
   if let v = map arr 4 byte m then write v[0]
   let _ = decode opt int "x"
+}"""),
+                ("print_record_map", """fn main id arr 32 byte = {
+  let size, grant = recordgrant id
+  let code, data = recordmap (try grant) size
+  print code data.len data[0]
+}"""),
+                ("record_edit", """fn main space cap Space = {
+  var dst = arr 8 byte
+  let slot = recordstage (recordmount space)
+  let _ = recordedit slot 0 "ab"
+  let _ = recordeditread slot 0 dst
+  let _ = recordadopt slot 1
+  let _ = recordwrite slot dst
+  let _ = recordread "key" 0 dst[0..2]
+  let _ = recordretry slot
+}"""),
+                ("print_record_hash", """fn main = {
+  var state = arr 128 byte
+  let n, digest = recordhash "key" 0 1
+  let _ = recordhashstep 0 digest n 1 state
+  let _ = recordfinish digest
+  let _ = recordpublish digest
+  let _ = recorddrop digest
+  print n digest
 }"""),
                 ("sys_memory", """fn main m cap Memory = {
   var dst = arr 8 byte
@@ -3848,6 +3881,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "named_mutual", "named_global", "named_packed", "named_callback", "named_callbacks",
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
+                                     "print_record_map", "record_edit", "print_record_hash",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "clock_draft", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",

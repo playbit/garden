@@ -643,6 +643,18 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
+          if bind.record_call name then {
+            if !lex.same name "recordmap" && !lex.same name "recordhash" && !lex.same name "recordgrant" then return types.Int
+            if depth == 0 then return types.Invalid
+            depth = depth - 1
+            let index = component r p input selectors[depth]
+            if index == 0 then return types.Int
+            if index != 1 then return types.Invalid
+            if lex.same name "recordgrant" then return types.Cap
+            if lex.same name "recordhash" && depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
+            if depth == 0 then return if lex.same name "recordmap" then types.Slice else types.Fixed
+            return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+          }
           if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "recv" || lex.same name "push" then {
             depth = instance.save selectors depth id
             id = n.b
