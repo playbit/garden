@@ -96,12 +96,35 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
       push files.rows files.Entry { id = r.id, desktop = r.desktop, name = r.name }
     }
   }
+  home.launch.control = Some (clone out)
   let _ = spawn coro work actions notify out
   local boot messages ready display model
 }
 
+-- Reserve ordinary clients before forwarding them. The compositor may
+-- still be draining a departing view when Home queues its next window.
+global clients arr files.VIEWS opt u32
+
 fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {
-  for message in input { try send out message }
+  for message in input {
+    let id = message.cell
+    let gone = message.kind == u32 BootGone
+    if message.kind == u32 BootClient && message.flags == 0 then {
+      if !room () then {
+        print "home: no scene available for client " id "\n"
+        continue
+      }
+      for i in 0..files.VIEWS {
+        if clients[i] then continue
+        clients[i] = Some id
+        break
+      }
+    }
+    try send out message
+    if gone then for i in 0..files.VIEWS {
+      if let current = clients[i] then if current == id then clients[i] = None
+    }
+  }
 }
 
 global query opt wchan arr 32 byte
@@ -181,6 +204,12 @@ type Active = rec
 
 global nextscene u32 = 0x80000000
 
+fn sceneid -> u32 = {
+  let id = nextscene
+  nextscene = nextscene + 1
+  id
+}
+
 -- Give the input stream its own end. The compositor keeps accepting
 -- redraws until the view has finished the pointer messages preceding
 -- Close. A buffered receive takes priority over the stop signal.
@@ -247,29 +276,35 @@ fn stop active ref Active, i int = {
   files.sheets[i] = files.Sheet { }
 }
 
--- A regular desktop client also takes a scene. The compositor drains
--- departing clients before it admits the next one in boot order.
+-- The local desktop always owns one scene. Count every other view at
+-- enqueue time, including clients that have yet to reach host.attach.
 fn room -> bool = {
-  for i in 0..std.scene.host.CLIENTS {
-    let c = ref std.scene.host.clients[i]
-    if !c.used || c.gone || c.leaving then return true
+  var used = 0
+  for i in 0..files.VIEWS {
+    if clients[i] then used = used + 1
+    if files.sheets[i].scene != 0 then used = used + 1
+    if home.launch.windows[i].scene != 0 then used = used + 1
   }
-  false
+  used < files.VIEWS
 }
 
 -- The wire protocol has a byte sender (std.ui.windowon) and a
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
-fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
-  use std.fs std.scene
-  if !room () then return fs.Full
-  let down, inbox = channel scene.Msg 16
-  let out, up = channel scene.host.Up 16
-  let put, take = channel opt wchan scene.Msg 1
+fn output out wchan std.scene.host.Up -> opt wchan std.scene.Msg = {
+  let put, take = channel opt wchan std.scene.Msg 1
   var slot = arr 16 byte
   slot[0] = 1
-  if !sendraw put slot out then return fs.Unavailable
-  let output = try recv take
+  if !sendraw put slot out then return None
+  try recv take
+}
+
+fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
+  use std.fs std.scene.host
+  if !room () then return fs.Full
+  let down, inbox = channel std.scene.Msg 16
+  let out, up = channel host.Up 16
+  let output = output out
   let reply, result = channel std.open_file.Result 1
   let deadline = monotime () + 15sec
   select {
@@ -283,14 +318,17 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   if response.status != fs.Ok then return response.status
   if !room () then return fs.Full
   if let child = response.child then {
-    let deliver, feed = channel scene.Msg 16
+    let deliver, feed = channel std.scene.Msg 16
     let keep, stop = channel bool
     active.relay = Some (spawn coro input feed down stop)
-    if !send control scene.host.Boot { kind = u32 BootClient, cell = nextscene, send = Some deliver, recv = Some up } then return fs.Offline
+    let id = sceneid ()
+    files.sheets[i].scene = id
+    if !send control host.Boot { kind = u32 BootClient, cell = id, send = Some deliver, recv = Some up } then {
+      files.sheets[i].scene = 0
+      return fs.Offline
+    }
     active.feeding = Some keep
     active.window = Some child
-    files.sheets[i].scene = nextscene
-    nextscene = nextscene + 1
     return fs.Ok
   }
   fs.Full

@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36
 
 type Ask = rec
   kind RequestKind,
@@ -176,12 +176,13 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskList then return gateway.list g where name
   if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
   if kind == AskFind then return gateway.find g where name true
-  if kind == AskMains then return gateway.find g where "main" false
+  if kind == AskMains || kind == AskCatalog then return gateway.find g where "main" false
   if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
   if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
   if kind == AskShare then return gateway.source g gateway.SourcePublish 0 "" where "" "" ""
   if kind == AskOnDemand then return gateway.source g gateway.SourceOnDemand 0 "" where "" "" ""
   if kind == AskAdd then return gateway.source g gateway.SourceAdd 0 "" where "" "" ""
+  if kind == AskWindowType then return gateway.source g gateway.SourceHash gateway.SOURCE_BUILD_PINNED "" where "std.start.Grants" "" ""
   if kind == AskOpener then return gateway.source g gateway.SourceHash gateway.SOURCE_BUILD_PINNED "" where name "" ""
   if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
   if kind == AskEntry then return gateway.sourceat g gateway.SourceShow (gateway.SOURCE_BASE | gateway.SOURCE_DEFINITION) "" "" "" "" "" 0 (look.unhex where)
@@ -301,6 +302,8 @@ fn finish result int = {
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
   if a.kind == AskOpener && a.cell == 0 then files.resolvedentry result text a.where
+  if a.kind == AskCatalog then finder.received result text
+  if a.kind == AskProgramHash then finder.resolved a.cell name result text
   if a.kind == AskPrograms || a.kind == AskBranches then programs.answer result text (a.kind == AskBranches)
   if a.kind == AskTrialHead then trial.head a.cell result text
   if a.kind == AskRevision then source.revision result text
