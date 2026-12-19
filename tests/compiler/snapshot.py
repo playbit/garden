@@ -1267,6 +1267,10 @@ def bad_bindings(peer):
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
             (b'fn main x bool = { match x { _ => { } } }', "expected an integer match"),
+            (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
+            (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
+            (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
+            (b'fn main = {\n  var n = 0\n  n = 1.25\n  let _ = n\n}', "decimal needs a floating point type"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
             (b'fn main x int = { panic x }', "expected a panic message"),
             (b'fn main x opt int = {\n  if true then { } else assert x\n  let _ = x + 1\n}', "incompatible operands"),
@@ -1707,8 +1711,10 @@ def requirements(peer):
         tree = Path(tmp)
 
         def compare_rows(label, source, kinds):
-            (tree / "probe.g").write_text(source + "\n")
-            data = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--requirements"])
+            if source is not None:
+                (tree / "probe.g").write_text(source + "\n")
+            path, entry = ("src", "tests.hello.main") if label == "hello" else (tree, "probe.main")
+            data = subprocess.check_output([test.BUILD / "snapshot", path, entry, "--requirements"])
             count, = struct.unpack_from("<I", data)
             end = 36
             rows = []
@@ -1722,6 +1728,8 @@ def requirements(peer):
             assert sorted(r[0] for r in rows) == sorted(k.encode() for k in kinds)
             print(label, count, "direct requirements")
             return actual[:32], rows
+
+        compare_rows("hello", None, "")
 
         # Hash the child before separating the parent's executable.
         # Its printer is absent from the parent's live calls.
@@ -1977,6 +1985,23 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("convert_digits", """fn take x T = { }
+fn main y float = {
+  take (int (y * 1000000))
+  take (int 1.25)
+  take (byte 255)
+  take (u64 0xffffffffffffffff)
+  take (f32 (-1.5))
+}"""),
+                ("convert_arms", """fn main x int = {
+  let _ = i16 (if x < 0 then 40000 else x)
+  let _ = byte (match x { 0 => 1000; _ => x })
+}"""),
+                ("convert_result", """fn make -> T = { panic "missing" }
+fn main = { let _ = u16 (make ()) }"""),
+                ("convert_tag", """type Kind = enum#byte A#0 | B#1
+fn take x T = { }
+fn main x Kind = take (byte x)"""),
                 ("match_digits", """fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }
 fn main x u64 = { let _ = digit x }"""),
                 ("match_literal", """const TWO u32 = 2
@@ -2367,9 +2392,11 @@ fn main = { helper true; helper 1 }"""),
 fn main x cap prog byte = save x"""),
                 ("received", """fn save x T = { }
 fn main x prog byte = save x"""),
+                ("hello", None),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
-            (tree / "probe.g").write_text(source + "\n")
+            if source is not None:
+                (tree / "probe.g").write_text(source + "\n")
             if label in ("runtime", "runtime_edit"):
                 (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
@@ -2432,6 +2459,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "hello", "convert_digits", "convert_arms", "convert_result",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
@@ -2443,7 +2471,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
-            output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])
+            path, entry = ("src", "tests.hello.main") if label == "hello" else (tree, "probe.main")
+            output = subprocess.check_output([test.BUILD / "snapshot", path, entry, flag])
             expected, pack = output.split(b"\0", 1)
             if compare_code:
                 code, pack = pack[:32], pack[32:]

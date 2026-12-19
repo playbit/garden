@@ -1,6 +1,6 @@
--- The type bytes are the checked hash encoding. Alias and List are
+-- The type bytes are the checked hash encoding. The kinds after Program are
 -- internal. Named types retain the declaration and argument list.
-type Kind = enum#byte Invalid#0 | Unit#1 | Never#2 | Int#3 | Byte#4 | Float#5 | Bool#6 | I8#7 | I16#8 | I32#9 | U16#10 | U32#11 | U64#12 | F32#13 | Cell#14 | Named#15 | Fixed#16 | Array#17 | Bound#18 | Buffer#19 | View#20 | Ref#21 | Link#22 | Optional#23 | Packed#24 | Send#25 | Receive#26 | Task#27 | Cap#28 | Function#29 | Tuple#30 | Range#31 | Variable#32 | Prog#33 | Slice#34 | Object#35 | Opened#36 | Program#37 | Alias#38 | List#39 | Unbound#40
+type Kind = enum#byte Invalid#0 | Unit#1 | Never#2 | Int#3 | Byte#4 | Float#5 | Bool#6 | I8#7 | I16#8 | I32#9 | U16#10 | U32#11 | U64#12 | F32#13 | Cell#14 | Named#15 | Fixed#16 | Array#17 | Bound#18 | Buffer#19 | View#20 | Ref#21 | Link#22 | Optional#23 | Packed#24 | Send#25 | Receive#26 | Task#27 | Cap#28 | Function#29 | Tuple#30 | Range#31 | Variable#32 | Prog#33 | Slice#34 | Object#35 | Opened#36 | Program#37 | Alias#38 | List#39 | Unbound#40 | IntOperand#41
 
 type Source = rec
   input parse.Input,
