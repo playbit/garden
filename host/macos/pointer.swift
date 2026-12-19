@@ -16,9 +16,13 @@ final class PointerInput {
     private var focusedSince: UInt64 = 0
     private let left: UInt16 = 0x110, right: UInt16 = 0x111, middle: UInt16 = 0x112
     private var held: UInt16 = 0
-    private var tappedButton: UInt64 = 0
-    private var dispatchedButton: UInt64 = 0
-    private var pending: [(after: UInt64, event: CGEvent)] = []
+    // A press and release can have the same timestamp. Count consecutive
+    // events at that time separately on each copy of the Quartz stream.
+    private typealias Position = (time: UInt64, ordinal: Int)
+    private var tapped: Position = (0, 0)
+    private var dispatched: Position = (0, 0)
+    private var tappedButton: Position = (0, 0)
+    private var pending: [(after: Position, event: CGEvent)] = []
     private var failed = false
     private var x: Int32 = 0, y: Int32 = 0
     private var tap: CFMachPort?
@@ -80,8 +84,9 @@ final class PointerInput {
             } else {
                 focusedSince = 0
                 pending.removeAll()
-                tappedButton = 0
-                dispatchedButton = 0
+                tapped = (0, 0)
+                dispatched = (0, 0)
+                tappedButton = (0, 0)
                 // A release after deactivation may go to another process.
                 for index: UInt16 in 0..<3 where held & (1 << index) != 0 {
                     send(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), button: left + index)
@@ -128,12 +133,14 @@ final class PointerInput {
         lock.lock()
         defer { lock.unlock() }
         let ns = event.timestamp
-        guard focusedSince != 0, ns >= focusedSince, ns >= dispatchedButton else { return }
+        guard focusedSince != 0, ns >= focusedSince else { return }
+        tapped = (ns, ns == tapped.time ? tapped.ordinal + 1 : 0)
+        guard tapped > dispatched else { return }
         switch type {
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
-            tappedButton = ns
+            tappedButton = tapped
         default:
-            if tappedButton > dispatchedButton {
+            if tappedButton > dispatched {
                 guard pending.count < 8192, let copy = event.copy() else { return overflow() }
                 pending.append((tappedButton, copy))
             } else {
@@ -142,33 +149,27 @@ final class PointerInput {
         }
     }
 
-    func buttonEvent(_ event: NSEvent) {
+    // The main thread can win the race. If so, deliver the original Quartz
+    // event here and skip its later tap callback. A native control can also
+    // consume a button. The next dispatch releases motion behind it.
+    func dispatch(_ event: NSEvent, button: Bool) {
         guard let sample = event.cgEvent else { return }
+        let ns = sample.timestamp
         lock.withLock {
-            guard focusedSince != 0, sample.timestamp >= focusedSince else { return }
-            deliver(sample)
-            advance(through: sample.timestamp)
+            guard focusedSince != 0, ns >= focusedSince else { return }
+            dispatched = (ns, ns == dispatched.time ? dispatched.ordinal + 1 : 0)
+            var n = 0
+            while n < pending.count && pending[n].after < dispatched {
+                deliver(pending[n].event)
+                n += 1
+            }
+            if button || dispatched > tapped { deliver(sample) }
+            while n < pending.count && pending[n].after == dispatched {
+                deliver(pending[n].event)
+                n += 1
+            }
+            if n > 0 { pending.removeFirst(n) }
         }
-    }
-
-    // A native control or tracking loop can consume a button without
-    // sending it to the view. Do not strand later motion behind that edge.
-    func dispatched(_ event: NSEvent) {
-        lock.withLock {
-            guard tappedButton > dispatchedButton, let sample = event.cgEvent else { return }
-            advance(through: min(sample.timestamp, tappedButton))
-        }
-    }
-
-    private func advance(through ns: UInt64) {
-        if ns <= dispatchedButton { return }
-        dispatchedButton = ns
-        var n = 0
-        while n < pending.count && pending[n].after <= ns {
-            deliver(pending[n].event)
-            n += 1
-        }
-        pending.removeFirst(n)
     }
 
     private func deliver(_ event: CGEvent) {

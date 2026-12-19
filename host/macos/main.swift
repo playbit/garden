@@ -312,13 +312,10 @@ bootLoader.commandLine = commandLine
 // window, as a press goes.
 final class Application: NSApplication {
     override func sendEvent(_ event: NSEvent) {
-        defer {
-            switch event.type {
-            case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
-                 .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel:
-                eventView?.pointer.dispatched(event)
-            default: break
-            }
+        switch event.type {
+        case .mouseMoved, .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            eventView?.pointer.dispatch(event, button: false)
+        default: break
         }
         if event.type == .keyUp && event.modifierFlags.contains(.command) {
             event.window?.sendEvent(event)
@@ -1061,15 +1058,15 @@ final class EventView: NSView, NSTextInputClient {
     // Focus can change on a press. Order it with keys and paste, then
     // cancel the native mark after the guest can hit-test the displayed text.
     private func press(_ event: NSEvent) {
-        pointer.buttonEvent(event)
+        pointer.dispatch(event, button: true)
         discardComposition(notify: true)
     }
     override func mouseDown(with event: NSEvent) { press(event) }
     override func rightMouseDown(with event: NSEvent) { press(event) }
     override func otherMouseDown(with event: NSEvent) { press(event) }
-    override func mouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
-    override func rightMouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
-    override func otherMouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
+    override func mouseUp(with event: NSEvent) { pointer.dispatch(event, button: true) }
+    override func rightMouseUp(with event: NSEvent) { pointer.dispatch(event, button: true) }
+    override func otherMouseUp(with event: NSEvent) { pointer.dispatch(event, button: true) }
 
     func recordKey(_ key: GuestKey, ticket: UInt32 = 0) {
         record(PORT_KEY, key.code, key.value)
