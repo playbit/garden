@@ -1372,6 +1372,28 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    for ty, reason in ((b"int in " + b"a" * 65, "a storage namespace longer than 64 bytes"),
+                       (b"cap prog0", "persistent root has no zero value")):
+        doc = b"\x01persist doc " + ty + b"\n"
+        declaration = group(member(b"doc", doc))
+        main = b"\x01fn main = { let _ = @doc }\n"
+        root = group(member(b"main", main, (b"doc", digest(declaration))))
+        pack = lex.unit(root, main, declaration, doc)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
+
+    objects, links = [], []
+    for i in range(32):
+        name = f"v{i:02}".encode()
+        doc = b"\x01persist " + name + b" int in " + name + b"\n"
+        declaration = group(member(name, doc))
+        objects.extend((declaration, doc))
+        links.append((name, digest(declaration)))
+    main = b"\x01fn main = {\n" + b"".join(b"  let _ = @" + name + b"\n" for name, _ in links) + b"}\n"
+    root = group(member(b"main", main, *links))
+    pack = lex.unit(root, main, *objects)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
+                  "more than 31 bound storage namespaces")
+
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
     main = b"\x01fn main = { let _ = @probe.doc }\n"
@@ -2038,6 +2060,27 @@ def bad_bindings(peer):
     packet = lex.unit(root, source, target, printer, constant, bad)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "expected a string constant")
 
+    # A printer with no concrete call still contributes declarations.
+    printer = b"\x01fn printbool x T = { let _ = @doc }\n"
+    state = b"\x01type State = enum#byte Ready#0\n"
+    record = group(member(b"State", state))
+    doc = b"\x01persist doc @State\n"
+    declaration = group(member(b"doc", doc, (b"State", digest(record))))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    root = group(member(b"main", source, (b"printbool", digest(target))))
+    packet = lex.unit(root, source, target, printer, declaration, doc, record, state)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "only u32 enum tags can persist")
+
+    doc = b"\x01persist doc packed int\n"
+    declaration = group(member(b"doc", doc))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    child = b'\x01fn child = print "literal"\n'
+    program = group(member(b"child", child, (b"printbool", digest(target))))
+    main = b"\x01fn main = { let _ = prog @child }\n"
+    root = group(member(b"main", main, (b"child", digest(program))))
+    packet = lex.unit(root, main, program, child, target, printer, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "packed needs an enum")
+
     box = b"\x01type Box A = rec value A\n"
     record = group(member(b"Box", box))
     printer = b"\x01fn printbool x T = {\n  let xs = buffer (@Box T)\n  let _ = xs[0].value\n}\n"
@@ -2313,6 +2356,19 @@ def requirements(peer):
             return actual[:32], rows
 
         compare_rows("hello", None, "")
+
+        # The parent and its named children have separate storage slots.
+        names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
+        reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("persist_split", names + "fn child = { let _ = v31 }\n"
+                     + "fn main = { " + reads + "let _ = prog child }", "P")
+        for label, kind in (("zero", "enum#u32 Ready#1"), ("tag", "enum#byte Ready#0")):
+            compare_rows("persist_child_" + label, f"type State = {kind}\npersist doc State\n"
+                         "fn child = { let _ = doc }\nfn main = { let _ = prog child }", "P")
+        compare_rows("persist_child", """type State T = rec value T, count int
+persist doc State int in shared
+fn child = { doc.count = doc.count + 1 }
+fn main = { let _ = prog child }""", "P")
 
         # Hash the child before separating the parent's executable.
         # Its printer is absent from the parent's live calls.
@@ -2966,6 +3022,23 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("persist_local", "persist first int\nfn main = { first = first + 1 }"),
+                ("persist_shared", "persist first int in shared\nfn main = { first = first + 1 }"),
+                ("persist_other", "persist first int in other\nfn main = { first = first + 1 }"),
+                ("persist_field", "type Doc = rec title str\npersist doc Doc\nfn main = { let _ = doc }"),
+                ("persist_rename", "type Page = rec title str\npersist doc Page\nfn main = { let _ = doc }"),
+                ("persist_change", "type Doc = rec name str\npersist doc Doc\nfn main = { let _ = doc }"),
+                ("persist_cycle", """persist saved int
+fn read -> int = first + saved
+global first int = read ()
+fn main = { let _ = first }"""),
+                ("persist_names", "".join(f"persist v{i} int in space{i % 31}\n" for i in range(32))
+                 + "fn main = { " + "; ".join(f"let _ = v{i}" for i in range(32)) + " }"),
+                ("persist_boot", """type Job = rec data int
+type State = rec launch prog Job
+persist doc State
+fn save x State = { doc = x }
+fn main = save doc"""),
                 ("global_write", """const PAGE int = 4
 global data arr PAGE byte
 global used int
@@ -3455,6 +3528,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
+                                     "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
@@ -3517,6 +3592,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["field_first"] != hashes["field_second"] == hashes["field_renamed"]
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
+    assert len({hashes[key] for key in ("global_name", "persist_local", "persist_shared", "persist_other")}) == 4
+    assert hashes["persist_field"] == hashes["persist_rename"] != hashes["persist_change"]
     assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]

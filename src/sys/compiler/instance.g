@@ -1610,7 +1610,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           } else if slot != 0 && slot < 0x80000000 then {
             let index = types.member tree.definitions (slot - 1)
             let data = tree.nodes[int tree.definitions[index].node]
-            if data.kind == parse.Global then {
+            if data.kind == parse.Global || data.kind == parse.Persist then {
               value = field_type t tree data 0
               place = Rooted
               access.place = true
@@ -1652,7 +1652,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
           let index = fold.declaration tree target
           if index >= 0 then {
-            if tree.nodes[int tree.definitions[index].node].kind != parse.Global then {
+            let kind = tree.nodes[int tree.definitions[index].node].kind
+            if kind != parse.Global && kind != parse.Persist then {
               types.fail t "expected a writable global"
               return
             }
@@ -2448,6 +2449,11 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     let d = tree.definitions[int member]
     if member == q.functions[0].member || calls.len == 0 && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
+    if n.kind == parse.Persist then {
+      let ty = field_type t tree n 0
+      if d.roles & resolve.LIVE != 0 && !has_zero t tree ty false then types.fail t "persistent root has no zero value"
+      continue
+    }
     if n.kind == parse.Global then {
       if n.c != 0 then types.fail t "placed global requires raw code"
       if n.b == 0 then {
