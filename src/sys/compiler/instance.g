@@ -2312,6 +2312,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         lend t t.items[int frame.param].a value access
         access = Access { }
         if n.kind == parse.Await then {
+          if used - frame.mark == 32 then {
+            types.fail t "await of more than 32 tasks"
+            return
+          }
           let single = tree.nodes[int n.a].next == 0
           value = awaited t tree frame.arg single value
           if single then continue
@@ -2319,7 +2323,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         used = save values used value
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg != 0 then {
-          if used - frame.mark == 32 then {
+          if n.kind == parse.Multi && used - frame.mark == 32 then {
             types.fail t "more than 32 values"
             return
           }

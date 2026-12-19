@@ -1499,6 +1499,8 @@ def bad_bindings(peer):
             (b'fn main = { let _ = await 1 }', "await takes a task"),
             (b'fn main m cap Memory = { await m, m }', "await a lent binding on its own"),
             (b'fn main m cap Memory = { await clone m }', "await a lent binding on its own"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'c\n}', "await of more than 32 tasks"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'(!c)\n}', "expected a boolean operand"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
