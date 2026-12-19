@@ -462,6 +462,22 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                           f"type Queue = wchan Job\ntype Bytes = slice byte\nfn main x Queue = {{ {body} }}\n")
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printer, body in (
+                ("wait", "bytes", "let a = spawn coro work (arr 4 byte); print (wait a)"),
+                ("relay", "int", "let a = relay (spawn coro work (arr 1 bool)); let vals = try await a; print vals.len"),
+                ("unit", "bool", "let a = spawn coro nop (); print (await a)"),
+                ("cell", "int", "let a = try spawn cell nop; print (try await a)"),
+                ("generic", "uint", "let a = spawn coro work (byte 1); print (try await a)"),
+                ("first", "bool", "let ok, _ = await a, b; print ok"),
+                ("second", "int", "let _, n = await a, b; print (try n)")):
+            if label in ("first", "second"):
+                body = "let a = spawn coro nop; let b = spawn coro work 1; " + body
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\nfn nop = { }\nfn work x T -> T = x\n"
+                                          "fn wait t task T -> T = try await t\nfn relay t task T -> task T = t\n"
+                                          f"fn main x Queue = {{ {body} }}\n")
+            yield "await_print_" + label, "probe.main", freeze(tree, "probe.main")
         for kind in ("coro", "cell"):
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}global key int = N63\n"
                                           "fn work = { let _ = N0 }\nfn cold = { let _ = key }\n"
@@ -1526,6 +1542,11 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
+            (b'fn main = { let _ = await 1 }', "await takes a task"),
+            (b'fn main m cap Memory = { await m, m }', "await a lent binding on its own"),
+            (b'fn main m cap Memory = { await clone m }', "await a lent binding on its own"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'c\n}', "await of more than 32 tasks"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'(!c)\n}', "expected a boolean operand"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
@@ -2751,6 +2772,25 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
 fn run x T -> task T = spawn coro identity x
 fn main = { let _ = run 1; let _ = run true }"""),
                 ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("await_task", "fn work = { }\nfn main = { let a = spawn coro work; assert await a }"),
+                ("await_result", """fn work x T -> T = x
+fn main = { let a = spawn coro work 42; assert try await a == 42 }"""),
+                ("await_cell", """fn work = { }
+fn main = { let c = try spawn cell work; assert try await c == 0 }"""),
+                ("await_many", """fn nop = { }
+fn work -> int = 3
+fn main = {
+  let a = spawn coro nop
+  let b = spawn coro work
+  let ok, n = await a, b
+  assert ok
+  assert try n == 3
+}"""),
+                ("await_lent", """fn main m cap Memory = {
+  let tx, _ = channel cap Memory
+  try send tx (lend m)
+  await m
+}"""),
                 ("start_draft", """type Item = rec a int
 fn work x Item = { }
 fn draft = {
@@ -3278,6 +3318,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "commit_object", "commit_nested",
