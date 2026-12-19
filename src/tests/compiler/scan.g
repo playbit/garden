@@ -206,20 +206,21 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
+    scope.with_children = executable.len != 0
     fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
       if types.error.len == 0 && op >= 0xfffffffc then {
         boot = compiler.boot.digest types tree fields argument
-        if types.error.len == 0 then compiler.shape.collect types tree fields roots
+        if types.error.len == 0 then compiler.shape.collect types tree roots
       }
     }
     if types.error.len == 0 then {
       if calls then instances declared types tree s.root bindings s fields op else signatures declared types tree
     }
     compiler.types.validate types tree
-    if types.error.len == 0 && scope.with_children && executable.len != 0 then {
+    if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {
         types.values[i] = fold.Entry { }
         s.definitions[i].mark = 0
