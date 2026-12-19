@@ -1421,7 +1421,10 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = bool 1 }")
     compare_site(b"fn main = { let _ = str 1 }")
     compare_site(b"fn main = { let _ = binary None }")
-    compare_site(b"fn main = { let _ = binary memsize }")
+    for name in (b"memsize", b"print", b"drop", b"byte", b"arr", b"prog", b"bool", b"Some"):
+        compare_site(b"fn main = { let _ = binary " + name + b" }")
+        compare_site(b"fn main = { let _ = " + name + b" }")
+    compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
     compare_site(b"fn main x str = { let _ = binary x.len }")
     compare_site(b"fn main x str = { let _ = binary x.memsize }")
     compare_site(b"fn main x str = { let _ = binary x }")

@@ -1310,10 +1310,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return 0
   }
   if index < 0 then {
-    if lex.same word "binary" then {
-      let name = types.spelling tree arg
-      if lex.same name "None" then types.reject t 10 "None needs an optional context" else if bind.declarable name then types.reject t 15 "a function is not a value" else types.fail t "binary needs a named string constant"
-    } else types.fail t "expected one declaration name"
+    types.fail t "expected one declaration name"
     return 0
   }
   let node = tree.definitions[index].node
@@ -2445,9 +2442,16 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if slot == 0 && lex.same (types.spelling tree n) "None" then {
             if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
             value = context
-          } else if slot != 0 && slot < 0x80000000 then {
+          } else if slot == 0 then {
+            if resolve.builtin (types.spelling tree n) then types.reject t 15 "a function is not a value" else types.reject t 7 "unresolved name"
+            return
+          } else if slot < 0x80000000 then {
             let index = types.member tree.definitions (slot - 1)
             let data = tree.nodes[int tree.definitions[index].node]
+            if data.kind == parse.Function then {
+              types.reject t 15 "a function is not a value"
+              return
+            }
             if data.kind == parse.Global || data.kind == parse.Persist then {
               value = field_type t tree data 0
               place = Rooted
@@ -2634,9 +2638,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
           let arg = tree.nodes[int n.b]
-          let local_pin = lex.same word "binary" && arg.kind == parse.Name && arg.next == 0 && tree.refs[int arg.token] > 0x80000000
-          if head.kind == parse.Name && token == 0 && (local_pin || lex.same word "bedrock") then {
-            if !local_pin then foundation_site t tree fnc decl frame.node n.b
+          let value_pin = lex.same word "binary" && arg.kind == parse.Name && arg.next == 0 && fold.declaration tree arg < 0
+          if head.kind == parse.Name && token == 0 && (value_pin || lex.same word "bedrock") then {
+            if !value_pin then foundation_site t tree fnc decl frame.node n.b
             if t.error.len != 0 then return
             id = n.b
             context = 0

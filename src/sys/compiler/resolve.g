@@ -1317,6 +1317,11 @@ fn intrinsic word str -> bool = {
   if parse.primitive word || parse.constructor word then return true
   if word.len == 1 && lex.upper word[0] then return true
   if lex.same word "Some" || lex.same word "None" then return true
+  builtin word
+}
+
+fn builtin word str -> bool = {
+  if instance.numeric (types.scalar word) || lex.same word "arr" || lex.same word "buffer" || lex.same word "prog" then return true
   if bind.declarable word || lex.same word "drop" || lex.same word "load" then return true
   if lex.same word "lend" || lex.same word "clone" || lex.same word "channel" || lex.same word "print" || lex.same word "push" || lex.same word "trim" then return true
   if lex.same word "newobj" || lex.same word "openobj" || lex.same word "moveobj" || lex.same word "objref" || lex.same word "commit" || lex.same word "erasebytes" || lex.same word "decode" then return true
