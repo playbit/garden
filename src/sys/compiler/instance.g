@@ -930,6 +930,19 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
+-- The parser wraps every program target in prog. Only a named
+-- entry keeps the wrapper. Other operands already supply the value.
+fn program_head tree ref types.Source, target parse.Node -> u32 = {
+  let name = tree.nodes[int target.a].b
+  let head = types.operand tree name
+  let i = fold.declaration tree head
+  if head.kind == parse.Name && i >= 0 then {
+    let entry = tree.nodes[int tree.definitions[i].node]
+    if entry.kind == parse.Function && entry.c != 0 then return target.a
+  }
+  name
+}
+
 -- A bare function starts with no arguments. A leading string
 -- names a cell and is never passed to its entry function.
 fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
@@ -941,6 +954,7 @@ fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.No
     for c in name[1..name.len - 1] { if !lex.word c && c != 45 then valid = false }
     if !valid then types.fail t "invalid cell name"
   }
+  if n.flags == 3 then return target
   let head = types.operand tree target.a
   let i = fold.declaration tree head
   if head.kind != parse.Name || i < 0 || tree.nodes[int tree.definitions[i].node].kind != parse.Function || tree.nodes[int tree.definitions[i].node].c == 0 then types.fail t "spawn requires a function of the program"
@@ -1589,6 +1603,78 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
   count
 }
 
+fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32 -> u32 = {
+  let program = outer t value
+  if program.kind != types.Prog && program.kind != types.Program then {
+    types.fail t "spawn prog requires a program"
+    return 0
+  }
+  if t.items[int program.a].kind == types.Unit then {
+    if arg != 0 then types.fail t "this program takes no arguments"
+  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.fail t "a program spawn takes one argument"
+  program.a
+}
+
+-- Keep the collection's place while checking the bounds.
+fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, place Place -> u32 = {
+  let index = tree.nodes[int n.b]
+  let range = index.kind == parse.Range
+  let base = through t value
+  if !sized base.kind then {
+    types.fail t "expected an array, buffer, view or slice"
+    return 0
+  }
+  frame.access = access
+  frame.access.place = !range
+  frame.access.range = range
+  let via = base.kind == types.View || (outer t value).kind == types.Ref
+  if base.kind == types.Slice || range && access.readonly then {
+    frame.access.readonly = true
+    frame.access.deprecated = false
+  }
+  if via || range || base.kind == types.Slice then frame.access.made = false
+  frame.access.writable = !range && !frame.access.readonly && (access.writable || via)
+  if !range && place != Temporary then frame.place = Rooted
+  if range then {
+    let kind = if frame.access.readonly then types.Slice else types.View
+    frame.param = types.intern t kind base.a 0
+    frame.arg = index.b
+    return index.a
+  } else {
+    frame.param = read_type t base.a
+    return n.b
+  }
+}
+
+fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Access = {
+  let operand = outer t value
+  let temporary = Access { }
+  if op == lex.Ref then {
+    if operand.kind == types.Ref then {
+      var borrowed = access
+      borrowed.place = false
+      return value, borrowed
+    }
+    lend t 0 value access
+    if !access.place then types.fail t "ref needs a place"
+    if !access.writable then types.fail t "element is read-only"
+    if access.deprecated then types.fail t "deprecated field"
+    if access.made then types.fail t "field only set at construction"
+    return types.intern t types.Ref value 0, temporary
+  }
+  if op == lex.Try then {
+    lend t 0 value access
+    if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
+    if operand.kind == types.Optional then return operand.a, temporary
+    types.fail t "try needs a boolean or option"
+    return 0, temporary
+  }
+  if operand.kind == types.Ref then return operand.a, temporary
+  if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, temporary
+  types.fail t "copy needs a reference, view or slice"
+  return 0, temporary
+}
+
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
@@ -1765,9 +1851,16 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Prefix => {
           let op = tree.input.tokens[int n.token].kind
-          if op == lex.Spawn && n.flags != 3 then {
+          if op == lex.Spawn then {
             let target = start_call t tree n
             if t.error.len != 0 then return
+            if n.flags == 3 then {
+              frame.arg = target.b
+              depth = save stack depth frame
+              id = program_head tree target
+              context = 0
+              continue
+            }
             begin_call q t tree frame target 0 ordinals[0..26] calls
             depth = save stack depth frame
             value = 0
@@ -1994,39 +2087,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     var frame = stack[depth]
     completed = frame.node
     let n = tree.nodes[int frame.node]
-    let start = n.kind == parse.Prefix && n.flags != 0
+    let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Block then all_literal = false
     match if start then parse.Call else n.kind {
       parse.Index => {
-        let index = tree.nodes[int n.b]
-        let range = index.kind == parse.Range
         if frame.param == 0 then {
-          let base = through t value
-          if !sized base.kind then {
-            types.fail t "expected an array, buffer, view or slice"
-            return
-          }
-          frame.access = access
-          frame.access.place = !range
-          frame.access.range = range
-          let via = base.kind == types.View || (outer t value).kind == types.Ref
-          if base.kind == types.Slice || range && access.readonly then {
-            frame.access.readonly = true
-            frame.access.deprecated = false
-          }
-          if via || range || base.kind == types.Slice then frame.access.made = false
-          frame.access.writable = !range && !frame.access.readonly && (access.writable || via)
-          if !range && place != Temporary then frame.place = Rooted
-          if range then {
-            let kind = if frame.access.readonly then types.Slice else types.View
-            frame.param = types.intern t kind base.a 0
-            frame.arg = index.b
-            id = index.a
-          } else {
-            frame.param = read_type t base.a
-            id = n.b
-          }
+          id = index_base t tree frame n value access place
         } else {
           if !fits t (types.intern t types.Int 0 0) value true then {
             types.fail t "index must be an int"
@@ -2046,26 +2113,28 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
       }
       parse.Prefix => {
-        let operand = outer t value
-        let op = tree.input.tokens[int n.token].kind
-        if op == lex.Ref then {
-          if operand.kind == types.Ref then {
-            access.place = false
-            continue
+        if n.flags == 3 then {
+          if frame.param == 0 then {
+            frame.param = program_argument t tree value frame.arg
+            if t.error.len != 0 then return
+            selection q t tree calls frame.node frame.param
+            if frame.arg != 0 then {
+              depth = save stack depth frame
+              id = frame.arg
+              context = frame.param
+              continue
+            }
+          } else {
+            lend t frame.param value access
+            if !fits t frame.param value true then types.fail t "incompatible program argument"
           }
-          lend t 0 value access
-          if !access.place then types.fail t "ref needs a place"
-          if !access.writable then types.fail t "element is read-only"
-          if access.deprecated then types.fail t "deprecated field"
-          if access.made then types.fail t "field only set at construction"
-          value = types.intern t types.Ref value 0
-        } else if op == lex.Try then {
-          lend t 0 value access
-          if operand.kind == types.Bool then value = types.intern t types.Unit 0 0 else if operand.kind == types.Optional then value = operand.a else types.fail t "try needs a boolean or option"
-        } else if operand.kind == types.Ref then value = operand.a else if operand.kind == types.View || operand.kind == types.Slice then {
-          value = types.intern t types.Array operand.a 0
-        } else types.fail t "copy needs a reference, view or slice"
-        access = Access { }
+          value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
+          access = Access { }
+          continue
+        }
+        let result, place_access = prefix t tree.input.tokens[int n.token].kind value access
+        value = result
+        access = place_access
       }
       parse.Unary => {
         access = Access { }

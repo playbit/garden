@@ -786,13 +786,13 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
   }
 }
 
--- Resolve and check a direct start as a call at the spawn site.
+-- Normalize the operands of a start as a call at the spawn site.
 -- Keep the name on the original syntax for the code hash.
 fn invocation nodes slice parse.Node, n parse.Node -> parse.Node = {
-  if n.kind != parse.Prefix || n.flags != 1 && n.flags != 2 then return n
+  if n.kind != parse.Prefix || n.flags == 0 then return n
   var call = nodes[int n.a]
   if call.kind != parse.Call then call = parse.Node { kind = parse.Call, a = n.a }
-  if n.flags == 2 && nodes[int call.b].kind == parse.String then call.b = nodes[int call.b].next
+  if n.flags != 1 && nodes[int call.b].kind == parse.String then call.b = nodes[int call.b].next
   call.next = n.next
   call
 }
