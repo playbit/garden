@@ -3,8 +3,7 @@
 -- printer can receive no bindings and still use its signature letters.
 type Function = rec
   member u32,
-  site u32,
-  parent u32,
+  blocks arr 4 u16,
   arity int,
   bindings arr 8 u32,
   signature u32,
@@ -14,7 +13,6 @@ type Function = rec
   end_slot u32,
   previous u32,
   vertex u32,
-  first_block u32,
   live bool,
   next u32
 
@@ -23,12 +21,12 @@ const BUCKETS int = 4096
 -- Function instances and their literal blocks share one call graph.
 -- Only functions have code identities. A block belongs to the syntax
 -- of its enclosing function, but its calls originate at its own vertex.
--- A function points to its first block argument. Sibling blocks
--- share the call site and the vertex where they were written.
+-- For a block, parent is its enclosing vertex. For a function
+-- (site zero), parent indexes the instance with its block arguments.
 type Vertex = rec
   site u32,
   parent u16,
-  first u16,
+  next u16,
   last u32,
   color byte
 
@@ -40,10 +38,12 @@ type Queue = rec
   used int,
   cursor int,
   buckets arr BUCKETS u32,
+  literals arr BUCKETS u16,
   functions buffer Function
 
 fn bucket f Function -> int = {
-  var slot = int f.member + int f.site * 31 + int f.parent
+  var slot = int f.member
+  for block in f.blocks { slot = (slot * 131 + int block) % BUCKETS }
   for ty in f.bindings { slot = (slot * 131 + int ty) % BUCKETS }
   slot
 }
@@ -52,8 +52,9 @@ fn lookup q ref Queue, f Function, slot int -> u32 = {
   var id = q.buckets[slot]
   while id != 0 {
     let other = q.functions[int id - 1]
-    if other.member == f.member && other.site == f.site && other.parent == f.parent then {
+    if other.member == f.member then {
       var same = true
+      for i in 0..f.blocks.len { if other.blocks[i] != f.blocks[i] then same = false }
       for i in 0..f.bindings.len { if other.bindings[i] != f.bindings[i] then same = false }
       if same then return id
     }
@@ -62,14 +63,13 @@ fn lookup q ref Queue, f Function, slot int -> u32 = {
   0
 }
 
-fn vertices q ref Queue, t ref types.Table, count int -> u32 = {
-  if q.count + count > 65535 then {
+fn vertex q ref Queue, t ref types.Table -> u32 = {
+  if q.count == 65535 then {
     types.fail t "too many function instances"
     return 0
   }
-  let first = u32 (q.count + 1)
-  q.count = q.count + count
-  first
+  q.count = q.count + 1
+  u32 q.count
 }
 
 fn require q ref Queue, t ref types.Table, f Function -> u32 = {
@@ -77,7 +77,7 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
   let found = lookup q f slot
   if found != 0 then return found
   var entry = f
-  entry.vertex = vertices q t 1
+  entry.vertex = vertex q t
   if entry.vertex == 0 then return 0
   entry.next = q.buckets[slot]
   push q.functions entry
@@ -2009,10 +2009,10 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].used = true
   frame.local_call = true
-  if owner.first_block != 0 && index < int (types.count t t.items[int owner.signature].a) then {
-    var block = owner.first_block
+  if owner.blocks[0] != 0 && index < int (types.count t t.items[int owner.signature].a) then {
+    var block = 0
     for i in 0..index { if (outer t scope[i].ty).kind == types.Function then block = block + 1 }
-    frame.call.vertex = block
+    frame.call.vertex = u32 owner.blocks[block]
   }
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
@@ -2039,11 +2039,48 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.arg = tree.nodes[int frame.arg].next
 }
 
+-- A literal captures the environment where it appears. If recursion
+-- brings us back to this literal under a deeper environment, close
+-- that edge without merging the other arguments at the same call.
+fn block_vertex q ref Queue, graph ref buffer Vertex, t ref types.Table, site u32, caller u32 -> u32 = {
+  let bucket_index = int site % BUCKETS
+  var id = u32 q.literals[bucket_index]
+  var seen = false
+  while id != 0 {
+    let v = graph[int id - 1]
+    if v.site == site then {
+      if u32 v.parent == caller then return id
+      seen = true
+    }
+    id = u32 v.next
+  }
+  if seen then {
+    id = caller
+    while id != 0 {
+      let v = graph[int id - 1]
+      if v.site != 0 then {
+        if v.site == site then return id
+        id = u32 v.parent
+      } else {
+        let blocks = q.functions[int v.parent - 1].blocks
+        if blocks[0] == 0 then break
+        for block in blocks {
+          if block != 0 && graph[int block - 1].site == site then return u32 block
+        }
+        id = u32 graph[int blocks[0] - 1].parent
+      }
+    }
+  }
+  id = vertex q t
+  if id == 0 then return 0
+  while graph.len < int id - 1 { push graph Vertex { } }
+  push graph Vertex { site = site, parent = u16 caller, next = q.literals[bucket_index] }
+  q.literals[bucket_index] = u16 id
+  id
+}
+
 -- Check values first. A later argument can bind a type needed by
--- an earlier block. One site and its enclosing instance identify
--- all the literal blocks supplied by a call.
--- Re-entering this literal through its own enclosing instances
--- closes a cycle. Reuse its first environment for cycle checking.
+-- an earlier block.
 fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
@@ -2052,17 +2089,8 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
     }
     if frame.param == 0 then {
       if frame.callbacks then q.active = frame.caller
-      if frame.call.site == 0 || frame.callbacks then return 0
+      if frame.heads == 0 || frame.callbacks then return 0
       frame.caller = q.active
-      if frame.call.first_block == 0 then {
-        let first = vertices q t frame.heads
-        if first == 0 then return 0
-        while graph.len < int first - 1 { push graph Vertex { } }
-        for _ in 0..frame.heads {
-          push graph Vertex { site = frame.node, parent = u16 q.active, first = u16 first }
-        }
-        frame.call.first_block = first
-      }
       frame.heads = 0
       frame.callbacks = true
       frame.param = t.items[int frame.call.signature].a
@@ -2080,28 +2108,18 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       if arg.kind != parse.Block then types.fail t "expected a block argument"
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.fail t "more than 4 block parameters"
-      q.active = frame.call.first_block + u32 frame.heads
+      if t.error.len != 0 then return 0
+      q.active = block_vertex q graph t frame.arg frame.caller
+      frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
       frame.fields = (outer t wanted).a
       if t.items[int frame.fields].variable then types.fail t "unknown block parameter type"
       frame.subject = result t (unnamed t wanted)
       return frame.subject
     }
-    if block then frame.heads = frame.heads + 1
-    if block && frame.call.site == 0 then {
+    if block then {
       if start then types.fail t "spawn with a block argument"
-      frame.call.site = frame.node
-      frame.call.parent = q.active
-      var parent = q.active
-      while parent != 0 {
-        let enclosing = graph[int parent - 1]
-        if enclosing.site == frame.node then {
-          frame.call.parent = u32 enclosing.parent
-          frame.call.first_block = u32 enclosing.first
-          break
-        }
-        parent = u32 enclosing.parent
-      }
+      frame.heads = frame.heads + 1
     }
     frame.arg = tree.nodes[int frame.arg].next
     frame.param = item.b
@@ -3265,7 +3283,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     q.active = f.vertex
     while graph.len < int f.vertex { push graph Vertex { } }
-    graph[int f.vertex - 1].parent = u16 f.first_block
+    graph[int f.vertex - 1].parent = u16 (i + 1)
     q.functions[i].first = sites.len
     let start_slot = q.used
     body q graph t tree f b s sites calls pins None

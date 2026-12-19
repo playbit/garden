@@ -700,7 +700,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         if edge.node == 0 then continue
         var target = edge.target
         let callee = q.functions[int target - 1]
-        if (f.arity != 0 || f.site != 0) && (callee.arity != 0 || callee.site != 0) then {
+        if (f.arity != 0 || f.blocks[0] != 0) && (callee.arity != 0 || callee.blocks[0] != 0) then {
           target = instance.lookup q callee (instance.bucket callee)
           if target == 0 then {
             types.fail t "missing structural instance"
