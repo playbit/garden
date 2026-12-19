@@ -114,7 +114,7 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
   var inputs = buffer resolve.Input
   let before = u32 seen.len
   var prefix = u32 0
-  var node = arg.value
+  var node = arg
   var depth = chain.len
   var i = 0
   loop {
@@ -122,7 +122,7 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
     let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs
     prefix = remember s p input seen paths arg r kind prefix first
     if i == inputs.len then return prefix > before
-    node = inputs[i].node
+    node = bind.Argument { value = inputs[i].node }
     depth = inputs[i].depth
     i = i + 1
   }
@@ -162,7 +162,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value args chain[0..depth])
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth])
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue
