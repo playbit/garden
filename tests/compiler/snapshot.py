@@ -494,9 +494,12 @@ type Pair T = rec a Item bool, b Item int, marker T
 fn display x T = print x.v
 fn both p T = { display p.a; display p.b }
 fn distinct p Pair int = both p
-type Event T = enum Off | On b Item T
-fn event x Event bool = loop { print (match x { Off => break; On y => y.v }); break }
-fn local_event = { let x = On { Item { true } }; loop { print (match x { Off => break; On y => y.v }); break } }
+type Event T = enum Off | On b Item T | Rows b Item (arr 1 T) | Nested b Item (Item T) | Items b arr 1 (Item T)
+fn rows = { let x = Rows { Item { arr 1 bool } }; loop { print (match x { Rows y => y.v[0]; _ => break }); break } }
+fn nested_items = { let x = Nested { Item { Item { true } } }; loop { print (match x { Nested y => y.v.v; _ => break }); break } }
+fn items = { let x = Items { arr 1 (Item bool) }; loop { print (match x { Items y => y[0].v; _ => break }); break } }
+fn event x Event bool = loop { print (match x { On y => y.v; _ => break }); break }
+fn local_event = { let x = On { Item { true } }; loop { print (match x { On y => y.v; _ => break }); break } }
 type Flagged T = enum Empty | Flags bits arr 1 T | Other values arr 1 T
 fn other_tag c bool = {
   let x = if c then Other { arr 1 bool } else Flags { arr 1 bool }
@@ -568,6 +571,7 @@ fn contextual = { print (same 1) }
                       "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
                       "tag_local", "tag_named", "tag_packed", "tag_array",
                       "envelope", "event", "local_event", "other_tag", "distinct",
+                      "rows", "nested_items", "items",
                       "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
@@ -589,7 +593,7 @@ fn contextual = { print (same 1) }
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
         # Distinct syntax sites forward the same application on both sides.
-        for label, arg, value in (("applications", "T", "x.v"), ("wrapped", "(arr 1 bool)", "x.v[0]")):
+        for label, arg, value in (("applications", "T", "x.v"), ("wrapped", "(arr 1 T)", "x.v" + "[0]" * 18)):
             forwarders = "".join(f"type R{i} T = rec a R{i+1} {arg}, b R{i+1} {arg}\n"
                                  f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
             (tree / "probe.g").write_text(forwarders + f"type R18 T = rec v T\nfn f18 x T = print {value}\n"
