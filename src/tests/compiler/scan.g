@@ -61,12 +61,19 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot = {
-  use sys.compiler
-  var q = compiler.instance.Queue { }
-  let start = t.items.len
-  compiler.instance.check q t tree root b s
-  compiler.types.normalize t tree start
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, with_code bool = {
+  use sys.compiler.instance sys.compiler
+  var q = instance.Queue { }
+  instance.seed q t tree root s
+  if t.error.len != 0 then return
+  var sites = buffer instance.Call
+  instance.check q t tree b s sites
+  if t.error.len != 0 then return
+  var digests = buffer arr 32 byte
+  if with_code then {
+    let digest = compiler.code.digest digests q t tree sites[0..sites.len] fields
+    for c in digest { push out c }
+  }
   if t.error.len != 0 then return
   for d in s.definitions {
     let named = d.roles & compiler.resolve.PROGRAM != 0
@@ -81,6 +88,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     }
     push out 10
   }
+  var index = 0
   for f in q.functions {
     let d = tree.definitions[int f.member]
     for c in tree.input.source[d.name..d.end] { push out c }
@@ -94,6 +102,15 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
       var text = compiler.describe.Text { }
       compiler.describe.write text t tree t.items[int ty].plain
       for c in text.bytes { push out c }
+    }
+    if with_code then {
+      let hex = "0123456789abcdef"
+      push out 9
+      for c in digests[index] {
+        push out hex[int c / 16]
+        push out hex[int c % 16]
+      }
+      index = index + 1
     }
     push out 10
   }
@@ -141,6 +158,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var manifest = reach.Manifest { }
   var roots = buffer compiler.shape.Root
   var declared = buffer byte
+  let calls = op == 0xfffffffc || op == 0xfffffffb
   if op != 0xffffffff then {
     var order = buffer u32
     issue = reach.mark s bindings parser scope source args[0..args.len] order
@@ -150,17 +168,22 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     }
     var types = compiler.types.create s.definitions.len
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
-    let error = reach.read manifest tree (op == 0xfffffffc)
+    let error = reach.read manifest tree calls
     if error.len != 0 then {
       sendbytes (clone tx) error
       return
     }
     compiler.fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
     var fields = buffer u32
-    if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
-    if types.error.len == 0 then compiler.shape.collect types tree fields roots
     if types.error.len == 0 then {
-      if op == 0xfffffffc then instances declared types tree s.root bindings s else signatures declared types tree
+      let argument = compiler.boot.check types tree s.definitions[s.root].node
+      if types.error.len == 0 && op != 0xfffffffb then {
+        boot = compiler.boot.digest types tree fields argument
+        if types.error.len == 0 then compiler.shape.collect types tree fields roots
+      }
+    }
+    if types.error.len == 0 then {
+      if calls then instances declared types tree s.root bindings s fields (op == 0xfffffffb) else signatures declared types tree
     }
     compiler.types.validate types tree
     if types.error.len != 0 then {
@@ -169,7 +192,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     }
   }
   try send tx (copy header[0..4])
-  if op == 0xfffffffc then {
+  if calls then {
     sendbytes (clone tx) declared[0..declared.len]
     return
   }
@@ -307,7 +330,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

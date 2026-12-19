@@ -57,27 +57,47 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-fn digest t ref types.Table, s ref types.Source, fields ref buffer u32, root u32 -> arr 32 byte = {
+fn transferable kind types.Kind -> bool = {
+  match kind {
+    types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => return false
+    _ => return true
+  }
+}
+
+-- A parameterless entry has a Unit interface but no boot edge in
+-- its code hash. Expand only the interfaces requested by each graph.
+fn check t ref types.Table, s ref types.Source, root u32 -> u32 = {
   push t.items types.Type { }
   let argument = types.argument t s root
-  types.expand t s fields argument 1 types.Boot
-  if t.error.len != 0 then return arr 32 byte
-  let id = fields[0]
-  match t.items[int id].kind {
-    types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => {
-      types.fail t "a program needs a body, no result and at most one transferable argument"
-      return arr 32 byte
-    }
-    _ => { }
+  types.normalize t s 1
+  if t.error.len != 0 then return 0
+  let id = t.items[int argument].plain
+  if !transferable t.items[int id].kind then {
+    types.fail t "a program needs a body, no result and at most one transferable argument"
+    return 0
   }
+  id
+}
+
+fn digest t ref types.Table, s ref types.Source, fields ref buffer u32, id u32 -> arr 32 byte = {
+  types.expand t s fields id t.items.len types.Boot
+  if t.error.len != 0 then return arr 32 byte
   var g = hash.create t.items.len (fields.len - 1)
+  write g t s fields[0..fields.len]
+  if t.error.len != 0 then return arr 32 byte
+  let result, issue = hash.compute g id
+  if issue.len != 0 then types.fail t issue
+  result
+}
+
+fn write g ref hash.Graph, t ref types.Table, s ref types.Source, fields slice u32 = {
   for i in 1..t.items.len {
     let ty = t.items[i]
     if ty.first == 0 || ty.kind == types.Alias then continue
     hash.begin g (u32 i)
     hash.put g (byte ty.kind)
     match ty.kind {
-      types.Named => named g t s ty fields[0..fields.len]
+      types.Named => named g t s ty fields
       types.Function => {
         signature g t ty.a
         signature g t ty.b
@@ -91,8 +111,4 @@ fn digest t ref types.Table, s ref types.Source, fields ref buffer u32, root u32
     }
     hash.finish g (u32 i)
   }
-  if t.error.len != 0 then return arr 32 byte
-  let result, issue = hash.compute g id
-  if issue.len != 0 then types.fail t issue
-  result
 }

@@ -107,7 +107,7 @@ static int manifest(struct checker* ck) {
 }
 
 /* Instance numbers and discovery order are local to the checker. */
-static void instances(struct checker* ck) {
+static void instances(struct checker* ck, const struct hasher* h) {
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
         const struct gnode* node = &ck->gnodes[i];
         if (node->kind != G_FN)
@@ -118,12 +118,18 @@ static void instances(struct checker* ck) {
             char text[TYPE_STR_MAX];
             printf("\t%s", type_str(ck, node->bindings[j], text));
         }
+        if (h) {
+            const struct hnode* n = &h->nodes[DEFS_MAX + i];
+            putchar('\t');
+            for (unsigned j = 0; j < SHA256_SIZE; j++)
+                printf("%02x", n->unit ? n->hash[j] : 0);
+        }
         putchar('\n');
     }
     putchar(0);
 }
 
-static int pack(struct graph* g, const char* name, int calls) {
+static int pack(struct graph* g, const char* name, int calls, int hashes) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
         return 1;
@@ -135,8 +141,17 @@ static int pack(struct graph* g, const char* name, int calls) {
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
         return graph_end(g, 1);
-    if (calls)
-        instances(g->ck);
+    if (calls) {
+        struct hasher* h = (void*)g->passes;
+        uint8_t        code[SHA256_SIZE];
+        if (hashes
+            && (hash_code(h, g->ck, g->ck->root, code) != HASH_OK
+                || memcmp(code, g->ck->program_hash[g->ck->root], sizeof code)))
+            return graph_end(g, 1);
+        instances(g->ck, hashes ? h : NULL);
+        if (hashes && fwrite(code, 1, sizeof code, stdout) != sizeof code)
+            return graph_end(g, 1);
+    }
     uint8_t  boot[32];
     uint32_t type = type_plain(g->ck, program_arg(g->ck, g->ck->root));
     if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
@@ -156,7 +171,8 @@ static int pack(struct graph* g, const char* name, int calls) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3 && (argc != 4 || strcmp(argv[3], "--instances")))
+    int hashes = argc == 4 && !strcmp(argv[3], "--hashes");
+    if (!hashes && argc != 3 && (argc != 4 || strcmp(argv[3], "--instances")))
         return 2;
     static struct kv    store;
     static struct graph g;
@@ -166,8 +182,9 @@ int main(int argc, char** argv) {
     if (!work || !blocks || kv_open(&store, blocks, 1, 64, 1, 0))
         return 2;
     graph_attach(&g, &store, work, 1, &out, &err);
-    int status = graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
-              || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2], argc == 4);
+    int status =
+        graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
+        || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2], argc == 4, hashes);
     free(blocks);
     free(work);
     return status || fclose(stdout);

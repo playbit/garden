@@ -1497,6 +1497,14 @@ checked binary operands, including pin bytes, against the manifest.
 A sourceof operand adds no executable requirement. Keep the comparison by
 declaration until program hashes are available for deduplication. Block
 parameters and ownership remain separate work.
+
+For direct calls, compare the root code hash and the digest of every
+reachable function instance by declaration and bindings. Pass only the
+root source identity and pack to each guest. Include a comment edit under
+sourceof and a local rename. The former changes the code hash and the
+latter preserves it. This comparison currently covers scalar, sequence,
+optional and program parameters, locals, blocks, indexing and slicing.
+
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
