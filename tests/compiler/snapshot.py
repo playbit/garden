@@ -2083,6 +2083,18 @@ def bad_bindings(peer):
         packet = lex.unit(root, source, person, user, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
 
+    # The handle is 65 edges down, split across two legal declarations.
+    inner = b"\x01type A = " + b"opt " * 32 + b"cap Memory\n"
+    inner_group = group(member(b"A", inner))
+    outer = b"\x01type B = " + b"opt " * 33 + b"@A\n"
+    outer_group = group(member(b"B", outer, (b"A", digest(inner_group))))
+    helper = b"\x01fn take x @B = drop x\n"
+    callee = group(member(b"take", helper, (b"B", digest(outer_group))))
+    source = b"\x01fn main = @take None\n"
+    root = group(member(b"main", source, (b"take", digest(callee))))
+    packet = lex.unit(root, source, callee, helper, outer_group, outer, inner_group, inner)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "drop needs a handle")
+
     count = b"\x01type Count = int\n"
     quantity = group(member(b"Count", count))
     for kind in (b"ref", b"opt ref"):
@@ -2462,6 +2474,8 @@ fn main m cap Memory = { let data = map Bytes m; write data }"""),
 }"""),
                 ("drop_nested", """fn release x T = drop x
 fn main m cap Memory = release (Some m)"""),
+                ("drop_limit", "type A = " + "opt " * 32 + "cap Memory\ntype B = " + "opt " * 32
+                 + "A\nfn take x B = drop x\nfn main = take None"),
                 ("drop_program", "fn main p cap prog0 = drop p"),
                 ("lend_memory", "fn main m cap Memory = { let tx, _ = channel cap Memory; try send tx (lend m) }"),
                 ("typed_map", """fn main m cap Memory = {
@@ -3161,7 +3175,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
-                                     "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
+                                     "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",

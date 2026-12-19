@@ -1023,6 +1023,8 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
+-- Breadth first visits each type on its shortest path. A handle
+-- at depth 64 counts. Stop before expanding any deeper fields.
 fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return !objects
@@ -1034,7 +1036,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
   var seen = arr 1024 u64
   push work root
   var i = 0
+  var end = work.len
+  var depth = 0
   while i < work.len && t.error.len == 0 {
+    if i == end then {
+      depth = depth + 1
+      end = work.len
+    }
     let id = int work[i]
     i = i + 1
     let mask = u64 1 << u64 (id % 64)
@@ -1046,6 +1054,10 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
         if !objects then return true
       }
       types.Object => { if objects then return true }
+      _ => { }
+    }
+    if depth == 64 then continue
+    match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
       types.Tuple => types.signature t work lex.MAX x.a
       types.Named => {
