@@ -650,7 +650,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
             if depth == 0 then return types.Array
             return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
-          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" then return types.Bool else return types.scalar name
+          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" || lex.same name "sendraw" then return types.Bool else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
