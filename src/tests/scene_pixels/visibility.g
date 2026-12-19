@@ -1,23 +1,33 @@
--- A padded square outline resource as a client sends it to the scene.
-fn square g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts -> arr 32 byte = {
-  use std.outline std.scene.store
+-- A square alone or following a triangle in the same texture.
+fn square peers ref std.scene.host.PeerCaps, k int, pair bool -> arr 32 byte = {
+  use std.outline std.scene
   let mem = try memcreate 4096
   let bytes = try map mem
+  var first = 0
+  if pair then {
+    var triangle = outline.Path { }
+    assert outline.move triangle outline.Point { 0, 0 }
+    assert outline.line triangle outline.Point { 3, 0 }
+    assert outline.line triangle outline.Point { 0, 3 }
+    assert outline.close triangle
+    let lead = try outline.prepare triangle bytes 3
+    first = lead.end
+    store bytes 0 (u32 3)
+    store bytes 4 (u32 first)
+  }
   var path = outline.Path { }
   assert outline.move path outline.Point { 0, 0 }
   assert outline.line path outline.Point { 4, 0 }
   assert outline.line path outline.Point { 4, 4 }
   assert outline.line path outline.Point { 0, 4 }
   assert outline.close path
-  let made = try outline.prepare path bytes[0..1024] 0
+  let made = try outline.prepare path bytes[0..1024] first
+  if pair then store bytes 8 (u32 made.end)
   assert made.end <= outline.WIDTH
   let hash = sha256 bytes[0..1024]
-  let resource = store.Resource { kind = u32 std.scene.OutlineResource, w = u32 outline.WIDTH, h = 1, format = std.scene.FORMAT_RGBA8, size = 1024, hash = hash }
-  let admitted = store.admit 0 resource bytes[0..1024] true
-  assert admitted.i >= 0
-  var objects = arr 1 store.Objects
-  objects[0][admitted.i * store.SCENES] = Some std.paint.Mapped { mem, bytes }
-  store.sync g objects[0] fonts 0
+  let resource = scene.store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = 1, format = scene.FORMAT_RGBA8, size = 1024, hash = hash }
+  scene.host.hold peers k resource std.paint.Mapped { mem, bytes }
+  assert scene.store.resourceof k hash == 0
   hash
 }
 
@@ -42,6 +52,7 @@ fn check g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
   if kind >= 2 then {
     n.kind = scene.Outline
     n.resource = hash
+    n.rowfirst = 1
     n.color = WHITE
   }
   put n ""
@@ -72,17 +83,74 @@ fn check g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
   if narrow then same kind
 }
 
+-- Depart before upload, then reverse release order with an outstanding
+-- snapshot. Reuse the same entry for a different directory and texture.
+fn lifetime g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, peers ref std.scene.host.PeerCaps, hash arr 32 byte = {
+  use std.scene.store std.scene std.scene.host std.paint std.paint.sdr
+  store.clearnodes 0
+  var n = scene.Node { id = 1, kind = scene.Outline, resource = hash, rowfirst = 1, w = 24, h = 24, color = WHITE }
+  assert store.put 1 n "" 0 scene.NoReason == scene.BadResource
+  put n ""
+  n.rowfirst = 2
+  assert store.put 0 n "" 0 scene.NoReason == scene.BadSource
+  assert store.nodes[0].n.rowfirst == 1
+  let binding = store.groups[0][0].id
+  let _ = square peers 1 true
+  store.sync g peers.res fonts 1
+  assert store.groups[1][0].id == binding && !store.images[1].made
+  for k in 0..2 { if let _ = peers.res[k] then panic "outline mapping retained" }
+  place 67 1
+  store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } target.view
+  paint.part g target.view
+  assert sdr.capture g target expected[0..BYTES]
+  host.release peers 0 hash
+  assert host.clients[0].letgo == 1 && host.resourcecaps == 2
+  assert store.delete 0 1
+  host.shed peers 0
+  assert host.clients[0].held == 0 && host.resourcecaps == 1
+  host.release peers 1 hash
+  assert host.resourcecaps == 0 && !store.resources[0].used
+  let single = square peers 0 false
+  store.sync g peers.res fonts 0
+  assert store.retired[0].made && store.groups[0][0].id != binding
+  store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } target.view
+  paint.part g target.view
+  assert sdr.capture g target actual[0..BYTES]
+  same 67
+  n.resource = single
+  n.rowfirst = 1
+  assert store.put 0 n "" 0 scene.NoReason == scene.BadSource
+  n.rowfirst = 0
+  put n ""
+  place 68 1
+  store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } target.view
+  paint.part g target.view
+  assert sdr.capture g target actual[0..BYTES]
+  same 68
+  store.sync g peers.res fonts 1
+  assert !store.retired[0].made
+}
+
 fn main startup cap Mailbox = {
   use std.wgpu
   wgpu.run startup { g =>
-    use std.paint
+    use std.scene.host std.scene std.paint
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter
     paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
     let target = paint.sdr.target g (u32 W) (u32 H)
-    std.scene.store.make 0
     var fonts = paint.emoji.Fonts { }
-    let hash = square g fonts
+    scene.store.make 1
+    let tx, rx = channel host.Fwd
+    var peers = host.PeerCaps { fwdtx = tx }
+    drop rx
+    let hash = square (ref peers) 1 true
+    let _ = square (ref peers) 0 true
+    assert host.resourcecaps == 2 && scene.store.resourcesheld == 1
+    assert host.clients[0].held == 1024 && host.clients[1].held == 1024
+    host.release (ref peers) 1 hash
+    scene.store.sync g peers.res fonts 0
+    assert scene.store.images[0].made && !scene.store.images[1].made
     var white = arr 8 byte
     store white 0 WHITE
     let texture = paint.picture g 1 1 wgpu.FORMAT_RGBA16FLOAT white
@@ -91,6 +159,7 @@ fn main startup cap Mailbox = {
         for narrow in 0..2 { check g fonts target texture hash axis kind (narrow != 0) }
       }
     }
+    lifetime g fonts target (ref peers) hash
     paint.release g texture
     print "scene_pixels: clipped lists, textures and outlines matched the reference on both axes, including group opacity and fractional picking\n"
   }
