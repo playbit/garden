@@ -817,12 +817,12 @@ fn same_fields tree ref types.Source, left u32, right u32 -> bool = {
 fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Float || kind == types.F32
 
 -- An instance can use a type letter in a value such as buffer T.
+-- The code hash uses the signature position of a written
+-- letter even when two bindings have the same type.
 -- A printer letter in a type expression can stand for none even
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
--- The code hash uses the signature position of a written
--- letter even when two bindings have the same type.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   var targets = buffer types.Kind
   var top = 0
