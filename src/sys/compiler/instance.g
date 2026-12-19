@@ -1586,10 +1586,6 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- The old value determines the integer restriction, even
 -- when only the replacement binds T. Check both operands first.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
-  if tree.definitions[int fnc.member].unresolved then {
-    types.fail t "unresolved source name"
-    return
-  }
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -2632,6 +2628,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       continue
     }
     let f = q.functions[i]
+    if tree.definitions[int f.member].unresolved then {
+      types.fail t "unresolved source name"
+      return
+    }
     q.functions[i].first = sites.len
     let start_slot = q.used
     body q t tree f b s sites calls pins None

@@ -1353,11 +1353,17 @@ def bad_bindings(peer):
     reject("unresolved source name", entry, live, target, draft)
     tick = b"\x01const tick int = 1\n"
     unit = group(member(b"tick", tick))
-    draft = b"\x01fn draft = tick\n"
-    target = group(member(b"draft", draft))
     main = b"\x01fn main = {\n  let _ = 1@tick\n  let _ = sourceof @draft\n}\n"
-    entry = group(member(b"main", main, (b"draft", digest(target)), (b"tick", digest(unit))))
-    reject("expected an absolute source reference", entry, main, unit, tick, target, draft)
+    for name in (b"tick", b"tick.foo"):
+        draft = b"\x01fn draft = " + name + b"\n"
+        target = group(member(b"draft", draft))
+        entry = group(member(b"main", main, (b"draft", digest(target)), (b"tick", digest(unit))))
+        reject("expected an absolute source reference", entry, main, unit, tick, target, draft)
+    record = b"\x01type Job = rec x Missing\n"
+    job = group(member(b"Job", record))
+    main = b"\x01fn main x @Job = { }\n"
+    entry = group(member(b"main", main, (b"Job", digest(job))))
+    reject("unresolved source name", entry, main, job, record)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))

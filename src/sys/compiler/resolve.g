@@ -884,7 +884,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
     if sym.owner != 0 then {
       let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
       if decl.kind == parse.Function && decl.c == 0 && end == 0 then return 0
-      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !field && !intrinsic word then return sym.token + 1
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !intrinsic word then return sym.token + 1
     }
     if field then {
       for child in s.spaces {
