@@ -188,11 +188,12 @@ struct def {
 };
 
 enum bind_kind {
-    B_LET,    /* immutable: let, a block's parameter, a match or select binding, for, if let */
-    B_VAR,    /* mutable */
-    B_PARAM,  /* a function parameter: immutable; a fn-typed one is a block */
-    B_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
-    B_FIELD,  /* an opt field narrowed by if or assert: node = the condition's N_FIELD; no name */
+    B_LET,         /* immutable: let, a match or select binding, for, if let */
+    B_BLOCK_PARAM, /* a block literal's own parameter: signature only, never a graph node */
+    B_VAR,         /* mutable */
+    B_PARAM,       /* a function parameter: immutable; a fn-typed one is a block */
+    B_NARROW,      /* an opt narrowed by if or assert: node = the binding it narrows */
+    B_FIELD, /* an opt field narrowed by if or assert: node = the condition's N_FIELD; no name */
 };
 
 struct bind {
