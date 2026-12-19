@@ -65,9 +65,9 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
   trim seen
 }
 
--- One executable from the already verified source closure. A target
--- named by prog contributes a requirement. Its own edges matter here
--- only when an ordinary call reaches it too.
+-- The first walk includes child programs in the order their names
+-- occur. The executable walk stops at each prog operand. A child's
+-- edges matter there only when an ordinary call reaches it too.
 -- A generic or block-taking function can be reached implicitly
 -- without a checked body. Its names are live, but calls and binary
 -- pins in it take effect only when an instance is needed.
@@ -77,7 +77,6 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
   var chain = buffer resolve.Cursor
   var seen = buffer Seen
   var named = false
-  var ordinary = false
   for i in 0..s.definitions.len {
     s.definitions[i].roles = 0
     s.definitions[i].mark = 0
@@ -103,13 +102,14 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
       if e.roles & (resolve.CONDITIONAL | resolve.NESTED_PROGRAM) != 0 then {
         if e.roles & resolve.NESTED_PROGRAM != 0 && p.nodes[int s.definitions[int e.target].node].kind == parse.Function then named = true
-        ordinary = true
         if !separate then roles = roles | resolve.LIVE
       }
       if roles & resolve.PROGRAM != 0 then {
         let target = p.nodes[int s.definitions[int e.target].node]
-        if target.kind == parse.Function then named = true else if !active then {
-          ordinary = true
+        if target.kind == parse.Function then {
+          named = true
+          if !separate then roles = roles | resolve.LIVE
+        } else if !active then {
           roles = if separate then roles & resolve.LIVE else resolve.LIVE
         }
       }
@@ -118,23 +118,53 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       s.definitions[int e.target].roles = old | roles
     }
   }
-  return named && ordinary
+  return named
 }
 
 -- An unchecked prog operand that is not a function has only an
 -- ordinary source edge. When a named child requires a separate
 -- executable walk, prog never contributes an ordinary edge.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument -> buffer u32 = {
-  var queue = buffer u32
-  if walk s b p r input args false queue then {
-    var executable = buffer u32
-    let _ = walk s b p r input args true executable
-    queue = executable
+-- C folds each syntax site once before separating child programs.
+-- Each source digest occupies four of the 65536 constant words.
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, queue ref buffer u32, executable ref buffer u32 -> str = {
+  let separate = walk s b p r input args false queue
+  var sources = u32 0
+  var fields = 0
+  for d in s.definitions {
+    if d.roles & resolve.LIVE == 0 then continue
+    sources = sources + d.sources
+    let decl = p.nodes[int d.node]
+    if decl.kind != parse.Constant then continue
+    let ty = p.nodes[int decl.a]
+    if ty.kind != parse.NamedType then continue
+    let token = r.refs[int ty.token]
+    if token == 0 || token >= 0x80000000 then continue
+    let owner = types.member s.definitions[0..s.definitions.len] (token - 1)
+    let def = p.nodes[int s.definitions[owner].node]
+    if def.kind != parse.Type then continue
+    let rec_type = p.nodes[int def.a]
+    if rec_type.kind != parse.Record then continue
+    var id = rec_type.a
+    while id != 0 {
+      fields = fields + 1
+      if fields > 65536 then return "too many record constant fields"
+      id = p.nodes[int id].next
+    }
+  }
+  if sources > 16384 then return "sourceof exceeds shared constant field space"
+  if fields > 65536 - 4 * int sources then return "too many slots for record constants and sourceof"
+  if separate then {
+    if r.with_children then {
+      let _ = walk s b p r input args true executable
+    } else {
+      trim queue
+      let _ = walk s b p r input args true queue
+    }
   }
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }
-  queue
+  ""
 }
 
 type Manifest = rec assets buffer 60 arr 32 byte, pins buffer arr 32 byte
@@ -175,12 +205,14 @@ fn pin text str -> opt arr 32 byte = {
 
 -- Distinct blobs share a slot only when their full digests match.
 -- Keep one binary pin per named constant until code hashes are known.
-fn read m ref Manifest, s ref types.Source -> str = {
+-- sourceof consumes four of the 65536 shared constant words per
+-- syntax site, once even when the body has several instances.
+fn read m ref Manifest, s ref types.Source, typed bool -> str = {
   for d in s.definitions {
     if d.roles == 0 then continue
     let decl = s.nodes[int d.node]
-    if d.roles & resolve.PROGRAM != 0 && (decl.kind != parse.Function || decl.c == 0) then return "prog needs a function"
-    if d.roles & resolve.BINARY != 0 && decl.kind != parse.Constant then return "binary needs a constant"
+    if !typed && d.roles & resolve.PROGRAM != 0 && (decl.kind != parse.Function || decl.c == 0) then return "prog needs a function"
+    if !typed && d.roles & resolve.BINARY != 0 && decl.kind != parse.Constant then return "binary needs a constant"
     if decl.kind != parse.Constant then continue
     let expr = s.nodes[int decl.b]
     if expr.kind == parse.Blob then {
@@ -188,7 +220,7 @@ fn read m ref Manifest, s ref types.Source -> str = {
       let digest = try std.base58.decode32 text[1..text.len - 1]
       if !asset m digest then return "more than 60 assets"
     }
-    if d.roles & resolve.BINARY != 0 then {
+    if !typed && d.roles & resolve.BINARY != 0 then {
       if expr.kind != parse.String then return "expected a binary digest"
       if let digest = pin (types.spelling s expr) then push m.pins digest else return "invalid binary digest"
     }

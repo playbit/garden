@@ -176,12 +176,11 @@ fn main = {
             garden("halt")
             boot("prog0=/garden/" + str(kid.relative_to(ROOT)))
             ran("load", parent)
-            # Prior occupants' EXITED notices can arrive after START for a reused slot.
             # Observe the guest launch itself, from its named start until that slot's next exit.
             console = BUILD / (instance + ".console")
             offset = console.stat().st_size
             garden("load", churn)
-            started = garden("start", binary, "during-exits")
+            started = ran("start", binary, "during-exits", expect=1)
             cell = re.search(r"^garden: cell (\d+) runs during-exits,", started, re.M)
             assert cell, started
             slot = cell[1]

@@ -31,6 +31,7 @@ type Definition = rec
   position u16,
   first_call u32,
   end_call u32,
+  sources u32,
   roles byte,
   deferred bool,
   first_arg u32,

@@ -1,6 +1,6 @@
 -- The type bytes are the checked hash encoding. Alias and List are
 -- internal. Named types retain the declaration and argument list.
-type Kind = enum#byte Invalid#0 | Unit#1 | Never#2 | Int#3 | Byte#4 | Float#5 | Bool#6 | I8#7 | I16#8 | I32#9 | U16#10 | U32#11 | U64#12 | F32#13 | Cell#14 | Named#15 | Fixed#16 | Array#17 | Bound#18 | Buffer#19 | View#20 | Ref#21 | Link#22 | Optional#23 | Packed#24 | Send#25 | Receive#26 | Task#27 | Cap#28 | Function#29 | Tuple#30 | Range#31 | Variable#32 | Prog#33 | Slice#34 | Object#35 | Opened#36 | Program#37 | Alias#38 | List#39
+type Kind = enum#byte Invalid#0 | Unit#1 | Never#2 | Int#3 | Byte#4 | Float#5 | Bool#6 | I8#7 | I16#8 | I32#9 | U16#10 | U32#11 | U64#12 | F32#13 | Cell#14 | Named#15 | Fixed#16 | Array#17 | Bound#18 | Buffer#19 | View#20 | Ref#21 | Link#22 | Optional#23 | Packed#24 | Send#25 | Receive#26 | Task#27 | Cap#28 | Function#29 | Tuple#30 | Range#31 | Variable#32 | Prog#33 | Slice#34 | Object#35 | Opened#36 | Program#37 | Alias#38 | List#39 | Unbound#40
 
 type Source = rec
   input parse.Input,
@@ -11,6 +11,8 @@ type Source = rec
 
 type Type = rec
   kind Kind,
+  variable bool,
+  zero_height byte,
   a u32,
   b u32,
   next u32,
@@ -23,6 +25,10 @@ type Table = rec
   values view fold.Entry in memory,
   buckets arr 4096 u32,
   error buffer 128 byte,
+  variables buffer 8 u32,
+  pattern bool,
+  letters arr 26 u32,
+  pending u16,
   items buffer Type
 
 fn create count int -> Table = {
@@ -49,7 +55,12 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
     return 0
   }
   id = u32 t.items.len
-  push t.items Type { kind = kind, a = a, b = b, next = t.buckets[slot] }
+  var generic = kind == Variable
+  if kind == Named || kind == Alias then generic = t.items[int b].variable else if kind != Cap && kind != Variable then {
+    generic = t.items[int a].variable
+    if kind == List || kind == Function then generic = generic || t.items[int b].variable
+  }
+  push t.items Type { kind = kind, variable = generic, a = a, b = b, next = t.buckets[slot] }
   t.buckets[slot] = id
   id
 }
@@ -134,6 +145,8 @@ fn list_of t ref Table, args slice u32 -> u32 = {
   list
 }
 
+-- Reading an alias can name a record whose fields are still
+-- deferred. A signature needs only its name and type arguments.
 fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
   let n = s.nodes[int frame.node]
   let target = s.refs[int n.token]
@@ -158,11 +171,54 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  if t.values[index].state != fold.VISITED then fold.require t s def 0
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
+  if !nominal && t.values[index].state != fold.VISITED then fold.require t s def 0
   intern t (if nominal then Named else Alias) def list
+}
+
+-- In an expression, arr 3 (Pair int byte) is a call. Read the
+-- same types as in a declaration, keeping the expression nodes
+-- for the caller. A generic argument occupies exactly one atom.
+fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root bool -> parse.Node = {
+  let atom = s.nodes[int frame.node]
+  let call = atom.kind == parse.Call
+  if call then frame.node = atom.a
+  var n = s.nodes[int frame.node]
+  let word = spelling s n
+  if n.kind != parse.Name || word.len == 0 then {
+    fail t "expected a type"
+    return n
+  }
+  if !argument && !root && atom.next != 0 && (call || !parse.constructor word) then fail t "extra type operand"
+  if lex.upper word[0] then {
+    n.kind = parse.NamedType
+    n.b = if call then atom.b else u32 0
+    return n
+  }
+  if s.refs[int n.token] != 0 || n.a != 0 then fail t "expected a type word"
+  if parse.primitive word && !call then {
+    n.kind = parse.Primitive
+    return n
+  }
+  if !parse.constructor word || argument && !call || call && !argument && !root then {
+    fail t "expected a type constructor"
+    return n
+  }
+  n.kind = parse.Constructor
+  n.a = if call then atom.b else atom.next
+  if n.a == 0 then fail t "missing element type"
+  if lex.same word "arr" || lex.same word "buffer" then {
+    let operand = s.nodes[int n.a]
+    let i = fold.declaration s operand
+    if operand.kind == parse.Integer || operand.kind == parse.Name && i >= 0 && s.nodes[int s.definitions[i].node].kind == parse.Constant then {
+      n.kind = parse.Fixed
+      n.b = operand.next
+      if n.b == 0 then fail t "missing element type"
+    }
+  }
+  n
 }
 
 -- Each pending syntax node waits for its element or type arguments.
@@ -176,9 +232,13 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
   var result = u32 0
   while t.error.len == 0 {
     if id != 0 then {
-      let n = s.nodes[int id]
-      let word = spelling s n
       var f = Frame { node = id }
+      var n = s.nodes[int id]
+      if n.kind == parse.Name || n.kind == parse.Call then {
+        n = word_node t s f (depth != 0 && frames[depth - 1].kind == Named) (depth == 0)
+        if t.error.len != 0 then return 0
+      }
+      let word = spelling s n
       id = 0
       match n.kind {
         parse.Primitive => {
@@ -192,23 +252,40 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.NamedType => {
           let slot = s.refs[int n.token]
-          if slot >= 0x80000000 then {
+          if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
+            if t.pattern then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
+              result = t.letters[int word[0] - 65]
+              if result == 0 then fail t "unbound type"
+            } else fail t "unbound type"
+          } else if slot >= 0x80000000 then {
             var list = bindings
             var i = slot & 0x7fffffff
             while i > 1 && list != 0 {
               i = i - 1
               list = t.items[int list].b
             }
-            if list == 0 || n.b != 0 then fail t "unbound type parameter" else result = t.items[int list].a
+            if list == 0 || n.b != 0 then fail t "unbound type parameter" else {
+              result = t.items[int list].a
+              if t.items[int result].kind == Unbound then fail t "unbound type argument"
+            }
           } else if n.b == 0 then result = named t s f else {
             f.kind = Named
             f.child = n.b
           }
         }
         parse.Constructor => {
-          let arg = s.nodes[int n.a]
+          var arg = s.nodes[int n.a]
           if lex.same word "cap" then {
             let name = spelling s arg
+            if arg.kind == parse.Name then {
+              if arg.a != 0 || !lex.same name "prog" && arg.next != 0 then fail t "invalid capability operand"
+              arg.kind = parse.NamedType
+              if lex.same name "prog" then {
+                arg.kind = parse.Constructor
+                arg.a = arg.next
+                if arg.a == 0 then fail t "missing program argument type"
+              } else if lex.same name "prog0" then arg.kind = parse.Primitive
+            }
             if arg.kind == parse.Constructor && lex.same name "prog" then {
               f.kind = Program
               f.child = arg.a
@@ -233,7 +310,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          f.size = fold.count t s n.a 1
+          f.size = fold.count t s n.a (if t.pattern then 0 else 1)
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -281,6 +358,8 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
+    } else if f.kind == Packed && t.items[int result].kind == Named then {
+      result = packed_type t s result
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -291,6 +370,101 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
 -- The root occupies slot zero and is not an edge.
 fn append_field t ref Table, values ref buffer u32, limit int, ty u32 = {
   if values.len > limit then fail t "too many field references" else push values ty
+}
+
+fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
+  var params = buffer 8 u32
+  var arg = decl.b
+  while arg != 0 {
+    let ty = intern t Variable (u32 params.len) 0
+    push params ty
+    arg = s.nodes[int arg].next
+  }
+  list_of t params[0..params.len]
+}
+
+-- Validate the declaration pattern even for omitted fields and
+-- variants never selected by a constructor.
+fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool = {
+  var id = head
+  while id != 0 && t.error.len == 0 {
+    let f = s.nodes[int id]
+    let name = spelling s f
+    let start = t.items.len
+    let ty = read t s f.a bindings
+    normalize t s start
+    if t.error.len != 0 then return
+    var owner = u32 0
+    let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
+    var other = head
+    while other != id {
+      let field = s.nodes[int other]
+      if lex.same (spelling s field) name then {
+        fail t "duplicate field name"
+        return
+      }
+      if f.b != 0 && lex.same (spelling s field) root then owner = other
+      other = field.next
+    }
+    if f.b != 0 then {
+      if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
+        fail t "in needs a view rooted in an earlier Memory field"
+        return
+      }
+      let handle = read t s s.nodes[int owner].a bindings
+      let cap_type = t.items[int t.items[int handle].plain]
+      if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
+        fail t "in needs a view rooted in an earlier Memory field"
+        return
+      }
+    }
+    id = f.next
+  }
+}
+
+fn check_nominal t ref Table, s ref Source, decl parse.Node = {
+  let body = s.nodes[int decl.a]
+  let bindings = parameters t s decl
+  if body.kind == parse.Record then {
+    check_fields t s body.a bindings true
+    return
+  }
+  var v = body.a
+  var tags = arr 256 u64
+  var variants = 0
+  while v != 0 && t.error.len == 0 {
+    if variants == 256 then {
+      fail t "more than 256 variants"
+      return
+    }
+    if body.b != 0 then {
+      let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+      if !valid then {
+        fail t "invalid enum tag"
+        return
+      }
+      for i in 0..variants {
+        if tags[i] == tag then {
+          fail t "duplicate enum tag"
+          return
+        }
+      }
+      tags[variants] = tag
+    }
+    variants = variants + 1
+    check_fields t s s.nodes[int v].a bindings false
+    v = s.nodes[int v].next
+  }
+}
+
+-- Reading a pattern can demand more declarations. Drain the first-use
+-- list iteratively so recursive record types never recurse in the checker.
+fn validate t ref Table, s ref Source = {
+  while t.pending != 0 && t.error.len == 0 {
+    let i = int t.pending - 1
+    t.pending = t.values[i].next
+    check_nominal t s s.nodes[int s.definitions[i].node]
+  }
 }
 
 fn fields t ref Table, s ref Source, values ref buffer u32, limit int, head u32, bindings u32 = {
@@ -335,32 +509,13 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
     let first = values.len
     match x.kind {
       Named => {
+        let index = member s.definitions s.nodes[int x.a].token
+        if t.values[index].state != fold.VISITED then fold.require t s x.a 0
         let before = t.items.len
         let body = s.nodes[int s.nodes[int x.a].a]
         if body.kind == parse.Record then fields t s values limit body.a x.b else {
           var v = body.a
-          var tags = arr 256 u64
-          var variants = 0
           while v != 0 && t.error.len == 0 {
-            if variants == 256 then {
-              fail t "more than 256 variants"
-              return
-            }
-            if body.b != 0 then {
-              let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
-              if !valid then {
-                fail t "invalid enum tag"
-                return
-              }
-              for i in 0..variants {
-                if tags[i] == tag then {
-                  fail t "duplicate enum tag"
-                  return
-                }
-              }
-              tags[variants] = tag
-            }
-            variants = variants + 1
             fields t s values limit s.nodes[int v].a x.b
             v = s.nodes[int v].next
           }
@@ -406,10 +561,6 @@ fn normalize t ref Table, s ref Source, start int = {
     let x = t.items[i]
     if x.kind == Alias then {
       let body = s.nodes[int x.a].a
-      if s.nodes[int body].kind == parse.NamedType then {
-        fail t "a named type is no second name"
-        return
-      }
       let value = read t s body x.b
       t.items[i].first = value
     }
@@ -424,7 +575,7 @@ fn normalize t ref Table, s ref Source, start int = {
     loop {
       let x = t.items[int id]
       t.items[int id].plain = 0xffffffff
-      let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap then u32 0 else x.a
+      let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap || x.kind == Variable then u32 0 else x.a
       let right = if x.kind == Named || x.kind == List || x.kind == Function then x.b else u32 0
       let a = t.items[int left].plain
       let b = t.items[int right].plain
@@ -463,4 +614,75 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
   if d.a == 0 then return intern t Unit 0 0
   let ty = s.nodes[int d.a].a
   read t s ty 0
+}
+
+-- Variables are numbered by their first occurrence in the signature.
+-- Untyped parameters introduce a variable named for that parameter.
+fn variable t ref Table, s ref Source, token u32 -> u32 = {
+  let word = parse.spelling s.input (int token)
+  for i in 0..t.variables.len {
+    if lex.same word (parse.spelling s.input (int t.variables[i])) then return intern t Variable (u32 i) 0
+  }
+  if t.variables.len == 8 then {
+    fail t "more than 8 type variables"
+    return 0
+  }
+  let index = u32 t.variables.len
+  push t.variables token
+  intern t Variable index 0
+}
+
+fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
+  trim t.variables
+  var inputs = buffer 32 u32
+  var outputs = buffer 32 u32
+  var id = decl.a
+  while id != 0 && t.error.len == 0 {
+    if inputs.len == 32 then {
+      fail t "more than 32 parameters"
+      return 0
+    }
+    let param = s.nodes[int id]
+    let name = spelling s param
+    var prev = decl.a
+    while prev != id {
+      let other = s.nodes[int prev]
+      if lex.same name (spelling s other) then {
+        fail t "duplicate parameter"
+        return 0
+      }
+      prev = other.next
+    }
+    let ty = if param.a == 0 then variable t s param.token else read t s param.a 0
+    push inputs ty
+    id = param.next
+  }
+  id = decl.b
+  while id != 0 && t.error.len == 0 {
+    if outputs.len == 32 then {
+      fail t "more than 32 results"
+      return 0
+    }
+    let ty = read t s id 0
+    push outputs ty
+    id = s.nodes[int id].next
+  }
+  let params = list_of t inputs[0..inputs.len]
+  let results = list_of t outputs[0..outputs.len]
+  intern t Function params results
+}
+
+fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
+  let start = t.items.len
+  t.pattern = true
+  let sig = pattern_type t s decl
+  t.pattern = false
+  normalize t s start
+  sig
+}
+
+fn function t ref Table, s ref Source, decl parse.Node -> u32 = {
+  let sig = declared t s decl
+  if t.error.len != 0 then return 0
+  t.items[int sig].plain
 }

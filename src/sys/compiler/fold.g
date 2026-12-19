@@ -2,13 +2,19 @@
 -- an unsigned magnitude so both -2^63 and 2^64-1 fit without a cast.
 type Integer = rec magnitude u64, negative u32
 
-const NEW u32 = 0
-const EVALUATING u32 = 1
-const FOLDED u32 = 2
-const VISITED u32 = 3
-const SIGNATURE u32 = 4
+const NEW u16 = 0
+const EVALUATING u16 = 1
+const FOLDED u16 = 2
+const VISITED u16 = 3
+const SIGNATURE u16 = 4
 
-type Entry = rec magnitude u64, negative u32, state u32
+-- The snapshot holds at most 65535 definitions. A one-based link for
+-- pending declarations keeps each mapped entry at 16 bytes.
+type Entry = rec
+  magnitude u64,
+  negative u32,
+  state u16,
+  next u16
 
 fn maximum kind types.Kind -> u64 = match kind {
   types.Byte => 255
@@ -84,6 +90,33 @@ fn declaration s ref types.Source, n parse.Node -> int = {
   types.member s.definitions (ref_token - 1)
 }
 
+-- A scalar used by a count can be reached before its declaration.
+-- Check the same restrictions on named types on either path.
+fn check_alias t ref types.Table, s ref types.Source, d parse.Node, body parse.Node = {
+  if d.b != 0 then {
+    types.fail t "a named type takes no parameters"
+    return
+  }
+  if body.kind == parse.NamedType then {
+    types.fail t "a named type is no second name"
+    return
+  }
+  if body.kind != parse.Constructor || !lex.same (types.spelling s body) "point" then return
+  let span = s.nodes[int body.a]
+  if span.kind == parse.NamedType && span.b == 0 then {
+    let index = declaration s span
+    if index >= 0 then {
+      let def = s.nodes[int s.definitions[index].node]
+      let base = s.nodes[int def.a]
+      if def.kind == parse.Type && def.b == 0 && base.kind == parse.Primitive then {
+        let k = types.scalar (types.spelling s base)
+        if maximum k != 0 || k == types.F32 || k == types.Float then return
+      }
+    }
+  }
+  types.fail t "a point needs a named numeric span"
+}
+
 -- An integer point has the scalar representation of its named span.
 fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -> types.Kind = {
   var n = s.nodes[int ty]
@@ -93,14 +126,17 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
     if index < 0 then return types.Invalid
     let d = s.nodes[int s.definitions[index].node]
     if d.kind != parse.Type then return types.Invalid
+    n = s.nodes[int d.a]
+    if n.kind == parse.Record || n.kind == parse.Enumeration then return types.Invalid
     if t.values[index].state == NEW then {
+      check_alias t s d n
+      if t.error.len != 0 then return types.Invalid
       if active + level >= 64 then {
         types.fail t "definitions nest deeper than 64"
         return types.Invalid
       }
       t.values[index].state = VISITED
     }
-    n = s.nodes[int d.a]
     if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then {
       if unit then {
         types.fail t "a point is not a unit"
@@ -169,6 +205,8 @@ type Frame = rec
 -- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
+-- A lowercase constant can only follow a number. Check its use
+-- before reusing a value folded at another site.
 fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
   var stack = buffer Frame
   var depth = 0
@@ -201,6 +239,13 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
         parse.Name | parse.Constant => {
+          if n.kind == parse.Name && s.input.tokens[int n.token].kind != lex.Upper then {
+            let parent = if depth == 0 then parse.Node { } else s.nodes[int stack[depth - 1].id]
+            if parent.kind != parse.Integer && parent.kind != parse.Decimal || parent.a != frame.id then {
+              types.fail t "a unit must follow a number"
+              return 0
+            }
+          }
           let index = if n.kind == parse.Constant then types.member s.definitions n.token else declaration s n
           if index < 0 then {
             types.fail t "expected an integer constant"
@@ -250,7 +295,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
         return 0
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, 0 }
       kind = frame.kind
       continue
     }
@@ -330,7 +375,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          t.values[types.member s.definitions n.token].state = VISITED
+          let index = types.member s.definitions n.token
+          if nominal then {
+            t.values[index].next = t.pending
+            t.pending = u16 (index + 1)
+          } else check_alias t s n body
+          t.values[index].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
@@ -487,6 +537,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         while end > int parent.first_call && int sites[end - 1].after == i {
           end = end - 1
           let call = sites[end]
+          if call.program && !r.with_children then continue
           var target = call.target
           if call.expression != 0 then {
             if !trace path bodies[0..bodies.len] sites args caller call.target then continue

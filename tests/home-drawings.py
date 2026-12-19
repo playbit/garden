@@ -349,6 +349,68 @@ def defaults(out):
     print("New drawings followed the tested default across restart and retained their programs after revert")
 
 
+def review_existing(out, capture):
+    # Start with the tested pen available, Original still the default.
+    close_drawing()
+    name("New Drawing", "Alder")
+    wait('"Radius 3"')
+    stroke((120, 160), (230, 214))
+    original = capture("alder")
+    close_drawing()
+    name("New Drawing", "Aspen")
+    wait('"Radius 3"')
+    close_drawing()
+    name("New Drawing", "Ash")
+    wait('"Radius 3"')
+    live = canvases()
+    click("Drawing")
+    click("Programs and Defaults...")
+    click("Pen width", first=True)
+    click("Review Existing Drawings...")
+    wait('"Open · Close first"')
+    click("Ash")
+    wait('"Update Drawings"')
+    click("Alder")
+    wait('"Update 1 Drawing"')
+    click("Cancel")
+    click("Review Existing Drawings...")
+    wait('"Update Drawings"')
+    click("Alder")
+    click("Aspen")
+    garden("shot", "-f", out / "review-drawings.png")
+    click("Update 2 Drawings")
+    wait('"Updated 2 of 2 selected."', timeout=155)
+    assert canvases() == live
+    click("Done")
+    click("Window")
+    click("Ash")
+    close_drawing()
+    open_drawing("Alder")
+    wait('"Radius 5"')
+    assert capture("alder-updated") == original
+    stroke((278, 300), (312, 360))
+    latest = capture("alder-edited")
+    assert latest != original
+    close_drawing()
+    click("Sketch", first=True)
+    click("Revert...", first=True)
+    wait("Revert this drawing to Original")
+    click("Revert Drawing")
+    wait('"Updated 1 of 1 selected."', timeout=155)
+    click("Done")
+    open_drawing("Alder")
+    wait('"Radius 3"')
+    assert capture("alder-reverted") == latest
+    close_drawing()
+    open_drawing("Aspen")
+    wait('"Radius 5"')
+    close_drawing()
+    name("New Drawing", "Fern")
+    wait('"Radius 3"')
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    print("Reviewed closed drawings independently, kept the live view, latest strokes and default")
+
+
 def canvases():
     pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image'
     return [tuple(map(int, m)) for m in re.findall(pattern, wait(pattern).string)]
@@ -728,6 +790,7 @@ def run(out, tree, origin):
     assert canvases() == live
     adopt(out, capture)
     defaults(out)
+    review_existing(out, capture)
     print("Home checked one program for four drawings and observed its removal")
     print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")

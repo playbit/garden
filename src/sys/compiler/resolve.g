@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22
 
 type Task = rec op Op, id u32
 
@@ -11,15 +11,18 @@ type Cursor = rec
   parameter u32,
   next u32
 
+const LOCALS int = 4096
+
 type Scope = rec
   memory cap Memory,
   refs view u32 in memory,
-  locals arr 4096 u32,
-  values arr 4096 u32,
+  locals arr LOCALS u32,
+  values arr LOCALS u32,
   count int,
   top int,
   current u32,
   operand Op,
+  with_children bool,
   reached int,
   used int,
   parameter u32,
@@ -59,6 +62,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   var role = match op {
     SourceOperand => byte 0
     ProgramOperand => PROGRAM
+    Selected => CONDITIONAL
     BinaryOperand => BINARY | LIVE
     Head => CALLED | LIVE
     _ => LIVE
@@ -91,11 +95,18 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
   reach r s sym.owner Visit
 }
 
-fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
-  var n = p.nodes[int id]
+fn signed_atom nodes slice parse.Node, input ref parse.Input, id u32 -> parse.Node, bool = {
+  var n = nodes[int id]
+  var negative = false
   while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
-    n = p.nodes[int n.a]
+    negative = !negative
+    n = nodes[int n.a]
   }
+  return n, negative
+}
+
+fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
+  let n, _ = signed_atom nodes input id
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 
@@ -170,10 +181,14 @@ fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
+-- A returning arm supplies no value. Follow the other arm,
+-- including through nested blocks, before selecting a printer.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
   r.origin = 0
   var selectors = arr 64 u32
+  var alternatives = buffer u32
+  var pending = 0
   var remaining = chain.len
   var params = u32 0
   var actual = u32 0
@@ -200,7 +215,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
-        id = if n.kind == parse.Binary && literal p input n.a && !literal p input n.b then n.b else n.a
+        id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
       }
       parse.Call => {
         let head = p.nodes[int n.a]
@@ -304,7 +319,20 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           id = if n.kind == parse.Fixed then n.b else n.a
         }
       }
-      parse.If | parse.IfLet | parse.Match | parse.Arm => id = n.b
+      parse.If | parse.IfLet => {
+        if n.c == 0 then return types.Invalid
+        let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
+        let other = if reverse then n.b else n.c
+        if pending == alternatives.len then push alternatives other else alternatives[pending] = other
+        pending = pending + 1
+        id = if reverse then n.c else n.b
+      }
+      parse.Return => {
+        if pending == 0 then return types.Never
+        pending = pending - 1
+        id = alternatives[pending]
+      }
+      parse.Match | parse.Arm => id = n.b
       parse.Block => {
         id = n.b
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
@@ -315,12 +343,25 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   types.Invalid
 }
 
+-- Both the implicit source edges and the code hash visit the
+-- prelude in this order, independent of which arguments are printed.
+const PRINTERS int = 6
+
+fn printer_name index int -> str = match index {
+  0 => "printbytes"
+  1 => "printint"
+  2 => "printuint"
+  3 => "printfloat"
+  4 => "printbool"
+  _ => "printflush"
+}
+
 fn printer kind types.Kind -> str = match kind {
   types.Int | types.I8 | types.I16 | types.I32 => "printint"
   types.Byte | types.U16 | types.U32 | types.U64 => "printuint"
   types.Float | types.F32 => "printfloat"
   types.Bool => "printbool"
-  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View => "printbytes"
+  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View | types.Never => "printbytes"
   _ => ""
 }
 
@@ -333,8 +374,18 @@ fn origin r ref Scope, kind types.Kind -> u64 = {
 }
 
 -- Later literals take their context from the first binding of T.
+-- Only the whole-program check queues a named child's body. The
+-- signature is required at first use, the body at this exact site.
 fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node = {
-  let member = declaration b s p input p.nodes[int call.a]
+  let head = p.nodes[int call.a]
+  if r.with_children && (call.flags == 1 || head.kind == parse.Name && r.refs[int head.token] == 0 && lex.same (parse.spelling input (int head.token)) "prog") then {
+    let owner = declaration b s p input p.nodes[int call.b]
+    if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Function then {
+      push sites bind.Call { target = owner - 1, after = u32 r.used, program = true }
+    }
+    return
+  }
+  let member = declaration b s p input head
   if member == 0 then return
   let f = p.nodes[int s.definitions[int member - 1].node]
   if f.kind != parse.Function then return
@@ -360,7 +411,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
     param = p.nodes[int param].next
     arg = p.nodes[int arg].next
   }
-  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0 }
+  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0, false }
 }
 
 fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindings, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 = {
@@ -443,6 +494,8 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- Stop at the declaration so the remaining selectors stay fields.
 -- Keep the initializer at the use. Its scope slot can be reused
 -- as soon as the enclosing block has ended.
+-- A qualified name may end before the last selector. In
+-- prog @draft.foo the base is live but does not name a child.
 fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
@@ -459,7 +512,12 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
         let d = s.definitions[int sym.owner - 1]
         let decl = p.nodes[int d.node]
         if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then return "unresolved absolute reference"
-        reach r s sym.owner op
+        let selected = field && input.tokens[i + 1].kind == lex.Dot
+        reach r s sym.owner (if selected && op == ProgramOperand then Selected else op)
+        if op == SourceOperand && !selected && sym.token == decl.token && (decl.kind == parse.Type || decl.kind == parse.Function && decl.c != 0) then {
+          let caller = int r.current - 1
+          s.definitions[caller].sources = s.definitions[caller].sources + 1
+        }
         r.refs[i] = sym.token + 1
         return ""
       }
@@ -477,14 +535,7 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
   }
   if !intrinsic word then return "unresolved source name"
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
-  if lex.same word "print" then {
-    implicit r b s input "printbytes"
-    implicit r b s input "printint"
-    implicit r b s input "printuint"
-    implicit r b s input "printfloat"
-    implicit r b s input "printbool"
-    implicit r b s input "printflush"
-  }
+  if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
 }
@@ -792,6 +843,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
           let target = if owner == 0 then u32 0 else s.definitions[int owner - 1].node
           let decl = p.nodes[int target]
           let named = decl.kind == parse.Function && decl.c != 0
+          if named && r.with_children && r.operand == Visit then push_task r Actuals id
           push_task r (if named then ProgramOperand else Visit) n.b
         } else {
           let head = p.nodes[int n.a]

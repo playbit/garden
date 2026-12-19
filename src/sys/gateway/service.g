@@ -21,6 +21,7 @@ type State = rec
   transfer opt Mapped,
   listing ReplyMemory,
   answers ReplyMemory,
+  notified bool,
   sentInit bool,
   sentSource bool
 
@@ -57,6 +58,9 @@ const INIT_RESUME u32 = 14
 const INIT_RETIRE u32 = 15
 const INIT_STAGE_SOURCE u32 = 16
 const INIT_CHOOSE u32 = 17
+const INIT_COMPLETIONS u32 = 18
+const INIT_FORGET u32 = 19
+const COMPLETED u32 = 129
 const HALT u32 = 8
 const STATUS_CHANGED u32 = 102
 const TRANSFER_SIZE int = 0x100000
@@ -122,13 +126,31 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
         event state b port
         if source && state.sourceCell < 0 then return None
       }
-      recv rx reply => return reply
+      recv rx reply => {
+        if let packet = reply then {
+          if source || packet.size != 4 then return Some packet else notify (ref state.service) packet
+        } else return None
+      }
       until notice => {
         emit port 200 ""
         notice = Some (monotime () + 500ms)
       }
     }
   }
+}
+
+fn notify state ref State, message std.mailbox.Packet = {
+  var packet = message
+  if state.notified || packet.size != 4 || load u32 packet.bytes 0 != INIT_COMPLETIONS then panic "gateway: invalid completion notice"
+  if let _ = packet.gift then panic "gateway: attached completion notice"
+  state.notified = true
+}
+
+-- Only between turns. Even a child that died during START follows its DONE.
+fn drain state ref gateway.State, port ref Output = {
+  state.service.notified = false
+  let r = ask state port { kind = INIT_COMPLETIONS } ""
+  if r.result != 0 then panic "gateway: completion drain failed"
 }
 
 fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply = {
@@ -142,6 +164,12 @@ fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply
       let reply = waitreply state out input false
       if let answer = reply then {
         var packet = answer
+        if q.kind == INIT_COMPLETIONS then {
+          if packet.size == 0 || packet.size > 1024 || packet.size % 32 != 0 then panic "gateway: invalid completion batch"
+          if let _ = packet.gift then panic "gateway: attached completion batch"
+          for i in 0..packet.size / 32 { emit out COMPLETED packet.bytes[i * 32..i * 32 + 32] }
+          return InitReply { }
+        }
         if packet.size < 56 || packet.size > 568 then panic "gateway: invalid init reply"
         let r = try decode InitReply packet.bytes[0..56]
         if r.kind != q.kind || packet.size != 56 && (r.kind != INIT_START || r.result >= 0) then panic "gateway: unexpected init reply"

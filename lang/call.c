@@ -234,18 +234,19 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
         unify_error(ck, pat, t, bindings);
         return;
     }
-    /* An argument referenced implicitly at a ref parameter, or at an opt
-     * ref one as its Some, is written through it (lang.md 2: "References
-     * are read-write"), so it must be writable. */
+    if (t == TY_ERR || t == TY_NEVER) {
+        return; /* no value to borrow */
+    }
+    /* Unification can wrap the argument in several Some values. The
+     * implicit reference inside them still needs a writable place
+     * (lang.md 2, "References are read-write"). */
     uint32_t pr = ps;
-    if (ck->types[ps].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
-        pr = ck->types[ps].a;
+    while (ck->types[pr].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+        pr = ck->types[pr].a;
     }
-    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
-    {
-        immutable_error(ck, &pl);
-    }
-    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF) {
+        if (!pl.writable)
+            immutable_error(ck, &pl);
         field_write(ck, &pl);
     }
     /* An array or a buffer lent at a view parameter is written through it:
@@ -435,9 +436,20 @@ static uint32_t call_fn(
     uint32_t r = call_result(ck, sig, bindings, expected, name);
     ck->var_def = saved_var_def;
     for (uint32_t k = 0; k < ck->defs[d].nvars; k++) {
-        if (bindings[k] == 0 || bindings[k] == TY_ERR) {
-            ok = 0; /* reported: nothing to instantiate */
+        if (bindings[k] == 0 && ok && r != TY_ERR) {
+            /* A diverging argument fits any parameter but binds nothing. */
+            uint32_t tok = ck->defs[d].vars[k];
+            check_error(
+                ck,
+                11,
+                "Generic",
+                "%.*s is not determined by the arguments",
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+            return TY_ERR;
         }
+        if (bindings[k] == 0 || bindings[k] == TY_ERR)
+            ok = 0; /* reported: nothing to instantiate */
     }
     if (!ok) {
         return r;
@@ -734,9 +746,14 @@ static uint32_t prog_fn(struct checker* ck, uint32_t args) {
 /* The last argument of a checked std.instance.start is ref opt T.
  * Both the code hash and the emitted interface check depend on T. */
 uint32_t start_arg(const struct checker* ck, uint32_t args) {
-    while (at(ck, args)->next)
-        args = at(ck, args)->next;
-    uint32_t t = ck->ntype[args];
+    uint32_t last = args;
+    while (at(ck, last)->next)
+        last = at(ck, last)->next;
+    uint32_t t = ck->ntype[last];
+    /* Only start_program can still bind T if its final argument never
+     * returns. Its third argument is ref cap prog T. */
+    if (t == TY_NEVER)
+        t = ck->ntype[at(ck, at(ck, args)->next)->next];
     if (ck->types[t].kind == TY_REF)
         t = ck->types[t].a;
     return ck->types[t].a;
@@ -823,6 +840,12 @@ static uint32_t call_builtin(
             int      ok = check_args(ck, args, ck->sys_sig[s - 1], bindings, NULL, NULL, name, 0);
             uint32_t r = call_result(ck, ck->sys_sig[s - 1], bindings, expected, name);
             ck->var_def = saved_var_def;
+            /* The generic builtin signatures use T. Like a program
+             * function, a builtin needs it even for a concrete result. */
+            if (ok && r != TY_ERR && ck->types[ck->sys_sig[s - 1]].has_var && !bindings[0]) {
+                check_error(ck, 11, "Generic", "T is not determined by the arguments");
+                return TY_ERR;
+            }
             if (ok && strcmp(bi->name, "sendraw") == 0) {
                 check_gift(ck, args);
             }

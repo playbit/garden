@@ -170,7 +170,10 @@ STOP replies, slot reuse and incomplete inspection.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 Run `python3 tests/start/early.py` to feed the MCP client both fault
-phases before STARTED on a reused slot over a local socket.
+phases after DONE and during first-frame inspection over a local socket.
+For exact routing across guest replacement, run
+`swiftc host/macos/agentport.swift tests/macos/agent-completion.swift -o _build/agent-completion && _build/agent-completion`.
+The starter tests below also hold back the reader for 32 completions.
 
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
@@ -1417,8 +1420,12 @@ python3 -Bu tests/source-runtime.py
 1. Exercise the SSA evaluator, both runtime revisions and both ISA
    profiles. Check a native G entry and a C caller. Inspect the linked
    objects in `_build/native/app/{main,checked}.map`.
-2. Execute the C and native runtime pages and check replacement,
-   rollback and offline restart.
+2. Freeze the stock and edited runtime definitions and send just the
+   Source pack, root and target to both builds of the G scanner. The G
+   checker feeds the three leaves directly to SSA. Compare complete
+   Mac and web pages with the checked-export control from step 1.
+   Execute the C pages and the source-built native pages on Mac and
+   check replacement, rollback and offline restart.
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
@@ -1479,6 +1486,50 @@ overflow, division by zero, invalid shifts and cycles in constants.
 Compare the schema digest of each executable persistent root with
 `lang/shape.c`. Cover recursive links, variant tags, shared types,
 field and type renames and the stored schema limits.
+Compare the executable's checked signatures by name against the C checker's
+type display, including untyped parameters, generic records, callbacks,
+multiple results and the display's byte limit.
+For direct-call fixtures also compare the concrete function instances by
+declaration and ordered type arguments, independent of discovery order.
+This check covers local values, field selections, nested calls and record
+and variant construction. Include a parameter that supplies type arguments
+to a constructor, a field that supplies the next literal's type and omitted
+fields with and without zero values. Check arrays and buffers whose element
+type is written in a call, including nested generic applications. Compare
+the instances reached by lengths, indexes and ranges of those values and
+of strings. Compare the implicit calls in a print with both concrete and
+generic prelude printers. A literal-only print skips the calls, even though
+the concrete printer bodies are checked. Its code hash covers all
+concrete prelude printers in order. Change an unused concrete printer and
+then an uncalled generic replacement. Only the first changes the hash.
+Compare resolved prog names and checked binary operands, including pin
+bytes, against the manifest.
+A sourceof operand adds no executable requirement. Block parameters and
+ownership remain separate work.
+
+For direct calls, compare the root code hash and the digest of every
+reachable function instance by declaration and bindings. Pass only the
+root source identity and pack to each guest. Include a comment edit under
+sourceof and a local rename. The former changes the code hash and the
+latter preserves it. This comparison currently covers scalar, sequence,
+optional and program parameters, locals, blocks, indexing and slicing.
+Compare array and buffer constructors with literal counts, nested type
+words and generic letters, including two letters bound to the same type.
+For named counts compare the folded value and underlying integer type.
+String constants and binary pins hash the literal as written.
+Compare all three sys.runtime bodies through a caller with a local byte
+array. Repeat with the byte-copy edit. Check that only memcpy and its
+caller change digest. Exercise nested integer ranges, loop scopes,
+indexed writes, comparisons, short-circuit operators, branches and early
+returns. Include read-only refusals and incompatible branch results.
+
+Compare the root and ordered direct requirements with
+`program_requirements` separately. Hash through prog edges, including a
+cycle. A named child contributes its own requirements to the parent only
+if reached by an ordinary call too. Check that comment edits preserve
+the prog digest. Deduplicate equal hashes of the same kind, retaining the
+first declaration. Keep both a program and a binary pin with those bytes.
+
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
@@ -1607,6 +1658,16 @@ Create a drawing and check that the pen uses radius 5. The original still
 uses radius 3. Choose **Revert Default...** beside Original and create
 another drawing. It uses radius 3. Reopen the first new drawing and
 check that its pen is still radius 5.
+
+**Review existing drawings**
+
+Leave the new drawing open. In **Programs → Sketch**, select **Pen width**
+and choose **Review Existing Drawings...**. Check the hash. Select only the
+closed original and choose **Update 1 Drawing**. Reopen it through its alias
+if you made one. Check that the line is still there and the pen uses radius 5.
+Add a stroke, close the drawing and use **Revert...** beside it in Sketch.
+Confirm **Revert Drawing**. Both strokes should remain with radius 3 selected.
+New drawings should still use the default you chose earlier.
 
 Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.

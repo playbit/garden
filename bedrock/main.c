@@ -2163,11 +2163,10 @@ static void init_ended(int64_t code) {
  *
  * A slot is free in the hold of the lock that put its cell's EXITED in
  * init's queue: by the thread that ran the cell's last turn when the queue
- * had room (bedrock/cell.c, cell_ended), by bedrock_queue_left otherwise. Not
- * before: init tells a slot's ends apart by index and incarnation and
- * wires a start into the slot behind the EXITED before it (docs/m6.md 5),
- * and a start would write over the notice. So a start may find fewer free
- * slots while exits are owed, SYS_E_FULL as from any full table.
+ * had room (bedrock/cell.c, cell_ended), by bedrock_queue_left otherwise. A
+ * start any earlier would overwrite the report still owed to init.
+ * A start may find fewer free slots while exits are owed,
+ * SYS_E_FULL as from any full table.
  *
  * Nothing is owed to an init that cannot hear: once its boot endpoint is
  * closed for receivers (docs/mailbox.md 2) an end is told to nobody, as in
@@ -2269,7 +2268,11 @@ static int exit_tell(const struct cell* c) {
     m.code = c->exit_code;
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
             | (c->ready ? 0 : SYS_BOOT_EXITED_START);
-    m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
+    m.incarnation = (uint32_t)c->incarnation;
+    /* The gateway still needs the launch identity after the starter
+     * collected its Cell. Descendants have no external launch. */
+    if (!c->named && !c->unnamed)
+        m.exited.incarnation = c->incarnation;
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
         m.path[n] = c->path[n];

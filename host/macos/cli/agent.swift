@@ -705,7 +705,6 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     var c = first
     agentSay("serving \(instance.name)")
     let service = AgentService(instance: instance, connection: c, harness: harness, shellPath: path, state: state)
-    exitedHandler = { _, x in agentSay(x.line) }
     var lastPass: UInt64 = 0
     while agentEnding == 0 { // Bound: the instance's life
         do {
@@ -724,11 +723,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
             if service.run != nil { left = min(left, 500) }
             if poll(&fds, nfds_t(fds.count), left) < 0 { continue }
             if fds[0].revents != 0 {
-                var peek: UInt8 = 0
-                if recv(c.fd, &peek, 1, MSG_PEEK) <= 0 { throw Failure("the connection to \(instance.name) closed", lost: true) }
-                if let r = try recvRecord(c, timeoutMs: 2000), r.type == AGENT_EXITED {
-                    exitedHandler(instance, try parseExited(r.payload))
-                }
+                throw Failure("the connection to \(instance.name) closed or sent an unexpected record", lost: true)
             }
             if fds.count == 2 && fds[1].revents != 0 { try service.readEvents() }
         } catch let e as Failure where e.lost {

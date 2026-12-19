@@ -166,7 +166,7 @@ static void overlap(int64_t o, char op) {
         int64_t child;
         admin[k] = boot_channel(&child);
         use_slot(k, o, k ? "study-second" : "study-first");
-        cell_assert(start_binary(k, 0, child) == k);
+        cell_assert(start_binary(k, 0, child, ROLE_PLAIN) == k);
     }
     cell_assert(!pin_del("study", 5));
     sync_index();

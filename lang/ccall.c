@@ -1238,7 +1238,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
         uint32_t tag = msg_tag(em, bytes);
         char     rx[CX_MAX], tx[CX_MAX], call[CX_MAX];
-        xemit(em, args, v);
+        uint32_t params = ty(em, em->ck->sys_sig[s - 1])->a;
+        xas(em, args, ty(em, params)->a, v);
         temp_c(em, "uint64_t", "0", rx);
         /* The receive end comes back through the static bounce page: the
          * temporary may be in a coroutine's frame, which can lie past the

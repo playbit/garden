@@ -487,14 +487,17 @@ static uint32_t alloc_left(const struct kv_alloc* a) {
 
 /* Makes sure need pages can be allocated: in the frontier's block, else
  * from a free block, else from one the mapping grows by, whose bit is set
- * so that the allocation takes it. 0, or KV_E_FULL before anything changed. */
+ * so that the allocation takes it. 0, or a capacity or host error. */
 static int64_t alloc_room(struct kv* s, struct kv_alloc* a, uint32_t need) {
     require(need <= NEED_MAX, "kv: an operation that needs more pages than NEED_MAX");
     uint32_t left = alloc_left(a);
     int64_t  next = free_lowest(a->free);
     if (left < need && next < 0) {
-        if (s->blocks >= s->capacity || kv_host_grow(s) < 0)
+        if (s->blocks >= s->capacity)
             return KV_E_FULL;
+        int64_t r = kv_host_grow(s);
+        if (r < 0)
+            return r;
         next = s->blocks++;
         free_set(a->free, (uint32_t)next);
     }

@@ -26,10 +26,48 @@ IDs and rebuild the public catalog. The build runs neither generator.
   The tool refuses
   when an icon has ink in the eight units around its cell.
 
-For the [outline experiment](../../docs/scene.md#outline-collections),
-keep this generator as the visual baseline. Track artwork by name and
-design box. Check holes, margins and thin strokes at several scales.
-Report missing or unsupported art before replacing the current set.
+## Outline collections
+
+[The collection format](../../docs/scene.md#outline-collections) has a
+standalone generator. The kit still uses the atlas above. After `gmake`
+on a Mac, run from the root with Python 3.10 or later and a **new** output
+directory. Use a list of 1–256 exact concept names, one per line, in
+index order. For instance, with the [review export](../../docs/measurements/icon-generator.md)
+
+```sh
+printf '%s\n' folder copy > _build/order
+python3 -B tools/ui-assets/outlines.py "$ART" _build/order _build/pair
+python3 -B tools/ui-assets/test-outlines.py
+```
+
+Each name requires `concept=<name>.svg`. Use lower-case hyphenated
+names as in `icons.txt`, including its spelling `•••` for More. Extra
+files have no effect. Missing inputs, duplicate variants and unsupported
+art stop the run. Keep each original 16 × 16 frame. Supply opaque black
+paths with nonzero winding and no transform. Use explicit absolute
+`M L H V Q C Z` commands, space-separated coordinates in the frame and
+closed contours. Cut holes with opposite winding inside a compound path.
+Separate paths need disjoint control boxes. Union overlapping fills in
+the design file. See [normalization by drawing](../../docs/measurements/icon-art.md#what-the-export-covers).
+
+[The reader](outlines.py) bisects cubics until the quadratic error
+bound is at most 1/128 unit. It sends the floating-point paths to
+[an offline G program](prepare.g) in one incognito VM. This program
+calls the checkout's `std.outline.prepare` at word zero for each drawing.
+
+Keep the output files together. `icons.bin` is the whole padded texture,
+256 texels wide and file size / 1,024 rows high. A single shape starts at
+word zero, exactly as in `std.ui.vector.send`. For N ≥ 2 the first N + 1
+words are absolute little-endian word offsets. Each slice contains the exact
+relative words returned by G. Only the final row has zero fill, excluded
+from the last offset and included in the texture hash and public blob ID.
+
+`icons.g` declares that blob as `GEOMETRY`. Use the numeric `Icon` value
+directly as the shape index in `0..COUNT`. At a design origin (x, y)
+with side d, let s = d / SIZE and b = bounds(icon). Place the outline at
+(x + s × b.x, y + s × b.y) with size (s × b.w, s × b.h). For Folder at
+32 units the origin shifts by (−1.5, −0.5) and the rectangle is 35 × 32.
+Keep the 32-unit layout box and let the padded rectangle extend beyond it.
 
 ## Inter Variable
 

@@ -5593,6 +5593,61 @@ static void while_reader_busy(struct sys_slot op, bool deferred) {
 }
 
 #ifndef RING_FUZZ
+/* Leave at most one extent with room for a node copy. */
+static void fragment_runs(struct ostore* s, uint64_t except) {
+    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
+        if (i / OSTORE_BLOCK_PAGES == except)
+            continue;
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        if (s->live[i / 64] & bit)
+            continue;
+        s->live[i / 64] |= bit;
+        s->efree[i / OSTORE_BLOCK_PAGES]--;
+        s->free_pages--;
+    }
+}
+
+/* Resuming a prepared spill trades a whole extent for credits.
+ * Total capacity stays fixed, but a second node copy now fits. */
+static void fragmented_resume(bool cached) {
+    static uint8_t data[SYS_BLOCK_SIZE];
+    struct ostore* s = store_test();
+    uint64_t       id[2];
+    store_random_id(id);
+    uint32_t writer = made(store_space_create(id, 1, 0, STORE_NO_OWNER));
+    store_random_id(id);
+    uint32_t reader = made(store_space_create(id, 1, 0, STORE_NO_OWNER));
+    (void)bedrock_flush();
+    CHECK(!store_try_admit(writer, 0, 1));
+    struct store_edit* e = store_edit(writer, 0);
+    e->prepared = true;
+    struct ostore_block node;
+    CHECK(!store_block_read(writer, 0, data, &node));
+    memset(data, 7, sizeof data);
+    CHECK(!store_stage(writer, 0, data, &node, NULL, NULL, e));
+    uint64_t first = s->area_first / OSTORE_BLOCK_PAGES;
+    fragment_runs(s, first + (node.place[0] / OSTORE_BLOCK_PAGES == first));
+    uint64_t before = store_available();
+    CHECK(before > OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES);
+    CHECK(store_try_admit(reader, 0, 1) == SYS_E_DISK_FULL);
+    struct cell* r = bedrock_cell(0);
+    bedrock_replicator_cell = r;
+    store_refused(reader);
+    CHECK(!store_arm_disk(id) && r->spaces == SPACES_IDLE);
+    if (cached)
+        store_restore(e, &node);
+    else
+        CHECK(!store_try_admit(writer, 0, 1));
+    CHECK(store_available() == before);
+    CHECK(r->spaces == SPACES_PENDING);
+    CHECK(store_arm_disk(id) == 1 && !store_try_admit(reader, 0, 1));
+    store_forget(writer, e);
+    store_forget(reader, store_edit(reader, 0));
+    CHECK(store_paths(writer, 0) && store_paths(reader, 0));
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    bedrock_replicator_cell = NULL;
+}
+
 /* Break every seven-page run in the old area. The first real pair
  * needs growth despite more than half the volume being free. */
 static void fragmented(void) {
@@ -5602,14 +5657,7 @@ static void fragmented(void) {
     uint32_t space = made(store_space_create(id, 1536, 0, STORE_NO_OWNER));
     (void)bedrock_flush();
     CHECK(s->pages == OSTORE_DEVICE_MIN);
-    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
-        uint64_t bit = UINT64_C(1) << (i % 64);
-        if (s->live[i / 64] & bit)
-            continue;
-        s->live[i / 64] |= bit;
-        s->efree[i / OSTORE_BLOCK_PAGES]--;
-        s->free_pages--;
-    }
+    fragment_runs(s, UINT64_MAX);
     CHECK(s->free_pages > s->pages / 2 && !store_admit(space, 0, 1));
     CHECK(s->pages == MODEL_PAGES && !store_admit(space, 1, 1));
     CHECK(!store_admit(space, 512, 2));
@@ -6397,6 +6445,75 @@ static void moved_commit(void) {
     CHECK(!store_space_state(space)->dirty && store_space_state(space)->pins);
     trace_fault(0, SYS_EXTENT_VA, false, false);
     CHECK(!mapped_block(0, SYS_EXTENT_VA, 1)[0]);
+}
+
+/* Two writers hold real promises. Only the other writer's refund
+ * should help a raw pull. Place it on either side of close and arm. */
+static void admission_relief(unsigned gap) {
+    struct cell*   r = bedrock_cell(0);
+    struct cell*   w = bedrock_cell(1);
+    struct ostore* s = store_test();
+    bedrock_replicator_cell = r;
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP, .c = 2, .d = out(sizeof(struct sys_space_info)), .f = SYS_SPACE_VA
+    };
+    struct sys_slot prepare = {
+        .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
+    };
+    struct sys_slot drop = { .op = SYS_OP_CAP_DROP };
+    map.a = (uint64_t)space_paid(w, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    CHECK(mail_op(1, map) == (int64_t)map.f && !mail_op(1, prepare));
+    drop.a = map.a;
+    map.a = (uint64_t)space_paid(r, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    CHECK(mail_op(0, map) == (int64_t)map.f && !mail_op(0, prepare));
+    struct sys_space_info info;
+    memcpy(&info, cell_ram_at(r, map.d), sizeof info);
+    struct sys_slot arm = {
+        .op = SYS_OP_INSTANCE_INSPECT,
+        .a = handle(r, SYS_OBJ_INSTANCE),
+        .b = map.d,
+        .c = sizeof info,
+        .d = SYS_INSPECT_ADMISSION,
+        .e = info.id[0],
+        .f = info.id[1]
+    };
+    CHECK(mail_op(0, arm) == SYS_E_INVALID);
+    (void)bedrock_flush();
+    CHECK(s->largest == MODEL_PAGES);
+    s->largest = s->pages; /* model a device with no room to grow */
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    prepare.a += SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, prepare) == SYS_E_DISK_FULL);
+    uint32_t head = r->cq_head;
+    if (gap == 0) {
+        CHECK(!mail_op(1, drop));
+        /* Another checked failure while the result is in flight
+         * must not overwrite the earlier observation. */
+        uint64_t more = store_available();
+        CHECK(more && ostore_reserve_work(s, NULL, 0, more));
+        hold += more;
+        CHECK(mail_op(0, prepare) == SYS_E_DISK_FULL);
+    }
+    s->largest = MODEL_PAGES;
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }));
+    if (gap == 1)
+        CHECK(!mail_op(1, drop));
+    CHECK(mail_op(0, arm) == (gap < 2));
+    CHECK(mail_op(0, arm) == (gap < 2 ? SYS_E_INVALID : 0));
+    CHECK(r->cq_head == head);
+    if (gap == 3) {
+        arm.e = arm.f = 0;
+        CHECK(!mail_op(0, arm));
+    }
+    if (gap >= 2)
+        CHECK(!mail_op(1, drop));
+    CHECK(r->cq_head == head + (gap == 2));
+    if (gap == 2)
+        CHECK(mail_event(r, head)->kind == SYS_EVENT_SPACES);
+    ostore_return_work(s, NULL, 0, hold);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    bedrock_replicator_cell = NULL;
 }
 
 /* No dirty root to notify. A clean publication keeps its own WRITE
@@ -7609,6 +7726,11 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
         fragmented();
         world_end();
+        for (unsigned cached = 0; cached < 2; cached++) {
+            run_start(bytes, size, seed);
+            fragmented_resume(cached);
+            world_end();
+        }
         run_start(bytes, size, seed);
         checked_growth();
         world_end();
@@ -7655,6 +7777,11 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
         publisher_relief();
         world_end();
+        for (unsigned gap = 0; gap < 4; gap++) {
+            run_start(bytes, size, seed);
+            admission_relief(gap);
+            world_end();
+        }
         run_start(bytes, size, seed);
         watch_close();
         world_end();

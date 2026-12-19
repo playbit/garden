@@ -1,9 +1,12 @@
 /* cell/init.h: the records on the Channel between the gateway and init
  * (docs/source.md 8, 9): what the gateway asks of the Instance's holder of
  * WRITE and of the binary cache for the agent, and init's answers. A
- * request is a struct init_request in one message; every request but HALT
- * gets one struct init_reply; a HALT ends the run. Both ends are ours;
- * init checks every field: the ones a request's kind does not use, and a
+ * request is a struct init_request in one message. Replies start with
+ * struct init_reply except for HALT, which ends the run, and the drain
+ * below. Init can send one unsolicited uint32_t INIT_COMPLETIONS notice
+ * between replies. The matching request drains one message containing
+ * 1 to 32 struct agent_completed records (cell/agent.h), with no header.
+ * Init checks every field: the ones a request's kind does not use, and a
  * name's bytes after its NUL, are zero, else SYS_E_INVALID.
  *
  * Two Memory objects of INIT_TRANSFER_SIZE carry what does not fit a
@@ -143,7 +146,9 @@ _Static_assert(
 
 /* CHOOSE: trial binding in hash, SHA-256 of installation, running binding, hash,
  * current and trial headers in expected. Commit current without restart. */
-#define INIT_CHOOSE 17
+#define INIT_CHOOSE      17
+#define INIT_COMPLETIONS 18 /* u32 notice, then one request for all ready agent_completed rows */
+#define INIT_FORGET      19 /* stop watching this exact launch */
 
 /* ROOTS: no slot holds the running build. */
 #define INIT_ROOTS_NONE SYS_BOOT_SLOTS
@@ -188,8 +193,8 @@ struct init_push {
 
 struct init_request {
     uint32_t kind;  /* INIT_* */
-    uint32_t flags; /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD and/or init's service grants */
-    /* STOP, PAUSE, RESUME and targeted START. A nonzero incarnation
+    uint32_t flags; /* START: client, discard, service grants and/or AGENT_START_WATCH */
+    /* STOP, PAUSE, RESUME, FORGET (exact only) and targeted START. A nonzero incarnation
      * on START selects that live app's label, client flag and RAM share.
      * The caller supplies only the target and new binary hash. */
     uint64_t cell;

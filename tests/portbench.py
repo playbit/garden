@@ -32,7 +32,7 @@ import sys
 import time
 
 PING, SHOT = 1, 20
-PONG, EXITED, DONE, ERROR, SHOT_TAKEN, PIXELS, WAITING = 101, 106, 107, 108, 113, 114, 200
+PONG, DONE, ERROR, SHOT_TAKEN, PIXELS, WAITING = 101, 107, 108, 113, 114, 200
 UNKNOWN = 99  # no record of the gateway's: ERROR, AGENT_E_TYPE
 RECORD_MAX = 1 << 20  # AGENT_RECORD_MAX
 RGBA16F = 2  # AGENT_SHOT_RGBA16F, eight bytes a pixel
@@ -56,7 +56,7 @@ def record(s):
         if size > RECORD_MAX:
             raise SystemExit(f"oversized record: {size}")
         payload = read_all(s, size) if size else b""
-        if kind not in (EXITED, WAITING):  # unasked, or vzrun's about another client's turn
+        if kind != WAITING:  # vzrun's about another client's turn
             return kind, payload
 
 

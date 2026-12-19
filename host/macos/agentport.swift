@@ -11,7 +11,8 @@
 // a time to the guest, from each client in turn, and every record the guest
 // sends belongs to the request in the guest, whose client gets it, until
 // the record that ends the answer: a DONE or an ERROR, or for a PING its
-// PONG. The gateway broadcasts EXITED to every client. A
+// PONG. A watched START leaves one exact target on its connection until
+// COMPLETED or disconnect. Completion never belongs to a later turn. A
 // client that goes away in the middle of its turn
 // loses the rest of its answer: the records are dropped and counted, and
 // the turn ends with the answer's end as any other.
@@ -56,8 +57,9 @@ fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17
 fileprivate let AGENT_STOP: UInt32 = 4, AGENT_CELLS: UInt32 = 5
 fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
+fileprivate let AGENT_STARTED: UInt32 = 126, AGENT_FORGET: UInt32 = 39
 fileprivate let AGENT_STAGE_SOURCE: UInt32 = 35
-fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
+fileprivate let AGENT_PONG: UInt32 = 101, AGENT_COMPLETED: UInt32 = 129, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 // Empty from the gateway. To a client it carries a u32, the
 // milliseconds its request waited for its turn since the last one
 // (host/macos/cli/port.swift has the same number).
@@ -74,6 +76,10 @@ fileprivate func word(_ b: [UInt8], _ at: Int) -> UInt32 {
     UInt32(b[at]) | UInt32(b[at + 1]) << 8 | UInt32(b[at + 2]) << 16 | UInt32(b[at + 3]) << 24
 }
 fileprivate func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+private func watchedStart(_ bytes: [UInt8]) -> Bool {
+    bytes.count >= 280 && word(bytes, 0) == AGENT_START && word(bytes, 40) & 64 != 0
+}
 
 private func isSourceBuild(_ bytes: [UInt8]) -> Bool {
     // A selected START appends a SOURCE_BUILD to the usual agent_start.
@@ -102,6 +108,7 @@ final class AgentClient {
     let fd: Int32
     let number: Int
     var inbox: [QueuedRequest] = [] // whole records, under the port's lock
+    var watching: [UInt8]? // accepted agent_target on the current stream
     var targetsExpired = false // a guest restart since this socket learned its cell targets
     weak var blobReadStream: AgentStream? // the guest whose read format was probed
     var blobReadWithOwner = false // disconnect must release even if the guest port reopened
@@ -183,6 +190,8 @@ struct AgentTurn {
     var awaitingReceipt = false
     var blobReadAfterProbe: QueuedRequest?
     var blobReadProbeAnswered = false
+    var watched = false
+    var target: [UInt8]?
     var building = false
     let submitted = now()
     var waited: UInt64 = 0
@@ -227,7 +236,7 @@ final class AgentPort {
     var numbered = 0
     var nextClient = 0 // where the round of turns goes on
     var turn: AgentTurn? = nil
-    var own: [[UInt8]] = [] // blob reader releases go first in the round
+    var own: [[UInt8]] = [] // watch and blob reader releases go first in the round
     var markers: UInt64 = 0
     var pendingMarker: UInt64 = 0 // only the latest resync PING needs sending
     private var guestOpen = false
@@ -354,7 +363,9 @@ final class AgentPort {
             }
             let bytes = header + payload
             var refusal: Int64 = 0
-            if type == AGENT_STOP && c.targetsExpired {
+            if type == AGENT_FORGET {
+                refusal = -1 // only the runner may relinquish a connection's target
+            } else if (type == AGENT_STOP && c.targetsExpired) || (watchedStart(bytes) && !guestOpen) {
                 refusal = SYS_E_CLOSED
             } else if isSourceBuild(bytes) {
                 if !guestOpen { refusal = SYS_E_CLOSED }
@@ -383,6 +394,7 @@ final class AgentPort {
         c.gone = true
         c.inbox = []
         clients.removeAll { $0 === c }
+        if let target = c.watching { own.append(record(AGENT_FORGET, target)) }
         if c.blobReadWithOwner { own.append(blobReadRelease(UInt64(c.number))) }
         lock.broadcast()
         lock.unlock()
@@ -397,13 +409,20 @@ final class AgentPort {
             stream = AgentStream()
             shutdown(old.host.fileDescriptor, SHUT_RDWR)
             Thread { [self, stream] in guestReader(stream) }.start()
+            own.removeAll { word($0, 0) == AGENT_FORGET }
             for c in clients {
+                if c.watching != nil {
+                    c.watching = nil
+                    c.gone = true
+                    c.inbox = []
+                    shutdown(c.fd, SHUT_RDWR) // the previous guest's outcome is unknown
+                }
                 // Incarnation counters restart with Bedrock. Cover both a
                 // queued STOP and a client still reading its CELLS reply.
                 c.targetsExpired = true
                 for i in c.inbox.indices {
                     let bytes = c.inbox[i].bytes
-                    if word(bytes, 0) == AGENT_STOP || isSourceBuild(bytes) {
+                    if word(bytes, 0) == AGENT_STOP || watchedStart(bytes) || isSourceBuild(bytes) {
                         c.inbox[i].refusal = SYS_E_CLOSED
                     }
                 }
@@ -549,7 +568,9 @@ final class AgentPort {
                     continue
                 }
             }
-            let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.refusal
+            var refusal = next!.request.refusal
+            if (watchedStart(bytes) || isSourceBuild(bytes)) && !guestOpen { refusal = SYS_E_CLOSED }
+            if watchedStart(bytes) && next!.client?.watching != nil { refusal = SYS_E_BUSY }
             if refusal != 0, let c = next!.client {
                 finishRequest(c, refusal, type: word(bytes, 0))
                 lock.broadcast()
@@ -566,6 +587,7 @@ final class AgentPort {
                              extends: l.extends, acknowledgeActivation: ack)
             turn!.blobReadAfterProbe = readAfterProbe
             turn!.building = building
+            turn!.watched = watchedStart(bytes)
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }
             lock.broadcast() // a reader that waited for room in its queue
@@ -609,6 +631,7 @@ final class AgentPort {
             return
         }
         if let c = t.client {
+            if let target = t.target { own.append(record(AGENT_FORGET, target)) }
             lateCount += 1
             let header = [UInt8](le32(t.type)) + le32(0) // the request's type; its size is not kept
             if !c.gone { _ = c.give(record(AGENT_ERROR, header + le32(AGENT_E_LATE) + le32(0))) }
@@ -673,8 +696,13 @@ final class AgentPort {
             dropped += bytes.count
             return
         }
-        if type == AGENT_EXITED {
-            for c in clients where !c.gone { if !c.give(bytes) { cutOff(c) } }
+        if type == AGENT_COMPLETED {
+            if bytes.count == 40, let c = clients.first(where: { $0.watching == Array(bytes[8..<24]) }) {
+                c.watching = nil
+                if !c.gone && !c.give(bytes) { cutOff(c) }
+            } else {
+                dropped += bytes.count // abandoned or malformed
+            }
             return
         }
         guard var t = turn else {
@@ -710,6 +738,14 @@ final class AgentPort {
                 dropped += bytes.count
             }
             return
+        }
+        if type == AGENT_STARTED && bytes.count == 24 {
+            let target = Array(bytes[8...])
+            if t.marker != 0 { // the launch timed out before STARTED
+                own.append(record(AGENT_FORGET, target))
+            } else if t.watched {
+                t.target = target
+            }
         }
         let ends = type == AGENT_DONE || type == AGENT_ERROR
         guard let c = t.client else {
@@ -749,6 +785,13 @@ final class AgentPort {
         turn = nil
         let result = type == AGENT_DONE && bytes.count == 24 && word(bytes, 8) == t.type
             ? Int64(bitPattern: UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32) : -1
+        if let target = t.target {
+            if c.gone || result != Int64(word(target, 0)) {
+                own.append(record(AGENT_FORGET, target))
+            } else {
+                c.watching = target
+            }
+        }
         if result >= 0 && (t.type == AGENT_CELLS || t.type == AGENT_START) {
             c.targetsExpired = false
         }
