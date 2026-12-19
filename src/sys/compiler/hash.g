@@ -2,6 +2,8 @@
 -- between bytes, so no digest-sized hole is needed while writing.
 const UNIT int = 256
 
+const MAX_BYTES int = 2 * lex.SOURCE_MAX
+
 -- low becomes 0xffffffff after the component is hashed.
 type Node = rec
   start u32,
@@ -47,7 +49,7 @@ fn finish g ref Graph, id u32 = {
 }
 
 fn put g ref Graph, b byte = {
-  if g.data.len == 18 * 1024 * 1024 then g.overflow = true else push g.data b
+  if g.data.len == MAX_BYTES then g.overflow = true else push g.data b
 }
 
 fn word g ref Graph, n u32 = { for i in 0..4 { put g (byte (n >> u32 i * 8 & 255)) } }
