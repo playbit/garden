@@ -450,6 +450,11 @@ static uint32_t put_words(struct hasher* h, uint32_t t, int write) {
                 put_ref(h, def_node(x->a));
             }
             return 1;
+        case TY_PROG:
+            if (write) {
+                put_word(h, x->a == TY_UNIT ? "prog0" : "prog");
+            }
+            return x->a == TY_UNIT ? 1 : 1 + put_words(h, x->a, write);
         case TY_PROGRAM:
             if (write) {
                 put_word(h, "cap");

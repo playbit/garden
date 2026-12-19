@@ -89,7 +89,7 @@ fn label i int -> str = {
 }
 
 fn keep i int = {
-  if files.busy then return
+  if files.busy || sharing.receiving () then return
   let pin = state i
   if pin != OnDemand && pin != Failed then return
   if files.button 56 (if pin == Failed then "Retry" else "Keep Offline") std.ui.icons.DiskDrive false then sharing.pin files.rows[i].program

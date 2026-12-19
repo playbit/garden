@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33
 
 type Ask = rec
   kind RequestKind,
@@ -184,6 +184,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskAdd then return gateway.source g gateway.SourceAdd 0 "" where "" "" ""
   if kind == AskOpener then return gateway.source g gateway.SourceHash gateway.SOURCE_BUILD_PINNED "" where name "" ""
   if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
+  if kind == AskEntry then return gateway.sourceat g gateway.SourceShow (gateway.SOURCE_BASE | gateway.SOURCE_DEFINITION) "" "" "" "" "" 0 (look.unhex where)
   if kind == AskPreview then return gateway.source g gateway.SourcePreview 0 "" where "" "" ""
   if kind == AskInstalled then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
   if kind == AskRun then return gateway.launch g name where "" (arr 32 byte)

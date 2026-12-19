@@ -973,13 +973,16 @@ acknowledgement. A reachable but unused set costs no allocation or traffic.
    before reading offsets. Require strictly increasing ranges, exact band
    consumption within each slice and canonical final padding. Reject
    cross-shape references, extra rows and out-of-range indices.
-2. Validate geometry once per immutable entry. Share one binding and
-   upload for identical content and descriptor. Keep independent sender
-   holds, slot and byte charges. Check ownership, kind and index before
+2. Validate geometry once per immutable entry. Store the drawing count
+   and one start offset per drawing. A singleton has count 1 and start
+   0. An explicit directory contributes its first N offsets. Discard
+   the final end after validation. Share one binding and upload for
+   identical content and descriptor. Keep independent sender holds,
+   slot and byte charges. Check ownership, kind and index before
    replacing a node. Drop the temporary geometry mapping after upload.
 3. Resolve the offset when placing a row. Snapshot the binding and offset
    together so an old frame survives sender departure and slot reuse.
-   Retire through ordinary last release and last use. The directory
+   Retire through ordinary last release and last use. The start table
    occupies the same metadata area as a colour font's base glyph bitset.
    The u32 offset fits beside the i32 resource index in each placed row.
 
@@ -988,7 +991,7 @@ flowchart LR
     A["Sender A"] -->|"Hash and charge"| R["One verified collection"]
     B["Sender B"] -->|"Same hash and descriptor, separate charge"| R
     R -->|"One upload"| T["Texture"]
-    R -->|"Checked index 1"| S["Placed row with first word"]
+    R -->|"Index below count selects start"| S["Placed row with first word"]
     T -->|"Binding for this frame"| S
     S -->|"Rectangle, ink, binding and offset"| P["paint.contour"]
 ```
@@ -1004,29 +1007,79 @@ used placeholders in Home and cannot establish full-set quality or cost.
 
 ### Node payloads
 
-**M4 storage experiment.** Preserve [state operations](m4.md#outline-and-state-changes)
-while shrinking the kit and [store](../src/std/scene/store.g).
-The [ink study](measurements/scene-ink.md) saved 1,344 KiB in store
-arrays by dropping image overrides. Test how much survives with all
-operations intact.
+**M4 plan.** The [store](../src/std/scene/store.g) owns what can change.
+Each frame owns the glyph bytes it showed. Motion history is useful only
+while a transition runs. Keep the [state operations](m4.md#outline-and-state-changes)
+and capacity of each client independent of these storage choices.
 
-The store reserves 256 bytes of text in each of 28,672 nodes (7 MiB
-before snapshots). Only glyph runs accept text. Only image boxes can
-receive a crop override. Compare a compact tag for each state and
-separate ink values with a typed payload holding either glyph data or
-box crops. Keep tags in existing metadata if possible. Check alignment
-and copying. Compare against a simpler compact layout retaining both
-arrays. Consider shared scene storage only if measurements justify
-its allocation and lifetime costs.
+**First, leave unused pages alone.** Omit the explicit zero initializers
+on `nodes` and `styles`. Keep scene creation, deletion and reuse resets.
+In the [payload study](measurements/scene-payload.md) this alone saved
+23.30 MiB resident at Home's third frame with the same 106 MiB startup
+grant. At full text capacity it saved just 441 pages of 4 KiB each.
+Use this change as the baseline for further experiments. A capacity
+limit needn't force a write to every page at startup.
 
-Preserve press over hover over base, explicit transparent black, clearing
-press while held, group ownership, interrupted motion and quiet hover.
-A box can switch paint without changing identity. Check applicability
-and crop bounds against the current image. Clear state on kind change,
-deletion and slot reuse. Test glyph selection, old snapshots and inspection
-for stale data. Compare the same pixels, input and refusals on sparse,
-dense, mixed and maximum scenes. Measure initial grants, pages touched,
-snapshot bytes and frame time separately from reserved space.
+#### Retained values
+
+If a smaller fixed layout matters, prefer the study's `direct` layout.
+Index a separate 256-byte slot by node. The kind already distinguishes
+a validated glyph packet from two box crop rectangles. Keep two compact
+state tags and two independent inks outside the slot. Even a full packet
+can need both inks. This removes `Style`, `styled`, separate crop storage
+and redundant value clears. It saved 1,344 KiB linked and 248 more
+resident pages in Home. The standalone compositor's grant fell from
+94 to 92 MiB. Home's stayed at 106 MiB. Defer the layout change for now.
+
+Sample the old look before mutation. Pick press before hover, then check
+eligibility and crop bounds against the current paint. A dormant press
+can mask hover. Preserve transparent black, clearing a held state and
+same-kind paint changes. Clear tags on kind change, deletion and reuse.
+
+Compare direct indexing with a bounded array per scene holding only
+live glyph packets and boxes with crop overrides. A node names its
+slot and each slot names its owner. On removal, move the last slot
+into the hole and repair its owner's index. Test
+sparse high IDs and churn. Growing a table through the highest ID
+doesn't measure this choice. Require enough benefit to justify the
+extra bookkeeping. Avoid a general allocator. Keep canvas lists separate.
+Lists and glyphs can fill their budgets together and sharing adds
+scratch space and copying.
+
+#### Frozen frames
+
+An edit can replace text without changing the node's lifetime. Selection,
+drawing and inspection must still agree on the original bytes, even
+after deletion and reuse. Never borrow them from the live slot or ring.
+
+```mermaid
+flowchart LR
+    A["Glyph 17"] -->|"Freeze Documents"| B["Frame A"]
+    A -->|"Edit and freeze Downloads"| C["Frame B"]
+    B -->|"Documents"| D["Selection and inspection of A"]
+    C -->|"Downloads"| E["Draw B"]
+```
+
+Keep inline rows for now. Packing saved only 24,560 linked bytes across
+both snapshots. It touched substantially fewer pages with seven scenes
+of boxes, but saved none at full text capacity. Revisit if representative
+frames justify it. In that case, append packets in walk order to each
+frame's own bounded array. For glyphs use `Placed.first` as a byte offset and
+`textsize` as the length. Outlines keep their word offset. Reconstruct
+the zero-padded 504-byte inspector record at [publication](../src/sys/desktop.g).
+Reset the cursor when that frame is reused. No reference counting is needed.
+
+#### Active motion
+
+Keep the current pose on the node. In a lively scene `advance` examines
+all 4,096 IDs. Compare indexing just the active nodes with also moving
+start values, velocities and tracks into dense per-scene records.
+The latter occupy 344 bytes per node today. All nodes can move together.
+Count exits even with no track and handle cancellation and subtree
+deletion during a tick. Preserve scrollbar activity, interrupted motion,
+scroll overrides, period changes, hidden scenes and quiet idle frames.
+Retire the scans in `advance` and `setperiod` only if the simpler traversal
+pays for maintaining the index.
 
 ## 4) What it costs
 

@@ -70,6 +70,16 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Zero initialization
+
+Start with the [scene globals](scene.md#node-payloads) in ordinary G.
+Consider a compiler change only if redundant writes persist elsewhere.
+Omit a write only when the storage is still known zero at that point
+and evaluating the initializer has no effects and cannot trap. An earlier
+initializer may already have written the global. Preserve resets on
+reuse. Check generated C and native code, the linked result and pages
+touched at startup before generalizing.
+
 ### Stored syntax
 
 Preserve canonical stored spellings when editable G changes.

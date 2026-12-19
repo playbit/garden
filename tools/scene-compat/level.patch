@@ -1,0 +1,148 @@
+--- a/src/std/scene.g
++++ b/src/std/scene.g
+@@ -7,7 +7,11 @@
+ -- A client sends and receives encoded scene messages on this channel.
+ type Msg = arr byte
+
+-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16
++type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16 | MsgSupported#17
++
++-- INFO.cell is the minimum additive scene level needed for this connection.
++-- Only an explicit confirmation can authorize use of an extension.
++const COLLECTIONS u32 = 1
+
+ fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
+
+--- a/src/std/scene/host.g
++++ b/src/std/scene/host.g
+@@ -64,13 +64,14 @@
+ -- whole display, when there is none, and when there is a home, which is
+ -- then the one client with a tile.
+ fn tiles -> int = {
+-  let n = live ()
++  var n = 0
++  for i in 0..CLIENTS { if tiled i then n = n + 1 }
+   if n == 0 || home >= 0 then 1 else n
+ }
+
+ -- Whether client k has a tile its tree is drawn into: every live client,
+ -- or, with a home, the home alone.
+-fn tiled k int -> bool = clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
++fn tiled k int -> bool = !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
+
+ -- Client k's tile, by its place among the live clients, rank.
+ fn tileof k int -> paint.Clip = {
+@@ -82,7 +83,7 @@
+ fn rank k int -> int = {
+   if home >= 0 then return 0
+   var r = 0
+-  for i in 0..k { if clients[i].used && !clients[i].gone then r = r + 1 }
++  for i in 0..k { if tiled i then r = r + 1 }
+   r
+ }
+
+@@ -91,7 +92,7 @@
+ -- The live client of cell, not the home, -1 for none.
+ fn clientof cell u32 -> int = {
+   for k in 0..CLIENTS {
+-    if k != home && clients[k].used && !clients[k].gone && !clients[k].dropped && clients[k].cell == cell then return k
++    if k != home && !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].dropped && clients[k].cell == cell then return k
+   }
+   -1
+ }
+@@ -275,6 +276,8 @@
+   listed bool,
+   asked bool,
+   hasring bool,
++  pending bool,
++  wantshome bool,
+   leaving bool,
+   told opt Info,
+   goneno int,
+@@ -408,14 +411,19 @@
+     if m.flags & BOOT_CLIENT_HOME != 0 && home >= 0 then fail "a second home: init names one"
+     clients[k] = Client { used = true, cell = m.cell, incarnation = m.clientincarnation, gen = clients[k].gen + 1 }
+     store.stamps[k] = store.Stamp { m.cell, m.clientincarnation, clients[k].gen }
+-    if m.flags & BOOT_CLIENT_HOME != 0 then home = k
++    clients[k].pending = true
++    clients[k].wantshome = m.flags & BOOT_CLIENT_HOME != 0
++    if clients[k].wantshome then {
++      for j in 0..seen {
++        if j != k && clients[j].pending && clients[j].wantshome && !clients[j].gone then fail "a second home: init names one"
++      }
++    }
+     let stx, srx = channel bool 1
+     c.stops[k] = Some stx
+     if let r = m.recv then c.fw[k] = Some (spawn coro forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle"
+     var n = 0
+     while n < 232 && m.path[n] != 0 { n = n + 1 }
+     print "compositor: client cell " m.cell ", " m.path[0..n] "\n"
+-    embeds c
+     return
+   }
+   if m.kind == u32 sys.BootGone then {
+@@ -543,6 +551,18 @@
+     return
+   }
+   let kind = w.m.kind
++  if kind == u32 MsgInfo && w.m.cell > COLLECTIONS then {
++    print "compositor: unsupported scene level " w.m.cell "\n"
++    refuse c k RefusedRing 0 NoReason
++    if clients[k].pending then clients[k].dropped = true
++    return
++  }
++  -- Legacy clients can present without requesting INFO.
++  if clients[k].pending && (kind == u32 MsgInfo || kind == u32 MsgPresent && clients[k].hasring) then {
++    clients[k].pending = false
++    if clients[k].wantshome then home = k
++    embeds c
++  }
+   if kind == u32 MsgRing then {
+     if clients[k].hasring then {
+       refuse c k RefusedRing 0 NoReason
+@@ -577,8 +597,9 @@
+     return
+   }
+   if kind == u32 MsgInfo then {
+-    let i = info k
++    var i = info k
+     clients[k].told = i
++    if w.m.cell != 0 then i.kind = MsgSupported
+     tell c k (encode i) "the info reply"
+     return
+   }
+@@ -1053,7 +1074,7 @@
+       store.place snapshots[s].frame k { } TREE_NO_TILE
+       store.above snapshots[s].frame { }
+     }
+-    snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
++    snapshots[s].showing[k] = !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
+     let answers = clients[k].presented || clients[k].asked
+     snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }
+     clients[k].presented = false
+--- a/src/std/ui.g
++++ b/src/std/ui.g
+@@ -3174,15 +3174,20 @@
+ -- asked. Ends the cell when there is no
+ -- compositor at the other end.
+ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
++  if let opened = requiring out inbox 0 then return opened
++  panic "ui: incompatible display\n"
++}
++
++fn requiring out wchan scene.Msg, inbox rchan scene.Msg, minimum u32 -> opt Window = {
+   let ring = try memcreate scene.RING_SIZE
+   let bytes = try map ring
+   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
+   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some (clone ring))
+-  try send out (encode scene.Up { kind = scene.MsgInfo })
++  try send out (encode scene.Up { kind = scene.MsgInfo, cell = minimum })
+   let info = try decode scene.Info (try recv inbox)
+-  if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
++  if info.kind != (if minimum == 0 then scene.MsgInfo else scene.MsgSupported) then return None
+   start info
+-  Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
++  Some Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
+ }
+
+ fn start info scene.Info = {

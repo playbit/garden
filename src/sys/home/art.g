@@ -1,6 +1,6 @@
 -- Home v2, 100:120609. The 1536 x 1024 picture and a strip of
 -- two-pixel-per-unit controls share one straight Display P3 image.
-const DESKTOP str = blob "5DRCBWSZ995rriLCXwFvDdaHqz9L87yHjbwW5fynpUpQ"
+const DESKTOP str = blob "7MyYPgzYoAWAPbjuKdyJhCsSRwxcndN8XkEFoqUp77aw"
 
 const W int = 1536
 const H int = 1024
@@ -28,7 +28,12 @@ fn wallpaper w int, h int = {
 -- for the inactive title. Figma's Linear Burn subtracts mask byte a
 -- from gray b (203 or 236). The atlas stores black with alpha
 -- 1 - linear(b - a) / linear(b) for ordinary linear source-over.
-fn button right bool, active bool = {
-  let x = (if active then 0 else 288) + (if right then 48 else 0)
-  std.ui.image.region sheet x H 48 48 24 24
+fn closebutton active bool = std.ui.image.region sheet (if active then 0 else 288) H 48 48 24 24
+
+-- The collapse masks follow at 384 and 432, then the hovered square
+-- and collapse glyphs from Garden 162:200754.
+fn sizebutton active bool, collapse bool, hot bool = {
+  let square = if hot then 480 else if active then 48 else 336
+  let bar = if hot then 528 else if active then 384 else 432
+  std.ui.image.region sheet (if collapse then bar else square) H 48 48 24 24
 }

@@ -96,9 +96,8 @@ boot's frames are copied there as PNGs, a pixel of the display a pixel.
 A while with no frame is not rest: a host that holds the instance up
 that long looks the same in the middle of a motion, or before the
 gallery has answered a click. So the instance is asked (rest): the
-pointer is sent to where it is, and at rest the compositor draws for it
-one frame, the one it drew last, and shows it, while the gallery's cell
-waits for a message and takes no turn.
+pointer is sent to where it is. At rest the compositor keeps showing
+the last frame and the gallery waits for a message without taking a turn.
 """
 import argparse
 import hashlib
@@ -199,9 +198,8 @@ def rest(name, before, seconds=20.0):
 
     No frame for a while is where to ask, not the answer: an instance its host holds up that long shows none
     either, in the middle of a motion or before the gallery has answered a click. The pointer is sent to where it
-    is, for which the compositor draws a frame and the gallery has nothing to do, no press of its pages watching
-    the pointer. The display rests when that was one frame, the same as the one before it; the display shows it,
-    which is when the compositor tells each program of the frame it is owed; and the gallery's cell waits for a
+    is, with no change to the cursor and no press of its pages watching the pointer. The display rests when it
+    still shows the last frame, the compositor has drawn no more frames and the gallery's cell waits for a
     message and has taken no turn since before the question. A motion under way draws another frame. A click not
     answered has the cell runnable, or brings it a turn. A frame Bedrock is still writing out is not on the display, and
     the gallery has not heard of it. Then the display is waited for and asked again, until the deadline, where the
@@ -214,9 +212,9 @@ def rest(name, before, seconds=20.0):
         shown = FRAME.findall(text)
         was = gallery(name)
         garden("input", "-n", name, POINTER[name])
-        text = quiet(name, len(shown), deadline, refused)
+        text = quiet(name, before, deadline, refused)
         again = FRAME.findall(text)
-        if len(again) != len(shown) + 1 or again[-1][3] != shown[-1][3]:
+        if len(again) != len(shown):
             refused = f": at the question before, the frames it drew were {len(again) - len(shown)}, the last {again[-1][3]} after {shown[-1][3]}"
             continue
         onscreen = ONSCREEN.match(garden("tree", "-n", name).stdout)[1]
@@ -322,7 +320,7 @@ PAGES = [
                "key 48 down", "key 48 up", "key 46 down", "key 46 up"), "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"), ("click", "Fill 64 KiB", "large field"),
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
-    ("click", "Move back", None), ("point", "Move", "canvas back"),
+    ("click", "Move back", "canvas back"),
     ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
     ("click", "Images", "images"), ("click", "Next", "images next"),
     ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
@@ -1044,8 +1042,12 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
                 sys.exit(f"ui-gallery: FAILED: under the pointer the list's bar is {bars(name)}, not a band, a rail and a thumb 14 wide")
             if said == "list sideways" and (len(BARX.findall(garden("tree", "-n", name).stdout)) != 2):
                 sys.exit(f"ui-gallery: FAILED: after the wheel sideways the row has no bar along its lower edge:\n{garden('tree', '-n', name).stdout[-1200:]}")
-            if said == "list back" and (bars(name) or scrolled(name) != 0):
-                sys.exit(f"ui-gallery: FAILED: with the pointer gone and back the list still has a bar, {bars(name)}, or is scrolled {scrolled(name)}")
+            if said == "list back":
+                if bars(name) or scrolled(name) != 0:
+                    sys.exit(f"ui-gallery: FAILED: with the pointer gone and back the list still has a bar, {bars(name)}, or is scrolled {scrolled(name)}")
+                garden("input", "-n", name, "wheel 0 120")
+                if FRAME.findall(quiet(name, before, time.monotonic() + 5)) != FRAME.findall(text):
+                    sys.exit("ui-gallery: wheeling past the top of the list drew a frame")
             if said in COUNTS and counts(name) != COUNTS[said]:
                 sys.exit(f"ui-gallery: FAILED: at {said} the block run counts and rebuild clicks are {counts(name)}, not {COUNTS[said]}")
             if said in LOOKS and looks(name) != LOOKS[said]:

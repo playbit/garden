@@ -22,6 +22,7 @@ const PRESS u64 = 0x34CD000000000000
 const MUTED u64 = 0x3C0033A133A133A1
 const OUTLINE u64 = PRESS
 const TITLE u64 = 0x3C0038C738C738C7
+const TITLEHIGHLIGHT u64 = 0x3C0039D839D839D8
 const PAPER u64 = 0x3c003ab63ab63ab6
 const DIMCHROME u64 = 0x3c00305730573057
 const FAINTCHROME u64 = 0x3c002ac42ac42ac4
@@ -226,7 +227,7 @@ fn sourcehash hex str -> buffer 64 byte = std.base58.encode (unhex hex)
 -- A pasted base58 hash as the 64 hex digits the source service accepts.
 -- Each leading zero byte must have its own leading '1'.
 fn parsehash text str -> opt buffer 64 byte = {
-  let bytes = try std.base58.decode32 text
+  let bytes = if let value = std.base58.decode32 text then value else return None
   let digits = "0123456789abcdef"
   var hex = buffer 64 byte
   for b in bytes {

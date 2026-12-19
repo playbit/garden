@@ -439,6 +439,9 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- each intermediate projection for the printer selection.
 -- Replay a call only when at least one parameter has a new
 -- origin. Independent parameters never need a product of origins.
+-- A replacement printer may call the same declaration with
+-- another type. Only a repeated forwarding site along the
+-- continuous argument path closes the cycle.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -471,13 +474,17 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           if site.first != site.end then trace path bodies[0..bodies.len] sites job.parent
           for a in int site.first..int site.end {
             let arg = args[a]
+            if arg.sources == 0 then continue
             if reach.observe snapshot_data b p r input args arg path[0..path.len] seen_args applications then replay = true
-            if seen_args.len > lex.MAX || applications.len > lex.MAX then {
+            if r.exhausted || seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
               return
             }
           }
           if state == VISITED && replay then {
+            var repeated = false
+            for frame in path { if frame.first == site.first then repeated = true }
+            if repeated then continue
             job.action = Again
             push bodies job
             continue
@@ -535,14 +542,18 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           var target = call.target
           if call.expression != 0 then {
             trace path bodies[0..bodies.len] sites caller
-            let name = resolve.printer (resolve.value_kind r b snapshot_data p input call.expression args path[0..path.len])
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false 0)
+            if r.exhausted then {
+              types.fail t "too many printer projections"
+              return
+            }
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
             if sym.owner == 0 then continue
             target = sym.owner - 1
           } else if again then {
             var a = int call.first
-            while a < int call.end && args[a].sources == 1 { a = a + 1 }
+            while a < int call.end && args[a].sources <= 1 { a = a + 1 }
             if a == int call.end then continue
           }
           let job = Demand { member = target, action = Body, site = u32 (end + 1), parent = caller }

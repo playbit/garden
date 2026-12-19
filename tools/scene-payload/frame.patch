@@ -1,0 +1,191 @@
+--- a/std/scene/selection.g
++++ b/std/scene/selection.g
+@@ -135,8 +135,9 @@
+     }
+     if n.kind != GlyphRun || n.flags & NODE_SELECTABLE == 0 then continue
++    let bytes = f.data[int r.first..int r.first + int n.textsize]
+     let base = size
+     let count = glyphcount n
+     for b in int (n.textsize - n.saidsize)..int n.textsize {
+-      let v = r.tree.text[b]
++      let v = bytes[b]
+       if sourcelen < 0 then source[size] = v else if size >= sourcelen || source[size] != v then changed = true
+       size = size + 1
+@@ -152,7 +153,7 @@
+       if empty then push stops Stop { offset = base, x = r.tree.x, drawn = r.x }
+       for g in 0..count {
+-        let offset = base + int r.tree.text[count * PLACEMENT + g]
++        let offset = base + int bytes[count * PLACEMENT + g]
+         if stops.len == l.first || stops[stops.len - 1].offset != offset then {
+-          let dx = load i32 r.tree.text (g * PLACEMENT + 4)
++          let dx = load i32 bytes (g * PLACEMENT + 4)
+           push stops Stop { offset = offset, x = r.tree.x + f32 dx / 64, drawn = r.x + float dx / 64 }
+         }
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -1977,5 +1977,5 @@
+   var n = scene.Node { id = nodes[i].n.id, kind = Box, parent = nodes[i].n.id, w = w, h = h, color = color, bordercolor = bordercolor, border = border }
+   for c in 0..4 { n.radii[c] = round }
+-  var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = e.region, x = x, y = y, depth = u32 e.depth, bar = u32 (axis + 1), node = n }
++  var tr = TreeNode { cell = stamps[e.slot].cell, region = e.region, x = x, y = y, depth = u32 e.depth, bar = u32 (axis + 1), node = n }
+   let vis = clipwide e.k px py w h
+   if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+@@ -1985,5 +1985,5 @@
+     tr.vish = vis.y1 - vis.y0
+   }
+-  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = e.drawclip, resource = -1, input = input, dim = e.dim }
++  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, incarnation = stamps[e.slot].incarnation, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = e.drawclip, resource = -1, input = input, dim = e.dim }
+ }
+
+@@ -2006,7 +2006,15 @@
+   scrolly f32,
+   bar u32,
+-  node scene.Node,
+-  text arr 256 byte,
+-  incarnation u64
++  node scene.Node
++
++-- Restore the wire tail only for inspection. The unused suffix is zero.
++type Inspection = rec tree TreeNode, text arr 256 byte, incarnation u64
++
++fn inspect f ref Frame, i int -> Inspection = {
++  let r = ref f.rows[i]
++  var out = Inspection { tree = r.tree, incarnation = r.incarnation }
++  for t in 0..int r.tree.node.textsize { out.text[t] = f.data[int r.first + t] }
++  out
++}
+
+ -- A retained node. x and y are its display origin in binary64 until
+@@ -2016,4 +2024,5 @@
+ type Placed = rec
+   tree TreeNode,
++  incarnation u64,
+   slot int,
+   lifetime u64,
+@@ -2103,4 +2112,6 @@
+   id int,
+   rows buffer 28720 Placed,
++  data arr 7340032 byte,
++  end int,
+   drawn int,
+   above int,
+@@ -2135,4 +2146,5 @@
+   f.above = 0
+   ndeferred = 0
++  f.end = 0
+   trim f.rows
+   stillmoving = 0
+@@ -2247,5 +2259,5 @@
+     let x = f32 px
+     let y = f32 py
+-    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, node = nodes[i].n }
++    var tr = TreeNode { cell = stamps[e.slot].cell, region = region, x = x, y = y, depth = u32 e.depth, node = nodes[i].n }
+     if nodes[i].moving then tr.node = shown i
+     let vis = paint.clipto display x y w h
+@@ -2256,5 +2268,5 @@
+       tr.vish = vis.y1 - vis.y0
+     }
+-    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = drawclip, resource = -1, input = true, dim = e.dim }
++    push f.rows Placed { tree = tr, incarnation = stamps[e.slot].incarnation, slot = e.slot, lifetime = nodes[i].lifetime, x = px, y = py, clip = drawclip, resource = -1, input = true, dim = e.dim }
+     walks[0] = Walk { id = nodes[i].firstchild, ox = px, oy = py, k = display, drawclip = drawclip, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+     walk f region
+@@ -2299,5 +2311,5 @@
+     let w = nodes[i].cur[2]
+     let h = nodes[i].cur[3]
+-    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
++    var tr = TreeNode { cell = stamps[e.slot].cell, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
+     if nodes[i].moving || nodes[i].styles != 0 then tr.node = shown i
+     let vis = clipwide e.k px py w h
+@@ -2308,5 +2320,8 @@
+       tr.vish = vis.y1 - vis.y0
+     }
+-    for t in 0..int nodes[i].n.textsize { tr.text[t] = payloads[i][t] }
++    -- At most one packet per retained node. Bars have no payload.
++    let off = f.end
++    for t in 0..int tr.node.textsize { f.data[off + t] = payloads[i][t] }
++    f.end = off + int tr.node.textsize
+     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
+     let scroll = tr.node.flags & NODE_SCROLL != 0
+@@ -2323,5 +2338,5 @@
+     let ri = int nodes[i].resource - 1
+     let first = if tr.node.kind == Outline then load u32 metadata[ri][0..8192] (int tr.node.rowfirst * 4) else u32 0
+-    push f.rows Placed { first = first, scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = i32 ri, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
++    push f.rows Placed { first = (if tr.node.kind == GlyphRun then u32 off else first), scrollx = sx, scrolly = sy, tree = tr, incarnation = stamps[e.slot].incarnation, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = i32 ri, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+     if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
+     var next = e
+@@ -3082,5 +3097,5 @@
+           let resource = if listed < 0 then int r.resource else -1
+           scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em f.scale n.weight (clampalpha n.color) dim onto {
+-            if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
++            if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else f.data[int r.first..int r.first + size]
+           }
+         }
+--- a/sys/desktop.g
++++ b/sys/desktop.g
+@@ -1559,5 +1559,5 @@
+   let count = host.min f.frame.rows.len host.TREE_NODES_MAX
+   for i in 0..count {
+-    store v (host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES) f.frame.rows[i].tree
++    store v (host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES) (std.scene.store.inspect f.frame i)
+   }
+   store v (host.TREE_HEADER_BYTES + count * host.TREE_NODE_BYTES) (u64 f.frame.id)
+--- a/tests/scene_payload.g
++++ b/tests/scene_payload.g
+@@ -69,9 +69,9 @@
+   assert (store.shown 0).color == 0
+   snapshot 0 1
+-  let old = frames[1].rows[28671].tree
+-  assert old.node.textsize == 256 && old.text[255] == 65
+-  assert frames[1].rows[0].tree.text[12] == 65
+-  assert frames[0].rows[0].tree.text[12] == 0
++  let old = store.inspect (ref frames[1]) 28671
++  assert old.tree.node.textsize == 256 && old.text[255] == 65
++  assert (store.inspect (ref frames[1]) 0).text[12] == 65
++  assert (store.inspect (ref frames[0]) 0).text[12] == 0
+   paints ()
+   print "payload: ok\n"
+ }
+--- a/tests/scene_pick.g
++++ b/tests/scene_pick.g
+@@ -134,5 +134,5 @@
+   assert pending.frame.rows.len == pending.frame.drawn + 1 && pending.frame.rows[pending.frame.drawn].tree.region == host.TREE_NO_TILE
+   assert (encode host.TreeHeader { }).len == host.TREE_HEADER_BYTES
+-  assert (encode pending.frame.rows[0].tree).len == host.TREE_NODE_BYTES
++  assert (encode (std.scene.store.inspect pending.frame 0)).len == host.TREE_NODE_BYTES
+   assert (encode host.Picture { }).len == host.PICTURE_HEADER_BYTES
+   assert host.TREE_HEADER_BYTES + host.TREE_NODES_MAX * host.TREE_NODE_BYTES + 8 <= host.PICTURE
+--- a/tests/ui_selection.g
++++ b/tests/ui_selection.g
+@@ -126,18 +126,18 @@
+         let record = ref shown.rows[packet].tree
+         let bytepos = int (record.node.textsize - record.node.saidsize)
+-        let old = record.text[bytepos]
++        let old = shown.data[int shown.rows[packet].first + bytepos]
+         shown.id = 2
+-        record.text[bytepos] = 120
++        shown.data[int shown.rows[packet].first + bytepos] = 120
+         assert !selection.index (ref shown)
+         assert same (selection.bytes ()) EXPECTED
+         shown.id = 1
+-        record.text[bytepos] = old
++        shown.data[int shown.rows[packet].first + bytepos] = old
+         assert selection.permitted (ref shown) false
+         shown.id = 2
+-        record.text[bytepos] = 120
++        shown.data[int shown.rows[packet].first + bytepos] = 120
+         selection.displayed (ref shown)
+         assert selection.owner < 0
+         shown.id = 1
+-        record.text[bytepos] = old
++        shown.data[int shown.rows[packet].first + bytepos] = old
+       }
+       if groups == 3 then {
+--- a/tests/scene_capacity.g
++++ b/tests/scene_capacity.g
+@@ -31,5 +31,5 @@
+     assert store.pick f 1 1 (-1) == total - 1
+     for i in 0..total {
+-      let row = f.rows[i].tree
++      let row = store.inspect f i
+       assert load u32 row.text 252 == u32 (generation * total + i + 1)
+     }

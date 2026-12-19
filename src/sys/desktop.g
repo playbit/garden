@@ -326,7 +326,6 @@ fn layout = {
 -- press gave them elsewhere first.
 fn givekeys cell u32 = {
   use std.scene.host
-  if treeheld then host.dirty = true
   keyswanted = false
   let s = if cell == std.scene.KEYS_HOME || cell == host.clients[host.home].cell then host.home else host.clientof cell
   if s >= 0 then {
@@ -1181,16 +1180,16 @@ fn updatecaret c ref Caps = {
 -- Native marks carry the generation the host saw. The client receives
 -- only its own field identifier and generation.
 fn sendcomposition c ref Caps, generation u32, m std.scene.Composition = {
-  use std.scene
+  use std.scene std.scene.selection
   if inputtarget.slot < 0 || generation != 0 && generation != inputcaret.generation then return
   if inputcaret.field != scene.TextInput && inputcaret.field != scene.MultiInput then return
   var event = m
   event.kind = scene.MsgComposition
   event.node = inputtarget.node
   event.generation = inputtarget.generation
-  if event.action != scene.CancelMark && scene.selection.owner >= 0 then {
-    scene.selection.clear ()
-    scene.host.dirty = true
+  if event.action != scene.CancelMark && selection.owner >= 0 then {
+    if selection.anchor != selection.head then scene.host.dirty = true
+    selection.clear ()
   }
   tellinput c inputtarget.slot (encode event)
   composing = event.action == scene.Mark
@@ -1209,6 +1208,7 @@ fn oninput c ref Caps, r InputRecord = {
 -- An unmodified selection owns the copy chord from its Meta down through
 -- release. Other chords still carry the physical modifier state on the key.
 -- Let the local shell follow presses inside embedded scenes.
+-- The local title bars follow Alt even while a client has the keys.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene std.scene.selection
   lastinput = r.time
@@ -1220,14 +1220,18 @@ fn input c ref Caps, r InputRecord = {
   }
   let x = f32 r.x + f32 r.start / 65536
   let y = f32 r.y + f32 r.end / 65536
-  if !cursorshown || rawx != x || rawy != y then host.dirty = true
+  let oldx = pointerx
+  let oldy = pointery
+  let hidden = !cursorshown
   cursorshown = true
   rawx = x
   rawy = y
   mapinput ()
-  if r.kind == Move then {
+  if hidden || pointerx != oldx || pointery != oldy then {
     host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
+  }
+  if r.kind == Move then {
     if selection.dragging then {
       selection.move host.snapshots[host.visible].frame pointerx pointery
       return
@@ -1237,15 +1241,14 @@ fn input c ref Caps, r InputRecord = {
     return
   }
   if r.kind == Button then {
-    if treeheld then host.dirty = true
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
       let frame = ref host.snapshots[host.visible]
-      if selection.owner >= 0 then host.dirty = true
+      if selection.anchor != selection.head then host.dirty = true
       if buttonsheld == 0 && grab.slot < 0 && r.code == scene.BUTTON_LEFT then {
         let j = scene.store.pick frame.frame pointerx pointery scene.store.PICK_SELECT
         if j >= 0 && host.onscreen frame frame.frame.rows[j].slot && (!host.chain () || j >= frame.frame.above) && selection.start frame.frame j pointerx pointery r.time then {
-          host.dirty = true
+          if selection.anchor != selection.head then host.dirty = true
           buttonsheld = buttonsheld | u32 1 << r.code
           return
         }
@@ -1282,9 +1285,10 @@ fn input c ref Caps, r InputRecord = {
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
       if r.code == scene.BUTTON_LEFT && selection.dragging then {
+        let before = selection.head
         selection.move host.snapshots[host.visible].frame pointerx pointery
         selection.dragging = false
-        host.dirty = true
+        if before != selection.head then host.dirty = true
         return
       }
       if r.code == scene.BUTTON_LEFT then barheld = false
@@ -1314,7 +1318,9 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Key then {
     let before = modifiers
     modifier r.code r.logical (r.value != 0)
-    if treeheld && modifiers != before then host.dirty = true
+    if host.own >= 0 && (before ^ modifiers) & scene.MOD_ALT != 0 then {
+      tellinput c host.own (encode scene.Key { kind = scene.MsgKey, value = scene.KeyModifiers, modifiers = modifiers })
+    }
     if copymeta[int r.code] then {
       if r.value == 0 then copymeta[int r.code] = false
       return
@@ -1350,8 +1356,8 @@ fn input c ref Caps, r InputRecord = {
     }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
     if selection.owner >= 0 && host.clients[focus.slot].caret.field != scene.NoInput then {
+      if selection.anchor != selection.head then host.dirty = true
       selection.clear ()
-      host.dirty = true
     }
     let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
     tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time, logical = r.logical, textsize = r.textsize, text = r.text })
@@ -1601,8 +1607,10 @@ fn install peers ref std.scene.host.PeerCaps, a std.scene.Resource, object cap M
 -- The local command channel carries no Memory gifts. Install the
 -- new image before the layout that names it and release the old
 -- name once the nodes no longer refer to it.
+-- Home also describes its windows to handle input. An empty diff
+-- is already on screen. Release the description without a GPU frame.
 fn localcommand c ref Caps, m std.scene.Msg = {
-  use std.scene std.scene.host
+  use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
     use std.scene.store std.ui
@@ -1633,9 +1641,14 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     }
     host.embeds c.peers
     routes ()
-    host.clients[0].presented = true
     host.clients[0].heard = false
-    host.dirty = true
+    if ui.records != 0 || ui.nstates != 0 || ui.ndrawn != 0 || ui.assets.len != 0 then {
+      host.clients[0].presented = true
+      host.dirty = true
+    } else {
+      let shown = host.snapshots[host.visible].frame.id
+      host.tell c.peers 0 (encode scene.Frame { kind = scene.MsgFrame, frame = u64 shown, shown = lastshown, period = host.mode.period }) "the unchanged local frame"
+    }
   } else if cmd.kind == scene.MsgCaret then host.reportcaret 0 cmd.caret else if cmd.kind == scene.MsgKeys then givekeys cmd.cell else if cmd.kind == scene.MsgInfo then {
     let i = host.info 0
     host.clients[0].told = i

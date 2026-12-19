@@ -77,11 +77,22 @@ Home rounds the inner layout up to whole units and clips the window
 at its exact bounds. The shadows and resize grip follow those edges.
 The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
 and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
-windows have an outline one device pixel wide. The hard shadow spreads two
+windows have an outline one device pixel wide. Active windows also have
+a one-device-pixel highlight inside the top edge. The hard shadow spreads two
 pixels and shifts one right and two down at every scale. Only the
-blurred shadow uses scene units.
+blurred shadow uses scene units. The title bar casts a translucent line
+one unit deep over the top of the content.
 
-Double-click the title or click its square to zoom and restore. The cross
+Double-click the title bar to [collapse a window](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=162-200754)
+or bring its contents back. Pressing the bar raises the window immediately.
+The collapsed bar keeps its width and can still move.
+An active collapsed window casts a shorter shadow with a three-unit spread.
+The inactive shadow stays the same.
+
+Click the square to zoom or restore the window. Hold Alt (Option on Mac)
+to change the square to a collapse button. On a collapsed window the
+square brings the contents back at their previous size and zoom. Both
+buttons work on a background window without raising it. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
 is a separate inspector action. A named drawing follows its program's
@@ -502,6 +513,12 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
+**Startup plan.** Apply the [scene storage measurement](scene.md#node-payloads)
+to the kit independently. Check which explicit zero initializers on
+element, sent and outgoing arrays actually touch pages in a fresh cell.
+Remove redundant writes. Keep the resets that let a second frame or a
+reused element start clean. Measure Home and a small standalone client.
+
 **Elements.** Six kinds:
 
 - `box`: a row or a column of children, which a block describes
@@ -855,7 +872,8 @@ shows no source, do nothing.
 When the display changes size, Home fits the frames to it. A zoomed
 window fills the area under the menu bar. A press in a client gives it
 the keys. Home also requests the keys for the front client on launch
-and when switching windows. A dialog takes the keys while it is open.
+and when switching windows. Home keeps the keys while the front window
+is collapsed. A dialog takes the keys while it is open.
 
 **Text.** The kit defaults to an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
@@ -1343,7 +1361,25 @@ The source owner notifies Home when admission or transfer status changes.
 Share offers Retry if the connection fails while the dialog is open.
 Keep the author's Garden online while a friend fetches it.
 
-In the friend's Source browser, choose **Run by hash...** or **Add by hash...**
+In **Programs → Sketch**, select Original or a tested version and choose
+**Share Program**. Check the full hash before **Share and Copy Hash**.
+The offer freezes the selected entry even if the private branch advances.
+Source shares the reachable program and its dependencies. The recipient
+gets no drawing, invitation, private file grant or Agent conversation.
+
+For a Sketch opener, choose **Try by Hash** in Programs. Paste the hash,
+check it and choose **Try Once**. Home requests that revision on demand,
+checks the retained entry name and prepares it for the exact `OpenFile`
+argument. Preparation and transfer leave the desktop available. Cancel
+prevents launch even if Source finishes fetching. A successful trial
+opens an empty temporary drawing. **Drawing → Keep as Copy** saves the
+recipient's picture locally. **Show Trial** in Programs returns to the
+view or offers cleanup if it stopped. Even after discarding the picture,
+select the tested revision in **Programs → Sketch** and choose **Keep
+Offline** to retain its software. The default for new drawings stays
+unchanged until explicitly set.
+
+For a desktop program in the friend's Source browser, choose **Run by hash...** or **Add by hash...**
 and paste the full base58 source hash. Home shows the exact revision for
 confirmation. **Run** verifies the source and asset inventory, builds the
 program and opens it. Public range data loads as the program reads it.
@@ -1366,10 +1402,10 @@ sequenceDiagram
     H->>C: Copy full base58 hash
     C-->>H: Copy status
     H->>S: Check publisher admission
-    alt Run
+    alt Run or Try Once
         H->>S: Check confirmed hash and prepare on demand
         opt Publisher needed while signed out
-            H->>H: Sign in and retry the same Run
+            H->>H: Sign in and retry the same action
         end
     else Add
         H->>S: Preview pasted hash
@@ -1383,8 +1419,14 @@ sequenceDiagram
     S-->>H: Sharing status changed
     H->>S: Read transfer status
     S-->>H: On demand or installed
-    H->>M: Run pinned hash
-    M-->>H: Started compositor client
+    alt Try Once
+        H->>S: Check retained sketch.window.main
+        H->>H: Prepare exact opener, create and recheck blank trial
+        H->>H: Start with a fresh grant to the trial
+    else Desktop program
+        H->>M: Run pinned hash
+        M-->>H: Started compositor client
+    end
 ```
 
 ## 7) What the system does not answer yet

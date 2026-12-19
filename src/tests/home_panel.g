@@ -296,6 +296,7 @@ fn defaults = {
     if said text hash then original = original + 1
   }
   assert revert && installed == 1 && original == 1
+  share (ref pane)
   push files.rows files.Entry { id = 9, program = files.source }
   push files.rows files.Entry { id = 10, program = files.source }
   push files.rows files.Entry { id = 11, desktop = true, target = 9 }
@@ -538,19 +539,79 @@ fn pixels = {
     let edge = scene.store.snapedges (float a.x) (float a.y) a.w a.h scale
     var outline = false
     var shadow = false
+    var highlight = false
     for s in ui.sent {
       if !s.live || s.n.flags & scene.NODE_PIXEL_SHADOW == 0 then continue
       let b = scene.store.boxedges s.n (float a.x) (float a.y) scale
+      if s.n.color == sys.home.look.TITLE then {
+        highlight = b.left == edge.left && b.right == edge.right && b.top == edge.top + 1
+        continue
+      }
       assert b.left == edge.left - 1
       if b.top == edge.top - 1 then outline = b.right == edge.right + 1 && b.bottom == edge.bottom + 1
       if b.top == edge.top then shadow = b.right == edge.right + 3 && b.bottom == edge.bottom + 4
     }
-    assert outline && shadow
+    assert outline && shadow && highlight
   }
-  print "home_panel: fixed window outline and hard shadow from 0.5x to 4x\n"
+  print "home_panel: fixed window outline, highlight and hard shadow from 0.5x to 4x\n"
 }
 
 fn describeview = {
   std.ui.describe { sys.home.frame.window 0 }
   std.ui.changes { _ _ _ _ => }
+}
+
+-- The offer owns the selected version. A dismissed transfer cannot
+-- prepare a drawing, even when the next request names the same hash.
+-- A missing view during Keep as Copy is not an interrupted trial.
+fn share pane ref sys.home.files.Browser = {
+  use sys.home.sharing sys.home sys.home.files std.ui sys.home.programs sys.home.real sys.fs
+  sharing.offer (programs.selected pane)
+  pane.version = files.source
+  assert sharing.phase == sharing.Confirm
+  assert home.data.same sharing.root (fs.shared.hex programs.tested.hash)
+  assert home.data.same sharing.name "Fine"
+  assert std.ap.equal (programs.selected pane).hash files.source
+  sharing.phase = sharing.Publishing
+  sharing.answer { kind = real.AskShare, cell = sharing.generation, where = sharing.root } 0 "" ""
+  assert home.clip.copyhash
+  sharing.close ()
+  assert !home.clip.copyhash
+  sharing.enter sharing.Try
+  sharing.root = fs.shared.hex programs.tested.hash
+  sharing.phase = sharing.Building
+  var entry = real.Ask { kind = real.AskEntry, cell = sharing.generation, where = sharing.root }
+  assert sharing.receiving ()
+  ui.describe { sharing.hashbuttons () }
+  var cancel = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let label = ui.latin.lines[e.off].run.source
+    assert !said label "Run by hash..." && !said label "Add by hash..."
+    if said label "Cancel" then cancel = true
+  }
+  assert cancel
+  sharing.cancel ()
+  sharing.enter sharing.Try
+  sharing.root = entry.where
+  sharing.phase = sharing.Building
+  sharing.answer entry 0 "sketch.window.main\n" ""
+  assert sharing.receiving () && !home.trial.preparing ()
+  entry.cell = sharing.generation
+  sharing.answer entry 0 "sketch.main\n" ""
+  assert sharing.phase == sharing.Entry && sharing.wantkeys && !home.trial.preparing ()
+  sharing.close ()
+  for saving in 0..2 {
+    files.busy = saving == 1
+    ui.describe { home.trial.show () }
+    var show = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Show Trial" then show = true
+    }
+    assert show == !files.busy
+  }
+  files.busy = false
+  print "home_panel: Share holds the selected hash and Try rejects stale or incompatible entries\n"
 }

@@ -99,7 +99,7 @@ fn copied ok bool = {
     sharing.phase = sharing.Connecting
     sharing.statusowed = true
     sharing.note "Hash copied. Connecting to serve this version..."
-  } else sharing.fail "Revision published. Could not copy its hash."
+  } else sharing.phase = sharing.Uncopied
   std.ui.again ()
 }
 
@@ -189,7 +189,7 @@ fn reply out ref std.clipboard.Link, packet str = {
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer then {
-      if asked (ref draft) && panelshown && !sign_in.dialog && sharing.phase == sharing.Closed && editor.phase == editor.Closed && current == thread && !data.concluded current then {
+      if asked (ref draft) && panelshown && !sign_in.dialog && !sharing.modal () && editor.phase == editor.Closed && current == thread && !data.concluded current then {
         let _ = std.ui.paste (ref draft) drafttext received
       }
     } else if editor.phase == editor.Editing && asked (ref editor.field) then {
