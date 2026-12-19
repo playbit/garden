@@ -477,19 +477,6 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
   false
 }
 
--- A projection can revisit a branch through exponentially many
--- paths. After LOCALS steps, still visit each alternative
--- in the syntax tree, including later arguments and their own arms.
--- Allocate this bit set only on that slow path.
-fn branch marks ref buffer u64, node u32 -> bool = {
-  let i = int node / 64
-  let bit = u64 1 << u64 (int node % 64)
-  while marks.len <= i { push marks 0 }
-  if marks[i] & bit != 0 then return false
-  marks[i] = marks[i] | bit
-  true
-}
-
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -504,6 +491,9 @@ fn branch marks ref buffer u64, node u32 -> bool = {
 -- agree on its type arguments. Commit the choices made while
 -- finding that receiver before projecting any of its fields.
 -- Choices outside the projection can still supply another value.
+-- Bound the linear memo search independently from the traversal.
+-- Once full, follow every remaining path in order. Never drop a
+-- binding or merge two projections to stay within the work limit.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -512,7 +502,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var selectors = arr 64 u32
   var alternatives = buffer Alternative
   var seen = buffer Alternative
-  var marks = buffer u64
   var paths = buffer u32
   var resume_at = u32 0
   var pending = 0
@@ -638,11 +627,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
           retry = resume_at != 0 && arg == 0
           resume_at = 0
-          if next != 0 && (steps < LOCALS || branch marks next) then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
+          if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
-        } else if target >= 0x80000000 && steps < LOCALS && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
-          steps = steps - 1
+        } else if target >= 0x80000000 && seen.len < LOCALS && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
           retry = true
         } else if target >= 0x80000000 || slot != 0 then {
           id = if slot == 0 then r.refs[input.tokens.len + token] else 0
@@ -756,7 +744,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
         id = if reverse then n.c else n.b
-        if steps < LOCALS || branch marks other then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
+        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
@@ -777,7 +765,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Select => id = n.a
       parse.Arm | parse.Case => {
-        if n.next != 0 && (steps < LOCALS || branch marks n.next) then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining n.next 0)
+        if n.next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining n.next 0)
         id = if n.kind == parse.Arm then n.b else n.c
       }
       parse.Block => {
@@ -1195,6 +1183,30 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
   first
 }
 
+-- Follow a block tail and a direct local alias. At a destructuring
+-- site both arms may name the very same tuple. Bind its components
+-- once instead of distributing every later projection over both arms.
+fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u32 = {
+  var id = start
+  while p.nodes[int id].kind == parse.Block {
+    id = p.nodes[int id].b
+    while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
+  }
+  let n = p.nodes[int id]
+  if n.kind == parse.Name && r.refs[int n.token] >= 0x80000000 then return r.refs[input.tokens.len + int n.token]
+  id
+}
+
+fn components r ref Scope, p ref parse.Parser, input ref parse.Input, value u32 -> u32 = {
+  var n = p.nodes[int (origin r p input value)]
+  if n.kind == parse.If || n.kind == parse.IfLet then {
+    let left = origin r p input n.b
+    if left != origin r p input n.c then return 0
+    n = p.nodes[int left]
+  }
+  if n.kind == parse.Multi then n.a else 0
+}
+
 -- Use a work stack so prefix chains and long statement lists have
 -- no effect on the host or guest call stack. A restore task closes
 -- exactly the bindings introduced inside one lexical scope.
@@ -1297,10 +1309,14 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       BindValue => {
         var name = n.a
         let split = p.nodes[int name].next != 0
+        var item = if split then components r p input n.b else u32 0
         while name != 0 {
           if r.count == r.locals.len then return "too many visible bindings"
           r.locals[r.count] = name
-          r.values[r.count] = if split then name else n.b
+          if item != 0 then {
+            r.values[r.count] = origin r p input item
+            item = p.nodes[int item].next
+          } else r.values[r.count] = if split then name else n.b
           if split then r.refs[input.tokens.len + int p.nodes[int name].token] = id
           r.count = r.count + 1
           name = p.nodes[int name].next

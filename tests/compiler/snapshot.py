@@ -461,6 +461,10 @@ fn main x Queue = relay (Some (loop { })) (Some true)"""),
   let v, _ = if true then { Some (loop { }), 0 } else { Some true, 0 }
   if let y = v then print y
 }"""),
+                ("some_long_split", "bool", "fn main x Queue = { "
+                 "let a, b = if false then { Some (loop { }), Some (loop { }) } else { Some (loop { }), Some true }; "
+                 "let z0 = if false then a else b; "
+                 + "".join(f"let z{i+1} = {{ z{i} }}; " for i in range(2100)) + "if let y = z2100 then print y }"),
                 ("some_distinct_fields", "bool", """type Item A B = rec a A, b B
 fn main x Queue = {
   let pair = Item { a = Some (loop { }), b = Some true }
