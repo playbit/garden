@@ -288,7 +288,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             constructor g t tree n calls[int step.id]
             continue
           }
-          if kind != parse.Constant && kind != parse.Global then {
+          if kind != parse.Constant && kind != parse.Global && kind != parse.Persist then {
             types.fail t "unsupported declaration in code hash"
             return
           }
@@ -448,7 +448,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
   }
 }
 
-fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, globals u32, fields ref buffer u32 = {
+fn write g ref hash.Graph, id u32, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, globals u32, fields ref buffer u32 = {
   let decl = tree.nodes[int tree.definitions[int f.member].node]
   let sig = t.items[int f.signature]
   hash.put g 6
@@ -458,10 +458,12 @@ fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.
   for i in 0..f.arity { put_type g t f.bindings[i] }
   signature g t sig.a
   signature g t sig.b
+  if sig.a == 0 && sig.b == 0 then g.nodes[int id].entry = u16 (f.member + 1)
   if f.arity == 0 && sig.a != 0 && sig.b == 0 && t.items[int sig.a].b == 0 then {
     let arg = t.items[int sig.a].a
     if boot.transferable (instance.outer t arg).kind then {
-      types.expand t tree fields arg t.items.len types.Boot
+      g.nodes[int id].entry = u16 (f.member + 1)
+      types.expand t tree fields arg
       if t.error.len == 0 then hash.edge g fields[0]
     }
   }
@@ -470,7 +472,7 @@ fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.
 
 -- Use the same declaration order as the parsed files, independent
 -- of the order in which the pack delivered the source groups.
-fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, s ref snapshot.Snapshot = {
+fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot = {
   var order = buffer u32
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
@@ -492,7 +494,7 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
     } else {
       let id = FUNCTIONS + d.mark
       if g.nodes[int id].index == 0 then {
-        let _, issue = hash.compute g id
+        let _, issue = hash.compute g tree id
         if issue.len != 0 then {
           types.fail t issue
           return
@@ -531,8 +533,19 @@ fn structural q ref instance.Queue, t ref types.Table = {
 fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
+  let d = tree.definitions[index]
+  if decl.kind == parse.Persist then {
+    g.nodes[int globals + index].contextual = 1
+    hash.put g (if decl.b == 0 then 5 else 9)
+    if decl.b != 0 then token g (parse.spelling tree.input (int decl.b))
+    token g tree.input.source[d.name..d.end]
+    let ty = instance.field_type t tree decl 0
+    put_type g t ty
+    let schema = shape.digest t tree ty
+    for c in schema { hash.put g c }
+    return
+  }
   if decl.kind == parse.Global then {
-    let d = tree.definitions[index]
     hash.put g 4
     token g tree.input.source[d.name..d.end]
     put_type g t (instance.field_type t tree decl 0)
@@ -607,7 +620,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         slots[int edge.node] = target
       }
       swap_slots f slots
-      write g t tree f slots printers[0..printers.len] globals fields
+      write g id t tree f slots printers[0..printers.len] globals fields
       swap_slots f slots
     }
     hash.finish g id
@@ -628,9 +641,9 @@ fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref ins
   if t.error.len != 0 then return arr 32 byte
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte
-  let result, issue = hash.compute g (FUNCTIONS + 1)
+  let result, issue = hash.compute g tree (FUNCTIONS + 1)
   if issue.len != 0 then types.fail t issue else {
-    requirements deps pins g t s
+    requirements deps pins g t tree s
     for j in 0..q.functions.len { push digests g.nodes[int FUNCTIONS + j + 1].digest }
   }
   result

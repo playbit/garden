@@ -55,13 +55,12 @@ type Frame = rec
   id u32,
   variant u32,
   field u32,
-  pos int,
   tagged bool,
   link_parent bool
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
-fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, root u32 = {
+fn write w ref Writer, t ref types.Table, s ref types.Source, root u32 = {
   var stack = arr 64 Frame
   var depth = 0
   var id = root
@@ -105,8 +104,10 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
           if stack[i].id != 0 then distance = distance + 1
         }
         if id != 0 then {
+          let index = types.member s.definitions s.nodes[int ty.a].token
+          if t.values[index].state != fold.VISITED then fold.require t s ty.a 0
           let body = s.nodes[int s.nodes[int ty.a].a]
-          var frame = Frame { id = id, pos = int ty.first }
+          var frame = Frame { id = id }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
@@ -132,8 +133,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
     if frame.field != 0 then {
       let field = s.nodes[int frame.field]
       name w (types.spelling s field)
-      id = fields[frame.pos]
-      stack[top].pos = frame.pos + 1
+      let value = instance.field_type t s field t.items[int frame.id].b
+      id = t.items[int value].plain
       stack[top].field = field.next
     } else if frame.variant != 0 then {
       let v = s.nodes[int frame.variant]
@@ -152,20 +153,25 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, 
 
 type Root = rec member u32, digest arr 32 byte
 
-fn collect t ref types.Table, s ref types.Source, fields ref buffer u32, roots ref buffer Root = {
+-- Stored program identities are leaves. Follow only fields written
+-- to the schema, independently of any boot interface for the same type.
+fn digest t ref types.Table, s ref types.Source, ty u32 -> arr 32 byte = {
+  var w = Writer { }
+  write w t s t.items[int ty].plain
+  if w.failed then types.fail t "schema past 4096 bytes or 64 levels"
+  if t.error.len != 0 then return arr 32 byte
+  sha256 w.bytes[0..w.bytes.len]
+}
+
+fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
   for member in s.program {
     let i = int member
     let d = s.definitions[i]
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
-    let before = t.items.len
-    let ty = types.read t s n.a 0
-    types.expand t s fields ty before types.Stored
+    let ty = instance.field_type t s n 0
+    let hash = digest t s ty
     if t.error.len != 0 then return
-    var w = Writer { }
-    write w t s fields[0..fields.len] fields[0]
-    if w.failed then types.fail t "schema past 4096 bytes or 64 levels"
-    if t.error.len != 0 then return
-    push roots Root { u32 i, sha256 w.bytes[0..w.bytes.len] }
+    push roots Root { member, hash }
   }
 }
