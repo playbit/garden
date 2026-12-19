@@ -473,10 +473,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           continue
         }
         if parse.constructor name && !lex.same name "prog" then {
-          if depth == 0 then {
-            r.whole = n.b
-            r.remaining = remaining
-          }
           n = sequence b s p input head n.b
         }
       }
@@ -652,7 +648,14 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
-          if depth == 0 then return if n.kind == parse.Fixed then types.Fixed else types.constructor word
+          if depth == 0 then {
+            let syntax = p.nodes[int id].kind
+            if syntax == parse.Call || syntax == parse.Name then {
+              r.whole = if n.kind == parse.Fixed then n.b else n.a
+              r.remaining = remaining
+            }
+            return if n.kind == parse.Fixed then types.Fixed else types.constructor word
+          }
           depth = depth - 1
           if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
           id = if n.kind == parse.Fixed then n.b else n.a
