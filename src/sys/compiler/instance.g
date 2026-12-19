@@ -1257,6 +1257,21 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
 
 -- Check the type and binding here. Movement, the lifetime of a
 -- loan and cleanup after an early drop belong to placement.
+fn awaited t ref types.Table, tree ref types.Source, arg u32, single bool, value u32 -> u32 = {
+  let x = outer t value
+  if x.kind == types.Cell then return types.intern t types.Optional (types.intern t types.Int 0 0) 0
+  if x.kind == types.Task then {
+    if t.items[int x.a].kind == types.Unit then return types.intern t types.Bool 0 0
+    return types.intern t types.Optional x.a 0
+  }
+  if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display") then {
+    if !single || (types.operand tree arg).kind != parse.Name then types.fail t "await a lent binding on its own"
+    return types.intern t types.Unit 0 0
+  }
+  types.fail t "await takes a task, cell, lent Memory or lent Display"
+  0
+}
+
 fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, word str, arg u32, value u32 -> u32 = {
   let x = outer t value
   let memory = x.kind == types.Cap && x.a == types.capability "Memory"
@@ -1939,14 +1954,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
         }
-        parse.Multi => {
-          if t.items[int context].kind == types.Unit then {
+        parse.Multi | parse.Await => {
+          if n.kind == parse.Multi && t.items[int context].kind == types.Unit then {
             types.fail t "discarded values after a comma"
             return
           }
           frame.arg = n.a
           frame.mark = used
-          if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
+          if n.kind == parse.Multi && t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
           depth = save stack depth frame
           context = t.items[int frame.param].a
           id = n.a
@@ -2293,9 +2308,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           reading = last && frame.read
         }
       }
-      parse.Multi => {
+      parse.Multi | parse.Await => {
         lend t t.items[int frame.param].a value access
         access = Access { }
+        if n.kind == parse.Await then {
+          let single = tree.nodes[int n.a].next == 0
+          value = awaited t tree frame.arg single value
+          if single then continue
+        }
         used = save values used value
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg != 0 then {

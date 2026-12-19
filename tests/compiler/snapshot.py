@@ -1496,6 +1496,9 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
+            (b'fn main = { let _ = await 1 }', "await takes a task"),
+            (b'fn main m cap Memory = { await m, m }', "await a lent binding on its own"),
+            (b'fn main m cap Memory = { await clone m }', "await a lent binding on its own"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
@@ -2719,6 +2722,25 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
 fn run x T -> task T = spawn coro identity x
 fn main = { let _ = run 1; let _ = run true }"""),
                 ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("await_task", "fn work = { }\nfn main = { let a = spawn coro work; assert await a }"),
+                ("await_result", """fn work x T -> T = x
+fn main = { let a = spawn coro work 42; assert try await a == 42 }"""),
+                ("await_cell", """fn work = { }
+fn main = { let c = try spawn cell work; assert try await c == 0 }"""),
+                ("await_many", """fn nop = { }
+fn work -> int = 3
+fn main = {
+  let a = spawn coro nop
+  let b = spawn coro work
+  let ok, n = await a, b
+  assert ok
+  assert try n == 3
+}"""),
+                ("await_lent", """fn main m cap Memory = {
+  let tx, _ = channel cap Memory
+  try send tx (lend m)
+  await m
+}"""),
                 ("start_bound", """persist doc int in shared
 fn work x byte = { assert doc == int x }
 fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
@@ -3237,6 +3259,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound",
+                                     "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
