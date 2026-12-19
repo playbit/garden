@@ -964,7 +964,8 @@ acknowledgement. A reachable but unused set costs no allocation or traffic.
 
 1. Validate dimensions and byte limits before mapping. Snapshot remote
    bytes and check every sender's hash. Bound both count and total work.
-   Start with the tested 1–256 shapes and per-path limits. Check directory
+   Allow 1–256 shapes of up to 5,135 words each and at most 5,137
+   texture rows including the directory. Check directory
    fit before reading offsets, strictly increasing ranges, exact band
    consumption within each slice and canonical final padding. Reject
    cross-shape references, extra rows and out-of-range indices.
@@ -974,9 +975,19 @@ acknowledgement. A reachable but unused set costs no allocation or traffic.
    replacing a node. Drop the temporary geometry mapping after upload.
 3. Resolve the offset when placing a row. Snapshot the binding and offset
    together so an old frame survives sender departure and slot reuse.
-   Retire through ordinary last release and last use. The study fit the
-   directory in existing resource metadata and the offset beside a
-   narrowed resource index without growing either snapshot buffer.
+   Retire through ordinary last release and last use. The directory
+   occupies the same metadata area as a colour font's base glyph bitset.
+   The u32 offset fits beside the i32 resource index in each placed row.
+
+```mermaid
+flowchart LR
+    A["Sender A"] -->|"Hash and charge"| R["One verified collection"]
+    B["Sender B"] -->|"Same hash and descriptor, separate charge"| R
+    R -->|"One upload"| T["Texture"]
+    R -->|"Checked index 1"| S["Placed row with first word"]
+    T -->|"Binding for this frame"| S
+    S -->|"Rectangle, ink, binding and offset"| P["paint.contour"]
+```
 
 **Acceptance.** Compare complete artwork against [today's atlas](measurements/ui-icons.md)
 in local Home and remote clients. Include a dense file list, a mixed

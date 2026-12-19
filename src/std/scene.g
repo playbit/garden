@@ -276,6 +276,7 @@ const BOUNCE_MAX f32 = 0.9
 -- is zero.
 const NODE_BYTES int = 192
 
+-- GlyphRun names the first packet in the row. Outline selects a zero-based shape.
 type Node = rec
   id u32,
   parent u32,

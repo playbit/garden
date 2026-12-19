@@ -400,6 +400,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.kind == Outline then {
     let ri = resourceof k r.resource
     if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
+    if r.rowfirst >= load u32 metadata[ri][0..8192] 0 - 1 then return BadSource
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
@@ -449,7 +450,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
       if resource != 0 then {
-        if glyph.id > 65535 || colorbases[resource - 1][int glyph.id / 8] & byte 1 << byte (glyph.id % 8) == 0 then return BadSource
+        if glyph.id > 65535 || metadata[resource - 1][int glyph.id / 8] & byte 1 << byte (glyph.id % 8) == 0 then return BadSource
       } else if !scene.list.validglyph face glyph.id then return BadSource
     }
   }
@@ -549,7 +550,7 @@ fn plain r scene.Node -> bool = {
     for i in 0..3 { if r.source[i] != f32 (int r.source[i]) then return false }
   }
   if r.blend != Normal && (r.kind != Group || u32 r.blend > u32 Luminosity) then return false
-  if r.kind != GlyphRun && r.rowfirst != 0 then return false
+  if r.kind != GlyphRun && r.kind != Outline && r.rowfirst != 0 then return false
   if !shaded && (r.effect != 0 || r.seed != 0) then return false
   if r.blur != 0 && (!box || image || shaded || glass || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
@@ -765,9 +766,6 @@ type Resource = rec
 -- every other resource
 -- its place in the table held or will hold, which is how the textures
 -- know whose they are (sync).
--- Base glyph IDs are 16-bit. Admission uses this bitset without retaining a second font handle.
-global colorbases arr RESOURCES arr 8192 byte
-
 type Res = rec
   used bool,
   r Resource,
@@ -780,11 +778,16 @@ global resources arr 192 Res = arr 192 Res
 global resourcecount int = 0
 global resourceserial int = 0
 
+-- Per entry, either a bit for each 16-bit base glyph ID or the verified
+-- outline directory (at most MAX_SHAPES + 1 words). Only the directory
+-- is needed on the CPU after uploading an outline.
+global metadata arr RESOURCES arr 8192 byte
+
 -- How many resources the table has entered in all.
 global resourcesheld int = 0
 
--- The mapped bytes of each resource each scene sent, at resource *
--- SCENES + scene: a host's objects, from which sync makes the textures.
+-- Objects for sync at resource * SCENES + scene. An immutable outline
+-- uses only the first slot of its block, whichever scene sent it.
 type Objects = arr 1344 opt paint.Mapped
 
 -- A binary16 exponent of all ones denotes infinity or NaN.
@@ -809,7 +812,7 @@ fn resourcecheck r Resource -> RefusalReason = {
   let bytes = if r.format == FORMAT_RGBA8 then 4 else if r.format == FORMAT_RGBA16F then 8 else 0
   if r.size != u64 r.w * u64 r.h * u64 bytes then return BadKind
   if r.kind == u32 ImageResource || r.kind == u32 OutlineResource then {
-    if r.kind == u32 OutlineResource && (r.format != FORMAT_RGBA8 || r.w != u32 outline.WIDTH || r.h > u32 outline.MAX_ROWS) then return BadKind
+    if r.kind == u32 OutlineResource && (r.format != FORMAT_RGBA8 || r.w != u32 outline.WIDTH || r.h > u32 outline.COLLECTION_ROWS) then return BadKind
     return NoReason
   }
   BadKind
@@ -855,7 +858,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   if r.kind == u32 ColorFontResource && held < 0 then {
     if let parsed = color.open o[0..int r.size] then face = parsed else return Admit { BadFont, -1, ticks }
   }
-  if r.kind == u32 OutlineResource && !outline.valid o[0..int r.size] then return Admit { BadBands, -1, ticks }
+  if r.kind == u32 OutlineResource && held < 0 && !outline.validcollection o[0..int r.size] then return Admit { BadBands, -1, ticks }
   if r.format == FORMAT_RGBA16F then {
     for i in 0..int (r.size / 8) {
       let v = load u64 o (i * 8)
@@ -874,11 +877,14 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   resourceserial = resourceserial + 1
   if r.kind == u32 ColorFontResource then {
     let d = o[face.colr.off..face.colr.off + face.colr.len]
-    colorbases[i] = arr 8192 byte
+    metadata[i] = arr 8192 byte
     for j in 0..color.u d face.bases 4 {
       let gid = color.u d (face.bases + 4 + 6 * j) 2
-      colorbases[i][gid / 8] = colorbases[i][gid / 8] | byte 1 << byte (gid % 8)
+      metadata[i][gid / 8] = metadata[i][gid / 8] | byte 1 << byte (gid % 8)
     }
+  } else if r.kind == u32 OutlineResource then {
+    let bytes = int (load u32 o 0) * 4
+    blit metadata[i][0..bytes] o[0..bytes]
   }
   resources[i] = Res { used = true, r = r, face = face, serial = resourceserial }
   resources[i].sent[k] = true
@@ -2012,7 +2018,8 @@ type Placed = rec
   x float,
   y float,
   clip paint.Clip,
-  resource int,
+  resource i32,
+  first u32,
   scrollx int,
   scrolly int,
   input bool,
@@ -2256,6 +2263,7 @@ fn above f ref Frame, display paint.Clip = {
 -- The walk from walks[0] into frame f's rows, each row's tree record in
 -- region. A surface is left for above, with what is under it, and an
 -- ended one is left out.
+-- The entry may have been reused by the time this snapshot is drawn again.
 fn walk f ref Frame, region u32 = {
   var sp = 1
   while sp != 0 {
@@ -2310,7 +2318,9 @@ fn walk f ref Frame, region u32 = {
       gx = ax
       gy = ay
     }
-    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    let ri = int nodes[i].resource - 1
+    let first = if tr.node.kind == Outline then load u32 metadata[ri][0..8192] (int tr.node.rowfirst * 4) else u32 0
+    push f.rows Placed { first = first, scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = i32 ri, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
     if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
     var next = e
     next.id = nodes[i].nextsibling
@@ -2781,8 +2791,8 @@ type Image = rec
   gen int,
   image paint.Texture
 
--- The resources' textures, one for each scene that sent the resource,
--- at resource * SCENES + scene, as the objects are.
+-- Textures follow the same slots as Objects. An outline belongs to
+-- the entry serial alone, independent of scene generations.
 global images arr 1344 Image = arr 1344 Image
 
 -- An outstanding visible snapshot can still be captured after the next
@@ -2822,8 +2832,9 @@ fn sync g ref wgpu.Gpu, objects ref Objects, fonts ref paint.emoji.Fonts, next i
       paint.release g retired[p].image
       retired[p] = Image { }
     }
-    let sent = resources[i].used && resources[i].sent[k]
-    if images[p].made && (!sent || resources[i].serial != images[p].serial || stamps[k].gen != images[p].gen) then {
+    let shared = resources[i].r.kind == u32 OutlineResource
+    let sent = resources[i].used && (if shared then k == 0 else resources[i].sent[k])
+    if images[p].made && (!sent || resources[i].serial != images[p].serial || !shared && stamps[k].gen != images[p].gen) then {
       retired[p] = images[p]
       images[p] = Image { }
     }
@@ -3048,12 +3059,12 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale screen.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
       } else if n.kind == Box then {
         let b = snapbox n worldx worldy f.scale screen.scale
-        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else {
+        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][int r.resource * SCENES + r.slot] dim else {
           if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
           paint.box k b (clampalpha n.color) dim
         }
       } else if n.kind == Outline then {
-        paint.contour k (f32 worldx) (f32 worldy) outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim 0
+        paint.contour k (f32 worldx) (f32 worldy) outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][int r.resource * SCENES] dim r.first
       } else if n.kind == GlyphRun then {
         let size = glyphcount n * PLACEMENT
         var gx = worldx
@@ -3066,7 +3077,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
         let run = clipwide k gx gy n.w n.h
         if size > 0 && run.x0 < run.x1 && run.y0 < run.y1 then {
-          let resource = if listed < 0 then r.resource else -1
+          let resource = if listed < 0 then int r.resource else -1
           scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em f.scale n.weight (clampalpha n.color) dim onto {
             if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
           }

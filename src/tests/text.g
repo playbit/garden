@@ -43,6 +43,7 @@ fn main = {
   outlines ()
   fontoutlines ()
   maxoutline ()
+  collections ()
   var encoded = arr 4 byte
   encoded[0] = 0xC3
   encoded[1] = 0xA9
@@ -172,9 +173,9 @@ fn indirectmap = {
 }
 
 -- An ink-bearing path with all 256 segments and enough distinct crossings
--- to occupy the last legal resource row. Validate both the bytes and header.
+-- to occupy the last legal singleton row. Check the collection height cap too.
 fn maxoutline = {
-  use std.outline std.scene.store std.scene
+  use std.outline std.scene
   var p = outline.Path { }
   for n in 0..127 {
     let i = n % 23
@@ -187,16 +188,65 @@ fn maxoutline = {
   assert outline.quad p outline.Point { 26214, 27114 } outline.Point { 0, 1400 }
   assert outline.close p
   var data = arr 24576 byte
-  let prepared = try outline.prepare p data 0
+  let prepared = try outline.prepare p data 2
+  store data 0 (u32 2)
+  store data 4 (u32 prepared.end)
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
-  assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.valid data[0..size]
-  var desc = store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
-  assert store.resourcecheck desc == scene.NoReason
+  assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.validcollection data[0..size]
+  var desc = scene.store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
+  assert scene.store.resourcecheck desc == scene.NoReason
+  assert !outline.validcollection data[0..size + 1024]
+  desc.h = u32 outline.COLLECTION_ROWS
+  desc.size = u64 desc.h * 1024
+  assert scene.store.resourcecheck desc == scene.NoReason
   desc.h = desc.h + 1
   desc.size = desc.size + u64 (outline.WIDTH * 4)
-  assert store.resourcecheck desc == scene.BadKind
-  print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
+  assert scene.store.resourcecheck desc == scene.BadKind
+  print "text: maximal outline " prepared.end " words, " rows " rows admitted in a singleton\n"
+}
+
+-- Two equal shapes make either side of their boundary a plausible address.
+-- A list in a may not name a curve in b, even when aligned.
+fn collections = {
+  use std.outline
+  var p = outline.Path { }
+  assert outline.move p outline.Point { 0, 0 }
+  assert outline.line p outline.Point { 4, 0 }
+  assert outline.line p outline.Point { 4, 4 }
+  assert outline.close p
+  var data = arr 1024 byte
+  let a = try outline.prepare p data 3
+  let b = try outline.prepare p data a.end
+  store data 0 (u32 3)
+  store data 4 (u32 a.end)
+  store data 8 (u32 b.end)
+  assert outline.validcollection data
+  assert !outline.validcollection data[0..1023]
+  for n in 0..2 {
+    store data 0 (u32 n)
+    assert !outline.validcollection data
+  }
+  store data 0 (u32 257)
+  assert !outline.validcollection data
+  store data 0 (u32 3)
+  for end in a.end - 1..a.end + 2 {
+    store data 4 (u32 end)
+    assert outline.validcollection data == (end == a.end)
+  }
+  store data 4 (u32 a.end)
+  store data 8 (u32 a.end)
+  assert !outline.validcollection data
+  store data 8 (u32 0xFFFFFFFF)
+  assert !outline.validcollection data
+  store data 8 (u32 b.end)
+  data[1023] = 1
+  assert !outline.validcollection data
+  data[1023] = 0
+  let first = a.first + int (load u32 data (4 * a.first) >> 9)
+  let offset = b.first - a.first
+  store data (4 * first) (u32 (16 + (offset + 2) / 3 * 3))
+  assert !outline.validcollection data
 }
 
 -- What stops's texts are made of, as hex with a space between: a

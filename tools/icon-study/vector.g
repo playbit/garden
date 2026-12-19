@@ -9,10 +9,12 @@ fn acquire = {
     let t = cpuTicks ()
     let bounds, words = record (ref pos)
     work = work + cpuTicks () - t
-    let size = (words.len + 1023) / 1024 * 1024
+    let size = (8 + words.len + 1023) / 1024 * 1024
     let obj = try memcreate ((size + 4095) / 4096 * 4096)
     let bytes = try map obj
-    std.blit bytes[0..words.len] words
+    store bytes 0 (u32 2)
+    store bytes 4 (u32 (2 + words.len / 4))
+    std.blit bytes[8..8 + words.len] words
     let h = cpuTicks ()
     let hash = sha256 bytes[0..size]
     hashes = hashes + cpuTicks () - h

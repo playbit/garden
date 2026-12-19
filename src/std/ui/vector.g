@@ -1,11 +1,13 @@
 -- Upload one monochrome outline and name it from any number of scene nodes.
 -- The scene node supplies its position, size and straight RGBA16Float ink.
--- Three points per curve and at most sixteen band entries per curve.
+-- A singleton's directory holds the start and end of shape zero.
 fn send ch wchan scene.Msg, path ref outline.Path -> arr 32 byte, outline.Bounds = {
-  let maxbytes = outline.MAX_ROWS * outline.WIDTH * 4
+  let maxbytes = (2 + outline.MAX_WORDS) * 4
   let object = try memcreate ((maxbytes + 4095) / 4096 * 4096)
   let data = try map object
-  let prepared = try outline.prepare path data 0
+  let prepared = try outline.prepare path data 2
+  store data 0 (u32 prepared.first)
+  store data 4 (u32 prepared.end)
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
   let desc = scene.Resource { kind = scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size, hash = sha256 data[0..size] }

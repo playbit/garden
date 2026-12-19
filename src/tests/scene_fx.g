@@ -179,7 +179,7 @@ fn refusals = {
   store.resources[0].r = store.Resource { kind = u32 scene.ColorFontResource, hash = name }
   store.resources[0].sent[0] = true
   store.resourcecount = 1
-  store.colorbases[0][0] = 2
+  store.metadata[0][0] = 2
   let one = encode scene.Placement { 1, 0, 0 }
   var run = scene.Node { id = 2, kind = scene.GlyphRun, w = 60, h = 40, color = WHITE, em = 32, resource = name, textsize = u32 scene.PLACEMENT }
   assert store.put 0 run one[0..scene.PLACEMENT] 0 scene.NoReason == scene.NoReason
@@ -192,7 +192,7 @@ fn refusals = {
   store.resources[0].r = store.Resource { }
   store.resources[0].sent[0] = false
   store.resourcecount = 0
-  store.colorbases[0][0] = 0
+  store.metadata[0][0] = 0
   assert put { id = 3, kind = scene.Canvas, w = 64, h = 16 }
   var draw = box 0 0
   draw.paint = scene.ColorPaint
