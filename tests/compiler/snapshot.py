@@ -1421,6 +1421,8 @@ def bad_bindings(peer):
             (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
             (b'fn main = {\n  var x = 1\n  let _ = ref (0..x)\n}', "ref needs a place"),
             (b'fn main = {\n  var x = 1\n  ref x = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  let r = ref x\n  ref r = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  var y = 2\n  var r = ref x\n  ref r = ref y\n}', "expected an assignment target"),
             (b'fn main = { let _ = ref 1 }', "ref needs a place"),
             (b'fn main x int = { let _ = ref x }', "element is read-only"),
             (b'fn main x str = { let _ = ref x[0] }', "element is read-only"),
@@ -2176,7 +2178,7 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
                 ("ref_local", """fn set x ref T, value T = { x = value }
 fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
-                ("ref_retarget", "fn main = { var x = 1; var y = 2; var r = ref x; (ref r) = ref y }"),
+                ("ref_retarget", "fn main = { var xs = arr 2 int; var r = ref xs[0]; r = ref xs[1]; assert copy r == 0 }"),
                 ("ref_index", """type Page = rec cells arr 2 byte
 global pages arr 2 Page
 fn get -> ref byte = ref pages[0].cells[1]

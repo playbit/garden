@@ -1950,7 +1950,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         let operand = outer t value
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Ref then {
-          if operand.kind == types.Ref then continue
+          if operand.kind == types.Ref then {
+            access.place = false
+            continue
+          }
           lend t 0 value access
           if !access.place then types.fail t "ref needs a place"
           if !access.writable then types.fail t "element is read-only"
