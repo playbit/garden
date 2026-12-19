@@ -447,6 +447,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- another type. Only a repeated forwarding site along the
 -- continuous argument path closes the cycle.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
+  var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
   var applications = buffer u32
   var bodies = buffer Demand
@@ -507,7 +508,12 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             continue
           }
           parse.Constant => {
-            let _ = count t s d.node job.depth
+            if instance.byte_constant s n then {
+              require t s n.a depth
+              let _ = instance.string_type t s n
+            } else {
+              let _ = count t s d.node job.depth
+            }
             if t.values[index].state == FOLDED then continue
             t.values[index].state = VISITED
           }
@@ -525,7 +531,20 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           parse.Global | parse.Persist => {
             t.values[index].state = VISITED
             require t s n.a depth
-            if n.kind == parse.Persist || n.b == 0 then continue
+            if n.b == 0 then continue
+            if n.kind == parse.Persist then {
+              let name = parse.spelling s.input (int n.b)
+              if name.len > 64 then types.fail t "a storage namespace longer than 64 bytes"
+              if r.with_children then continue
+              var known = false
+              for token in storage {
+                if lex.same name (parse.spelling s.input (int token)) then known = true
+              }
+              if !known then {
+                if storage.len == 31 then types.fail t "more than 31 bound storage namespaces" else push storage n.b
+              }
+              continue
+            }
           }
           _ => continue
         }

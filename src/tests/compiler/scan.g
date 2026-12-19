@@ -134,7 +134,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, op u32, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.reach sys.compiler.snapshot
   var s = snapshot.create ()
   let runtime = op == 0xfffffff9
   let data = input[32..(if runtime then input.len - 34 else input.len)]
@@ -167,6 +167,15 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb
   if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
+  if issue.len == 0 && (runtime || op == 0xffffffff) then {
+    for d in s.definitions {
+      if !d.unresolved then continue
+      var order = buffer u32
+      var executable = buffer u32
+      issue = if runtime then "unresolved source name" else reach.mark s bindings parser scope source args[0..args.len] order executable
+      break
+    }
+  }
   if issue.len != 0 then {
     sendbytes (clone tx) issue
     return
@@ -206,20 +215,21 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
+    scope.with_children = executable.len != 0
     fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
       if types.error.len == 0 && op >= 0xfffffffc then {
         boot = compiler.boot.digest types tree fields argument
-        if types.error.len == 0 then compiler.shape.collect types tree fields roots
+        if types.error.len == 0 then compiler.shape.collect types tree roots
       }
     }
     if types.error.len == 0 then {
       if calls then instances declared types tree s.root bindings s fields op else signatures declared types tree
     }
     compiler.types.validate types tree
-    if types.error.len == 0 && scope.with_children && executable.len != 0 then {
+    if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {
         types.values[i] = fold.Entry { }
         s.definitions[i].mark = 0

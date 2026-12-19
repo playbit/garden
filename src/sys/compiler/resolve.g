@@ -184,7 +184,7 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
 -- Follow the selected result before substituting its letters.
 -- Indexing an arr 1 T result can demand T after leaving the call.
 fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref buffer u32, depth int -> u32, int = {
-  let call = p.nodes[int site]
+  let call = invocation p.nodes[0..p.nodes.len] p.nodes[int site]
   let member = declaration b s p input p.nodes[int call.a]
   if member == 0 then return 0, depth
   let f = p.nodes[int s.definitions[int member - 1].node]
@@ -325,7 +325,9 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   let head = if site.kind == parse.Call then p.nodes[int site.a] else site
   let member = declaration b s p input head
   if member == 0 then return 0, depth, 0
-  let decl = p.nodes[int s.definitions[int member - 1].node]
+  let d = s.definitions[int member - 1]
+  let decl = p.nodes[int d.node]
+  if decl.kind == parse.Function && decl.c == 0 && typed_device input.source[d.name..d.end] then return site.b, depth, 0
   if decl.kind != parse.Function && (site.kind == parse.NamedType || site.kind == parse.Call) then {
     var param = decl.b
     var arg = site.b
@@ -375,7 +377,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
 -- supplies the arguments as written in its parent.
 fn delayed r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, remaining int = {
   if r.levels == 0 then return
-  let site = p.nodes[int r.applications[r.levels - 1]]
+  let site = invocation p.nodes[0..p.nodes.len] p.nodes[int r.applications[r.levels - 1]]
   if site.kind == parse.Construct then {
     let member = declaration b s p input site
     if member != 0 then r.whole = p.nodes[int s.definitions[int member - 1].node].b
@@ -494,8 +496,6 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- Bound the linear memo search independently from the traversal.
 -- Once full, follow every remaining path in order. Never drop a
 -- binding or merge two projections to stay within the work limit.
--- A generic can take the whole pair and project the
--- reader later. Its replay key still needs the payload.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -590,10 +590,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let token = int n.token
     let op = input.tokens[token].kind
     let word = parse.spelling input token
-    var retry = false
     if depth != 0 && selectors[depth - 1] == 0 then {
       if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
     }
+    var retry = false
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -602,6 +602,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.String | parse.Blob | parse.Primitive => {
         if n.kind == parse.Primitive && !lex.same word "str" then {
+          if lex.same word "cell" && depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then return types.Int
           if lex.same word "prog0" then return types.Prog
           return types.scalar word
         }
@@ -613,7 +614,23 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
       parse.Prefix => {
-        if op != lex.Try && op != lex.Copy then return types.Invalid
+        if op == lex.Spawn then {
+          if n.flags != 1 then return if depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.Await then types.Int else types.Cell
+          if depth != 0 then {
+            let selector = p.nodes[int selectors[depth - 1]]
+            if selector.kind == parse.Await || selector.kind == parse.Constructor && lex.same (parse.spelling input (int selector.token)) "task" then depth = depth - 1
+          }
+          let call = invocation p.nodes[0..p.nodes.len] n
+          let owner = declaration b s p input p.nodes[int call.a]
+          if owner == 0 then return types.Invalid
+          if p.nodes[int s.definitions[int owner - 1].node].b == 0 then return types.Bool
+          r.remaining = remaining
+          let value, top = result r b s p input id selectors depth
+          depth = top
+          id = value
+          continue
+        }
+        if op != lex.Try && op != lex.Copy && op != lex.Ref then return types.Invalid
         id = n.a
       }
       parse.Unary | parse.Binary => {
@@ -624,6 +641,18 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
+          if bind.record_call name then {
+            if !lex.same name "recordmap" && !lex.same name "recordhash" && !lex.same name "recordgrant" then return types.Int
+            if depth == 0 then return types.Invalid
+            depth = depth - 1
+            let index = component r p input selectors[depth]
+            if index == 0 then return types.Int
+            if index != 1 then return types.Invalid
+            if lex.same name "recordgrant" then return types.Cap
+            if lex.same name "recordhash" && depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
+            if depth == 0 then return if lex.same name "recordmap" then types.Slice else types.Fixed
+            return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+          }
           if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "recv" || lex.same name "push" then {
             depth = instance.save selectors depth id
             id = n.b
@@ -631,7 +660,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if depth != 0 && selectors[depth - 1] == 0 then depth = depth - 1
             if depth == 0 then return types.Array
             return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
-          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" then return types.Bool else return types.scalar name
+          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" || lex.same name "sendraw" then return types.Bool else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
@@ -639,17 +668,21 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           id = value
         }
       }
-      parse.Multi => {
-        if depth == 0 then {
-          r.whole = n.a
-          r.remaining = remaining
-          return types.Invalid
-        }
-        depth = depth - 1
-        let index = component r p input selectors[depth]
-        if index < 0 then return types.Invalid
+      parse.Multi | parse.Await => {
+        let list = id
         id = n.a
-        for _ in 0..index { id = p.nodes[int id].next }
+        if n.kind == parse.Multi || p.nodes[int id].next != 0 then {
+          if depth == 0 then {
+            r.whole = n.a
+            r.remaining = remaining
+            return types.Invalid
+          }
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 then return types.Invalid
+          for _ in 0..index { id = p.nodes[int id].next }
+        }
+        if n.kind == parse.Await then { depth = instance.save selectors depth list }
       }
       parse.For | parse.Index | parse.Field => {
         if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
@@ -678,7 +711,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if r.levels != 0 && variable input n then {
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
-          let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
+          let arg, top, next = actual_type b s p input (invocation p.nodes[0..p.nodes.len] p.nodes[int site]) word resume_at selectors depth
           retry = resume_at != 0 && arg == 0
           resume_at = 0
           if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
@@ -917,6 +950,17 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
   }
 }
 
+-- Normalize the operands of a start as a call at the spawn site.
+-- Keep the name on the original syntax for the code hash.
+fn invocation nodes slice parse.Node, n parse.Node -> parse.Node = {
+  if n.kind != parse.Prefix || n.flags == 0 then return n
+  var call = nodes[int n.a]
+  if call.kind != parse.Call then call = parse.Node { kind = parse.Call, a = n.a }
+  if n.flags != 1 && nodes[int call.b].kind == parse.String then call.b = nodes[int call.b].next
+  call.next = n.next
+  call
+}
+
 -- Resolve a bare letter through the same application as a result.
 -- The first binding of T can come from an earlier arr 1 T, so a
 -- later literal must take the element type rather than its own.
@@ -925,7 +969,7 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- A payload literal takes its type from an earlier binding
 -- of the same letter, just like a standalone argument.
 fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32 = {
-  let call = p.nodes[int site]
+  let call = invocation p.nodes[0..p.nodes.len] p.nodes[int site]
   let head = p.nodes[int call.a]
   if r.with_children && (call.flags == 1 || head.kind == parse.Name && r.refs[int head.token] == 0 && lex.same (parse.spelling input (int head.token)) "prog") then {
     let owner = declaration b s p input p.nodes[int call.b]
@@ -1006,7 +1050,8 @@ fn intrinsic word str -> bool = {
 
 -- A new definition can take a previously bare builtin's name. The
 -- stored form would then have an @ and an edge. A lower-case constant
--- is a unit, visible only after a number.
+-- is also a fallback for a bare name in an unchecked draft. Units
+-- never shadow builtins or type words, except for sourceof.
 fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str, field bool -> u32 = {
   if word.len > 64 then return 0
   let ns = s.spaces[s.definitions[int r.current - 1].ns]
@@ -1021,7 +1066,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
     if sym.owner != 0 then {
       let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
       if decl.kind == parse.Function && decl.c == 0 && end == 0 then return 0
-      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" then return sym.token + 1
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !intrinsic word then return sym.token + 1
     }
     if field then {
       for child in s.spaces {
@@ -1042,6 +1087,8 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- as soon as the enclosing block has ended.
 -- A qualified name may end before the last selector. In
 -- prog @draft.foo the base is live but does not name a child.
+-- A source-only draft can contain unbound names. Never let that
+-- hide a known declaration or an omitted absolute reference.
 fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
@@ -1079,8 +1126,11 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
     return ""
   }
-  if !intrinsic word then return "unresolved source name"
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
+  if !intrinsic word then {
+    s.definitions[int r.current - 1].unresolved = true
+    return ""
+  }
   if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
@@ -1223,6 +1273,10 @@ fn typed name str, next u32 -> bool = {
   lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && next != 0
 }
 
+fn typed_device name str -> bool = {
+  lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load"
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
@@ -1243,7 +1297,11 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     let decl = p.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then return first
     let name = input.source[d.name..d.end]
-    if lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load" then return type_run r b s p input first false
+    if typed_device name then {
+      let rest = type_run r b s p input first false
+      r.refs[input.tokens.len + tok] = rest
+      return rest
+    }
   }
   first
 }
@@ -1281,11 +1339,18 @@ fn components r ref Scope, p ref parse.Parser, input ref parse.Input, value u32 
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
 -- the pattern leaves scope, including generic payloads.
+-- Stored braces use the written argument positions. Only
+-- specialization skips the optional cell name.
 fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  let current_index = int r.current - 1
+  let current_decl = p.nodes[int s.definitions[current_index].node]
   while r.top != 0 {
     r.top = r.top - 1
     let task = r.work[r.top]
     let id = task.id
+    if task.op == Visit && current_decl.kind == parse.Function && id == current_decl.c then {
+      s.definitions[current_index].unresolved_signature = s.definitions[current_index].unresolved
+    }
     if task.op == RestoreOperand then {
       r.operand = if id == 0 then Visit else ProgramOperand
       continue
@@ -1294,7 +1359,19 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       r.count = int id
       continue
     }
-    let n = p.nodes[int id]
+    var n = p.nodes[int id]
+    if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
+      let call = invocation p.nodes[0..p.nodes.len] n
+      let member = declaration b s p input p.nodes[int call.a]
+      if member != 0 then {
+        let entry = p.nodes[int s.definitions[int member - 1].node]
+        if entry.kind == parse.Function && entry.c != 0 then {
+          let written = p.nodes[int n.a]
+          n = call
+          if task.op != Actuals && written.kind == parse.Call then n.b = written.b
+        }
+      }
+    }
     match task.op {
       List | Arguments | Params | Locals | Blocks | Values => {
         push_task r task.op n.next

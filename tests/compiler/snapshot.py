@@ -593,6 +593,26 @@ fn relay xs arr 1 T = { let y, _ = first xs; print y }
 fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "std/input.g").write_text("fn events -> rchan T\n")
+        (tree / "std/display.g").write_text("fn info d cap Display -> opt T\n")
+        (tree / "std/mailbox.g").write_text("fn split port cap Mailbox -> wchan T, rchan T\n")
+        for label, printer, source in (
+                ("array", "bytes", "fn main = { let rx = std.input.events arr 4 byte; for msg in rx { print msg } }"),
+                ("index", "uint", "fn main m cap Mailbox = { let _, rx = std.mailbox.split arr byte m; for msg in rx { print msg[0] } }"),
+                ("info", "bytes", "fn main d cap Display = { if let report = std.display.info arr 40 byte d then print report }"),
+                ("forward", "bool", "fn show xs T = print xs[0]\n"
+                                    "fn read x T = { let rx = std.input.events arr 4 T; for msg in rx { show msg } }\nfn main = read true"),
+                ("nested", "bool", "type Box T = rec value T\nfn show rx rchan T = { for msg in rx { print msg.value[0] } }\n"
+                                   "fn read x T = show (std.input.events (Box (arr 4 T)))\nfn main = read true"),
+                ("box", "bool", "type Box T = rec value T\nfn show rx rchan T = { for msg in rx { print msg.value } }\n"
+                                "fn read x T = show (std.input.events (Box T))\nfn main = read true"),
+                ("relay", "bool", "fn show rx rchan T = { for msg in rx { print msg } }\n"
+                                  "fn read x T = show (std.input.events T)\nfn main = read true"),
+                ("letter", "bool", "fn read x T = { let rx = std.input.events T; for msg in rx { print msg } }\nfn main = read true")):
+            (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
+                                            f"fn print{printer} x T = {{ let _ = binary PIN }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(source + "\n")
+            yield "device_pin_" + label, "probe.main", freeze(tree, "probe.main")
         # A missing early call leaves the declaration of N0 too deep
         # when the deferred channel payload is finally expanded.
         for label, printer, body in (
@@ -622,9 +642,15 @@ fn main = relay (arr 1 bool)""")):
                 ("hash_letter", "bytes", 'relay (sha256 "x")'),
                 ("slice_letter", "uint", 'relay "a"'),
                 ("relay_map", "uint", "relay 1; relay (byte 1)"),
+                ("input", "bool", "let rx = std.input.events bool; for flag in rx { print flag }"),
                 ("optional", "bool", 'print (try try decode opt bool "x")'),
                 ("channel_pair", "bool", "let _, outer = channel rchan bool 1; for inner in outer { for v in inner { print v } }"),
                 ("local_recv", "bool", "let _, rx = channel bool 1; print (try recv rx)"),
+                ("record_size", "int", 'let size, _ = recordgrant "key"; print size'),
+                ("record_digest", "bytes", 'let _, digest = recordhash "key" 0 1; print digest'),
+                ("record_hash_letter", "bytes", 'let _, v = recordhash "key" 0 1; relay v'),
+                ("record_map_letter", "uint", 'let size, grant = recordgrant "key"; let _, v = recordmap (try grant) size; relay v'),
+                ("record_byte", "uint", 'let size, grant = recordgrant "key"; let _, data = recordmap (try grant) size; print data[0]'),
                 ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
                 ("local", "float", 'let v = load f32 "abcd" 0; print v'),
@@ -655,10 +681,10 @@ fn main = relay (arr 1 bool)""")):
             if label == "binary_letter":
                 with (tree / "probe.g").open("a") as out:
                     out.write('const PIN str = "' + "1" * 64 + '"\n')
-            if label in ("hash_letter", "source_letter", "binary_letter"):
+            if label in ("record_hash_letter", "hash_letter", "source_letter", "binary_letter"):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then print v[0] } }\n')
-            if label == "slice_letter":
+            if label in ("slice_letter", "record_map_letter"):
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn relay x T = { let _ = x; if let m = memcreate 32 then { let v = map T m; print v[0] } }\n')
             if label == "relay_map":
@@ -666,6 +692,34 @@ fn main = relay (arr 1 bool)""")):
                     out.write('fn show xs view T = { print xs[0] }\n'
                               'fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then show v } }\n')
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printer, body in (
+                ("wait", "bytes", "let a = spawn coro work (arr 4 byte); print (wait a)"),
+                ("relay", "int", "let a = relay (spawn coro work (arr 1 bool)); let vals = try await a; print vals.len"),
+                ("unit", "bool", "let a = spawn coro nop (); print (await a)"),
+                ("cell", "int", "let a = try spawn cell nop; print (try await a)"),
+                ("generic", "uint", "let a = spawn coro work (byte 1); print (try await a)"),
+                ("first", "bool", "let ok, _ = await a, b; print ok"),
+                ("second", "int", "let _, n = await a, b; print (try n)")):
+            if label in ("first", "second"):
+                body = "let a = spawn coro nop; let b = spawn coro work 1; " + body
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\nfn nop = { }\nfn work x T -> T = x\n"
+                                          "fn wait t task T -> T = try await t\nfn relay t task T -> task T = t\n"
+                                          f"fn main x Queue = {{ {body} }}\n")
+            yield "await_print_" + label, "probe.main", freeze(tree, "probe.main")
+        for kind in ("coro", "cell"):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}global key int = N63\n"
+                                          "fn work = { let _ = N0 }\nfn cold = { let _ = key }\n"
+                                          f"fn main = {{ let _ = spawn {kind} work; cold () }}\n")
+            yield "bare_" + kind, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, params, args in (("first", "x T", "true"), ("second", "a int, x T", "1 true")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\npersist doc int\n"
+                                          f"fn work {params} = {{ let _ = doc; print x }}\n"
+                                          f'fn main x Queue = {{ let _ = spawn cell work "worker" {args} }}\n')
+            yield "named_cell_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
@@ -1062,10 +1116,12 @@ fn main = {
 }
 """)
         yield "generic_signatures", "probe.main", freeze(tree, "probe.main")
-        params = ", ".join(f"x{i} arr 3 byte" for i in range(32))
-        args = " ".join("(arr 3 byte)" for _ in range(32))
-        (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
-        yield "long_signature", "probe.main", freeze(tree, "probe.main")
+        # At offset 249 the complete "arr " prefix no longer fits.
+        for pos in (-1, 20):
+            params = ", ".join(f"x{i} int" if i == pos else f"x{i} arr 3 byte" for i in range(32))
+            args = " ".join("0" if i == pos else "(arr 3 byte)" for i in range(32))
+            (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
+            yield "long_signature" if pos < 0 else "long_prefix", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_text("""const pair int = 2
 const N int = 3pair
 fn take x arr N byte -> byte = x[0]
@@ -1294,6 +1350,51 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
                   "expected an integer point for MonoTime")
 
+    for decl, call, error in (
+            (b"fn events -> rchan int", b"bool", "wrong builtin signature"),
+            (b"fn events -> rchan T", b"bool 0", "wrong number of arguments"),
+            (b"fn events -> rchan T", b"()", "expected a type")):
+        device = b"\x01" + decl + b"\n"
+        binding = group(member(b"std.input.events", device))
+        main = b"\x01fn main = { let _ = @std.input.events " + call + b" }\n"
+        root = group(member(b"main", main, (b"std.input.events", digest(binding))))
+        packet = lex.unit(root, main, binding, device)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
+
+    for name, decl, call, reason in (
+            (b"std.mailbox.post", b"fn post output wchan int, message int -> bool",
+             b'let _ = @std.mailbox.post 1 2', "wrong builtin signature"),
+            (b"std.mailbox.packets", b"fn packets port cap Mailbox -> wchan arr byte, rchan int",
+             b'let _ = @std.mailbox.packets 1', "wrong builtin signature"),
+            (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
+            (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = @std.atomic.load u32 1', "wrong number of arguments"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
+            (b"std.atomic.store", b"fn store bytes view byte, off int, v T",
+             b'@std.atomic.store (arr 8 byte) 0 true', "atomic operation takes an integer"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 true (u32 1)', "incompatible argument"),
+            (b"std.atomic.cas", b"fn cas bytes view byte, off int, old T, new T -> bool",
+             b'let _ = @std.atomic.cas (arr 8 byte) 0 (loop { }) (u32 1)', "atomic operation takes an integer"),
+            (b"std.atomic.fence", b"fn fence -> int", b"@std.atomic.fence ()", "wrong builtin signature")):
+        fn = b"\x01" + decl + b"\n"
+        binding = group(member(name, fn))
+        main = b"\x01fn main = { " + call + b" }\n"
+        root = group(member(b"main", main, (name, digest(binding))))
+        packet = lex.unit(root, main, binding, fn)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
+    gift = b"\x01fn gift -> cap Any = loop { }\n"
+    grant = group(member(b"gift", gift))
+    for expr in (b"(@gift ())", b"(Some (@gift ()))"):
+        main = b'\x01fn main ch wchan int = { let _ = sendraw ch "x" ' + expr + b' }\n'
+        root = group(member(b"main", main, (b"gift", digest(grant))))
+        packet = lex.unit(root, main, grant, gift)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                      "expected a Memory or sending handle gift")
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))
@@ -1303,6 +1404,71 @@ def bad_bindings(peer):
     root = group(member(b"main", main, (b"FIRST", digest(first))))
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
+
+    for call, worker, reason in (
+            (b"prog @worker 1", b"= { }", "this program takes no arguments"),
+            (b"prog @worker ()", b"x byte = { }", "a program spawn takes one argument"),
+            (b"prog @worker true", b"x byte = { }", "incompatible program argument"),
+            (b'prog @worker "bad name"', b"= { }", "invalid cell name"),
+            (b"cell @worker", b"-> int = 1", "spawn cell starts a function with no result"),
+            (b'cell @worker "bad name"', b"= { }", "invalid cell name"),
+            (b'cell @worker ""', b"= { }", "invalid cell name"),
+            (b'cell @worker "' + b"a" * 64 + b'"', b"= { }", "invalid cell name"),
+            (b"coro @worker", b"x bool = { }", "wrong number of arguments")):
+        fn = b"\x01fn worker " + worker + b"\n"
+        declaration = group(member(b"worker", fn))
+        main = b"\x01fn main = spawn " + call + b"\n"
+        root = group(member(b"main", main, (b"worker", digest(declaration))))
+        packet = lex.unit(root, main, declaration, fn)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+
+    for source, reason in (
+            (b"commit ()", "commit takes at least one persistent root"),
+            (b"commit 1", "commit takes persistent roots by name"),
+            (b"let doc = 1\n  commit doc", "commit takes persistent roots by name"),
+            (b"let _ = commit 1", "commit is a statement")):
+        body = b"{\n  " + source + b"\n}" if b"\n" in source else b"{ " + source + b" }"
+        main = b"\x01fn main = " + body + b"\n"
+        root = group(member(b"main", main))
+        packet = lex.unit(root, main)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+    for decl, target in ((b"global doc int", b"@doc"), (b"persist doc arr 2 int", b"@doc[0]")):
+        doc = b"\x01" + decl + b"\n"
+        declaration = group(member(b"doc", doc))
+        main = b"\x01fn main = { commit " + target + b" }\n"
+        root = group(member(b"main", main, (b"doc", digest(declaration))))
+        packet = lex.unit(root, main, declaration, doc)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
+                      "commit takes persistent roots by name")
+
+    for ty, reason in ((b"int in " + b"a" * 65, "a storage namespace longer than 64 bytes"),
+                       (b"cap prog0", "persistent root has no zero value")):
+        doc = b"\x01persist doc " + ty + b"\n"
+        declaration = group(member(b"doc", doc))
+        main = b"\x01fn main = { let _ = @doc }\n"
+        root = group(member(b"main", main, (b"doc", digest(declaration))))
+        pack = lex.unit(root, main, declaration, doc)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
+
+    doc = b"\x01persist doc obj int\n"
+    declaration = group(member(b"doc", doc))
+    main = b"\x01fn main = {\n  commit @doc\n  let _ = @doc\n}\n"
+    root = group(member(b"main", main, (b"doc", digest(declaration))))
+    pack = lex.unit(root, main, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, "cannot copy an owned object")
+
+    objects, links = [], []
+    for i in range(32):
+        name = f"v{i:02}".encode()
+        doc = b"\x01persist " + name + b" int in " + name + b"\n"
+        declaration = group(member(name, doc))
+        objects.extend((declaration, doc))
+        links.append((name, digest(declaration)))
+    main = b"\x01fn main = {\n" + b"".join(b"  let _ = @" + name + b"\n" for name, _ in links) + b"}\n"
+    root = group(member(b"main", main, *links))
+    pack = lex.unit(root, main, *objects)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
+                  "more than 31 bound storage namespaces")
 
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
@@ -1507,6 +1673,24 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    draft = b"\x01fn draft = { a = 1 }\n"
+    target = group(member(b"draft", draft))
+    live = b"\x01fn main = { @draft () }\n"
+    entry = group(member(b"main", live, (b"draft", digest(target))))
+    reject("unresolved source name", entry, live, target, draft)
+    tick = b"\x01const tick int = 1\n"
+    unit = group(member(b"tick", tick))
+    main = b"\x01fn main = {\n  let _ = 1@tick\n  let _ = sourceof @draft\n}\n"
+    for name in (b"tick", b"tick.foo"):
+        draft = b"\x01fn draft = " + name + b"\n"
+        target = group(member(b"draft", draft))
+        entry = group(member(b"main", main, (b"draft", digest(target)), (b"tick", digest(unit))))
+        reject("expected an absolute source reference", entry, main, unit, tick, target, draft)
+    record = b"\x01type Job = rec x Missing\n"
+    job = group(member(b"Job", record))
+    main = b"\x01fn main x @Job = { }\n"
+    entry = group(member(b"main", main, (b"Job", digest(job))))
+    reject("unresolved source name", entry, main, job, record)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
@@ -1588,6 +1772,29 @@ def bad_bindings(peer):
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
+    state = b"\x01type State = enum A | B x int, y byte\n"
+    owner = group(member(b"State", state))
+    for arms, reason in (
+            (b"@A => return", "incomplete enum match"),
+            (b"@A | @A => return", "duplicate pattern"),
+            (b"@B _ => return", "wrong number of pattern bindings"),
+            (b"@B x => return", "wrong number of pattern bindings"),
+            (b"@B _ unused => return", "unused binding"),
+            (b"1 => return", "expected a variant of the matched enum"),
+            (b"@A => return\n    @B _ _ => return\n    _ => return", "duplicate pattern")):
+        if b"\n" in arms:
+            text = b"\x01fn main x @State = {\n  match x {\n    " + arms + b"\n  }\n}\n"
+        else:
+            text = b"\x01fn main x @State = { match x { " + arms + b" } }\n"
+        entry = group(member(b"main", text, (b"State", digest(owner))))
+        packet = lex.unit(entry, text, owner, state)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    other = b"\x01type State = enum A\n"
+    foreign = group(member(b"other.State", other))
+    text = b"\x01fn main x @State = { match x { @other.A => return } }\n"
+    entry = group(member(b"main", text, (b"State", digest(owner)), (b"other.State", digest(foreign))))
+    packet = lex.unit(entry, text, owner, state, foreign, other)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected a variant of the matched enum")
     for body, op in ((b"enum A | B", b"=="), (b"enum#byte A#0 x int | B#1", b"!="),
                      (b"enum#byte A#0 | B#1", b"<")):
         state = b"\x01type State = " + body + b"\n"
@@ -1610,6 +1817,27 @@ def bad_bindings(peer):
         source = b"\x01fn main = { " + body + b" }\n"
         entry = group(member(b"main", source, (b"dst", digest(data))))
         packet = lex.unit(entry, source, data, glob)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for fields, body, reason in (
+            (b"n int", b"b.n = 1", "element is read-only"),
+            (b"n byte", b"var dst = b; dst.n = 256", "integer literal out of range"),
+            (b"old int deprecated", b"var x = b; let _ = ref x.old", "deprecated field"),
+            (b"memory cap Memory, cells view byte in memory", b"var x = b; let _ = ref x.memory", "field only set at construction"),
+            (b"old int deprecated", b"b.old = 1", "deprecated field"),
+            (b"old arr 2 byte deprecated", b"b.old[0..1] = b.old[0..1]", "deprecated field"),
+            (b"xs arr 2 byte", b"b.xs[0..1] = b.xs[0..1]", "expected an assignment target"),
+            (b"old arr 2 byte deprecated", b"var x = b; x.old[0] = 1", "deprecated field"),
+            (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "expected an assignment target"),
+            (b"memory cap Memory, cells view byte in memory", b"b.cells = b.cells", "field only set at construction")):
+        record = b"\x01type Bag = rec " + fields + b"\n"
+        bag = group(member(b"Bag", record))
+        if b"; " in body:
+            body = b"{\n  " + body.replace(b"; ", b"\n  ") + b"\n}"
+        else:
+            body = b"{ " + body + b" }"
+        source = b"\x01fn main b @Bag = " + body + b"\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     # A range of a slice is a temporary. Its read-only element
     # has no binding to hold a tested handle.
@@ -1648,6 +1876,11 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
+            (b'fn main = { let _ = await 1 }', "await takes a task"),
+            (b'fn main m cap Memory = { await m, m }', "await a lent binding on its own"),
+            (b'fn main m cap Memory = { await clone m }', "await a lent binding on its own"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'c\n}', "await of more than 32 tasks"),
+            (b'fn main c cell = {\n  await ' + b'c, ' * 32 + b'(!c)\n}', "expected a boolean operand"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
@@ -1656,7 +1889,7 @@ def bad_bindings(peer):
             (b'fn main x int = {\n  let _ = match x {\n    1 | 1 => 2\n    _ => 0\n  }\n}', "duplicate pattern"),
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
-            (b'fn main x bool = { match x { _ => { } } }', "expected an integer or option match"),
+            (b'fn main x bool = { match x { _ => { } } }', "expected an integer, option or enum match"),
             (b'fn main x opt int = { match x { None => { } } }', "incomplete option match"),
             (b'fn main x opt int = { match x { Some => { } } }', "wrong number of pattern bindings"),
             (b'fn main x opt int = { match x { None _ => { } } }', "wrong number of pattern bindings"),
@@ -1687,6 +1920,15 @@ def bad_bindings(peer):
             (b'fn main x arr 1 obj int = { let _ = copy x[0] }', "cannot copy an owned object"),
             (b'fn main x slice obj int = { let _ = copy x }', "cannot copy an owned object"),
             (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
+            (b'fn main = {\n  var x = 1\n  let _ = ref (0..x)\n}', "ref needs a place"),
+            (b'fn main = {\n  var x = 1\n  ref x = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  let r = ref x\n  ref r = ref x\n}', "expected an assignment target"),
+            (b'fn main = {\n  var x = 1\n  var y = 2\n  var r = ref x\n  ref r = ref y\n}', "expected an assignment target"),
+            (b'fn main = { let _ = ref 1 }', "ref needs a place"),
+            (b'fn main x int = { let _ = ref x }', "element is read-only"),
+            (b'fn main x str = { let _ = ref x[0] }', "element is read-only"),
+            (b'fn main x str = { let _ = ref x.len }', "ref needs a place"),
+            (b'fn main x str = { let _ = ref x[0..1] }', "ref needs a place"),
             (b'fn main = { let _ = copy 1 }', "copy needs a reference, view or slice"),
             (b'fn main = { let _ = copy arr 2 byte }', "copy needs a reference, view or slice"),
             (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
@@ -1712,6 +1954,17 @@ def bad_bindings(peer):
             (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
             (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main = { let _ = recordmount 0 }', "incompatible argument"),
+            (b'fn main = { let _ = recordeditread 1 2 "x" }', "incompatible argument"),
+            (b'fn main = { let _ = recordhashstep 1 "x" 2 3 }', "wrong number of arguments"),
+            (b'fn main rx rchan int = { let _ = sendraw rx "x" rx }', "expected a Memory or sending handle gift"),
+            (b'fn main = select { }', "select has no cases"),
+            (b'fn main = select { recv 1 _ => { } }', "wrong select operand"),
+            (b'fn main = select { until true => { } }', "expected a clock reading"),
+            (b'fn main = select {\n  until 0 => { }\n  until 1 => { }\n}', "select has more than one until case"),
+            (b'fn main tx wchan byte = select { send tx true _ => { } }', "incompatible send value"),
+            (b'fn main rx rchan int = select { recv rx x => true }', "discarded result"),
+            (b'fn main rx rchan int = select { recv rx x => { } }', "unused binding"),
             (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
             (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
             (b'fn main = { let _ = decode int 1 }', "incompatible argument"),
@@ -1940,6 +2193,27 @@ def bad_bindings(peer):
     packet = lex.unit(root, source, target, printer, constant, bad)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "expected a string constant")
 
+    # A printer with no concrete call still contributes declarations.
+    printer = b"\x01fn printbool x T = { let _ = @doc }\n"
+    state = b"\x01type State = enum#byte Ready#0\n"
+    record = group(member(b"State", state))
+    doc = b"\x01persist doc @State\n"
+    declaration = group(member(b"doc", doc, (b"State", digest(record))))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    root = group(member(b"main", source, (b"printbool", digest(target))))
+    packet = lex.unit(root, source, target, printer, declaration, doc, record, state)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "only u32 enum tags can persist")
+
+    doc = b"\x01persist doc packed int\n"
+    declaration = group(member(b"doc", doc))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    child = b'\x01fn child = print "literal"\n'
+    program = group(member(b"child", child, (b"printbool", digest(target))))
+    main = b"\x01fn main = { let _ = prog @child }\n"
+    root = group(member(b"main", main, (b"child", digest(program))))
+    packet = lex.unit(root, main, program, child, target, printer, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "packed needs an enum")
+
     box = b"\x01type Box A = rec value A\n"
     record = group(member(b"Box", box))
     printer = b"\x01fn printbool x T = {\n  let xs = buffer (@Box T)\n  let _ = xs[0].value\n}\n"
@@ -1949,13 +2223,16 @@ def bad_bindings(peer):
     packet = lex.unit(root, source, target, printer, record, box, flush_group, flush)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "unbound type argument")
 
-    for name, ty in ((b"NAME", b"bool"), (b"label", b"str")):
-        broken = b"\x01const " + name + b" " + ty + b' = "abc"\n'
+    for name, ty, value in (
+            (b"NAME", b"bool", b'"abc"'), (b"label", b"str", b'"abc"'),
+            (b"BODY", b"int", b'blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"')):
+        broken = b"\x01const " + name + b" " + ty + b" = " + value + b"\n"
         target = group(member(name, broken))
         source = b"\x01fn main = print @" + name + b"\n"
         entry = group(member(b"main", source, (name, digest(target))))
         packet = lex.unit(entry, source, target, broken)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected a string constant")
+        for op in ((0xfffffffc, 0xfffffffd) if ty != b"str" else (0xfffffffc,)):
+            test.exchange(peer, struct.pack("<I", op) + digest(entry) + packet, 0, "expected a string constant")
     for main, reason in (
             (b"fn main xs arr 4 int = print xs", "cannot print this type"),
             (b"fn main = print" + b" 1" * 33, "more than 32 print arguments"),
@@ -2000,7 +2277,8 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
-    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1"):
+    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1", b"match b.old[0..2] { _ => return }",
+                 b"let _ = recordstage b.old[0..2]", b"let _ = recordeditread 1 2 b.old[0..2]"):
         source = b"\x01fn main b @Bag = { " + call + b" }\n"
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
@@ -2216,6 +2494,19 @@ def requirements(peer):
 
         compare_rows("hello", None, "")
 
+        # The parent and its named children have separate storage slots.
+        names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
+        reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("persist_split", names + "fn child = { let _ = v31 }\n"
+                     + "fn main = { " + reads + "let _ = prog child }", "P")
+        for label, kind in (("zero", "enum#u32 Ready#1"), ("tag", "enum#byte Ready#0")):
+            compare_rows("persist_child_" + label, f"type State = {kind}\npersist doc State\n"
+                         "fn child = { let _ = doc }\nfn main = { let _ = prog child }", "P")
+        compare_rows("persist_child", """type State T = rec value T, count int
+persist doc State int in shared
+fn child = { doc.count = doc.count + 1 }
+fn main = { let _ = prog child }""", "P")
+
         # Hash the child before separating the parent's executable.
         # Its printer is absent from the parent's live calls.
         prelude = tree / "prelude.g"
@@ -2248,6 +2539,9 @@ fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
         compare_rows("print_unwrap", "fn main x opt bool = print (try x)", "B")
         compare_rows("print_option_arm", """fn show x opt T = match x { Some v => print v; None => { } }
 fn main = show (Some true)""", "B")
+        compare_rows("print_enum_arm", """type Event A = enum Idle | Data n int, value A
+fn show x Event T = match x { Data _ v => print v; Idle => { } }
+fn main = show (Data { 1, true })""", "B")
         compare_rows("print_option_result", """fn wrap x T -> opt T = Some x
 fn main = { if let v = wrap true then print v }""", "B")
         compare_rows("print_option_argument", """fn show x opt T = { if let v = x then print v }
@@ -2315,6 +2609,31 @@ fn next = { let _ = prog later }
 fn child x Queue = { let _ = prog next }
 fn middle = { let _ = prog child }
 fn main = { let _ = prog middle }""", "P")
+        compare_rows("spawn_unit", """fn child = { }
+fn main = { let _ = spawn prog child }""", "P")
+        compare_rows("spawn_received", """fn main p cap prog byte = { let _ = spawn prog p "worker" 1 }""", "")
+        compare_rows("spawn_borrow", """fn main p prog byte = { let _ = spawn prog p 1 }""", "")
+        compare_rows("spawn_record", """type Job = rec count byte
+persist state byte in shared
+fn child x Job = { state = x.count }
+fn main = { let _ = spawn prog child (Job { count = 1 }) in shared }""", "P")
+        compare_rows("spawn_local", """fn child x byte = { }
+fn main = { let p = prog child; let _ = spawn prog p 1; let _ = spawn prog child 2 }""", "P")
+        compare_rows("spawn_global", """fn child = { }
+global p prog0 = prog child
+fn main = { let _ = spawn prog p "loop" }""", "P")
+        compare_rows("spawn_generic", """fn a x bool = { }
+fn b x byte = { }
+fn run p prog T, x T = { let _ = spawn prog p x }
+fn main = { run (prog a) true; run (prog b) (byte 1) }""", "PP")
+        compare_rows("spawn_alias", """type Count = int
+fn child x Count = { }
+fn main = { let _ = spawn prog child 1 }""", "P")
+        compare_rows("spawn_field", """type Job = rec p prog0
+fn main x Job = { let _ = spawn prog x.p }""", "")
+        compare_rows("spawn_pin", """const PIN str = "1111111111111111111111111111111111111111111111111111111111111111"
+fn child = { }
+fn main = { let _ = binary PIN; let _ = spawn prog child }""", "BP")
         compare_rows("prog_received", "fn main x cap prog byte = { }", "")
         compare_rows("prog_helper", """fn child x byte = { }
 fn helper x T = { let _ = prog child }
@@ -2372,6 +2691,11 @@ def instances(peer):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
+        (tree / "std").mkdir()
+        (tree / "std.g").write_text("fn blit dst view byte, src str\n")
+        for device in ("mailbox", "input", "display", "atomic"):
+            path = Path("std", device + ".g")
+            (tree / path).write_bytes((Path("src") / path).read_bytes())
         runtime = """fn main data arr 31 byte = {
   var dst = data
   sys.runtime.memcpy dst "abcdefghijklmnopqrstuvwxyz12345"
@@ -2466,6 +2790,77 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
   write bytes
 }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("atomic_bytes", """fn main = {
+  var buf = arr 8 byte
+  std.blit buf "abcdefgh"
+  std.atomic.store buf 0 (u32 1)
+  let old = std.atomic.add buf 0 (u32 2)
+  assert std.atomic.cas buf 0 old 5
+  std.atomic.fence ()
+  let _ = std.atomic.swap buf 0 old
+  assert std.atomic.load u32 buf 0 == old
+}"""),
+                ("atomic_letter", """type Count = u32
+fn read xs str, x T -> T = std.atomic.load T xs 0
+fn main x Count = { let _ = read "abcd" x }"""),
+                ("mail_post", """fn put tx wchan T, item T -> bool = std.mailbox.post tx item
+fn main = { let tx, _ = channel byte; assert put (clone tx) (byte 1); assert std.mailbox.post tx 2 }"""),
+                ("mail_gift", """fn main ch wchan arr byte = {
+  let tx, _ = channel bool
+  try sendraw ch "handle" tx
+  let m = try memcreate 16
+  try sendraw ch "memory" (Some m)
+}"""),
+                ("mail_packet", """fn main m cap Mailbox = {
+  let tx, rx = std.mailbox.packets m
+  var stream = rx
+  assert std.mailbox.valid stream
+  try sendraw tx "hello" None
+  let p = try recv stream
+  assert p.size > 0
+}"""),
+                ("mail_offer", """fn main m cap Mailbox = {
+  let writer, reader = std.mailbox.split arr byte m
+  var tx = writer
+  var rx = reader
+  let result, _ = std.mailbox.offer tx "head"
+  assert std.mailbox.prefetch rx result
+  let _ = std.mailbox.submit tx "payload"
+  var results = arr 2 int
+  assert std.mailbox.submit_many tx "ab" 1 results
+}"""),
+                ("mail_share", """fn main m cap Memory = {
+  var storage = m
+  let tx, _ = channel int
+  var out = tx
+  let _ = std.mailbox.share out "data" storage
+}"""),
+                ("device_split", """type Notice = rec value byte
+fn take x T = { }
+fn main m cap Mailbox = {
+  let tx, rx = std.mailbox.split Notice m
+  take tx
+  take rx
+}"""),
+                ("device_letter", """fn pair x T, m cap Mailbox -> wchan T, rchan T = std.mailbox.split T m
+fn main m cap Mailbox = { let _, _ = pair 1 m }"""),
+                ("device_info", """type Mode = rec width u32, height u32
+fn take x T = { }
+fn main d cap Display = take (std.display.info Mode d)"""),
+                ("device_events", """fn take x T = { }
+fn main = { take (std.input.events arr 4 byte); take (std.display.frames int) }"""),
+                ("ref_local", """fn set x ref T, value T = { x = value }
+fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
+                ("ref_retarget", "fn main = { var xs = arr 2 int; var r = ref xs[0]; r = ref xs[1]; assert copy r == 0 }"),
+                ("ref_index", """type Page = rec cells arr 2 byte
+global pages arr 2 Page
+fn get -> ref byte = ref pages[0].cells[1]
+fn main = { let p = ref (get ()); p = 255 }"""),
+                ("print_ref_view", """fn get xs view T -> ref T = ref xs[0]
+fn main = { var xs = arr 2 int; let r = get xs; r = 3; print (copy (ref xs[0])) }"""),
+                ("ref_select", """type Item = rec a int, b int
+fn read x ref Item -> int = (ref x).a
+fn main = { var i = Item { }; let p = ref i; p.b = read p }"""),
                 ("copy_ref", """fn read x ref T -> T = copy x
 fn main = { var x = true; assert read x }"""),
                 ("copy_field", """type Bag = rec owner obj int, n int
@@ -2477,6 +2872,33 @@ fn main b Bag = { let _ = copy b.old[0..2] }"""),
 fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
                 ("copy_view", """fn bytes data view byte -> arr byte = copy data
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
+                ("typed_record", """type Reply = rec id int
+fn main data arr 8 byte = { let _ = decode Reply data }"""),
+                ("typed_enum", """type Mode = enum Off | On
+fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
+                ("typed_box", """type Box T = rec value T
+fn make x T = { let _ = arr 2 (Box T); let _, _ = channel (Box T) }
+fn main = { make true; make 1 }"""),
+                ("typed_reused", """type Box A = rec value A
+fn wrap x T -> Box T = Box { value = x }
+fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),
+                ("alias_fixed", """type Packet = rec id int
+type Items = arr 3 arr 2 Packet
+type Group = buffer 4 int
+fn main = { let _, _ = channel Items 2; let _ = buffer Group }"""),
+                ("alias_handles", """type MemoryHandle = cap Memory
+type Launch = cap prog0
+type Worker = cap prog bool
+type Entry = prog bool
+fn main = {
+  let _, _ = channel MemoryHandle
+  let _, _ = channel Launch
+  let _, _ = channel Worker
+  let _, _ = channel Entry
+}"""),
+                ("alias_callback", """type Filter = (fn int, bool -> byte)
+fn main = { let _, _ = channel Filter }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
                 ("build_named", "type Pair = rec a int, b int\nfn main = { let _ = Pair { b = 1 } }"),
@@ -2596,6 +3018,30 @@ fn main = { let _ = read 1 "abcdefgh"; let _ = read (byte 1) "b" }"""),
   if let v = map arr 4 byte m then write v[0]
   let _ = decode opt int "x"
 }"""),
+                ("print_record_map", """fn main id arr 32 byte = {
+  let size, grant = recordgrant id
+  let code, data = recordmap (try grant) size
+  print code data.len data[0]
+}"""),
+                ("record_edit", """fn main space cap Space = {
+  var dst = arr 8 byte
+  let slot = recordstage (recordmount space)
+  let _ = recordedit slot 0 "ab"
+  let _ = recordeditread slot 0 dst
+  let _ = recordadopt slot 1
+  let _ = recordwrite slot dst
+  let _ = recordread "key" 0 dst[0..2]
+  let _ = recordretry slot
+}"""),
+                ("print_record_hash", """fn main = {
+  var state = arr 128 byte
+  let n, digest = recordhash "key" 0 1
+  let _ = recordhashstep 0 digest n 1 state
+  let _ = recordfinish digest
+  let _ = recordpublish digest
+  let _ = recorddrop digest
+  print n digest
+}"""),
                 ("sys_memory", """fn main m cap Memory = {
   var dst = arr 8 byte
   assert memsize m >= 8
@@ -2648,6 +3094,8 @@ fn main = { take 64minus; take 1low; take (-1low) }"""),
                 ("clock", """fn elapsed t MonoTime -> Duration = monotime () - t
 fn main = { let _ = elapsed (monotime ()) }"""),
                 ("clock_only", "fn main = { let _ = monotime () - monotime () }"),
+                ("clock_draft", "fn draft = { let _ = spawn coro monotime }\n"
+                 "fn main = { let _ = monotime (); let _ = sourceof draft }"),
                 ("print_tick", "fn main = { print (cpuTicks ()) (walltime ()) (nop ()) }"),
                 ("system_shadow", """fn cpuHz -> bool = true
 fn main = { let _ = cpuHz () }"""),
@@ -2777,6 +3225,21 @@ fn main = { take (-1.5); take (negative ()) }"""),
                 ("convert_tag", """type Kind = enum#byte A#0 | B#1
 fn take x T = { }
 fn main x Kind = take (byte x)"""),
+                ("match_enum", """type Event = enum Stop | Idle | Data n byte, flag bool
+fn read x Event -> byte = match x { Stop | Idle => 0; Data n flag => if flag then n else 1 }
+fn main x Event = { let _ = read x }"""),
+                ("match_enum_generic", """type Value A = enum Num x A | Missing
+fn get x Value T, fallback T -> T = match x { Num n => n; Missing => fallback }
+fn main a Value byte = { let _ = get a 0; assert get (Num { true }) true }"""),
+                ("match_enum_packed", """type Item A = enum Pair x A, y A | End
+type Packet = rec item packed Item int
+fn read p ref Packet -> int = match p.item { Pair a b => a + b; _ => 0 }
+fn main = { var x = Packet { Pair { 3, 4 } }; let _ = read x }"""),
+                ("match_enum_ref", """type Status = enum#byte Idle#5 | Done#0
+fn check x ref Status = match x { Idle => { }; Done => { } }
+fn main x Status = { var y = x; check y }"""),
+                ("match_enum_many", "type Status = enum " + " | ".join(f"V{i}" for i in range(256))
+                 + "\nfn main x Status = { match x { V0 | V64 | V255 => return; _ => { } } }"),
                 ("match_option", """fn get x opt T, fallback T -> T = match x { None => fallback; Some v => v }
 fn main = { assert get (Some true) false; let _ = get (Some 1) 2 }"""),
                 ("match_default", "fn main x opt bool = { match x { Some yes => assert yes; _ => { } } }"),
@@ -2797,11 +3260,118 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("start_task", "fn work = { }\nfn main = { let _ = spawn coro work }"),
+                ("start_cell", "fn work = { }\nfn main = { let _ = spawn cell work }"),
+                ("start_name", 'persist doc int\nfn work = { let _ = doc }\nfn main = { let _ = spawn cell work "worker-1" }'),
+                ("start_generic", """fn identity x T -> T = x
+fn run x T -> task T = spawn coro identity x
+fn main = { let _ = run 1; let _ = run true }"""),
+                ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("select_recv", """fn main rx rchan byte = { let _ = select { recv rx v => try v; default => 0 } }"""),
+                ("select_send", """fn main tx wchan byte = { let _ = select { send tx 255 ok => ok; default => false } }"""),
+                ("select_ordered", """fn main = { let tx, rx = channel byte; let n = select { send tx 1 ok => if ok then 1 else 0; recv rx value => int (try value); default => 2 }; assert n == 1 }"""),
+                ("select_cell", """fn watch c opt cell -> int = select { await c v => try v; default => 0 }
+fn main = { let _ = watch None }"""),
+                ("select_until", """fn main = { select { until 0 => { }; default => { } } }"""),
+                ("select_alias", """type Inbox = opt rchan int
+fn main x Inbox = select { recv x _ => { }; default => { } }"""),
+                ("select_deadline", """type Deadline = opt int
+fn main x Deadline = select { until x => { }; default => { } }"""),
+                ("select_optional", """fn choose rx opt rchan bool -> bool = select { recv rx value => try value; default => false }
+fn main = { let _ = choose None }"""),
+                ("select_nested", """fn main rx rchan bool = { let result = select { recv rx n => select { recv rx m => try m && try n; default => false }; default => true }; assert result }"""),
+                ("select_generic", """fn choose rx rchan T, fallback T -> T = select { recv rx v => try v; default => fallback }
+fn main = { let _, r = channel byte; let _ = choose r 1 }"""),
+                ("await_task", "fn work = { }\nfn main = { let a = spawn coro work; assert await a }"),
+                ("await_result", """fn work x T -> T = x
+fn main = { let a = spawn coro work 42; assert try await a == 42 }"""),
+                ("await_cell", """fn work = { }
+fn main = { let c = try spawn cell work; assert try await c == 0 }"""),
+                ("await_many", """fn nop = { }
+fn work -> int = 3
+fn main = {
+  let a = spawn coro nop
+  let b = spawn coro work
+  let ok, n = await a, b
+  assert ok
+  assert try n == 3
+}"""),
+                ("await_lent", """fn main m cap Memory = {
+  let tx, _ = channel cap Memory
+  try send tx (lend m)
+  await m
+}"""),
+                ("start_draft", """type Item = rec a int
+fn work x Item = { }
+fn draft = {
+  let _ = spawn cell work "worker" { }
+  let _ = spawn cell work "worker" { a = 1 }
+}
+fn main = { let _ = sourceof draft }"""),
+                ("start_bound", """persist doc int in shared
+fn work x byte = { assert doc == int x }
+fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
+                ("commit_pair", "persist x int\npersist y int\nfn main = { x = y; commit x y }"),
+                ("commit_reverse", "persist x int\npersist y int\nfn main = { x = y; commit y x }"),
+                ("commit_branch", "persist x int in shared\nfn main ready bool = { if ready then commit x }"),
+                ("commit_object", "persist state obj int\nfn main = commit state"),
+                ("commit_nested", """type Doc = rec part obj int
+persist state Doc
+persist ordinary int
+fn main = { commit ordinary state }"""),
+                ("persist_local", "persist first int\nfn main = { first = first + 1 }"),
+                ("persist_shared", "persist first int in shared\nfn main = { first = first + 1 }"),
+                ("persist_other", "persist first int in other\nfn main = { first = first + 1 }"),
+                ("persist_field", "type Doc = rec title str\npersist doc Doc\nfn main = { let _ = doc }"),
+                ("persist_rename", "type Page = rec title str\npersist doc Page\nfn main = { let _ = doc }"),
+                ("persist_change", "type Doc = rec name str\npersist doc Doc\nfn main = { let _ = doc }"),
+                ("persist_cycle", """persist saved int
+fn read -> int = first + saved
+global first int = read ()
+fn main = { let _ = first }"""),
+                ("persist_names", "".join(f"persist v{i} int in space{i % 31}\n" for i in range(32))
+                 + "fn main = { " + "; ".join(f"let _ = v{i}" for i in range(32)) + " }"),
+                ("persist_boot", """type Job = rec data int
+type State = rec launch prog Job
+persist doc State
+fn save x State = { doc = x }
+fn main = save doc"""),
                 ("global_write", """const PAGE int = 4
 global data arr PAGE byte
 global used int
 fn append c byte = { data[used] = c; used = used + 1 }
 fn main = { for c in "hi" { append c }; write data[0..used] }"""),
+                ("write_field", """type Item = rec n byte, items arr 2 int, len int
+fn set x ref Item = { x.n = 255; x.items[1] = 2; x.len = x.items.len }
+fn main x Item = { var y = x; set y; y.n = 0 }"""),
+                ("write_view", """type Item = rec count int
+fn set xs view Item = { xs[0].count = 1 }
+fn main = { var xs = arr 1 Item; set xs; xs[0..1][0].count = 2 }"""),
+                ("write_positions", """type First = rec value int, other int
+type Last = rec other int, value int
+fn store x ref T = { x.value = 7 }
+fn main = { var x = First { }; var y = Last { }; store x; store y }"""),
+                ("write_nested", """type Page = rec data arr 2 arr 3 byte
+global pages arr 2 Page
+fn main = { pages[0].data[1][2] = 42 }"""),
+                ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
+fn data -> ref Data = loop { }
+fn main = { (data ()).cells[0] = 1 }"""),
+                ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
+                ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
+                ("global_call", """fn identity x T -> T = x
+global first int = identity 1
+global other bool = identity true
+fn main = { let _ = first; let _ = other }"""),
+                ("global_record", """type Pair = rec x int, y int
+global point Pair = Pair { y = 3 }
+fn main = { let _ = point.y }"""),
+                ("global_cycle", """fn read -> int = first
+global first int = read ()
+fn main = { let _ = first }"""),
+                ("global_effect", """global earlier int
+global later int = { earlier = 2; earlier }
+fn main = { let _ = later }"""),
                 ("global_name", "global first int\nfn main = { first = first + 1 }"),
                 ("global_other", "global second int\nfn main = { second = second + 1 }"),
                 ("global_named", "type Count = int\nglobal first Count\nfn main = { first = first + 1 }"),
@@ -3125,6 +3695,16 @@ fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
 fn main = { print "a" "b"; print NAME "c" }"""),
                 ("print_values", """fn show x T = print "v=" x
 fn main data arr 4 byte = { show 1; show true; show data; show data[1] }"""),
+                ("print_blob", """const NAME str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+fn main = print NAME"""),
+                ("blob_data", """type Data = str
+const BODY Data = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+global length int = BODY.len
+fn main = { assert length == BODY.len; let _ = BODY[0] }"""),
+                ("blob_changed", """type Data = str
+const BODY Data = blob "2ETuiwvua3swKgv5od7jTL1q4nsZQdNhk7CgfwhY9vZ5"
+global length int = BODY.len
+fn main = { assert length == BODY.len; let _ = BODY[0] }"""),
                 ("print_constant", """type Label = str
 const NAME Label = "abc"
 fn save x T = { }
@@ -3150,6 +3730,7 @@ fn main b Bag = {
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
                 ("print_forward_letter", "fn main = print true"),
+                ("print_cell_draft", 'type Item = rec a int\nfn work x Item = { }\nfn main = print "literal"'),
                 ("print_lower_unit", 'fn main = print "literal"'),
                 ("print_typed_buffer", "fn main = print true"),
                 ("print_phantom", "fn main = print true"),
@@ -3187,7 +3768,7 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             if label in ("runtime", "runtime_edit"):
                 (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
-            if label in ("clock", "clock_only"):
+            if label in ("clock", "clock_only", "clock_draft"):
                 prelude.write_text("type Duration = int\ntype MonoTime = point Duration\n")
             elif label == "print_global_pin":
                 prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
@@ -3204,6 +3785,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
             elif label == "print_forward_letter":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = save x\nfn save x T = { }\n")
+            elif label == "print_cell_draft":
+                prelude.write_text('fn printflush = { }\nfn printbool x T = { let _ = spawn cell probe.work "worker" { a = 1 } }\n')
             elif label == "print_lower_unit":
                 prelude.write_text('fn printbool x T = { let _ = label }\nconst label str = "abc"\n')
             elif label == "print_typed_buffer":
@@ -3237,8 +3820,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
-                                     "print_text", "print_constant", "nested", "pinned",
-                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
+                                     "print_text", "print_constant", "print_blob", "blob_data", "blob_changed", "nested", "pinned",
+                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit", "print_cell_draft",
                                      "print_values", "print_forward", "print_never",
                                      "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
                                      "assign_never", "branch_loan", "nested_storage", "generic_buffer",
@@ -3251,15 +3834,32 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "option_block_narrow", "option_block", "convert_block", "option_block_write",
                                      "option_jump", "option_later", "option_some", "option_none", "option_scope", "option_nested", "option_reverse",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
+                                     "match_enum", "match_enum_generic", "match_enum_packed", "match_enum_ref", "match_enum_many",
                                      "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
+                                     "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
+                                     "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
+                                     "select_recv", "select_send", "select_ordered", "select_cell", "select_until",
+                                     "select_optional", "select_nested", "select_generic", "select_alias", "select_deadline",
+                                     "await_task", "await_result", "await_cell", "await_many", "await_lent",
+                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
+                                     "commit_pair", "commit_reverse", "commit_branch",
+                                     "commit_object", "commit_nested",
+                                     "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
+                                     "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "atomic_bytes", "atomic_letter",
+                                     "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
+                                     "device_split", "device_letter", "device_info", "device_events",
+                                     "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
+                                     "typed_alias", "alias_plain", "alias_fixed", "alias_handles", "alias_callback",
+                                     "typed_record", "typed_enum", "typed_box", "typed_reused",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "build_named", "build_other", "build_first", "build_left", "build_right",
                                      "construct", "field_hint", "optional_record", "return_record", "variant", "no_payload", "packed_hint", "high_field", "wide_zero",
@@ -3268,8 +3868,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "named_mutual", "named_global", "named_packed", "named_callback", "named_callbacks",
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_limit", "drop_program", "lend_memory",
+                                     "print_record_map", "record_edit", "print_record_hash",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
-                                     "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
+                                     "arithmetic", "quantities", "points", "clock", "clock_only", "clock_draft", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
@@ -3304,11 +3905,17 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["typed_alias"] == hashes["alias_plain"]
     assert hashes["build_named"] == hashes["build_other"] != hashes["build_first"]
     assert hashes["build_left"] != hashes["build_right"]
     assert hashes["field_first"] != hashes["field_second"] == hashes["field_renamed"]
     assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
+    assert len({hashes[key] for key in ("global_name", "persist_local", "persist_shared", "persist_other")}) == 4
+    assert len({hashes[key] for key in ("start_task", "start_cell", "start_name")}) == 3
+    assert hashes["commit_pair"] != hashes["commit_reverse"]
+    assert hashes["persist_field"] == hashes["persist_rename"] != hashes["persist_change"]
+    assert len({hashes[key] for key in ("global_name", "global_zero", "global_one")}) == 3
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]
     assert hashes["each_recv"] != hashes["each_var"]
@@ -3317,6 +3924,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
     assert hashes["count_literal"] == hashes["count_unit"] == hashes["count_folded"] != hashes["count_changed"]
     assert hashes["print_concrete"] != hashes["print_edited"]
+    assert hashes["blob_data"] != hashes["blob_changed"]
     assert hashes["print_sparse"] == hashes["print_sparse_edit"]
     assert hashes["source_a"] != hashes["source_b"]
     assert hashes["local_a"] == hashes["local_b"]
