@@ -1346,20 +1346,26 @@ def bad_bindings(peer):
 
     # G and C can use different wording. Compare the first diagnostic
     # code, definition and outer statement on identical source.
-    def compare_site(source, helper=b"", reason=None):
+    def compare_site(source, helper=b"", reason=None, dependency=b""):
         name = helper.split()[1] if helper else b""
+        target = dependency.split()[1] if dependency else b""
         # A variant names its owner in the edge, itself in the text.
-        plain = source.replace(b"@", b"") if helper else source
+        plain = (helper + source).replace(b"@", b"") if helper else source
         control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
-                                 input=helper + plain + b"\n", capture_output=True)
+                                 input=dependency + plain + b"\n", capture_output=True)
         assert control.returncode == 1 and control.stderr.startswith(b"E"), (source, control.stderr)
         site = b" ".join(control.stderr.split()[:2]) + b" "
         text = b"\x01" + source + b"\n"
         if helper:
             decl = b"\x01" + helper
-            callee = group(member(name, decl))
+            extra, edges = (), ()
+            if dependency:
+                body = b"\x01" + dependency
+                leaf = group(member(target, body))
+                extra, edges = (leaf, body), ((target, digest(leaf)),)
+            callee = group(member(name, decl, *edges))
             root = group(member(b"main", text, (name, digest(callee))))
-            data = lex.unit(root, text, callee, decl)
+            data = lex.unit(root, text, callee, decl, *extra)
         else:
             root = group(member(b"main", text))
             data = lex.unit(root, text)
@@ -1432,7 +1438,11 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
     for decl in (b"global key int = true", b"global key bool = 1", b"global key int = 1"):
         compare_site(b"fn main = { let _ = binary @key }", decl + b"\n")
-    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = true\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = @a\n",
+                 dependency=b"global a int = true\n")
+    for value in (b"true", b"!false", b"1 == 1", b"1"):
+        compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
+    compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = false\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
     compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
     compare_site(b"fn main x str = { let _ = binary x.len }")

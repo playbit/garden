@@ -795,6 +795,10 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
       let unit = t.values[index]
       if unit.state == fold.FOLDED then {
         let ty = field_type t tree decl 0
+        if !numeric (outer t ty).kind then {
+          types.reject t 10 "expected a numeric unit"
+          return 0, fold.Number { }
+        }
         if span t ty != 0 then types.fail t "a point is not a unit"
         let value = fold.scale t (types.spelling tree n) fold.Number { unit.magnitude, unit.negative } (outer t ty).kind
         if !fold.valid value (outer t ty).kind then types.fail t "integer constant overflow"
@@ -1313,7 +1317,7 @@ fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t 
   if lex.same word "binary" && !string_constant tree arg then {
     if index >= 0 then {
       let d = tree.nodes[int tree.definitions[index].node]
-      if d.kind == parse.Global && d.b != 0 then q.pin_initializer = u32 (index + 1)
+      if d.b != 0 && (d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then q.pin_initializer = u32 (index + 1)
     }
     types.reject t 10 "binary needs a named string constant"
     return 0
@@ -2428,7 +2432,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     access.writable = true
     return field_type t tree data 0
   }
-  if data.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
+  if data.kind == parse.Constant && !byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "a unit must follow a number"
     return field_type t tree data 0
   }
@@ -3396,7 +3400,8 @@ fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites 
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   for i in 0..tree.definitions.len {
     if t.error.len != 0 then return
-    if t.values[i].state == fold.FOLDED then body q graph t tree { member = u32 i } b s sites calls pins None
+    let d = tree.nodes[int tree.definitions[i].node]
+    if d.kind == parse.Constant && !byte_constant tree d && t.values[i].state != fold.NEW then body q graph t tree { member = u32 i } b s sites calls pins None
   }
 }
 
@@ -3611,8 +3616,44 @@ fn device_signature t ref types.Table, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
--- Reading a global checks its initializer before binary rejects the
--- value. On this refusal path the ordinary queue stops at the use.
+type Initializer = rec member u32, edge int
+
+-- A bad binary operand stops ordinary checking at the use. Its
+-- declaration and the data it reads take diagnostic precedence.
+-- Walk only those initializers, in written dependency order.
+-- The next link in a fold entry is used only by type definitions.
+fn pin_error q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+  let member = t.member
+  let statement = t.statement
+  trim t.error
+  t.code = 0
+  var stack = buffer Initializer
+  var depth = save stack 0 Initializer { member = q.pin_initializer - 1 }
+  while depth != 0 && t.error.len == 0 {
+    let item = stack[depth - 1]
+    let d = tree.definitions[int item.member]
+    t.values[int item.member].next = 1
+    if item.edge == d.count then {
+      body q graph t tree { member = item.member } b s sites calls pins None
+      depth = depth - 1
+      continue
+    }
+    stack[depth - 1].edge = item.edge + 1
+    let slot = b.edges[int d.edge + item.edge]
+    let edge = b.edges[int d.edge + int slot.written]
+    let index = int edge.target
+    if edge.roles & resolve.LIVE == 0 || t.values[index].next != 0 then continue
+    let n = tree.nodes[int tree.definitions[index].node]
+    if n.b != 0 && (n.kind == parse.Global || n.kind == parse.Constant && !byte_constant tree n) then {
+      depth = save stack depth Initializer { member = edge.target }
+    }
+  }
+  if t.error.len != 0 then return
+  t.member = member
+  t.statement = statement
+  types.reject t 10 "binary needs a named string constant"
+}
+
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
@@ -3668,15 +3709,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   constants q graph t tree b s sites calls pins
   if q.pin_initializer != 0 then {
-    let member = t.member
-    let statement = t.statement
-    trim t.error
-    t.code = 0
-    body q graph t tree { member = q.pin_initializer - 1 } b s sites calls pins None
-    if t.error.len != 0 then return
-    t.member = member
-    t.statement = statement
-    types.reject t 10 "binary needs a named string constant"
+    pin_error q graph t tree b s sites calls pins
     return
   }
   trim t.variables
