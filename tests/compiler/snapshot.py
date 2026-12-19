@@ -451,6 +451,11 @@ fn main x Item bool = relay x"""),
 fn show x T = print x.flag
 fn relay x T = show (Item { flag = x })
 fn main = relay true"""),
+                ("send", "fn main tx wchan int = print (send tx 1)"),
+                ("recv", "fn main rx rchan bool = { if let ok = recv rx then print ok }"),
+                ("param_it", "fn show it T = print { it }\nfn main = show true"),
+                ("outer_it", "fn main = { var dst = arr 1 byte; let it = randombytes dst; print { it } }"),
+                ("random", "fn main = { var dst = arr 1 byte; print (randombytes dst) }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))
@@ -479,6 +484,40 @@ fn relay xs arr 1 T = { let y, _ = first xs; print y }
 fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
+        # A missing early call leaves the declaration of N0 too deep
+        # when the deferred channel payload is finally expanded.
+        for label, printer, body in (
+                ("random", "bool", "var dst = arr 1 byte; print (randombytes dst)"),
+                ("size", "int", "if let m = memcreate 32 then { let size = memsize m; print size }"),
+                ("read", "bool", "if let m = memcreate 32 then { var dst = arr 1 byte; print (memread m 0 dst) }"),
+                ("write", "bool", 'if let m = memcreate 32 then { print (memwrite m 0 "x") }'),
+                ("map", "uint", "if let m = memcreate 32 then { if let data = map m then print data[0] }"),
+                ("hash", "bytes", 'print (sha256 "x")'),
+                ("index", "uint", 'let hash = sha256 "x"; print hash[0]'),
+                ("encode", "bytes", "let bytes = encode 1; print bytes"),
+                ("length", "int", "let bytes = encode 1; print bytes.len")):
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          f"type Queue = wchan Job\nfn main x Queue = {{ {body} }}\n")
+            yield "builtin_result_" + label, "probe.main", freeze(tree, "probe.main")
+        for label, printer, body in (
+                ("composite", "uint", 'if let v = decode arr 2 byte "xx" then print v[0]'),
+                ("nested", "uint", "if let m = memcreate 32 then { if let v = map arr 4 byte m then print v[0][0] }"),
+                ("letter", "uint", "show (byte 0)"),
+                ("load", "uint", 'print (load u32 "abcd" 0)'),
+                ("local", "float", 'let v = load f32 "abcd" 0; print v'),
+                ("try", "bool", 'print (try decode bool "x")'),
+                ("some", "bool", 'if let v = decode bool "x" then print v'),
+                ("map", "uint", "if let m = memcreate 32 then { if let v = map u32 m then print v[0] }"),
+                ("alias", "uint", "if let m = memcreate 32 then { let v = map Bytes m; print v[0] }"),
+                ("slice", "uint", "if let m = memcreate 32 then { let v = map slice byte m; print v[0] }")):
+            (tree / "prelude.g").write_text(f"fn print{printer} x T = {{ let _ = probe.N0 }}\nfn printflush = {{ }}\n")
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          f"type Queue = wchan Job\ntype Bytes = slice byte\nfn main x Queue = {{ {body} }}\n")
+            if label == "letter":
+                with (tree / "probe.g").open("a") as out:
+                    out.write('fn show x T = { let _ = x; print (load T "abcdefgh" 0) }\n')
+            yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),
@@ -1395,6 +1434,28 @@ def bad_bindings(peer):
     entry = group(member(b"main", full))
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, full),
                   0, "too many visible bindings")
+    for branch in (b"  if let _ = y then 0 else x\n",
+                   b"  match y {\n    Some _ => 0\n    None => x\n  }\n"):
+        helper = (b"\x01fn guard x opt int, y opt int -> int = {\n" + b"  let _ = 0\n" * 4092
+                  + b"  assert x\n" + branch + b"}\n")
+        guard = group(member(b"guard", helper))
+        source = b"\x01fn main x opt int = { let _ = @guard x x }\n"
+        entry = group(member(b"main", source, (b"guard", digest(guard))))
+        packet = lex.unit(entry, source, guard, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "too many visible bindings")
+    record = b"\x01type Bag = rec owner obj int, n int\n"
+    bag = group(member(b"Bag", record))
+    helper = b"\x01fn get -> ref @Bag = { loop { } }\n"
+    callee = group(member(b"get", helper, (b"Bag", digest(bag))))
+    source = b"\x01fn main = { let _ = copy @get () }\n"
+    root = group(member(b"main", source, (b"get", digest(callee))))
+    packet = lex.unit(root, source, bag, record, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "cannot copy an owned object")
+    # The C expression check accepts the length. The later layout
+    # restriction on slices of objects belongs to placement.
+    source = b"\x01fn main x slice obj int = { let _ = (copy x).len }\n"
+    entry = group(member(b"main", source))
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
@@ -1405,7 +1466,22 @@ def bad_bindings(peer):
             (b'fn main x int = {\n  let _ = match x {\n    1 | 1 => 2\n    _ => 0\n  }\n}', "duplicate pattern"),
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
-            (b'fn main x bool = { match x { _ => { } } }', "expected an integer match"),
+            (b'fn main x bool = { match x { _ => { } } }', "expected an integer or option match"),
+            (b'fn main x opt int = { match x { None => { } } }', "incomplete option match"),
+            (b'fn main x opt int = { match x { Some => { } } }', "wrong number of pattern bindings"),
+            (b'fn main x opt int = { match x { None _ => { } } }', "wrong number of pattern bindings"),
+            (b'fn main x opt int = { match x { Some v => { } } }', "unused binding"),
+            (b'fn main x opt int = {\n  match x {\n    Some v => true\n    None => { }\n  }\n}', "discarded result"),
+            (b'fn main x opt int = { if let v = x then true }', "discarded result"),
+            (b'fn main x opt int = { match x { None | 1 => { } } }', "expected Some or None"),
+            (b'fn main x opt int = { match x { None | None => { } } }', "duplicate pattern"),
+            (b'fn main x opt int = {\n  match x {\n    None => { }\n    None => { }\n  }\n}', "duplicate pattern"),
+            (b'fn main x opt int = {\n  match x {\n    Some _ => { }\n    None => { }\n    _ => { }\n  }\n}', "duplicate pattern"),
+            (b'fn main = { let _ = None }', "None needs an optional context"),
+            (b'fn main = { let _ = Some 1 2 }', "Some takes one argument"),
+            (b'fn main = { let _ = Some ({ }) }', "Some needs a value"),
+            (b'fn main = { if let _ = true then { } }', "if let needs an option"),
+            (b'fn main x opt int = { if let y = x then { } }', "unused binding"),
             (b'fn main x int = { let x, _ = 1 }', "wrong number of bindings"),
             (b'fn main = { let _, _ = 1 }', "wrong number of bindings"),
             (b'fn main = { let _ = { 1, 2 } }', "wrong number of bindings"),
@@ -1413,6 +1489,32 @@ def bad_bindings(peer):
             (b'fn main = { 1, 2 }', "discarded values after a comma"),
             (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
             (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
+            (b'fn main = { let _ = try true }', "binding has no value"),
+            (b'fn main = { try 1 }', "try needs a boolean or option"),
+            (b'fn main = { let _ = try None }', "None needs an optional context"),
+            (b'fn main x slice obj int = { let _ = (copy x)[0] }', "cannot copy an owned object"),
+            (b'fn main x slice obj int = { let _ = (copy x)[0..1] }', "cannot copy an owned object"),
+            (b'fn main x arr 1 obj int = { let _ = copy x[0] }', "cannot copy an owned object"),
+            (b'fn main x slice obj int = { let _ = copy x }', "cannot copy an owned object"),
+            (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
+            (b'fn main = { let _ = copy 1 }', "copy needs a reference, view or slice"),
+            (b'fn main = { let _ = copy arr 2 byte }', "copy needs a reference, view or slice"),
+            (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
+            (b'fn main = { let _ = randombytes "abc" }', "incompatible argument"),
+            (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
+            (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
+            (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
+            (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
+            (b'fn main = { let _ = decode int 1 }', "incompatible argument"),
+            (b'fn main m cap Memory = { let _ = map (arr 4 byte) m }', "expected a type"),
+            (b'fn main = { let _ = map u32 0 }', "incompatible argument"),
+            (b'fn main = { let _, _ = channel int (1 + 1) }', "channel capacity needs a literal or constant"),
+            (b'fn main = { let _, _ = channel int 0 }', "expected a positive count"),
+            (b'fn main = { let _, _ = channel int 65536 }', "channel capacity exceeds 65535"),
+            (b'fn main = { let _ = encode (yield ()) }', "incompatible argument"),
+            (b'fn main = { let _ = encode (loop { }) }', "unbound type variable"),
             (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
             (b'fn main = {\n  var n = 0\n  n = 1.25\n  let _ = n\n}', "decimal needs a floating point type"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
@@ -1478,6 +1580,8 @@ def bad_bindings(peer):
             (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
             (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
+            (b"x opt T = { }", b' = @take (Some (loop { }))', "unbound type variable"),
+            (b"x opt opt int = { }", b' = @take (Some (Some (loop { })))', "incompatible argument"),
             (b"-> int, bool = 1, true", b" = @take ()", "discarded result"),
             (b"-> int, byte = 1, 256", b" = @take ()", "integer literal out of range"),
             (b"x T -> T = x", b" = @take true", "discarded result"),
@@ -1679,6 +1783,10 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
+    source = b"\x01fn main b @Bag = { try b.old[0..2] }\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
@@ -1906,6 +2014,29 @@ fn show p T = {{ let _, y = p; print y }}
 fn forward x T = show (pair x)
 fn child = forward {child_arg}
 fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
+        compare_rows("print_unwrap", "fn main x opt bool = print (try x)", "B")
+        compare_rows("print_option_arm", """fn show x opt T = match x { Some v => print v; None => { } }
+fn main = show (Some true)""", "B")
+        compare_rows("print_option_result", """fn wrap x T -> opt T = Some x
+fn main = { if let v = wrap true then print v }""", "B")
+        compare_rows("print_option_argument", """fn show x opt T = { if let v = x then print v }
+fn main = show (Some true)""", "B")
+        aliases = "".join(f"let z{i+1} = if true then z{i} else z{i}; " for i in range(12))
+        for label, body in (("direct", "show (Some (loop { })) true"),
+                            ("local", "{ let z = Some (loop { }); show z true }"),
+                            ("split", "{ let pair, _ = { { Some (loop { }), 1 }, 2 }; let z, _ = pair; show z true }"),
+                            ("shared", "{ let z0 = Some (loop { }); " + aliases + "show z12 true }")):
+            compare_rows("print_option_" + label,
+                         "fn show x opt T, y T = print y\nfn main = " + body, "B")
+        compare_rows("print_option_id", """fn id x T -> T = x
+fn show x opt T, y T = print y
+fn main = show (id (Some (loop { }))) true""", "B")
+        for parent, child_arg, kinds in (("true", "1", "PB"), ("1", "true", "P")):
+            compare_rows("print_option_split_" + parent, f"""fn show x opt T, y T = print y
+fn child = show (Some (loop {{ }})) {child_arg}
+fn main = {{ let _ = prog child; show (Some (loop {{ }})) {parent} }}""", kinds)
+        compare_rows("print_option_inferred", """fn choose x opt T, y T -> T = y
+fn main = print (choose (Some (loop { })) true)""", "B")
         compare_rows("print_other", "fn main = { let x, _ = { 1, true }; print x }", "")
         child = 'fn child = print "hi"\nfn main = { let _ = prog child }'
         prelude.write_text("fn printint x int = { }\n")
@@ -2090,6 +2221,80 @@ fn main = { var x = arr 2 byte; edit x[0] }"""),
   dst[0] = 1
 }
 fn main = { var x = arr 2 byte; pick x }"""),
+                ("try_value", """fn unwrap x opt T -> T = try x
+fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
+                ("try_memory", """fn main = {
+  let m = try memcreate 4096
+  let bytes = try map m
+  try randombytes bytes
+  write bytes
+}"""),
+                ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("copy_ref", """fn read x ref T -> T = copy x
+fn main = { var x = true; assert read x }"""),
+                ("copy_field", """type Bag = rec owner obj int, n int
+fn get -> ref Bag = { loop { } }
+fn main = { let _ = (copy (get ())).n }"""),
+                ("copy_old", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { let _ = copy b.old[0..2] }"""),
+                ("copy_owned", """fn own x slice T -> arr T = copy x
+fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
+                ("copy_view", """fn bytes data view byte -> arr byte = copy data
+fn main = { var a = arr 4 byte; write (bytes a) }"""),
+                ("typed_alias", """type Bytes = slice byte
+fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("typed_map", """fn main m cap Memory = {
+  if let words = map u32 m then words[0] = 1
+  let data = map slice byte m
+  write data
+}"""),
+                ("typed_blocks", """fn main = {
+  let _ = load u32 ({ "abcd" }) 0
+  let _ = load u32 "abcd" ({ let offset = 0; offset })
+  let _ = decode bool ({ "x" })
+}"""),
+                ("typed_load", """fn read bytes str, offset int -> u32 = load u32 bytes offset
+fn main = { let _ = read "abcd" 0; let _ = load f32 "abcd" 0 }"""),
+                ("typed_decode", """fn main = {
+  let _ = decode bool "x"
+  let _ = decode arr 2 byte "xx"
+}"""),
+                ("typed_channel", """fn main = {
+  let tx, rx = channel int 2
+  try send tx 1
+  let _ = try recv rx
+}"""),
+                ("typed_capacity", """const N int = 1 + 1
+fn main = {
+  let _, _ = channel byte N
+  let _, _ = channel u32
+}"""),
+                ("typed_generic", """fn read x T, bytes str -> T = load T bytes 0
+fn main = { let _ = read 1 "abcdefgh"; let _ = read (byte 1) "b" }"""),
+                ("typed_nested", """fn main m cap Memory = {
+  if let v = map arr 4 byte m then write v[0]
+  let _ = decode opt int "x"
+}"""),
+                ("sys_memory", """fn main m cap Memory = {
+  var dst = arr 8 byte
+  assert memsize m >= 8
+  assert memread m 0 dst
+  assert memwrite m 0 dst
+  if let bytes = map m then assert bytes.len >= 8
+}"""),
+                ("sys_bytes", """fn main = {
+  var bytes = arr 64 byte
+  assert randombytes bytes
+  let digest = sha256 bytes
+  erasebytes bytes
+  write digest
+  yield ()
+}"""),
+                ("sys_create", "fn main = { if let m = memcreate 4096 then assert memsize m == 4096 }"),
+                ("sys_encode", """fn save x T -> arr byte = encode x
+fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); write (save 1) }"""),
+                ("sys_send", "fn main tx wchan byte = { assert send tx 255 }"),
+                ("sys_recv", "fn main rx rchan bool = { if let v = recv rx then assert v }"),
                 ("system", """fn main = {
   write "hello"
   let hz = cpuHz ()
@@ -2158,6 +2363,42 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("option_local_narrow", "fn main = { let it = Some 1; assert it; let _ = Some ({ it + 1 }) }"),
+                ("option_full_blocks", "fn f -> opt opt int = {\n" + "  let _ = 0\n" * 4095
+                 + "  Some ({ Some ({ 1 }) })\n}\nfn main = { let _ = f () }"),
+                ("option_inner_blank", "fn f -> opt opt int = {\n" + "  let _ = 0\n" * 4094
+                 + "  Some ({ Some ({ let _ = 0; 1 }) })\n}\nfn main = { let _ = f () }"),
+                ("option_inner_guard", "fn f -> opt opt int = {\n" + "  let _ = 0\n" * 4094
+                 + "  Some ({ Some ({ if let _ = Some 1 then 0 else 1 }) })\n}\nfn main = { let _ = f () }"),
+                ("option_inner_named", "fn f -> opt opt int = {\n" + "  let _ = 0\n" * 4094
+                 + "  Some ({ Some ({ let y = 1; y }) })\n}\nfn main = { let _ = f () }"),
+                ("option_inner_payload", "fn f -> opt opt int = {\n" + "  let _ = 0\n" * 4094
+                 + "  Some ({ Some ({ if let y = Some 1 then y else 1 }) })\n}\nfn main = { let _ = f () }"),
+                ("option_block_narrow", """fn f it opt int -> opt int = { assert it; Some ({ it }) }
+fn main = { let _ = f 1 }"""),
+                ("option_block", """fn f -> opt int = Some ({ let y = 1; y })
+fn main = { let _ = f () }"""),
+                ("convert_block", "fn main = { let _ = int ({ let y = 1; y }) }"),
+                ("option_block_write", """fn f x int -> opt int = Some ({ var y = x; let z = 2; y = y + z; y })
+fn main = { let _ = f 1 }"""),
+                ("option_jump", """fn take x opt int = { }
+fn main = take (Some (loop { }))"""),
+                ("option_later", """fn take x opt T, y T = { }
+fn main = take (Some (loop { })) true"""),
+                ("option_some", """fn take x T = { }
+fn main = { take (Some true); take (Some 4) }"""),
+                ("option_none", """fn choose x bool -> opt byte = if x then Some 255 else None
+fn main x bool = { if let y = choose x then assert y == 255 }"""),
+                ("option_scope", """fn take x T = { }
+fn main x opt int = {
+  if let value = x then take value else take x
+  let value = 0
+  take value
+}"""),
+                ("option_nested", """fn maybe x bool -> opt opt byte = if x then Some None else Some (Some 1)
+fn main x bool = { if let y = maybe x then { if let z = y then assert z == 1 } }"""),
+                ("option_reverse", """fn pick x opt int, n u32 -> u32 = if let _ = x then 0 else n
+fn main = { let _ = pick None 2 }"""),
                 ("many_names", """fn take x T = { }
 fn main = { var a, _, c = { 1, true, "str" }; a = a + 1; take a; take c }"""),
                 ("many_argument", """fn pair -> int, bool = 1, true
@@ -2209,6 +2450,18 @@ fn main = { take (-1.5); take (negative ()) }"""),
                 ("convert_tag", """type Kind = enum#byte A#0 | B#1
 fn take x T = { }
 fn main x Kind = take (byte x)"""),
+                ("match_option", """fn get x opt T, fallback T -> T = match x { None => fallback; Some v => v }
+fn main = { assert get (Some true) false; let _ = get (Some 1) 2 }"""),
+                ("match_default", "fn main x opt bool = { match x { Some yes => assert yes; _ => { } } }"),
+                ("match_option_literal", """fn read x opt byte -> byte = match x { None => 0; Some n => n }
+fn main = { let _ = read None }"""),
+                ("match_option_blank", """fn read x opt bool, b byte -> byte = match x { Some _ => 255; None => b }
+fn main = { let _ = read None 0 }"""),
+                ("match_option_nested", """fn main x opt opt int = {
+  match x { Some v => match v { Some n => assert n != 0; None => return }; None => { } }
+  let v = 42
+  assert v == 42
+}"""),
                 ("match_digits", """fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }
 fn main x u64 = { let _ = digit x }"""),
                 ("match_literal", """const TWO u32 = 2
@@ -2667,7 +2920,11 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
                                      "many_names", "many_argument", "many_nested", "many_join", "many_generic", "many_return", "many_concrete", "many_context", "many_branch", "many_unused",
+                                     "option_local_narrow", "option_full_blocks", "option_inner_blank", "option_inner_guard", "option_inner_named", "option_inner_payload",
+                                     "option_block_narrow", "option_block", "convert_block", "option_block_write",
+                                     "option_jump", "option_later", "option_some", "option_none", "option_scope", "option_nested", "option_reverse",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
+                                     "match_option", "match_default", "match_option_literal", "match_option_blank", "match_option_nested",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",
@@ -2675,6 +2932,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
+                                     "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")

@@ -80,14 +80,26 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       if step.id != 0 then top = instance.save work top Step { step.id, Siblings }
       continue
     }
-    if step.visit == ArmValue then hash.word g 0
+    if step.visit == ArmValue then {
+      let arm = tree.nodes[int step.id]
+      hash.word g (boot.count tree arm.a)
+      top = instance.save work top Step { arm.b, Single }
+      continue
+    }
     if step.id == 0 then {
       hash.put g 0
       continue
     }
     let n = types.operand tree step.id
-    if step.visit == Heads then hash.put g 2
     if (step.visit == Siblings || step.visit == Heads) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if step.visit == Heads then {
+      if n.kind == parse.Name && tree.refs[int n.token] == 0 then {
+        hash.put g 0
+        token g (types.spelling tree n)
+        continue
+      }
+      hash.put g 2
+    }
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -153,7 +165,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.Arm => {
         hash.put g 30
-        top = instance.save work top Step { n.b, ArmValue }
+        top = instance.save work top Step { step.id, ArmValue }
         if n.c == 0 then hash.put g 3 else {
           if tree.nodes[int n.c].next != 0 then {
             hash.put g 4
@@ -162,8 +174,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           top = instance.save work top Step { n.c, Heads }
         }
       }
-      parse.If => {
-        hash.put g 27
+      parse.If | parse.IfLet => {
+        hash.put g (if n.kind == parse.If then 27 else 28)
         top = instance.save work top Step { n.c, Single }
         top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
@@ -183,8 +195,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { 0, Single }
         top = instance.save work top Step { n.a, Single }
       }
-      parse.Unary | parse.Binary => {
-        hash.put g (if n.kind == parse.Unary then 20 else 21)
+      parse.Unary | parse.Binary | parse.Prefix => {
+        hash.put g (if n.kind == parse.Unary then 20 else if n.kind == parse.Binary then 21 else 22)
         token g (types.spelling tree n)
         if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }

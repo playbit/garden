@@ -14,11 +14,15 @@ type Input = rec node u32, depth int, application u32
 
 const LOCALS int = 4096
 
+-- Each nested argument block can reserve a position for it
+-- without consuming a checked binding. See lang/check.h.
+const POSITIONS int = LOCALS + 64
+
 type Scope = rec
   memory cap Memory,
   refs view u32 in memory,
-  locals arr LOCALS u32,
-  values arr LOCALS u32,
+  locals arr POSITIONS u32,
+  values arr POSITIONS u32,
   count int,
   top int,
   current u32,
@@ -419,6 +423,24 @@ fn binding b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inp
   0, depth
 }
 
+-- An explicit slice is the result of map. Any other type
+-- operand describes one element of the returned view.
+fn mapped b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 -> u32 = {
+  var id = first
+  for _ in 0..64 {
+    let n = p.nodes[int id]
+    let word = parse.spelling input (int n.token)
+    if lex.same word "str" then return 0
+    if lex.same word "slice" then return if n.kind == parse.Name then n.next else n.a
+    let member = declaration b s p input n
+    if member == 0 then break
+    let decl = p.nodes[int s.definitions[int member - 1].node]
+    if decl.kind != parse.Type || decl.b != 0 then break
+    id = decl.a
+  }
+  first
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -450,6 +472,24 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     steps = steps + 1
     r.origin = id
     var n = p.nodes[int id]
+    if n.kind == parse.Call then {
+      let head = p.nodes[int n.a]
+      if head.kind == parse.Name && r.refs[int head.token] == 0 then {
+        let name = parse.spelling input (int head.token)
+        if lex.same name "load" || lex.same name "decode" then {
+          id = n.b
+          continue
+        }
+        if lex.same name "map" && p.nodes[int n.b].next != 0 then {
+          if depth == 0 then return types.View
+          depth = depth - 1
+          if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+          id = mapped b s p input n.b
+          if id == 0 then return types.Byte
+          continue
+        }
+      }
+    }
     if n.kind == parse.Call && (depth != 0 || replay) then {
       let owner = declaration b s p input p.nodes[int n.a]
       if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then n = application p n
@@ -483,6 +523,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if depth == 0 then return types.Slice
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
+      parse.Prefix => {
+        if op != lex.Try && op != lex.Copy then return types.Invalid
+        id = n.a
+      }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
         id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
@@ -491,7 +535,15 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
+          if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
+            if depth == selectors.len then return types.Invalid
+            selectors[depth] = id
+            depth = depth + 1
+            id = n.b
+          } else if lex.same name "sha256" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
+            if depth == 0 then return types.Array
+            return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+          } else if bind.integer_query name || lex.same name "memsize" then return types.Int else if lex.same name "randombytes" || lex.same name "memread" || lex.same name "memwrite" || lex.same name "send" then return types.Bool else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
@@ -573,7 +625,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             id = origin.a
             continue
           }
-          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then slot = target - 0x80000000
+          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then slot = r.refs[input.tokens.len + int origin.token]
           if slot != 0 then {
             if remaining != 0 then {
               remaining = remaining - 1
@@ -1031,13 +1083,24 @@ fn ordered r ref Scope, start int = {
   }
 }
 
+-- Save the first value after the type words for checking. Only
+-- the two-argument form of map writes an explicit element type.
+fn typed name str, next u32 -> bool = {
+  lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && next != 0
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
   if head.kind == parse.Name && r.refs[tok] == 0 then {
     let name = parse.spelling input tok
     let count = lex.same name "arr" || lex.same name "buffer"
-    if count || lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && p.nodes[int first].next != 0 then return type_run r b s p input first count
+    if count then return type_run r b s p input first true
+    if typed name p.nodes[int first].next then {
+      let rest = type_run r b s p input first false
+      r.refs[input.tokens.len + tok] = rest
+      return rest
+    }
   }
   if head.kind == parse.Field then {
     let id = declaration b s p input head
@@ -1054,6 +1117,8 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
 -- Use a work stack so prefix chains and long statement lists have
 -- no effect on the host or guest call stack. A restore task closes
 -- exactly the bindings introduced inside one lexical scope.
+-- An ordinary argument block reserves the implicit it position
+-- for hashing. Its values still come from the enclosing scope.
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
@@ -1081,6 +1146,8 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         }
         if task.op == Arguments && n.kind == parse.Block then continue
         if task.op == Values && n.kind == parse.Block then {
+          let outer = local r p input "it"
+          if outer != 0 then r.refs[input.tokens.len + int n.token] = r.values[int (outer & 0x7fffffff) - 1]
           push_task r Callback id
           continue
         }
@@ -1165,7 +1232,9 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
         if r.count == r.locals.len then return "too many visible bindings"
         r.locals[r.count] = id
         var source = u32 0
+        if n.kind == parse.Block then source = r.refs[input.tokens.len + int n.token]
         if n.kind == parse.For || n.kind == parse.Parameter then source = id
+        if n.kind == parse.Parameter then r.refs[input.tokens.len + int n.token] = u32 (r.count + 1)
         if n.kind == parse.IfLet then source = n.a
         if n.kind == parse.Name then {
           source = r.refs[input.tokens.len + int n.token]

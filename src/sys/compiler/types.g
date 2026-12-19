@@ -21,6 +21,8 @@ type Type = rec
   first u32,
   count u32
 
+-- Owned object checks also cover fields queued by fold.require
+-- before validation has interned the fields of a nominal type.
 type Table = rec
   memory cap Memory,
   values view fold.Entry in memory,
@@ -28,6 +30,7 @@ type Table = rec
   error buffer 128 byte,
   variables buffer 8 u32,
   pattern bool,
+  objects bool,
   letters arr 26 u32,
   pending u16,
   items buffer Type
@@ -55,6 +58,7 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
     fail t "more than 65536 types"
     return 0
   }
+  if kind == Object then t.objects = true
   id = u32 t.items.len
   var generic = kind == Variable
   if kind == Named || kind == Alias then generic = t.items[int b].variable else if kind != Cap && kind != Variable then {
@@ -200,7 +204,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
 -- In an expression, arr 3 (Pair int byte) is a call. Read the
 -- same types as in a declaration, keeping the expression nodes
 -- for the caller. A generic argument occupies exactly one atom.
-fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root bool -> parse.Node = {
+fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root bool, end u32 -> parse.Node = {
   let atom = s.nodes[int frame.node]
   let call = atom.kind == parse.Call
   if call then frame.node = atom.a
@@ -210,7 +214,7 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
     fail t "expected a type"
     return n
   }
-  if !argument && !root && atom.next != 0 && (call || !parse.constructor word) then fail t "extra type operand"
+  if !argument && !root && atom.next != 0 && atom.next != end && (call || !parse.constructor word) then fail t "extra type operand"
   if lex.upper word[0] then {
     n.kind = parse.NamedType
     n.b = if call then atom.b else u32 0
@@ -244,7 +248,9 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
 -- Record and enum fields are expanded later, once per concrete type,
 -- so a channel carrying its enclosing record closes a graph edge.
 -- Packing only changes an enum that has payloads or implicit tags.
-fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
+fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0
+
+fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32 -> u32 = {
   var frames = arr 64 Frame
   var depth = 0
   var id = start
@@ -254,7 +260,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
       var f = Frame { node = id }
       var n = s.nodes[int id]
       if n.kind == parse.Name || n.kind == parse.Call then {
-        n = word_node t s f (depth != 0 && frames[depth - 1].kind == Named) (depth == 0)
+        n = word_node t s f (depth != 0 && frames[depth - 1].kind == Named) (depth == 0) end
         if t.error.len != 0 then return 0
       }
       let word = spelling s n
@@ -297,7 +303,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
           if lex.same word "cap" then {
             let name = spelling s arg
             if arg.kind == parse.Name then {
-              if arg.a != 0 || !lex.same name "prog" && arg.next != 0 then fail t "invalid capability operand"
+              if arg.a != 0 || !lex.same name "prog" && arg.next != 0 && arg.next != end then fail t "invalid capability operand"
               arg.kind = parse.NamedType
               if lex.same name "prog" then {
                 arg.kind = parse.Constructor
