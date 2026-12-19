@@ -65,6 +65,8 @@ error as in the [geometry study](measurements/icon-outlines.md). Use the
 floating-point control unless a reproducible benefit justifies another
 rounding step. Publish the packed geometry as one reachable blob with
 its matching G names, design box and per-shape padded bounds.
+The [standalone generator and placement example](../tools/ui-assets/README.md#outline-collections)
+produce this pair for review before the kit switches.
 
 [The same 36 drawings](measurements/icon-art.md) cost more stored bytes
 prepared than as compact paths, but saved first-use work and client code.
