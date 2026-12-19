@@ -129,6 +129,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         if n.kind == parse.While then top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
       }
+      parse.Assert | parse.Panic => {
+        hash.put g (if n.kind == parse.Assert then 41 else 42)
+        top = instance.save work top Step { n.a, Single }
+      }
       parse.Return => {
         hash.put g 38
         top = instance.save work top Step { 0, Single }

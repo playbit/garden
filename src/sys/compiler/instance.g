@@ -854,6 +854,20 @@ fn same_fields tree ref types.Source, left u32, right u32 -> bool = {
   a.kind == parse.Name && b.kind == parse.Name && tree.refs[int a.token] == tree.refs[int b.token]
 }
 
+-- Keep the declaration intact for an assignment. A test refines
+-- reads of the same immutable name or chain of fields until the
+-- enclosing scope pops. A second assertion can refine a nested opt.
+type Narrowing = rec node u32, ty u32
+
+fn refined tree ref types.Source, facts slice Narrowing, node u32, declared u32 -> u32 = {
+  var i = facts.len
+  while i > 0 {
+    i = i - 1
+    if same_fields tree node facts[i].node then return facts[i].ty
+  }
+  declared
+}
+
 fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Float || kind == types.F32
 
 fn hint t ref types.Table, expected u32 -> u32 = {
@@ -929,6 +943,8 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- A direct reference assignment infers its RHS before
 -- deciding whether it retargets or writes through. Only
 -- a supplied slice context makes a range read-only.
+-- A view can make this element writable without giving
+-- a later, read-only element a binding at its root.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -960,6 +976,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     }
   }
   var all_literal = false
+  var facts = buffer Narrowing
   var narrowed = 0
   var place = Temporary
   let global_init = decl.kind == parse.Global
@@ -978,7 +995,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       place = Temporary
       completed = id
       let n = tree.nodes[int id]
-      var frame = Frame { node = id, read = reading }
+      var frame = Frame { node = id, read = reading, narrowed = narrowed }
       reading = false
       id = 0
       match n.kind {
@@ -999,7 +1016,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             return
           } else {
             let at_slot = int (slot - 0x80000001)
-            value = locals[at_slot].ty
+            value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             locals[at_slot].used = true
             access.writable = locals[at_slot].mutable || reference t value
             place = if locals[at_slot].mutable then Rooted else Immutable
@@ -1023,14 +1040,6 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             frame.mark = at_slot + 1
             frame.param = locals[at_slot].ty
             if let result_types = inferred then result_types[int n.a] = frame.param
-            if narrowed != 0 then {
-              for i in 0..depth {
-                if stack[i].narrowed == frame.mark then {
-                  frame.param = stack[i].fields
-                  break
-                }
-              }
-            }
             context = frame.param
             if reference t frame.param then {
               let ty = outer t frame.param
@@ -1043,8 +1052,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             id = n.b
             continue
           }
-          let kind = (outer t locals[at_slot].ty).kind
-          if (through t locals[at_slot].ty).kind == types.Slice || !locals[at_slot].mutable && kind != types.View && kind != types.Ref then {
+          let ty = refined tree facts[0..narrowed] target.a locals[at_slot].ty
+          let kind = (outer t ty).kind
+          if (through t ty).kind == types.Slice || !locals[at_slot].mutable && kind != types.View && kind != types.Ref then {
             types.fail t "element is read-only"
             return
           }
@@ -1128,7 +1138,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
           continue
         }
-        parse.If => {
+        parse.Panic => {
+          context = types.intern t types.Slice (types.intern t types.Byte 0 0) 0
+          frame.param = context
+          depth = save stack depth frame
+          id = n.a
+          continue
+        }
+        parse.If | parse.Assert => {
           frame.param = context
           id = n.a
           depth = save stack depth frame
@@ -1263,7 +1280,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     var frame = stack[depth]
     completed = frame.node
     let n = tree.nodes[int frame.node]
-    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Index then place = Temporary
+    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Block then all_literal = false
     match n.kind {
       parse.Index => {
@@ -1284,7 +1301,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
           if via || range || base.kind == types.Slice then frame.access.made = false
           frame.access.writable = !range && !frame.access.readonly && (access.writable || via)
-          if place != Temporary || base.kind == types.View || (outer t value).kind == types.Ref then frame.place = Rooted
+          if !range && place != Temporary then frame.place = Rooted
           if range then {
             let kind = if frame.access.readonly then types.Slice else types.View
             frame.param = types.intern t kind base.a 0
@@ -1336,7 +1353,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           all_literal = all_literal && frame.literal && !logical && !comparison op
         }
       }
-      parse.If => {
+      parse.Panic => {
+        lend t frame.param value access
+        access = Access { }
+        if !fits t frame.param value true then types.fail t "expected a panic message"
+        value = types.intern t types.Never 0 0
+      }
+      parse.If | parse.Assert => {
         let statement = n.c == 0 || t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           let condition = outer t value
@@ -1344,31 +1367,28 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "expected a boolean condition"
             return
           }
-          let reverse = !statement && resolve.literal tree.nodes tree.input n.b && !resolve.literal tree.nodes tree.input n.c
-          id = if reverse then n.c else n.b
-          frame.arg = if reverse then n.b else n.c
-          frame.mark = count + 1
           let test = tree.nodes[int n.a]
-          if condition.kind == types.Optional && place == Temporary && holds_handle t tree condition.a then {
+          if condition.kind == types.Optional && place == Temporary && !access.writable && holds_handle t tree condition.a then {
             types.fail t "discarded temporary handle"
             return
           }
           if condition.kind == types.Optional && place == Immutable then {
-            if test.kind == parse.Name then {
-              frame.narrowed = int (tree.refs[int test.token] - 0x80000000)
-            } else if test.kind == parse.Field && (outer t condition.a).kind != types.Optional then frame.narrowed = -1
-            if frame.narrowed != 0 then {
+            if test.kind == parse.Name || test.kind == parse.Field && (outer t condition.a).kind != types.Optional then {
               if count + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
-              if reverse then frame.narrowed = 0 else {
-                narrowed = narrowed + 1
-                if frame.narrowed > 0 then {
-                  frame.fields = value
-                  locals[frame.narrowed - 1].ty = condition.a
-                }
-              }
+              narrowed = save facts narrowed Narrowing { n.a, condition.a }
             }
           }
           place = Temporary
+          access = Access { }
+          if n.kind == parse.Assert then {
+            value = types.intern t types.Unit 0 0
+            continue
+          }
+          let reverse = !statement && resolve.literal tree.nodes tree.input n.b && !resolve.literal tree.nodes tree.input n.c
+          id = if reverse then n.c else n.b
+          frame.arg = if reverse then n.b else n.c
+          frame.mark = count + 1
+          if reverse then narrowed = frame.narrowed
           context = if statement then types.intern t types.Unit 0 0 else frame.param
           frame.expected = context
           frame.read = frame.read && n.c != 0
@@ -1378,11 +1398,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           if !frame.read || !access.range then lend t frame.expected value access
           access = Access { }
           place = Temporary
-          if frame.narrowed != 0 then {
-            if frame.narrowed > 0 then locals[frame.narrowed - 1].ty = frame.fields
-            frame.narrowed = 0
-            narrowed = narrowed - 1
-          }
+          narrowed = frame.narrowed
           for i in frame.mark - 1..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark - 1
           if statement then discard t tree value
@@ -1420,21 +1436,13 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       parse.Field => {
         if calls.len != 0 && sized (through t value).kind then calls[int frame.node] = 1
         if (outer t value).kind == types.Ref then {
-          place = Rooted
+          if place != Temporary then place = Rooted
           access.writable = true
           access.made = false
         }
         value = field t tree value (types.spelling tree n) access
         if place == Immutable && narrowed != 0 && (outer t value).kind == types.Optional then {
-          var i = depth
-          while i > 0 {
-            i = i - 1
-            let arm = stack[i]
-            if arm.narrowed < 0 && same_fields tree frame.node tree.nodes[int arm.node].a then {
-              value = (outer t value).a
-              break
-            }
-          }
+          value = refined tree facts[0..narrowed] frame.node value
         }
       }
       parse.Range => {
@@ -1457,6 +1465,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.b
           context = types.intern t types.Unit 0 0
         } else {
+          narrowed = frame.narrowed
           discard t tree value
           access = Access { }
           value = types.intern t (if n.kind == parse.Loop && !frame.broke then types.Never else types.Unit) 0 0
@@ -1479,6 +1488,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         } else {
           if !locals[frame.mark].used then types.fail t "unused loop variable"
           count = frame.mark
+          narrowed = frame.narrowed
           discard t tree value
           value = types.intern t types.Unit 0 0
         }
@@ -1517,6 +1527,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         if frame.arg == 0 then {
           for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
+          narrowed = frame.narrowed
           if !frame.read || !access.range then lend t frame.param value access
           access = Access { }
         } else {
