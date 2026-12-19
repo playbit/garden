@@ -896,7 +896,6 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
         item.value = p.nodes[int param].a
         item.application = site
       }
-      item.sources = sources r b s p input item
       push args item
     }
     position = position + 1
@@ -1500,7 +1499,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
 -- become live once, even in mutually recursive declarations.
 type Caller = rec owner u32, previous u32
 
-fn printer_inputs s ref snapshot.Snapshot, args ref buffer bind.Argument = {
+fn printer_inputs r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args ref buffer bind.Argument = {
   var needed = buffer u64
   var callers = buffer Caller
   var queue = buffer u32
@@ -1532,16 +1531,15 @@ fn printer_inputs s ref snapshot.Snapshot, args ref buffer bind.Argument = {
       let arg = args[j]
       let owner = int callers[j].owner
       link_id = callers[j].previous
-      if needed[target] & u64 1 << u64 arg.parameter == 0 then continue
-      let mask = needed[owner] | arg.sources
+      if arg.sources != 0 || needed[target] & u64 1 << u64 arg.parameter == 0 then continue
+      let projected = sources r b s p input arg
+      if r.exhausted then return
+      args[j].sources = projected
+      let mask = needed[owner] | projected
       if mask == needed[owner] then continue
       needed[owner] = mask
       push queue (u32 owner)
     }
-  }
-  for j in 0..args.len {
-    let arg = args[j]
-    if arg.callee != 0 && needed[int arg.callee - 1] & u64 1 << u64 arg.parameter == 0 then args[j].sources = 0
   }
 }
 
@@ -1570,6 +1568,6 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }
-  printer_inputs s args
-  ""
+  printer_inputs r b s p input args
+  if r.exhausted then "too many printer projections" else ""
 }

@@ -2172,6 +2172,11 @@ def instances(peer):
     hashes = {}
     runtime_rows = {}
     hashed_instances = 0
+    # A shared tuple can have more paths than tokens. None feeds a printer.
+    quiet = "let x0 = Some (loop { }); "
+    quiet += "".join(f"let x{i}, _ = {{ {{ x{i-1}, x{i-1} }}, 0 }}; " for i in range(1, 18))
+    quiet += "let a0, b0 = x17; "
+    quiet += "".join(f"let a{i}, b{i} = match 1 {{ 0 => a{i-1}; _ => b{i-1} }}; " for i in range(1, 17))
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
@@ -2393,6 +2398,8 @@ fn pair -> byte, bool = fail ()
 fn main = { let a, b = pair (); assert b; let _ = a }"""),
                 ("many_branch", """fn pair x bool -> i16, float = if x then { 1, 2.5 } else { -1, 0 }
 fn main = { let a, b = pair true; let _ = a; let _ = b }"""),
+                ("quiet_tuple", "fn consume x opt T, y T = { let _ = y }\nfn main = { "
+                 + quiet + "let z = if true then a16 else b16; consume z true }"),
                 ("many_unused", """fn pair -> int, byte = 1, 2
 fn main = pair ()"""),
                 ("convert_digits", """fn take x T = { }
