@@ -93,12 +93,12 @@ fn check t ref types.Table, s ref types.Source, root u32 -> u32 = {
 }
 
 fn digest t ref types.Table, s ref types.Source, fields ref buffer u32, id u32 -> arr 32 byte = {
-  types.expand t s fields id t.items.len types.Boot
+  types.expand t s fields id
   if t.error.len != 0 then return arr 32 byte
   var g = hash.create t.items.len (fields.len - 1)
   write g t s fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte
-  let result, issue = hash.compute g id
+  let result, issue = hash.compute g s id
   if issue.len != 0 then types.fail t issue
   result
 }
