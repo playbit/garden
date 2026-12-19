@@ -1531,6 +1531,7 @@ def bad_bindings(peer):
             (b"int = -9223372036854775808 % -1", "integer constant overflow"),
             (b"u64 = 0xffffffffffffffff * 2", "integer constant overflow"),
             (b"int = 1 / 0", "division by zero"),
+            (b"float = 0.0", "incompatible constant initializer"),
             (b"u16 = 1 << 16", "shift exceeds integer width"),
             (b"int = 0", "expected a positive count"),
             (b"int = -1", "expected a positive count"),
@@ -2382,6 +2383,15 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag)), (b"fill", digest(callee))))
         packet = lex.unit(entry, source, bag, record, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for expr, reason in ((b"float = 1.0 / -0.0", "division by zero"),
+                         (b"f32 = 1 % 0.0", "division by zero"),
+                         (b"float = " + b"9" * 308 + b".0 * 2", "floating constant overflow")):
+        decl = b"\x01const X " + expr + b"\n"
+        binding = group(member(b"X", decl))
+        source = b"\x01fn main = { let _ = @X }\n"
+        entry = group(member(b"main", source, (b"X", digest(binding))))
+        packet = lex.unit(entry, source, binding, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     unit = b"\x01const pair byte = 2\n"
     binding = group(member(b"pair", unit))
     init = b"\x01const bad int = 1@pair\n"
@@ -3175,6 +3185,21 @@ fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); wr
 const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
+                ("real_int", "const X f32 = 16777217\nfn main = { let _ = X }"),
+                ("real_exact", "const X f32 = 16777217.0\nfn main = { let _ = X }"),
+                ("real_narrow", "const X f32 = 16777216.0\nfn main = { let _ = X }"),
+                ("real_zero", "const X float = 0.0\nfn main = { let _ = X }"),
+                ("real_negative", "const X float = -0.0\nfn main = { let _ = X }"),
+                ("real_tie", "const X float = 1.00000000000000011102230246251565404236316680908203125\nfn main = { let _ = X }"),
+                ("real_above", "const X float = 1.00000000000000011102230246251565404236316680908203125" + "0" * 768 + "1\nfn main = { let _ = X }"),
+                ("real_tiny", "const X float = 0." + "0" * 323 + "5\nfn main = { let _ = X }"),
+                ("real_product", """const PI float = 3.141592653589793
+const AREA float = -(PI * 4.0 + 1) / 2 % 3.0
+fn main = { let _ = AREA }"""),
+                ("real_unit", """type Length = float
+const cm Length = 0.01
+const WIDTH Length = 2.5cm
+fn main = { assert WIDTH == 2.5cm }"""),
                 ("time_fraction", """type Duration = int
 const us Duration = 1000
 const sec Duration = 1000000000
@@ -4071,6 +4096,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
+                                     "real_int", "real_exact", "real_narrow", "real_zero", "real_negative",
+                                     "real_tie", "real_above", "real_tiny", "real_product", "real_unit",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
                                      "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
@@ -4138,6 +4165,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]
     assert hashes["each_recv"] != hashes["each_var"]
+    assert hashes["real_int"] == hashes["real_exact"] != hashes["real_narrow"]
+    assert hashes["real_zero"] != hashes["real_negative"]
+    assert hashes["real_tie"] != hashes["real_above"]
     assert hashes["time_unit"] == hashes["time_fraction"]
     assert hashes["unit_int"] == hashes["unit_plain"] != hashes["unit_unsigned"]
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
