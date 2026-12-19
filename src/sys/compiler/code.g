@@ -72,8 +72,8 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
--- A bare variant and a construction refer to the same concrete
--- enum. Its variant position follows the type edge in both forms.
+-- A construction, bare variant and pattern all refer to the
+-- concrete enum followed by the position of its variant.
 fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n parse.Node, value u32 = {
   let ty = t.items[int value]
   if ty.kind != types.Named || ty.plain != value then {
@@ -84,7 +84,7 @@ fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n par
   if n.kind == parse.Construct then {
     hash.put g 18
     hash.put g (if body.kind == parse.Enumeration then 1 else 0)
-  } else hash.put g 7
+  }
   hash.edge g (NAMED + value)
   if body.kind == parse.Record then return
   var id = body.a
@@ -293,6 +293,11 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       hash.put g 0
     }
     if step.visit == Heads then {
+      if calls[int step.id] != 0 then {
+        hash.put g 1
+        constructor g t tree n calls[int step.id]
+        continue
+      }
       if n.kind == parse.Name && tree.refs[int n.token] == 0 then {
         hash.put g 0
         token g (types.spelling tree n)
@@ -322,6 +327,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           }
           let kind = tree.nodes[int tree.definitions[index].node].kind
           if kind == parse.Type then {
+            hash.put g 7
             constructor g t tree n calls[int step.id]
             continue
           }

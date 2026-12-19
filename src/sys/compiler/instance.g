@@ -1572,10 +1572,70 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
   top
 }
 
+fn match_subject t ref types.Table, tree ref types.Source, value u32 -> u32 = {
+  var ty = if (outer t value).kind == types.Ref then (outer t value).a else value
+  if (outer t ty).kind == types.Packed then ty = (outer t ty).a
+  let subject = outer t ty
+  if subject.kind == types.Named then {
+    let body = tree.nodes[int tree.nodes[int subject.a].a]
+    if body.kind == parse.Enumeration then {
+      if boot.count tree body.a > 256 then types.fail t "more than 256 variants"
+      if subject.plain == 0 then types.normalize t tree (int ty)
+      return ty
+    }
+  } else if subject.kind == types.Optional || fold.maximum subject.kind != 0 && span t ty == 0 then return ty
+  types.fail t "expected an integer, option or enum match"
+  0
+}
+
+-- Resolve each head against the concrete subject. A variant with
+-- the same spelling from another enum cannot bind these fields.
+fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, locals view Local -> int = {
+  let subject = outer t frame.subject
+  let body = tree.nodes[int tree.nodes[int subject.a].a]
+  let arm = tree.nodes[int frame.arg]
+  var end = frame.mark - 1
+  var id = arm.c
+  while id != 0 && t.error.len == 0 {
+    let head = tree.nodes[int id]
+    var variant = body.a
+    var i = 0
+    while variant != 0 && tree.nodes[int variant].token + 1 != tree.refs[int head.token] {
+      variant = tree.nodes[int variant].next
+      i = i + 1
+    }
+    if head.kind != parse.Name || variant == 0 then {
+      types.fail t "expected a variant of the matched enum"
+      return end
+    }
+    let bit = u64 1 << u64 (i % 64)
+    if frame.given[i / 64] & bit != 0 then types.fail t "duplicate pattern"
+    frame.given[i / 64] = frame.given[i / 64] | bit
+    selection q t tree calls id subject.plain
+    var field = tree.nodes[int variant].a
+    var name = arm.a
+    if boot.count tree field != boot.count tree name then {
+      types.fail t "wrong number of pattern bindings"
+      return end
+    }
+    while name != 0 && t.error.len == 0 {
+      let f = tree.nodes[int field]
+      let ty = read_type t (field_type t tree f subject.b)
+      let binding = tree.nodes[int name]
+      locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
+      end = end + 1
+      field = f.next
+      name = binding.next
+    }
+    id = head.next
+  }
+  end
+}
+
 -- Check the heads in source order, even when a leading literal
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
-fn next_arm t ref types.Table, tree ref types.Source, frame ref Frame, patterns ref buffer u64, start int, locals view Local -> int, int = {
+fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
   var heads = start
@@ -1615,15 +1675,25 @@ fn next_arm t ref types.Table, tree ref types.Source, frame ref Frame, patterns 
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         end = count + 1
       }
+    } else if subject.kind == types.Named && !frame.blank then {
+      end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
-    if end != count && !locals[count].used then types.fail t "unused binding"
+    for i in count..end { if !locals[i].used then types.fail t "unused binding" }
     frame.arg = arm.next
   }
   if frame.arg == 0 then {
     if subject.kind == types.Optional then {
       if frame.given[0] == 3 && frame.blank then types.fail t "duplicate pattern"
       if frame.given[0] != 3 && !frame.blank then types.fail t "incomplete option match"
+    } else if subject.kind == types.Named then {
+      let body = tree.nodes[int tree.nodes[int subject.a].a]
+      var complete = true
+      for i in 0..int (boot.count tree body.a) {
+        if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then complete = false
+      }
+      if complete && frame.blank then types.fail t "duplicate pattern"
+      if !complete && !frame.blank then types.fail t "incomplete enum match"
     } else if !frame.blank then types.fail t "integer match needs a default arm"
   }
   return heads, count
@@ -2389,12 +2459,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       parse.Match => {
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
-          frame.subject = if (outer t value).kind == types.Ref then (outer t value).a else value
-          let subject = outer t frame.subject
-          if subject.kind != types.Optional && (fold.maximum subject.kind == 0 || span t frame.subject != 0) then {
-            types.fail t "expected an integer or option match"
-            return
-          }
+          frame.subject = match_subject t tree value
+          if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
           frame.mark = count + 1
@@ -2409,7 +2475,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
-        let used_heads, bindings_end = next_arm t tree frame patterns heads locals[0..locals.len]
+        let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
         heads = used_heads
         count = bindings_end
         if frame.arg != 0 then {
