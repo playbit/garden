@@ -2109,6 +2109,12 @@ def bad_bindings(peer):
     # A generic parameter may acquire a function type at specialization.
     fake = b"\x01fn fake -> (fn) = loop { }\n"
     factory = group(member(b"fake", fake))
+    helper = b"\x01fn take x T, f (fn) = x ()\n"
+    callee = group(member(b"take", helper))
+    source = b"\x01fn main = @take (@fake ()) { }\n"
+    entry = group(member(b"main", source, (b"fake", digest(factory)), (b"take", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper, factory, fake)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "no block to call")
     # Only f consumes a literal, regardless of its position after substitution.
     for params, args in ((b"x T, f (fn)", b"(@fake ()) { @main () }"),
                          (b"f (fn), x T", b"{ @main () } (@fake ())")):
@@ -3835,6 +3841,14 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_byte", deep + "fn invoke f (fn -> T), x T = print (f ())\nfn main x Queue = invoke { 1 } (byte 2)"),
+                ("callback_branch", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { if true then return true else return false })"),
+                ("callback_identity", deep + "fn invoke f (fn T -> T), x T -> T = f x\nfn main x Queue = print (invoke { y => y } true)"),
+                ("callback_outer", deep + "fn run f (fn) = f ()\nfn main x Queue = { let it = true; run { print it } }"),
+                ("callback_return", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { return true })"),
+                ("callback_early", deep + "fn invoke f (fn -> T) = print (f ())\nfn main x Queue = invoke { return true }"),
+                ("callback_tuple", deep + "fn invoke f (fn -> int, bool) = { let _, x = f (); print x }\nfn main x Queue = invoke { return 1, true }"),
+                ("callback_pair", deep + "fn invoke f (fn -> int, T) -> T = { let _, x = f (); x }\nfn main x Queue = print (invoke { 1, true })"),
                 ("callback_it", deep + "fn invoke f (fn bool) = f true\nfn main x Queue = invoke { print it }"),
                 ("callback_name", deep + "fn invoke f (fn int, bool) = f 1 true\nfn main x Queue = invoke { _ flag => print flag }"),
                 ("callback_alias", deep + "type Show = (fn bool)\nfn invoke f Show = f true\nfn main x Queue = invoke { print it }"),
@@ -3896,6 +3910,8 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
+            elif label == "callback_byte":
+                prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label.startswith("callback_"):
                 # Only the selected printer warms N0 before Queue hits the depth limit.
                 prelude.write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")

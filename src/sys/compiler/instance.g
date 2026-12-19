@@ -2018,10 +2018,14 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
 -- The caller keeps the written block and its captures.
 -- A function-typed parameter of an uncalled literal has a
 -- signature to check but no block bound to it.
-fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local = {
+fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, decl parse.Node = {
   let index = local_slot tree scope tree.nodes[int n.a]
   if index < 0 || (outer t scope[index].ty).kind != types.Function then {
     types.fail t "expected a function parameter"
+    return
+  }
+  if scope[index].block == 0 && decl.kind == parse.Function && index < int (boot.count tree decl.a) then {
+    types.fail t "a function-typed value has no block to call"
     return
   }
   scope[index].used = true
@@ -2571,7 +2575,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
             if head.kind == parse.Name && token > 0x80000000 then {
-              local_call t tree frame n locals[0..count]
+              local_call t tree frame n locals[0..count] decl
             } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0

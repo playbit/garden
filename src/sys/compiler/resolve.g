@@ -133,20 +133,23 @@ fn variable input ref parse.Input, n parse.Node -> bool = {
 
 -- A jump supplies no type argument. Follow the tails of both arms
 -- before letting a later argument bind the same signature letter.
-fn supplies p ref parse.Parser, start u32 -> bool = {
+-- A plain callback return supplies its value to this application.
+-- A named return leaves the enclosing function.
+fn producer p ref parse.Parser, start u32, block bool -> u32 = {
   var other = buffer u32
   var top = 0
   var id = start
   loop {
     let n = p.nodes[int id]
+    if block && n.kind == parse.Return && n.b == 0 then return n.a
     match n.kind {
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => {
-        if top == 0 then return false
+        if top == 0 then return 0
         top = top - 1
         id = other[top]
       }
       parse.If | parse.IfLet => {
-        if n.c == 0 then return true
+        if n.c == 0 then return start
         top = instance.save other top n.c
         id = n.b
       }
@@ -160,17 +163,25 @@ fn supplies p ref parse.Parser, start u32 -> bool = {
         id = n.b
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
       }
-      _ => return true
+      _ => return start
     }
   }
 }
 
 -- Keep a destructuring name as a selector until we reach the
 -- producing call or comma expression, even through branches.
+-- A declared result can project the same position out of a block.
 fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u32 -> int = {
   let name = p.nodes[int selector]
-  if name.kind != parse.Name then return -1
-  let parent = p.nodes[int r.refs[input.tokens.len + int name.token]]
+  if name.kind != parse.Name then {
+    if selector == 0 then return -1
+    let position = r.refs[input.tokens.len + int name.token]
+    if position == 0 || position > 32 then return -1
+    return int position - 1
+  }
+  let binding_id = r.refs[input.tokens.len + int name.token]
+  if binding_id >= 0x80000000 then return -1
+  let parent = p.nodes[int binding_id]
   if parent.kind != parse.Let then return -1
   var index = 0
   var id = parent.a
@@ -368,7 +379,9 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
 -- Resolve one letter at a time. A construction infers it from the
 -- first producing initializer, even when we are looking at a different
 -- variant. Follow the same element or type parameter on that value.
-fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site parse.Node, word str, resume_at u32, selectors ref buffer u32, depth int -> u32, int, u32 = {
+-- Ordinary arguments bind letters before any block, even when
+-- written last. Only an unbound letter needs the block's result.
+fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site parse.Node, word str, resume_at u32, selectors ref buffer u32, depth int -> u32, int, u32 = {
   let head = if site.kind == parse.Call then p.nodes[int site.a] else site
   let member = declaration b s p input head
   if member == 0 then return 0, depth, 0
@@ -397,6 +410,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     init = site.a
   }
   var field = fields
+  var blocks = false
   var ready = resume_at == 0
   while init != 0 {
     if init == resume_at then ready = true
@@ -407,13 +421,42 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     let id = p.nodes[int field].a
     field = p.nodes[int field].next
     init = item.next
-    if !ready || !supplies p value then continue
-    let formal = if item.kind == parse.Block then (callback b s p input id).b else id
-    let source, top = infer b s p input formal word value selectors depth
+    if !ready then continue
+    if decl.kind == parse.Function && item.kind == parse.Block then {
+      blocks = true
+      continue
+    }
+    if producer p value false == 0 then continue
+    let source, top = infer b s p input id word value selectors depth
     if source != 0 then {
       let ty = p.nodes[int id]
       let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
       return source, top, if optional then init else u32 0
+    }
+  }
+  if blocks then {
+    field = fields
+    init = site.b
+    while init != 0 && field != 0 {
+      let arg = p.nodes[int init]
+      if arg.kind == parse.Block then {
+        let out = (callback b s p input p.nodes[int field].a).b
+        let value = producer p init true
+        var item = out
+        var position = u32 1
+        while item != 0 {
+          let source, top = infer b s p input item word value selectors depth
+          if source != 0 then {
+            if p.nodes[int out].next == 0 then return source, top, 0
+            r.refs[input.tokens.len + int p.nodes[int item].token] = position
+            return source, instance.save selectors top item, 0
+          }
+          item = p.nodes[int item].next
+          position = position + 1
+        }
+      }
+      field = p.nodes[int field].next
+      init = arg.next
     }
   }
   0, depth, 0
@@ -763,7 +806,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if r.levels != 0 && variable input n then {
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
-          let arg, top, next = actual_type b s p input (invocation p.nodes[0..p.nodes.len] p.nodes[int site]) word resume_at selectors depth
+          let arg, top, next = actual_type r b s p input (invocation p.nodes[0..p.nodes.len] p.nodes[int site]) word resume_at selectors depth
           retry = resume_at != 0 && arg == 0
           resume_at = 0
           if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
@@ -805,7 +848,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Parameter then {
             let fn_type = callback b s p input origin.a
             if fn_type.kind == parse.FunctionType && !mentions p input fn_type.b "" true then {
-              id = fn_type.b
+              id = origin.a
               continue
             }
             if origin.a == 0 || fn_type.kind == parse.FunctionType || mentions p input origin.a "" false then slot = r.refs[input.tokens.len + int origin.token]
@@ -867,7 +910,20 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         depth = depth - 1
         id = projection r p input n selectors[depth]
       }
-      parse.Function => id = n.b
+      parse.Function | parse.FunctionType => {
+        id = n.b
+        if p.nodes[int id].next != 0 then {
+          if depth == 0 then {
+            r.whole = id
+            r.remaining = remaining
+            return types.Invalid
+          }
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 then return types.Invalid
+          for _ in 0..index { id = p.nodes[int id].next }
+        }
+      }
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "link" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
@@ -1058,7 +1114,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
     if block || ty.kind == parse.Missing || mentions p input p.nodes[int param].a "" false then {
       var item = bind.Argument { callee = member, parameter = position, value = arg, site = site }
       let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
-      if variable input ty || optional || ty.kind != parse.Missing && !supplies p arg then {
+      if block || variable input ty || optional || ty.kind != parse.Missing && producer p arg false == 0 then {
         item.value = p.nodes[int param].a
         item.application = site
       }
@@ -1616,11 +1672,18 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
           let first = arguments r b s p input head n.b
           let callee = declaration b s p input head
           if callee != 0 && p.nodes[int s.definitions[int callee - 1].node].c != 0 then {
+            var param = p.nodes[int s.definitions[int callee - 1].node].a
             var arg = first
-            while arg != 0 {
+            while arg != 0 && param != 0 {
               let block = p.nodes[int arg]
               if block.kind == parse.Block then {
-                if block.a == 0 then r.refs[input.tokens.len + int block.token] = id | 0x80000000
+                let fn_type = callback b s p input p.nodes[int param].a
+                let outer = local r p input "it"
+                if block.a == 0 then {
+                  if fn_type.a != 0 && p.nodes[int fn_type.a].next == 0 then {
+                    r.refs[input.tokens.len + int block.token] = id | 0x80000000
+                  } else if outer != 0 then r.refs[input.tokens.len + int block.token] = r.values[int (outer & 0x7fffffff) - 1]
+                }
                 var name = block.a
                 while name != 0 {
                   r.refs[input.tokens.len + int p.nodes[int name].token] = id | 0x80000000
@@ -1628,6 +1691,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
                 }
               }
               arg = block.next
+              param = p.nodes[int param].next
             }
             push_task r Arguments first
             push_task r Blocks first
