@@ -1,0 +1,357 @@
+-- The code hash format in lang/hash.c. The preimage has no traversal
+-- IDs. A call leaves a reference to the selected concrete instance.
+-- Structural boot nodes use type IDs in the first 65536 slots.
+const FUNCTIONS u32 = 65536
+
+const CONSTANTS u32 = 131072
+
+type Requirement = rec member u32, binary bool, digest arr 32 byte
+
+fn token g ref hash.Graph, text str = {
+  hash.word g (u32 text.len)
+  for c in text { hash.put g c }
+}
+
+-- Unlike the structural boot graph, code writes types inline and
+-- erases the argument of a program identity or capability.
+fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
+  var id = start
+  while id != 0 && t.error.len == 0 {
+    let x = t.items[int id]
+    if x.kind == types.Alias then {
+      id = x.first
+      continue
+    }
+    hash.put g (byte x.kind)
+    match x.kind {
+      types.Fixed | types.Bound => hash.wide g (u64 x.b)
+      types.Prog | types.Program => return
+      types.Cap => {
+        hash.put g (byte x.a)
+        return
+      }
+      types.Named | types.Function | types.Tuple | types.List | types.Variable | types.Invalid => {
+        types.fail t "unsupported type in code hash"
+        return
+      }
+      _ => { }
+    }
+    id = x.a
+  }
+}
+
+fn signature g ref hash.Graph, t ref types.Table, head u32 = {
+  var list = head
+  var n = u32 0
+  while list != 0 {
+    n = n + 1
+    list = t.items[int list].b
+  }
+  hash.word g n
+  list = head
+  while list != 0 {
+    put_type g t t.items[int list].a
+    list = t.items[int list].b
+  }
+}
+
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2
+type Step = rec id u32, visit Visit
+
+fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, body u32 = {
+  var work = buffer Step
+  push work Step { body, Single }
+  var top = 1
+  while top != 0 && t.error.len == 0 && !g.overflow {
+    top = top - 1
+    let step = work[top]
+    if step.visit == Printers then {
+      hash.word g (u32 printers.len)
+      for target in printers { hash.edge g (FUNCTIONS + target) }
+      continue
+    }
+    if step.id == 0 then {
+      hash.put g 0
+      continue
+    }
+    let n = tree.nodes[int step.id]
+    if step.visit == Siblings && n.next != 0 then top = instance.save work top Step { n.next, Siblings }
+    match n.kind {
+      parse.Name => {
+        let slot = tree.refs[int n.token]
+        if slot == 0 then {
+          let letter = calls[int step.id]
+          if letter != 0 then {
+            hash.put g 8
+            hash.word g (letter - 1)
+          } else {
+            hash.put g 9
+            token g (types.spelling tree n)
+          }
+          continue
+        }
+        if slot <= 0x80000000 then {
+          let index = fold.declaration tree n
+          if index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Constant then {
+            types.fail t "unsupported declaration in code hash"
+            return
+          }
+          hash.put g 6
+          hash.edge g (CONSTANTS + u32 index)
+          continue
+        }
+        hash.put g 1
+        hash.word g (slot - 0x80000000)
+      }
+      parse.Integer => {
+        let v, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
+        if !ok || n.a != 0 then types.fail t "invalid integer in code hash"
+        hash.put g 2
+        hash.wide g v
+      }
+      parse.String => {
+        hash.put g 4
+        token g (types.spelling tree n)
+      }
+      parse.Boolean => {
+        hash.put g 5
+        hash.put g (if tree.input.tokens[int n.token].kind == lex.True then 1 else 0)
+      }
+      parse.If => {
+        hash.put g 27
+        top = instance.save work top Step { n.c, Single }
+        top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Return => {
+        hash.put g 38
+        top = instance.save work top Step { 0, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Unary | parse.Binary => {
+        hash.put g (if n.kind == parse.Unary then 20 else 21)
+        token g (types.spelling tree n)
+        if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Field => {
+        if calls[int step.id] == 0 then {
+          types.fail t "unsupported field in code hash"
+          return
+        }
+        hash.put g 12
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Index | parse.Range | parse.For | parse.Assign => {
+        hash.put g (if n.kind == parse.Index then 13 else if n.kind == parse.Range then 14 else if n.kind == parse.For then 35 else 37)
+        top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
+      }
+      parse.Call | parse.Block => {
+        if n.kind == parse.Block then {
+          hash.put g 19
+          hash.word g (boot.count tree n.a)
+        } else {
+          let head = tree.nodes[int n.a]
+          let word = types.spelling tree head
+          if calls[int step.id] != 0 then {
+            if tree.refs[int head.token] == 0 && lex.same word "prog" then {
+              hash.put g 43
+              hash.edge g (FUNCTIONS + calls[int step.id])
+              continue
+            }
+            hash.put g 16
+            hash.edge g (FUNCTIONS + calls[int step.id])
+          } else if lex.same word "print" then {
+            hash.put g 17
+            top = instance.save work top Step { 0, Printers }
+          } else if lex.same word "sourceof" then {
+            let index = fold.declaration tree tree.nodes[int n.b]
+            hash.put g 49
+            for c in tree.definitions[index].hash { hash.put g c }
+            continue
+          } else if lex.same word "arr" || lex.same word "buffer" || lex.same word "binary" then {
+            hash.put g 15
+            hash.put g 9
+            token g word
+          } else {
+            types.fail t "unsupported call in code hash"
+            return
+          }
+        }
+        hash.word g (boot.count tree n.b)
+        if n.b != 0 then top = instance.save work top Step { n.b, Siblings }
+      }
+      parse.Let => {
+        hash.put g 36
+        token g (types.spelling tree n)
+        hash.word g (boot.count tree n.a)
+        top = instance.save work top Step { n.b, Single }
+      }
+      _ => types.fail t "unsupported expression in code hash"
+    }
+  }
+}
+
+fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, fields ref buffer u32 = {
+  let decl = tree.nodes[int tree.definitions[int f.member].node]
+  let sig = t.items[int f.signature]
+  hash.put g 6
+  token g (types.spelling tree decl)
+  hash.put g (byte (decl.flags & 3))
+  hash.word g (u32 f.arity)
+  for i in 0..f.arity { put_type g t f.bindings[i] }
+  signature g t sig.a
+  signature g t sig.b
+  if f.arity == 0 && sig.a != 0 && sig.b == 0 && t.items[int sig.a].b == 0 then {
+    let arg = t.items[int sig.a].a
+    if boot.transferable (instance.outer t arg).kind then {
+      types.expand t tree fields arg t.items.len types.Boot
+      if t.error.len == 0 then hash.edge g fields[0]
+    }
+  }
+  expression g t tree calls printers decl.c
+}
+
+-- Use the same declaration order as the parsed files, independent
+-- of the order in which the pack delivered the source groups.
+fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, s ref snapshot.Snapshot = {
+  var order = buffer u32
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    if d.roles & (resolve.PROGRAM | resolve.BINARY) == 0 then continue
+    var j = order.len
+    push order (u32 i)
+    while j > 0 && s.definitions[int order[j - 1]].node > d.node {
+      order[j] = order[j - 1]
+      j = j - 1
+    }
+    order[j] = u32 i
+  }
+  for member in order {
+    let d = s.definitions[int member]
+    var item = Requirement { member = member, binary = d.roles & resolve.BINARY != 0 }
+    if item.binary then {
+      if d.mark == 0 then continue
+      item.digest = pins[int d.mark - 1]
+    } else {
+      let id = FUNCTIONS + d.mark
+      if g.nodes[int id].index == 0 then {
+        let _, issue = hash.compute g id
+        if issue.len != 0 then {
+          types.fail t issue
+          return
+        }
+      }
+      item.digest = g.nodes[int id].digest
+    }
+    var found = false
+    for prev in out {
+      if prev.binary == item.binary && hash.compare prev.digest item.digest == 0 then {
+        found = true
+        break
+      }
+    }
+    if !found then push out item
+  }
+}
+
+-- C checks generic bodies again after erasing names. Lookup then
+-- selects the last structurally equivalent target. Select those
+-- edges while writing, leaving the original non-generic calls intact.
+fn structural q ref instance.Queue, t ref types.Table = {
+  for i in 0..q.buckets.len { q.buckets[i] = 0 }
+  for i in 0..q.functions.len {
+    var f = q.functions[i]
+    for j in 0..f.arity { f.bindings[j] = t.items[int f.bindings[j]].plain }
+    let slot = instance.bucket f
+    f.next = q.buckets[slot]
+    q.functions[i] = f
+    q.buckets[slot] = u32 (i + 1)
+  }
+}
+
+-- A reference covers the folded count or the string as written.
+-- Only emit constants reached by the selected instance graph.
+fn constant g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 = {
+  let index = int (id - CONSTANTS)
+  let decl = tree.nodes[int tree.definitions[index].node]
+  let value = t.values[index]
+  hash.begin g id
+  hash.put g 3
+  if tree.nodes[int decl.b].kind == parse.String then {
+    hash.put g (byte types.Slice)
+    hash.put g (byte types.Byte)
+    token g (types.spelling tree tree.nodes[int decl.b])
+  } else if value.state == fold.FOLDED && value.negative == 0 then {
+    hash.put g (byte (fold.scalar t tree decl.a 0 false))
+    hash.wide g value.magnitude
+  } else types.fail t "unsupported constant in code hash"
+  hash.finish g id
+}
+
+-- Queue only the selected targets. A nominal instance that an
+-- erased call bypasses consumes no hash bytes or graph edges.
+-- The hash covers every rooted concrete printer even when a
+-- literal-only print needs no calls. Generic replacements have
+-- instances only at their selected uses and are never rooted.
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
+  var printers = buffer resolve.PRINTERS u32
+  for index in 0..resolve.PRINTERS {
+    let owner = (bind.lookup b s tree.input (resolve.printer_name index)).owner
+    if owner == 0 then continue
+    let fnc = instance.Function { member = owner - 1 }
+    let id = instance.lookup q fnc (instance.bucket fnc)
+    if id != 0 && q.functions[int id - 1].arity == 0 then push printers id
+  }
+  var work = buffer u32
+  push work 1
+  for d in s.definitions { if d.roles & resolve.PROGRAM != 0 then push work d.mark }
+  var i = 0
+  while i < work.len && t.error.len == 0 && !g.overflow {
+    let id = work[i]
+    i = i + 1
+    if g.nodes[int (FUNCTIONS + id)].end != 0 then continue
+    let f = q.functions[int id - 1]
+    for j in f.first..f.end {
+      let edge = sites[j]
+      if edge.node == 0 then continue
+      var target = edge.target
+      let callee = q.functions[int target - 1]
+      if f.arity != 0 && callee.arity != 0 then {
+        target = instance.lookup q callee (instance.bucket callee)
+        if target == 0 then {
+          types.fail t "missing structural instance"
+          return
+        }
+      }
+      slots[int edge.node] = target
+    }
+    hash.begin g (FUNCTIONS + id)
+    write g t tree f slots printers[0..printers.len] fields
+    hash.finish g (FUNCTIONS + id)
+    let n = g.nodes[int (FUNCTIONS + id)]
+    for j in int n.first..int n.stop {
+      let target = g.edges[j].target
+      if target > FUNCTIONS && target < CONSTANTS then push work (target - FUNCTIONS)
+      if target >= CONSTANTS && g.nodes[int target].end == 0 then constant g t tree target
+    }
+  }
+}
+
+-- One call-site table for the syntax tree. Every direct call
+-- overwrites its slot before the current body is written.
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
+  var g = hash.create (int CONSTANTS + s.definitions.len) 524288
+  structural q t
+  bodies g q t tree b s sites calls fields
+  if t.error.len != 0 then return arr 32 byte
+  boot.write g t tree fields[0..fields.len]
+  if t.error.len != 0 then return arr 32 byte
+  let result, issue = hash.compute g (FUNCTIONS + 1)
+  if issue.len != 0 then types.fail t issue else {
+    requirements deps pins g t s
+    for j in 0..q.functions.len { push digests g.nodes[int FUNCTIONS + j + 1].digest }
+  }
+  result
+}

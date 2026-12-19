@@ -322,11 +322,13 @@ start prints the same name. Preserve the original start and grants across
 [replacement](source.md#replacing-an-app), recovery and rollback.
 
 For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
-The [installed desktop](source.md#desktop-services-and-authority) selects
-a different entry into the same application. Init supplies the original
-independent start's heap, default store and descendant key. The drawings
-launcher has its own label. Its two entries also keep the same namespace
-so the persisted `disk` key and the named child `files` both reopen.
+The [installed desktop](source.md#desktop-services-and-authority)
+selects `sys.home.session` with the same Home grant. Both entries are
+in `sys.home`, so both read `data.threads` in the same store. The
+installed entry opens Personal using `drawings.disk` and the named
+child `files`. A desktop explicitly selecting `sys.home.drawings.session`
+and the Drawings grant keeps the packaged drawing launcher's separate
+store, `disk` key and child table.
 The program selects an executable in the installed build. A workspace
 request names a grant on this installation. Moving a source ref changes
 neither choice. A copy of the build carries no access to either store.
@@ -335,9 +337,9 @@ neither choice. A copy of the build carries no access to either store.
 flowchart LR
   C[Checkout] -->|Original label| I[Independent start]
   G[Installed desktop] -->|Selected program and data grant| I
-  I -->|Home store| H[Conversations]
-  I -->|Drawings launcher store| D[Drawing mount]
-  D -->|files child| F[Drawing contents]
+  I -->|Home grant| H[Conversations]
+  H -->|Installed session opens files| F[Personal]
+  I -->|Drawings grant| D[Separate drawing workspace]
 ```
 
 ## Prepared programs
@@ -727,11 +729,25 @@ and leave the compositor expecting the old ring.
 
 Prepare the selected revision and check its requirements while the old
 client works. Use the [ordinary replacement rules](source.md#replacing-an-app)
-for its incarnation and data. Retire its scene and supply a fresh
-connection. The session supplies a fresh subscription to the same
-drawing. The new view replays the strokes and starts with its own pen.
-The desktop and session policy can be functions in one G program. Keep
-restricted grants with their authorized recipients.
+for its incarnation and data. For a live handover the session supplies a
+fresh subscription to the same drawing. The new view replays the strokes
+and starts with its own pen.
+
+**Acceptance target.** Keep the old view available until a shown frame
+contains the intended replacement. Check [scene support](m4.md#opening-a-connection)
+before submission. Distinguish starting a child, opening its connection
+and showing its view. A [frame acknowledgement](../src/std/scene/host.g)
+can cover a partial flush or a hidden client. Test whether the existing
+display snapshot and shown frame can establish a complete presentation
+for the right client generation. Ignore stale completions. Avoid waiting
+for a visible frame while keeping the candidate permanently hidden.
+
+If the candidate fails or there is no room to stage it, keep the working
+view. Switch input once and retire the old scene after success.
+The desktop and session policy can be functions in one G program.
+Keep restricted grants with their authorized recipients. This handover
+applies to replaceable views. It gives no second writer to a file and
+does not undo an already published [session update](home.md#opening-work-and-programs).
 
 ### Bind a shared program
 
@@ -842,13 +858,13 @@ sequenceDiagram
 
 ### One display attempt
 
-**G4 target.** [Init](../apps/init.c) currently hands Home's Cell to
-[the desktop root](../src/sys/desktop/root.g) but also starts recovery
-on a global exit. Give the root the whole decision. Its request for a
-fresh attempt can arrive before old attachments retire. Supply the
-next grants once retirement permits it, without a second report of
-Home's death. A packaged supervisor still holding its own Cell can
-[collect it directly](source_plan.md#supervise-each-launch-once).
+[Init](../apps/init.c) hands Home's Cell to
+[the desktop root](../src/sys/desktop/root.g). The root alone decides
+whether to request another attempt. Init retains the launch identity
+for checking the Display borrower and retiring the old attachments.
+The [handoff](source.md#desktop-services-and-authority) waits for
+returned grants and client completion. On packaged boots init keeps
+the display owner's Cell and [collects it directly](source_plan.md#supervise-each-launch-once).
 
 Retire each scene or GPU attachment by its own identity. A Channel
 that wholly owns a connection can signal its end by closing. Keep

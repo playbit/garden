@@ -10,7 +10,7 @@ import tempfile
 import time
 import uuid
 
-from desktop.recovery import cell_records, wait as eventually
+from desktop.recovery import cell_records, show_home, wait as eventually
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -61,6 +61,15 @@ def exercise(profile, native=False):
     }
     panic "test: replacement failed"
   }""") + "\npersist fail_next int\n")
+    # Keep the G supervisor between attempts long enough to close a
+    # second client after both loans returned, before requesting a retry.
+    supervisor = tree / "sys/desktop/root.g"
+    hook = "    first = false"
+    assert supervisor.read_text().count(hook) == 1
+    supervisor.write_text(supervisor.read_text().replace(hook, """
+    print "test: between attempts\\n"
+    select { until (monotime () + 2000000000) => { } }
+""" + hook))
     # Seed once in the edited display program's own default store.
     home = tree / "sys/home.g"
     home.write_text(home.read_text().replace("    data.begin ()", """    data.begin ()
@@ -178,6 +187,10 @@ fn helper tx wchan int = {
         marker = "desktop: replacement compositor presented its first frame"
         count = log().count(marker)
         garden("input", "key 88 down", "key 88 up")
+        if "closing" in before:
+            eventually(lambda: log().count("test: between attempts") > count, "loans returned")
+            garden("stop", "-w", "5", str(before["closing"][0]))
+            assert log().count(marker) == count
         eventually(lambda: log().count(marker) > count, "replacement presentation")
         assert log().count("test: replace Home") > count
         assert log().count("its client is gone") > retired, log()[-2500:]
@@ -185,7 +198,9 @@ fn helper tx wchan int = {
         after = cell_records(name)
         assert loans(after) == lent
         for label, identity in before.items():
-            if label in ("#display", "notes"):
+            if label == "closing":
+                assert label not in after
+            elif label in ("#display", "#display.files", "notes"):
                 assert after[label] != identity, (label, before, after)
             else:
                 assert after[label] == identity, (label, before, after)
@@ -216,6 +231,7 @@ fn helper tx wchan int = {
             eventually(check, f"Home composer showing {text!r}")
 
         def focus():
+            show_home(garden)
             shown("Let's make something")
             # Click inside the field. Typing can focus it implicitly, pasting cannot.
             garden("input", "move 1096 744", "down left", "up left")
@@ -348,6 +364,11 @@ fn helper tx wchan int = {
         assert f"cell {cell}: notes, " in garden("cells")
         assert f"pin app/notes: {two}" in garden("binaries")
         assert "(-7)" in garden("retire", "notes", ok=False)
+        garden("start", one, "closing", "client")
+        # Keep this client alive on scene closure until we explicitly stop it.
+        # The other client is allowed to fault on its closed scene reader.
+        closing = cell_records(name)["closing"][0]
+        assert "is paused" in garden("pause", str(closing))
         after = replace()
         wait("edition 2 visit 4\n")
         slot = after["notes"][0]

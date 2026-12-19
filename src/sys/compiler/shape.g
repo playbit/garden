@@ -1,0 +1,171 @@
+-- Persistent values use the stored representation in lib/schema.h.
+-- Field and variant names survive. Declaration names do not.
+type Writer = rec bytes buffer 4096 byte, failed bool
+
+fn put w ref Writer, value byte = {
+  if w.bytes.len == 4096 then w.failed = true else push w.bytes value
+}
+
+fn short w ref Writer, value u32 = {
+  if value > 65535 then w.failed = true
+  put w (byte (value & 255))
+  put w (byte (value >> 8 & 255))
+}
+
+fn word w ref Writer, value u32 = {
+  short w (value & 65535)
+  short w (value >> 16)
+}
+
+fn name w ref Writer, text str = {
+  if text.len == 0 || text.len > 255 then {
+    w.failed = true
+    return
+  }
+  put w (byte text.len)
+  for c in text { put w c }
+}
+
+fn code kind types.Kind -> byte = match kind {
+  types.Int => 1
+  types.Byte => 2
+  types.Float => 3
+  types.Bool => 4
+  types.I8 => 5
+  types.I16 => 6
+  types.I32 => 7
+  types.U16 => 8
+  types.U32 => 9
+  types.U64 => 10
+  types.F32 => 11
+  types.Prog => 12
+  types.Fixed => 18
+  types.Bound => 19
+  types.Array => 20
+  types.Buffer => 21
+  types.Optional => 22
+  types.Link => 23
+  types.Packed => 24
+  types.Slice => 25
+  types.Object => 28
+  _ => 0
+}
+
+type Frame = rec
+  id u32,
+  variant u32,
+  field u32,
+  pos int,
+  tagged bool,
+  link_parent bool
+
+-- Only open records and enums count towards a back reference.
+-- Distinct specializations of a declaration have different type IDs.
+fn write w ref Writer, t ref types.Table, s ref types.Source, fields slice u32, root u32 = {
+  var stack = arr 64 Frame
+  var depth = 0
+  var id = root
+  while !w.failed && t.error.len == 0 {
+    if id != 0 then {
+      if depth == stack.len then {
+        w.failed = true
+        return
+      }
+      let ty = t.items[int id]
+      if ty.kind != types.Named then {
+        let tag = code ty.kind
+        if tag == 0 then {
+          types.fail t "type has no persistent schema"
+          return
+        }
+        put w tag
+        if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
+        if ty.kind != types.Prog && ty.a != 0 then {
+          stack[depth] = Frame { link_parent = ty.kind == types.Link }
+          depth = depth + 1
+          id = ty.a
+          continue
+        }
+        id = 0
+      } else {
+        var distance = u32 0
+        var i = depth
+        while i > 0 {
+          i = i - 1
+          if stack[i].id == id then {
+            if !stack[depth - 1].link_parent then {
+              types.fail t "persistent back reference needs a link"
+              return
+            }
+            put w 26
+            short w distance
+            id = 0
+            break
+          }
+          if stack[i].id != 0 then distance = distance + 1
+        }
+        if id != 0 then {
+          let body = s.nodes[int s.nodes[int ty.a].a]
+          var frame = Frame { id = id, pos = int ty.first }
+          if body.kind == parse.Record then {
+            put w 16
+            frame.field = body.a
+          } else {
+            frame.tagged = body.b != 0
+            if frame.tagged && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
+              types.fail t "only u32 enum tags can persist"
+              return
+            }
+            put w (if frame.tagged then 27 else 17)
+            frame.variant = body.a
+          }
+          short w (boot.count s body.a)
+          stack[depth] = frame
+          depth = depth + 1
+          id = 0
+        }
+      }
+    }
+    if depth == 0 then return
+    let top = depth - 1
+    let frame = stack[top]
+    if frame.field != 0 then {
+      let field = s.nodes[int frame.field]
+      name w (types.spelling s field)
+      id = fields[frame.pos]
+      stack[top].pos = frame.pos + 1
+      stack[top].field = field.next
+    } else if frame.variant != 0 then {
+      let v = s.nodes[int frame.variant]
+      if frame.tagged && v.a != 0 then put w 0
+      name w (types.spelling s v)
+      if frame.tagged then {
+        let tag, ok = parse.unsigned (types.spelling s s.nodes[int v.b]) 0xffffffff
+        if !ok then types.fail t "invalid enum tag" else word w (u32 tag)
+      }
+      if !frame.tagged || v.a != 0 then short w (boot.count s v.a)
+      stack[top].field = v.a
+      stack[top].variant = v.next
+    } else depth = top
+  }
+}
+
+type Root = rec member u32, digest arr 32 byte
+
+fn collect t ref types.Table, s ref types.Source, fields ref buffer u32, roots ref buffer Root = {
+  for member in s.program {
+    let i = int member
+    let d = s.definitions[i]
+    let n = s.nodes[int d.node]
+    if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
+    let before = t.items.len
+    let ty = types.read t s n.a 0
+    types.expand t s fields ty before types.Stored
+    if t.error.len != 0 then return
+    var w = Writer { }
+    write w t s fields[0..fields.len] fields[0]
+    if w.failed then types.fail t "schema past 4096 bytes or 64 levels"
+    if t.error.len != 0 then return
+    push roots Root { u32 i, sha256 w.bytes[0..w.bytes.len] }
+  }
+}

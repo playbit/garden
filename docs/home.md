@@ -75,6 +75,12 @@ Drag a title bar to move a window and its lower right corner to resize.
 Both follow the physical pixel grid. At 2× each step is half a unit.
 Home rounds the inner layout up to whole units and clips the window
 at its exact bounds. The shadows and resize grip follow those edges.
+The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
+and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
+windows have an outline one device pixel wide. The hard shadow spreads two
+pixels and shifts one right and two down at every scale. Only the
+blurred shadow uses scene units.
+
 Double-click the title or click its square to zoom and restore. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
@@ -721,7 +727,8 @@ anchor leaves by a motion goes at once, as does a menu that closes:
 its own box's exit is not played. A box's `shadow` is its shape in
 `shadowcolor` behind it. `spread` extends each edge outwards and
 `shadowx` and `shadowy` offset the result. Like `border`, these
-dimensions allow fractional units. The compositor blurs the second
+dimensions allow fractional units. With `shadowpixels = true`, spread
+and offsets are whole device pixels. The compositor blurs the second
 box using `shadow` as the Gaussian standard deviation in units.
 Zero gives a hard edge. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
 square, as where a menu meets the button it hangs from.
@@ -1093,31 +1100,58 @@ ui.states 0 look.WHITE
 
 ui.icon icons.Folder 32 look.BLACK
 ui.icon icons.ChevronLeft 16 look.MUTED
+ui.icon maps.Entrance 24 look.BLACK
 ```
 
-Use the same drawing operation for an application's own artwork.
-Keep the name in G. A 32-unit folder doubles every coordinate in its
-16-unit design box, including the margins. Place the padded outline
-relative to that box, preserving fractional offsets. Stretching the ink
-to fill the box would make a checkmark as tall as a folder.
+Try a small G value for both stock and app artwork. It identifies a
+collection, index and placement metadata. Passing it to a toolbar
+must neither copy the artwork nor load the collection. Check the cost
+and [reachability](shared-code.md#generated-data) with two unrelated sets.
+If this requires a registry or compiler support, keep the stock enum
+and share the underlying outline operation. The public representation
+is still open.
+
+A 32-unit Folder doubles every coordinate in its 16-unit design box.
+For the [measured artwork](measurements/icon-art.md), padded bounds
+(−0.75, −0.25, 17.5, 16) become (x − 1.5, y − 0.5, 35, 32). Advance by
+32. Preserve the margins and fractional offsets even when ink extends
+outside the layout box.
 
 ```mermaid
 flowchart LR
-    F[Folder at 32 units] -->|Size and ink| K[UI kit]
-    K -->|Resource and shape index| S[Scene]
-    S -->|Checked curve offset| P[Outline painter]
+    F[Folder at 32 units] -->|Index and ink| K[UI kit]
+    K -->|Padded rectangle| S[Outline node]
+    A[Prepared collection] -->|One upload| S
+    S -->|Checked offset| P[Contour painter]
     T[Documents] -->|Shaped glyphs| G[Glyph cache]
-    G -->|Curve offset| P
+    G -->|Glyph offset| P
     P --> D[Display]
 ```
 
-After [qualification](scene.md#outline-collections), replace the
-boolean `icon` and separate `sizedicon` calls together with their
-callers, including Home's large file icons and the gallery's
-`ui.states 0 1`. Use `OutlineElement` for both stock and custom
-shapes. Delete `IconElement`, tile arithmetic, the image exception
-when lifting nodes and the alternate atlas row for interaction.
-Ordinary images retain cropping.
+**Artwork review.** Compare a contact sheet against the stock set.
+The [export audit](measurements/icon-art.md) found 36 simple matching
+fills out of 71 stock names. Review the intended set, including unused
+names, and confirm possible renames of BookOpen and Trash. Resolve
+clips, strokes, masks and knockouts in the artwork. Give Clear a
+single ink and consider a fading spinner a control. Never silently
+flatten a gradient or substitute a placeholder. Review Bot, Circle,
+Copy, thin strokes and holes in both inks at 1×, 1.5×, 2× and 4×,
+including large views and fractional origins.
+
+**Kit switch.** Once the [collection](scene.md#outline-collections),
+approved set and [compatible clients](m4.md#outline-and-state-changes)
+are ready, change `icon` and all callers together. Replace `sizedicon`,
+the white flag and the gallery's `ui.states 0 1`. Use `OutlineElement`
+for stock and custom shapes. Delete `IconElement`, `iconimage`, tile
+arithmetic, the raster runs and decoder, paired ink rows, `flip`,
+`flipy` and the image exception when lifting nodes. Test a lifted
+outline across release and reparenting. Keep image cropping.
+
+Keep compact inks and presence in the kit. Queue only changed states.
+Encode the [existing state record](m4.md#outline-and-state-changes)
+directly into the ring on emission. Local Home can apply the same
+change directly to the store. A retained writer can still change the
+crop of an image on press.
 
 ### Images
 
@@ -1395,9 +1429,11 @@ the ref name from the thread number (section 3).
 ### Opening work and programs
 
 [Drawings in Home](running.md#drawings-in-home) is a local first step.
-The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
-opens the file browser. Home uses one of the seven scene slots. Up to
-six drawings can each have a window, an input stream and an owner.
+The [installed root](../src/sys/garden.g) selects
+[`sys.home.session`](../src/sys/home.g), which opens Drawings in Home's
+workspace. The packaged entry `sys.home.drawings.main` opens the same
+browser in its own workspace. Home uses one of the seven scene slots. Up to six drawings
+can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
 A window keeps its position, size, zoom and pen as focus moves.
 The browsers and Home window can move independently of the drawings.
@@ -1453,15 +1489,68 @@ handle for each view. Closing the input and waiting for that view lets
 the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
 
-**New Drawing** uses [`sourceof sketch.window.main`](lang.md#source-identity)
-from the launcher build. Home retains that exact closure on demand, checks
-its argument against `sourceof std.open_file.OpenFile` and creates a
-header-only file. The current contents of `main` cannot change that choice.
-The same open path applies to creations and copies. An existing session selects its
-own opening hash.
+**Replacement target.** Today [Home](../src/sys/home/drawings.g)
+receives the view handle before attaching the client. Qualify the
+[actual presentation](system.md#replace-a-view) before offering a
+private trial as tested or replacing a working view. Check the current
+display again after a reconnect. Explain an incompatible display and
+keep the previous view usable. Never silently move the drawing to a
+different program. Keep the separate file and revision checks for
+Update Session. A fault after publication still reopens the committed
+selection.
 
-**Programs → Sketch** lists the launcher's default and installed Sketch
-revisions. Each drawing shows its saved hash and, while open, the hash
+**New Drawing** starts with [`sourceof sketch.window.main`](lang.md#source-identity)
+from the launcher build, labeled **Original**. In **Programs → Sketch**,
+the most recent successful private trial is available alongside Original,
+the current default and installed revisions. **Make Default for New
+Drawings** confirms an exact tested hash. The branch name is a caption.
+Home retains that revision on demand and remembers the choice in the local
+Garden. **Revert Default** follows the launcher's choice again, including
+future updates. It remains available even when the launcher ships the
+same revision as the pin.
+
+```mermaid
+flowchart LR
+  Trial[Pen width trial opens] -->|Tested hash H| Programs[Programs → Sketch]
+  Programs -->|Confirm and retain H| Default[Local default]
+  Original[Launcher Sketch] -->|Revert| Default
+  Default -->|New Drawing| Prepare[Prepare the selected opener]
+  Prepare -->|Check OpenFile and create| Spring[Spring with its own saved hash]
+  Spring -->|Fresh file grant| Owner[New drawing owner]
+  Cove[Cypress Cove] -->|Its own saved hash| Open[Reopen]
+```
+
+Home selects the default when Create is submitted. For a custom default
+it prepares that exact revision before writing a file. Canceling preparation
+leaves the name available. If the program cannot be retained or prepared,
+retry or revert explicitly. Choosing a default leaves existing sessions,
+aliases and open views alone. A duplicate inherits its source drawing's
+program. Later edits to the branch or `main` cannot move the saved hash.
+
+**Review Existing Drawings** takes the selected Sketch revision as its
+target, independently of the default. Each browser keeps its own checklist.
+Home lists Personal again without combining conflicting saves. It lists a
+drawing once even if Desktop has aliases to it. A duplicate has its own row.
+Open owners, conflicts and unrecognized programs stay out of the selection.
+Thumbnails come from validated saved strokes and can arrive after the list.
+
+```mermaid
+flowchart TD
+  Target[Pen width at H] -->|Prepare once| Opener[Local opener]
+  Row[Summer House at V] -->|Check identity, revision and program| Copy[Disposable copy with H]
+  Opener -->|Fresh grant to copy| Copy
+  Copy -->|Opened successfully| Check[Read Summer House again]
+  Check -->|Still at V| Save[Conditionally replace V with the same artwork and H]
+  Check -->|Changed or conflicted| Skip[Leave the newer save alone]
+```
+
+Each selected drawing has its own result. Stop leaves completed updates
+in place. A write already in progress can finish. **Revert...** checks one
+drawing against Original through the same path. It keeps the current artwork,
+including strokes added since the earlier change. This operation is local
+to Personal and provides no coordination with other participants.
+
+Each drawing shows its saved hash and, while open, the hash
 used by its view. **Show Source** in the inspector follows the saved hash
 through an alias. The Drawing menu follows the open view instead. Neither
 reads the current definition with the same name on `main`.

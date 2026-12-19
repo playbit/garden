@@ -83,6 +83,7 @@ fn close id int = {
       files.offer = None
       files.status = std.fs.Ok
     }
+    if isbrowser id then updates.close (files.bywindow id)
     closing = id
     std.ui.again ()
   }
@@ -368,13 +369,12 @@ fn contents id int, w int, h int = {
 -- belongs to a client. Return the keys to that client as well.
 -- Only the front window participates in key handling and Tab order.
 -- A click on a background field can still focus it as we raise it.
--- Back to front: soft shadow, hard offset and outside outline.
--- At 2x the hard shadow peeks out one pixel to the right. Match the
--- light desktop's contrast in linear light. The soft edge is tuned
--- for partial coverage on the wallpaper, the two hard edges for full
--- coverage. These are Home colors, independent of the blur geometry.
+-- Only the blur scales. Figma's 2× hard shadow uses Linear Burn
+-- (PlusDarker), spread 2 px, one pixel right and two down. The
+-- outside outline covers one pixel on every side.
 -- Lay out the client to cover the last pixel, then clip it to the
 -- exact frame. Keep the resize grip anchored to the same outer edge.
+-- Gaussian deviations fitted to the 2× Figma exports (blur 54 and 21).
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -402,9 +402,9 @@ fn window i int = {
   let dh = f32 full - a.h
   ui.key (3000 + id)
   ui.box { overlay = true, w = w, h = h, gap = -h, offsetx = a.x, offsety = a.y } {
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then 0x38CD000000000000 else 0x368F000000000000) }
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
-    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 22.0 else 8.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = ui.half (if active then 0.30 else 0.20) << 48 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 2, shadowx = 1, shadowy = 2, blend = std.scene.PlusDarker, shadowcolor = ui.half (if active then 0.08 else 0.05) << 48 }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadowpixels = true, spread = 1, shadowcolor = ui.half (if active then 0.50 else 0.40) << 48 }
     ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
       if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active else titlebar i (label id) active
       ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w h }
@@ -462,6 +462,7 @@ fn commands which int, id int = {
   } else if which == 3 && id <= SHEET then {
     if files.ready () && pane.editing == files.Browse then {
       if command 1 "New Drawing..." then files.edit pane files.Create ""
+      if files.sheets[SHEET - id].sketch && command 7 "Programs and Defaults..." then files.home files.SKETCH
       if trial.owns (SHEET - id) then {
         if command 2 "Show Branch" then revision.reopen trial.branch
         if command 5 "Keep as Copy..." then trial.keep ()

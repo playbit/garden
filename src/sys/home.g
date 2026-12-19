@@ -32,13 +32,12 @@ type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
 type Model = rec tx opt wchan std.scene.Msg, rx opt rchan std.scene.Msg, issue opt wchan std.wgpu.Grant
 type Loans = rec display opt cap Display, scene opt cap Memory, model Model
 
+-- Keep the entry in sys.home so conversations use the same persistent
+-- keys as checkout Home. Personal is a named child of that same owner.
+fn session start rchan Attempt = drawings.session start
+
 -- Input follows all session grants and identifies this incarnation's
 -- scene slot. The fresh GPU stream follows it on the same control port.
-fn session start rchan Attempt = {
-  let boot, control, ready, display, model = receive start
-  local boot control ready display model
-}
-
 fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot, Model = {
   var attempt = try recv start
   var grant = try recv attempt.loans
@@ -243,6 +242,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.answer result
+        recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let id = picked then frame.activate id else activations = None
@@ -290,7 +290,7 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
-fn dialog -> bool = trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+fn dialog -> bool = programs.confirming || trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
 
 global hadmodal bool
 
@@ -324,7 +324,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if trial.modal () then trial.dialog () else if revision.modal () then revision.dialog () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if programs.confirming then programs.dialog () else if trial.modal () then trial.dialog () else if revision.modal () then revision.dialog () else sharing.view ()
   }
   if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
   hadmodal = dialog ()

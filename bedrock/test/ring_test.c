@@ -507,11 +507,9 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0)
         return r;
     other_tasks(); /* between the read of the binary's words and its copy */
-    char by[32];
-    snprintf(by, sizeof by, "started by cell %u", parent->index);
     struct cell_entry entry = d->entry;
     entry.one_writer = flags != 0;
-    r = cell_prepare(c, c->index, d->binary, a->size, blocks, entry, a->name, by);
+    r = cell_prepare(c, c->index, d->binary, a->size, blocks, entry, a->name, parent);
     if (r < 0)
         return r;
     share_limit_set(&c->share, limit);
@@ -583,8 +581,6 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     int64_t      r = slot_thread(c);
     if (r < 0)
         return r;
-    char by[32];
-    snprintf(by, sizeof by, "spawned by cell %u", parent->index);
     entry.assets = parent->assets;
     r = cell_prepare(
         c,
@@ -594,7 +590,7 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
         parent->ram_start,
         entry,
         name,
-        by);
+        parent);
     if (r < 0)
         return r;
     /* One share for a cell and all it spawns: the spawner's. */
@@ -2582,15 +2578,7 @@ static struct cell* boot_cell_blocks(uint32_t i, uint32_t blocks, uint32_t limit
     struct cell* c = bedrock_cell(i);
     CHECK(slot_thread(c) == 0);
     CHECK(
-        cell_prepare(
-            c,
-            i,
-            m.binary,
-            m.binary_size,
-            blocks,
-            (struct cell_entry){ 0 },
-            "model",
-            "by the model")
+        cell_prepare(c, i, m.binary, m.binary_size, blocks, (struct cell_entry){ 0 }, "model", NULL)
         == 0);
     share_limit_set(&c->share, limit); /* what a boot gives (bedrock/main.c, boot_share) */
     return c;
@@ -7520,6 +7508,32 @@ static void stdout_backpressure_stop(void) {
 #endif
 
 #ifndef RING_FUZZ
+/* A peer can stop a fully installed child during its first diagnostic.
+ * It must never enter the task. The previous occupant left via EXIT. */
+static void stop_on_start(const char* s) {
+    if (strcmp(s, "exit ") == 0) {
+        CHECK(!bedrock_locked() && m.thread == 1);
+        bedrock_lock();
+        CHECK(bedrock_cell_stop(1) == SYS_E_INVALID);
+        bedrock_unlock();
+    } else if (strcmp(s, ", spawned by cell ") == 0) {
+        CHECK(!bedrock_locked() && m.thread == 1);
+        host_printed = NULL;
+        bedrock_lock();
+        CHECK(!bedrock_cell_stop(1));
+        bedrock_unlock();
+    }
+}
+
+static void start_output(void) {
+    host_printed = stop_on_start;
+    CHECK(!mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CELL_FORK, .a = 1 }) > 0);
+    CHECK(host_printed && !mail_step(1) && !host_printed);
+    struct cell* c = bedrock_cell(1);
+    CHECK(c->state == CELL_FREE && c->exit_code == SYS_EXIT_STOPPED && c->exit_count == 0);
+}
+
 static void terminal_text(const char* s) {
     if (strcmp(s, "terminated: ") == 0 || strstr(s, "no room in its capability table") != NULL) {
         CHECK(final_output.step == (unsigned)final_output.init + 1);
@@ -7698,6 +7712,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     if (seed == 1) {
+        start_output();
+        world_end();
+        run_start(bytes, size, seed);
         scan_stop();
         world_end();
         run_start(bytes, size, seed);

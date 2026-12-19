@@ -147,7 +147,7 @@ type Builder = rec
   pending arr 256 int,
   origin arr 256 int,
   top int,
-  frames view Frame
+  frames buffer Frame
 
 fn reserve f ref Func, s ref Builder, p int, q int -> int = {
   if f.nb == BLOCKS then {
@@ -692,6 +692,23 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   symbol > 0 && invoke f s symbol (if append then 1 else op.imm) op.ty
 }
 
+-- The runtime leaves use the C calling convention. One count
+-- bounds both slices and a unit result returns the destination.
+fn runtime_args f ref Func, s ref Builder, entry int -> int = {
+  s.path.slots[1] = emit f s { op = ARG, ty = PTR, imm = 0 }
+  s.path.slots[2] = emit f s { op = ARG, ty = (if entry == 3 then BYTE else PTR), imm = 1 }
+  emit f s { op = ARG, ty = INT, imm = 2 }
+}
+
+fn byte_access f ref Func, s ref Builder, base int, idx int, length_limit int, writing bool = {
+  let test = emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = length_limit }
+  guard f s test true 6
+  if writing then {
+    let v = take s
+    s.path.slots[0] = emit f s { op = STORE, ty = MEM, a = base, b = idx, c = v, d = s.path.slots[0] }
+  } else put s (emit f s { op = LOAD, ty = BYTE, a = base, b = idx, c = s.path.slots[0] })
+}
+
 -- Control-flow snapshots can be much larger than the function
 -- itself. Keep them on a data stack, separate from the machine stack.
 -- Only allocate snapshots for actual nesting. The checked stream
@@ -717,7 +734,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     i = i + 1
     if op.op == input.FN && op.id == entry then break
   }
-  var frames = buffer Frame
+  var s = Builder { }
   var depth = 0
   var addressed = arr input.BINDINGS bool
   var lastset = arr input.BINDINGS int
@@ -728,11 +745,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if op.op == input.SET then lastset[op.id] = j
     if op.op == input.IF || op.op == input.FOR || op.op == input.LOOP || op.op == input.INLINE then {
       depth = depth + 1
-      if depth > frames.len then push frames Frame { }
+      if depth > s.frames.len then push s.frames Frame { }
     }
     if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP || op.op == input.ENDINLINE then depth = depth - 1
   }
-  var s = Builder { frames = frames[0..frames.len] }
   if p.functions[entry].stacks > 0 then s.private_base = input.STACKS
   s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0
@@ -760,10 +776,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if layout.aggregate p.table sig.result then resultaddr = emit f s { op = ARG, ty = PTR, imm = slot }
     if layout.wide p.table sig.result then f.result = input.STR
   } else {
-    dst = emit f s { op = ARG, ty = PTR, imm = 0 }
-    s.path.slots[1] = dst
-    s.path.slots[2] = emit f s { op = ARG, ty = (if entry == 3 then BYTE else PTR), imm = 1 }
-    size = emit f s { op = ARG, ty = INT, imm = 2 }
+    size = runtime_args f s entry
+    dst = s.path.slots[1]
     srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
   }
   var boot = 0
@@ -813,6 +827,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
     }
   }
+  var captures = arr SLOTS bool
   var first_initializer = f.nb
   for j in i..n {
     let op = input.read data j
@@ -879,6 +894,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if prev == input.MAKE || prev == input.ZERO then continue
       let value = take s
       let dstaddr = aggregate.slot f s p.table.types[op.ty].size
+      captures[dstaddr] = resultaddr != 0 && op.ty == f.result
       if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE || k == input.LEAVE then {
@@ -1000,14 +1016,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.LOAD || k == input.STORE then {
       let idx = take s
       let base = take s
-      let test = emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = (if app then s.extra[s.count] else length f base size srcsize) }
-      guard f s test true 6
-      if k == input.LOAD then {
-        put s (emit f s { op = LOAD, ty = BYTE, a = base, b = idx, c = s.path.slots[0] })
-      } else {
-        let v = take s
-        s.path.slots[0] = emit f s { op = STORE, ty = MEM, a = base, b = idx, c = v, d = s.path.slots[0] }
-      }
+      byte_access f s base idx (if app then s.extra[s.count] else length f base size srcsize) (k == input.STORE)
     } else if k == input.RETURN then {
       var result = if op.ty != input.UNIT then take s else dst
       if resultaddr != 0 then {
@@ -1027,7 +1036,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if s.failed == 4 then return "operand underflow"
   }
   if s.top != 0 || s.path.current != 0 then return "missing terminator"
-  if f.storage > 0 then aggregate.clears f p
+  if f.storage > 0 then aggregate.copies f p captures resultaddr
   simplify f
   verify f
 }

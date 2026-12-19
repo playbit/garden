@@ -79,7 +79,7 @@ fn session start rchan Attempt = {
 fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot, model Model = {
   let out, messages = channel std.scene.host.Boot 17
   let _ = spawn coro forward control (clone out)
-  let requests, actions = channel files.Action 1
+  let requests, actions = channel files.Action 2
   let notify, answers = channel files.Answer 1
   let ask, queries = channel arr 32 byte 1
   let replies, answer = channel files.Binding 1
@@ -113,17 +113,15 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
 }
 
 fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
-  if let mounted = mount () then {
-    files.stage = files.Connecting
-    var root = mounted
-    let status, access = std.fs.session (ref root)
-    if let session = access then {
-      files.stage = files.Reading
-      serve actions notify out (ref root) session
-      return
-    }
+  var root = if let mounted = mount () then mounted else return
+  files.stage = files.Connecting
+  let status, access = std.fs.session (ref root)
+  let session = if let mounted = access then mounted else {
     print "home: drawing mount failed " (u32 status) "\n"
+    return
   }
+  files.stage = files.Reading
+  serve actions notify out (ref root) session
 }
 
 -- One scene belongs to Home. The remaining six can each have
@@ -147,6 +145,11 @@ fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.sc
       await live[5].window _ => 11
       recv actions request => {
         let action = try request
+        if action == files.Thumbnails then {
+          let loaded = pictures.collect (ref s)
+          try send notify files.Answer { thumbnails = true, loaded = loaded }
+          continue
+        }
         let result = perform (ref live) root (ref s) (clone out) action
         let i = files.working
         if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename || action == files.KeepTrial || action == files.DiscardTrial || action == files.Update) then {
@@ -379,7 +382,8 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   }
   let managed = if preparer.tx then true else false
-  let program = if tested then take (ref preparer) else if managed then prepare selected.entry else None
+  if requested == files.Create && !ap.equal selected.entry files.creating then return fs.Conflict
+  let program = if tested then take (ref preparer) else if requested == files.Create && files.pinned then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
   let prepared = if program then true else false
   if !prepared && (managed || tested) then return fs.Unavailable
   let count = if testing && trial.origin.id != 0 then 2 else 1
@@ -420,7 +424,7 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     active.service = Some child
     active.revision = selected.revision
     sheet.entry = selected.entry
-    sheet.sketch = tested || requested == files.KeepTrial || ap.equal selected.entry files.source
+    sheet.sketch = tested || requested == files.KeepTrial || programs.known selected.entry
     sheet.original = selected.target.file
     return fs.Ok
   }
@@ -487,7 +491,7 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
 
 -- Keep the last complete listing, including entries being edited
 -- in another browser. The next request must see the same catalog.
-fn refresh s ref std.fs.Session -> std.fs.Status = {
+fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
   trim files.catalog
   for i in 0..2 {
     let status = list s (i == 1)
@@ -499,7 +503,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   }
   for i in 0..files.catalog.len {
     let row = ref files.catalog[i]
-    if row.pair && recovery.reconcile s (copy row) files.Browse == std.fs.Ok then {
+    if combine && row.pair && recovery.reconcile s (copy row) files.Browse == std.fs.Ok then {
       row.conflict = false
       row.pair = false
       row.combined = true
@@ -514,11 +518,11 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
 -- version under a fresh ID so a later write cannot reach the kept drawing.
 fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
   use std.fs std.ap
-  if action == files.Update then return adoption.replace s request
+  if action == files.Update then return adoption.replace s request trial.reviewed trial.hash
   if action == files.Create then {
-    let binding = if let b = resolve files.source then b else return fs.Offline, fs.FileInfo { }
+    let binding = if let b = resolve files.creating then b else return fs.Offline, fs.FileInfo { }
     if !ap.equal binding.argument (sourceof std.open_file.OpenFile) then return fs.Unavailable, fs.FileInfo { }
-    let status, created = std.session.create s (path false name) files.source request
+    let status, created = std.session.create s (path false name) files.creating request
     return status, fs.FileInfo { filesystem = created.target.filesystem, file = created.target.file, revision = created.revision }
   }
   if action == files.Alias then {
@@ -559,15 +563,19 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- existing parent, unlike creating a session by path.
 fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, requested files.Action -> std.fs.Status = {
   use std.fs
+  if requested == files.UpdateDrawings || requested == files.CheckUpdate then {
+    if requested == files.CheckUpdate && (!trial.owns trial.slot || !trial.canupdate ()) then return fs.Conflict
+    let result = adoption.review s root (requested == files.UpdateDrawings)
+    if result != fs.Ok || requested == files.CheckUpdate then return result
+  }
   let action = match requested {
-    files.ChooseTrial | files.Keep => files.Browse
+    files.ChooseTrial | files.Keep | files.CheckDrawings | files.UpdateDrawings => files.Browse
     files.StartTrial => files.Open
     _ => requested
   }
   let i = files.working
-  if action == files.CheckUpdate || action == files.Update then {
+  if action == files.Update then {
     if !trial.owns trial.slot || !trial.canupdate () then return fs.Conflict
-    if action == files.CheckUpdate then return adoption.check s root
     if i < 0 && (files.vacant () < 0 || !room ()) then return fs.Full
   }
   if action == files.DiscardTrial then {
@@ -615,13 +623,17 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
       } else None
       let checked = saved active retry
       files.sheets[i].unsaved = checked != fs.Ok
-      if checked != fs.Ok || action == files.Retry then return checked
+      if checked != fs.Ok then return checked
       revision = active.revision
+      if action == files.Close || action == files.Retry then {
+        for j in 0..files.catalog.len {
+          let item = ref files.catalog[j]
+          if item.id == target.file && !item.conflict then item.revision = revision
+        }
+        if action == files.Close then stop active i
+        return fs.Ok
+      }
       if action == files.Update && !fs.same revision trial.reviewed.revision then return fs.Conflict
-    }
-    if action == files.Close then {
-      stop active i
-      return fs.Ok
     }
   }
   var row = files.choice
@@ -655,7 +667,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     files.committed = true
   }
   if action != files.Open then {
-    let refreshed = refresh s
+    let refreshed = refresh s (requested != files.CheckDrawings && requested != files.UpdateDrawings)
     if reconciled != fs.Ok then return reconciled
     if refreshed != fs.Ok then return refreshed
     if action == files.Browse || action == files.Alias then return fs.Ok
@@ -726,8 +738,8 @@ fn snapshot s ref std.fs.Session -> std.fs.Status, std.session.Record = {
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service entry (sourceof std.open_file.OpenFile)
 
 fn prepare hash arr 32 byte -> opt cap prog std.open_file.OpenFile = {
-  let service = writer (ref preparer)
-  let status, program = request (try service) hash
+  let service = if let tx = writer (ref preparer) then tx else return None
+  let status, program = request service hash
   if status != 0 then return None
   program
 }

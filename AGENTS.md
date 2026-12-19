@@ -149,7 +149,8 @@ gmake
 ```
 
 Read the guest console for the greeting, sync and batch timings, and cell exit.
-The runner returns zero whenever the guest powers off. During app development,
+The Mac runner returns zero on guest power-off once console output drains.
+A console shutdown or drain failure returns 1. During app development,
 `tools/build-app.sh tests.hello.main` builds just the G test,
 `tools/build-app.sh tests/hello.c` its C twin. Run `gmake` first in a fresh
 checkout or after the script reports stale prerequisites.

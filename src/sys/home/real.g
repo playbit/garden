@@ -289,6 +289,7 @@ fn finish result int = {
   if a.cell < -1 && (a.kind == AskStatus || a.kind == AskOpener) then devices.checked a result text
   if a.cell == -1 && a.kind == AskStatus then files.checked result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
+  if a.cell == 0 && a.kind == AskOnDemand then programs.retained result text
   if a.kind == AskHash && here && result == 0 then readhash name text
   if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
     source.committed = data.Filled

@@ -923,9 +923,10 @@ funded clients.
 The [system composition](../src/sys/garden.g) supplies the
 [optional model](running.md#an-optional-model-on-the-installed-desktop)
 to the supervisor once. The shipped choice is `None`. Today's configured
-choice is a `prog rchan llm.Grant`. When [explicit preparation](system.md#preparing-and-starting-software)
-replaces catalog lookup, pass the prepared entry here. The supervisor
-starts the model once, before the Home recovery loop.
+choice is a `prog rchan llm.Grant`. The supervisor can start a declared
+dependency once, before the Home recovery loop. A decoded code hash
+alone cannot start a model outside its selection. Such a model needs
+[explicit preparation](system.md#preparing-and-starting-software).
 
 The model's budget comes from the supervisor's
 share, separate from Home. The supervisor keeps the Cell and the grant
@@ -964,30 +965,30 @@ sequenceDiagram
    control path. A cursor frame cannot count. A sleeping display leaves
    the gateway available. Cell completion before acknowledgement fails
    startup even with a frame in flight. The root sends readiness once.
-   If init handles Home's exit before accepting readiness, boot still
-   fails. A stale reply cannot confirm a replacement.
+   Init checks that this incarnation still holds Display when accepting
+   readiness. A stale reply cannot confirm a replacement.
 4. **Recover.** Only a fault after startup permits replacement. A clean
    exit ends the root. A stop or failed replacement takes the
    [root failure path](#staging-and-boot). The root collects the Cell
    result and both loans, clears the tree and picture headers and
-   repeats the handoff. A start request can reach init before the previous
-   exit notice.
+   requests another attempt. That request starts retirement in init.
+   A client waiting for a frame can fault on its closed scene Channel
+   before that request arrives. If its display has gone away, init keeps
+   the client’s launch for replay. Clean exits and explicit stops stay
+   closed. Only a new attempt can reconnect a client.
 
 ```mermaid
 sequenceDiagram
     Home-->>Root: Fault after presentation
-    par Device ownership
-        Root->>Root: Collect completion and both loans, clear headers
-        Root->>Init: Request same program
-    and Client connections
-        Init->>Init: Retire GPU stream and drop attached clients’ Cell handles
-        Init->>Init: Wait for client exits
-    end
+    Root->>Root: Collect completion and both loans, clear headers
+    Root->>Init: Request same program
+    Init->>Init: Retire old GPU stream and stop attached clients by incarnation
     Init->>Home: Start with original data grant
     Init-->>Root: Cell and loan writer
     Root->>Home: Lend Display and scene Memory
     Root->>Init: Loans delivered
-    Init->>Home: Verify holder, send restricted grants and new stream
+    Init->>Init: Verify holder, collect client Cells and wait for grants
+    Init->>Home: Send restricted grants and new stream
     Init->>Home: Reconnect clients
     Home-->>Init: First frame shown
     Init-->>Root: Presentation acknowledged
