@@ -2164,6 +2164,9 @@ fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
                 ("typed_box", """type Box T = rec value T
 fn make x T = { let _ = arr 2 (Box T); let _, _ = channel (Box T) }
 fn main = { make true; make 1 }"""),
+                ("typed_reused", """type Box A = rec value A
+fn wrap x T -> Box T = Box { value = x }
+fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
                 ("build_named", "type Pair = rec a int, b int\nfn main = { let _ = Pair { b = 1 } }"),
@@ -2931,7 +2934,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
-                                     "typed_record", "typed_enum", "typed_box",
+                                     "typed_record", "typed_enum", "typed_box", "typed_reused",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "build_named", "build_other", "build_first", "build_left", "build_right",
                                      "construct", "field_hint", "optional_record", "return_record", "variant", "no_payload", "packed_hint", "high_field", "wide_zero",

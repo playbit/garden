@@ -786,15 +786,17 @@ fn type_word q ref Queue, t ref types.Table, tree ref types.Source, ordinals sli
     if name.len == 1 && lex.upper name[0] then calls[int id] = ordinals[int name[0] - 65]
     return
   }
-  var ty = t.items[int value]
-  while ty.kind != types.Named && ty.kind != types.Alias {
-    if ty.kind == types.Cap || ty.a == 0 then {
+  var ty = value
+  while t.items[int ty].kind != types.Named && t.items[int ty].kind != types.Alias {
+    let x = t.items[int ty]
+    if x.kind == types.Cap || x.a == 0 then {
       types.fail t "expected a named type operand"
       return
     }
-    ty = t.items[int ty.a]
+    ty = x.a
   }
-  selection q t tree calls id (TYPE_WORD + ty.plain)
+  if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+  selection q t tree calls id (TYPE_WORD + t.items[int ty].plain)
 }
 
 fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, word str, ordinals slice u32, calls ref buffer u32 -> u32 = {
