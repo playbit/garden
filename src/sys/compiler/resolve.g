@@ -1941,6 +1941,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
               let word = parse.spelling input (int head.token)
               let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
               let operand = p.nodes[int n.b]
+              if lex.same word "newobj" && operand.next != 0 then expect r p input operand.next { ty = n.b }
               if op != Visit && operand.next == 0 && (operand.kind == parse.Name || operand.kind == parse.Field) then {
                 push_task w op n.b
                 continue

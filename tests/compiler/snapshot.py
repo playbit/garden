@@ -3673,6 +3673,10 @@ fn main = {
   assert (copy value) == 42
   commit doc
 }"""),
+                ("object_link", """type Slot = rec child obj int
+type Doc = rec slot Slot, links buffer 2 link Slot
+persist doc Doc
+fn main = { if doc.links.len > 0 then { let _ = openobj (ref doc.links[0]).child } }"""),
                 ("object_option", """type Doc = rec child obj opt byte
 persist doc Doc
 fn main = { newobj doc.child 255; commit doc }"""),
@@ -4156,6 +4160,7 @@ fn main b Bag = {
                 ("callback_context_nested", deep + invoke + "fn take f (fn -> bool) = { let _ = f () }\nfn main x Queue = take { invoke { loop { } } }"),
                 ("callback_context_relay", deep + invoke + "fn relay x T -> T = invoke { loop { } }\nfn main x Queue = { let _ = relay true }"),
                 ("callback_context_prior", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take true (invoke { loop { } })"),
+                ("callback_object_context", deep + invoke + "type Doc = rec child obj bool\npersist doc Doc\nfn main x Queue = newobj doc.child (invoke { loop { } })"),
                 ("callback_context", deep + invoke + "fn usevalue v bool = { }\nfn main x Queue = usevalue (invoke { loop { } })"),
                 ("callback_result_context", deep + invoke + "fn yes -> bool = invoke { return true from yes }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_field", deep + invoke + "type Pair = rec ok bool\nfn main x Queue = { let _ = Pair { invoke { loop { } } } }"),
@@ -4313,7 +4318,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
-                                     "commit_object", "commit_nested", "object_fields", "object_option",
+                                     "commit_object", "commit_nested", "object_fields", "object_link", "object_option",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
                                      "persist_change", "persist_boot", "persist_cycle", "persist_names",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
