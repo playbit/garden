@@ -1328,6 +1328,19 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, binding, device)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
 
+    # A literal print reaches every printer declaration, even a generic
+    # printer with no instance. A source-only draft has no such effect.
+    device = b"\x01fn events -> rchan int\n"
+    binding = group(member(b"std.input.events", device))
+    printer = b"\x01fn printbool x T = { let _ = @std.input.events bool }\n"
+    target = group(member(b"printbool", printer, (b"std.input.events", digest(binding))))
+    for body, error in ((b'print "literal"', "wrong builtin signature"),
+                        (b'{ let _ = sourceof @printbool }', None)):
+        main = b"\x01fn main = " + body + b"\n"
+        root = group(member(b"main", main, (b"printbool", digest(target))))
+        packet = lex.unit(root, main, target, printer, binding, device)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024, error)
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))

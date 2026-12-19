@@ -816,20 +816,13 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.normalize t tree start
   type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0
+  if head.kind == parse.Field then {
+    frame.call.bindings[0] = ty
+    return frame.call.signature
+  }
   var args = buffer 2 u32
   var results = buffer 2 u32
-  if head.kind == parse.Field then {
-    let letter = types.intern t types.Variable 0 0
-    if lex.same word "std.mailbox.split" then {
-      push args (types.intern t types.Cap (types.capability "Mailbox") 0)
-      push results (types.intern t types.Send letter 0)
-      push results (types.intern t types.Receive letter 0)
-    } else if lex.same word "std.display.info" then {
-      push args (types.intern t types.Cap (types.capability "Display") 0)
-      push results (types.intern t types.Optional letter 0)
-    } else push results (types.intern t types.Receive letter 0)
-    frame.call.bindings[0] = ty
-  } else if lex.same word "channel" then {
+  if lex.same word "channel" then {
     if rest != 0 then {
       let capacity = tree.nodes[int rest]
       if !(capacity.kind == parse.Integer && capacity.a == 0 || capacity.kind == parse.Name && tree.input.tokens[int capacity.token].kind == lex.Upper) then {
@@ -940,8 +933,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
       frame.device = true
-      let expected = typed_signature q t tree frame n name ordinals calls
-      if frame.call.signature != expected then types.fail t "wrong builtin signature"
+      let _ = typed_signature q t tree frame n name ordinals calls
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
@@ -2535,9 +2527,36 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
   calls[decl] = u32 (index + 1)
 }
 
+-- Device declarations belong to the source closure even when their
+-- only caller is a generic printer that needs no instance.
+fn device_signature t ref types.Table, word str -> u32 = {
+  var args = buffer 2 u32
+  var results = buffer 2 u32
+  let letter = types.intern t types.Variable 0 0
+  if lex.same word "std.mailbox.split" then {
+    push args (types.intern t types.Cap (types.capability "Mailbox") 0)
+    push results (types.intern t types.Send letter 0)
+    push results (types.intern t types.Receive letter 0)
+  } else if lex.same word "std.display.info" then {
+    push args (types.intern t types.Cap (types.capability "Display") 0)
+    push results (types.intern t types.Optional letter 0)
+  } else push results (types.intern t types.Receive letter 0)
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
+}
+
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    let decl = tree.nodes[int d.node]
+    if decl.kind != parse.Function || decl.c != 0 then continue
+    let name = tree.input.source[d.name..d.end]
+    if resolve.typed_device name && types.declared t tree decl != device_signature t name then {
+      types.fail t "wrong builtin signature"
+      return
+    }
+  }
   q.used = calls.len
   var i = 0
   var cursor = 0
