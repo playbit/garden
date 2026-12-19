@@ -781,11 +781,12 @@ fn typed_signature t ref types.Table, tree ref types.Source, frame ref Frame, n 
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
     push args (types.intern t types.Cap (types.capability "Memory") 0)
-    if t.items[int ty].kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
+    if (outer t ty).kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
   } else {
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
     if lex.same word "load" then {
       if !numeric (outer t ty).kind then types.fail t "load takes a number type"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
     } else push results (types.intern t types.Optional ty 0)

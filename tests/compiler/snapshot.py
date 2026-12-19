@@ -1390,6 +1390,7 @@ def bad_bindings(peer):
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
             (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
             (b'fn main = { let _ = decode int 1 }', "incompatible argument"),
             (b'fn main m cap Memory = { let _ = map (arr 4 byte) m }', "expected a type"),
@@ -2125,6 +2126,8 @@ fn main b Bag = { let _ = copy b.old[0..2] }"""),
 fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
                 ("copy_view", """fn bytes data view byte -> arr byte = copy data
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
+                ("typed_alias", """type Bytes = slice byte
+fn main m cap Memory = { let data = map Bytes m; write data }"""),
                 ("typed_map", """fn main m cap Memory = {
   if let words = map u32 m then words[0] = 1
   let data = map slice byte m
