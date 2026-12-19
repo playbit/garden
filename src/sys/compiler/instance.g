@@ -13,7 +13,11 @@ type Function = rec
 
 const BUCKETS int = 4096
 
-type Queue = rec cursor int, buckets arr BUCKETS u32, functions buffer Function
+type Queue = rec
+  clock u32,
+  cursor int,
+  buckets arr BUCKETS u32,
+  functions buffer Function
 
 fn bucket f Function -> int = {
   var slot = int f.member
@@ -627,32 +631,33 @@ fn discard t ref types.Table, tree ref types.Source, value u32 = {
   if k == types.Bool || k == types.Optional || holds_handle t tree value then types.fail t "discarded result"
 }
 
--- These calls have ordinary signatures but no function body or
--- concrete instance. Without a prelude the clock reads plain ints.
-fn system_signature t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, word str -> u32 = {
+-- The prelude supplies the result of monotime. Check the signature
+-- once for the closure, even when no body reads the clock.
+fn clock_type t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot -> u32 = {
+  let owner = (bind.lookup b s tree.input "MonoTime").owner
+  if owner == 0 then return types.intern t types.Int 0 0
+  let node = tree.definitions[int owner - 1].node
+  let decl = tree.nodes[int node]
+  if decl.kind == parse.Type && decl.b == 0 && tree.nodes[int decl.a].kind == parse.Constructor then {
+    let start = t.items.len
+    fold.require t tree node 0
+    let ty = types.intern t types.Alias node 0
+    types.normalize t tree start
+    if span t ty != 0 && (outer t ty).kind == types.Int then return ty
+  }
+  types.fail t "expected an integer point for MonoTime"
+  0
+}
+
+-- These calls have ordinary signatures but no function body or concrete instance.
+fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   let integer = types.intern t types.Int 0 0
   var arg = u32 0
   var output = u32 0
   if lex.same word "write" then {
     let elem = types.intern t types.Byte 0 0
     arg = types.intern t types.Slice elem 0
-  } else if lex.same word "exit" then arg = integer else if lex.same word "monotime" then {
-    let owner = (bind.lookup b s tree.input "MonoTime").owner
-    output = integer
-    if owner != 0 then {
-      let node = tree.definitions[int owner - 1].node
-      let decl = tree.nodes[int node]
-      if decl.kind != parse.Type || decl.b != 0 || tree.nodes[int decl.a].kind != parse.Constructor then {
-        types.fail t "expected an integer point for MonoTime"
-        return 0
-      }
-      let start = t.items.len
-      fold.require t tree node 0
-      output = types.intern t types.Alias node 0
-      types.normalize t tree start
-      if span t output == 0 || (outer t output).kind != types.Int then types.fail t "expected an integer point for MonoTime"
-    }
-  } else if bind.integer_query word then output = integer else {
+  } else if lex.same word "exit" then arg = integer else if lex.same word "monotime" then output = clock else if bind.integer_query word then output = integer else {
     types.fail t "expected a direct function call"
     return 0
   }
@@ -1189,7 +1194,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             }
           } else {
             if head.kind == parse.Name && token == 0 then {
-              frame.call.signature = system_signature t tree b s word
+              frame.call.signature = system_signature t q.clock word
             } else {
               if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
                 types.fail t "expected a direct function call"
@@ -1675,6 +1680,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
 }
 
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+  q.clock = clock_type t tree b s
   let start = t.items.len
   var i = 0
   var cursor = 0

@@ -885,6 +885,15 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # All builtin signatures are checked before checking calls.
+    clock = b"\x01type MonoTime = int\n"
+    binding = group(member(b"MonoTime", clock))
+    main = b"\x01fn main x @MonoTime = { let _ = cpuHz () }\n"
+    root = group(member(b"main", main, (b"MonoTime", digest(binding))))
+    packet = lex.unit(root, main, binding, clock)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                  "expected an integer point for MonoTime")
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))
