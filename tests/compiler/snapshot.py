@@ -1999,6 +1999,9 @@ fn main y float = {
 }"""),
                 ("convert_result", """fn make -> T = { panic "missing" }
 fn main = { let _ = u16 (make ()) }"""),
+                ("convert_optional", """fn take x opt f32 = { }
+fn negative -> opt f32 = -1.5
+fn main = { take (-1.5); take (negative ()) }"""),
                 ("convert_tag", """type Kind = enum#byte A#0 | B#1
 fn take x T = { }
 fn main x Kind = take (byte x)"""),
@@ -2459,7 +2462,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
-                                     "hello", "convert_digits", "convert_arms", "convert_result",
+                                     "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
                                      "each_byte", "each_buffer", "each_recv", "each_var", "each_write",

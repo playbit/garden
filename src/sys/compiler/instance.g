@@ -1255,7 +1255,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
           let inner, negative = resolve.signed_atom tree.nodes tree.input frame.node
-          if inner.kind != parse.Integer || inner.a != 0 then {
+          if inner.kind != parse.Integer && inner.kind != parse.Decimal || inner.a != 0 then {
             depth = save stack depth frame
             context = hint t context
             id = n.a
