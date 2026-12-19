@@ -2485,9 +2485,17 @@ fn main m cap Memory = { let data = map Bytes m; write data }"""),
                 ("field_positions", """type Left = rec v int, other int
 type Right = rec other int, v int
 type Third = rec v int, other bool
-type Both = rec a Left, b Right, c Third
+type Fourth = rec other bool, v int
+type Fifth = rec other int, extra int, v int
+type Group = rec a Left, b Right, c Third, d Fourth, e Fifth
 fn pick x T -> int = x.v
-fn main x Both = { let _ = pick x.a; let _ = pick x.b; let _ = pick x.c }"""),
+fn main x Group = {
+  let _ = pick x.a
+  let _ = pick x.b
+  let _ = pick x.c
+  let _ = pick x.d
+  let _ = pick x.e
+}"""),
                 ("field_length", """type Size = rec len int
 fn size x T -> int = x.len
 fn main x Size = { let _ = size x; let _ = size "abc" }"""),
