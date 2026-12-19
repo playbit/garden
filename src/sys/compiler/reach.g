@@ -1,21 +1,34 @@
 type Seen = rec
   callee u32,
   parameter u32,
-  origin u64,
+  origin u32,
+  start u32,
+  count u32,
   previous u32
 
--- A printer depends on one parameter, independent of the
--- other arguments in the call that supplied its value.
-fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, key u64 -> bool = {
+-- Two projections may reach the same field declaration through
+-- different type arguments. Compare the full path for aggregates.
+-- Scalars of a given kind always select the same printer.
+fn remember s ref snapshot.Snapshot, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
+  var key = r.origin
+  var count = r.levels
+  if kind != types.Invalid && byte kind <= byte types.Cell then {
+    key = 0x80000000 | u32 (byte kind)
+    count = 0
+  }
   let i = int arg.callee - 1
   let head = s.definitions[i].mark
   var old = head
   while old != 0 {
     let entry = seen[int old - 1]
-    if entry.parameter == arg.parameter && entry.origin == key then return false
     old = entry.previous
+    if entry.parameter != arg.parameter || entry.origin != key || int entry.count != count then continue
+    var j = 0
+    while j < count && paths[int entry.start + j] == r.applications[j] { j = j + 1 }
+    if j == count then return false
   }
-  push seen Seen { arg.callee, arg.parameter, key, head }
+  push seen Seen { arg.callee, arg.parameter, key, u32 paths.len, u32 count, head }
+  for j in 0..count { push paths r.applications[j] }
   s.definitions[i].mark = u32 seen.len
   true
 }
@@ -25,7 +38,7 @@ fn remember s ref snapshot.Snapshot, seen ref buffer Seen, arg bind.Argument, ke
 -- A recursive call to the same parameter closes that path.
 -- A diamond of unchanged arguments reaches the same parameter
 -- once. A projection starts a new value for its descendants.
-fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, paths ref buffer u32, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
   trim chain
   push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
   var depth = 1
@@ -46,7 +59,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       if cycle then continue
       let i = int use_arg.callee - 1
       let kind = resolve.value_kind r b s p input use_arg.value chain[0..depth]
-      if !remember s seen use_arg (resolve.origin r kind) then continue
+      if !remember s seen paths use_arg r kind then continue
       let next = s.definitions[i].first_arg
       let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
       if depth == chain.len then push chain more else chain[depth] = more
@@ -63,6 +76,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
   }
   for entry in seen { s.definitions[int entry.callee - 1].mark = 0 }
   trim seen
+  trim paths
 }
 
 -- The first walk includes child programs in the order their names
@@ -76,6 +90,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
 fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
   var chain = buffer resolve.Cursor
   var seen = buffer Seen
+  var paths = buffer u32
   var named = false
   for i in 0..s.definitions.len {
     s.definitions[i].roles = 0
@@ -92,7 +107,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
         if arg.source != 0 then continue
-        printers s b p r input args arg seen chain queue
+        printers s b p r input args arg seen paths chain queue
       }
     }
     for i in 0..d.count {

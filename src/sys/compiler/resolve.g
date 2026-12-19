@@ -26,7 +26,9 @@ type Scope = rec
   reached int,
   used int,
   parameter u32,
-  origin u64,
+  origin u32,
+  applications arr 64 u32,
+  levels int,
   work buffer Task
 
 fn create tokens int -> Scope = {
@@ -293,14 +295,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var alternatives = buffer u32
   var pending = 0
   var remaining = chain.len
-  var applications = arr 64 u32
-  var levels = 0
+  r.levels = 0
   var id = start
   var depth = 0
   var steps = 0
   while id != 0 && steps < 4096 {
     steps = steps + 1
-    r.origin = u64 id << 32 | u64 applications[0]
+    r.origin = id
     let n = p.nodes[int id]
     let token = int n.token
     let op = input.tokens[token].kind
@@ -353,11 +354,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Construct | parse.Name | parse.NamedType => {
         let target = r.refs[token]
-        if levels != 0 && variable input n then {
-          levels = levels - 1
-          let site = p.nodes[int applications[levels]]
+        if r.levels != 0 && variable input n then {
+          r.levels = r.levels - 1
+          let site = p.nodes[int r.applications[r.levels]]
           let arg, top = actual_type b s p input site word selectors depth
-          applications[levels] = 0
           id = arg
           depth = top
         } else if target >= 0x80000000 then {
@@ -397,9 +397,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if member == 0 then return types.scalar word
           let decl = s.definitions[int member - 1].node
           if n.kind == parse.Construct || n.kind == parse.NamedType && n.b != 0 then {
-            if levels == applications.len then return types.Invalid
-            applications[levels] = id
-            levels = levels + 1
+            if r.levels == r.applications.len then return types.Invalid
+            r.applications[r.levels] = id
+            r.levels = r.levels + 1
             if depth != 0 && p.nodes[int selectors[depth - 1]].kind == parse.NamedType then {
               depth = depth - 1
               id = selectors[depth]
@@ -492,14 +492,6 @@ fn printer kind types.Kind -> str = match kind {
   types.Bool => "printbool"
   types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View | types.Never => "printbytes"
   _ => ""
-}
-
--- Two projections can arrive through different helpers. Identify
--- the selected value by the terminal syntax node and its type arguments.
--- Scalars of a given kind always select the same printer.
-fn origin r ref Scope, kind types.Kind -> u64 = {
-  if kind != types.Invalid && byte kind <= byte types.Cell then return u64 (byte kind)
-  r.origin
 }
 
 -- Later literals take their context from the first binding of T.

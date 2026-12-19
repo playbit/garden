@@ -490,6 +490,10 @@ fn packed_value x Packet = loop { print (match x.field { Disabled => break; Enab
 type Envelope A = rec field Switch A
 fn envelope x Envelope bool = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
 type Item T = rec v T
+type Pair T = rec a Item bool, b Item int, marker T
+fn display x T = print x.v
+fn both p T = { display p.a; display p.b }
+fn distinct p Pair int = both p
 type Event T = enum Off | On b Item T
 fn event x Event bool = loop { print (match x { Off => break; On y => y.v }); break }
 fn local_event = { let x = On { Item { true } }; loop { print (match x { Off => break; On y => y.v }); break } }
@@ -563,7 +567,7 @@ fn contextual = { print (same 1) }
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
                       "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
                       "tag_local", "tag_named", "tag_packed", "tag_array",
-                      "envelope", "event", "local_event", "other_tag",
+                      "envelope", "event", "local_event", "other_tag", "distinct",
                       "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
