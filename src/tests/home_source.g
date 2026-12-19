@@ -8,7 +8,11 @@
 -- The AP header straddles two records after both ordinary Home buffers would fill.
 -- An older reply can still be in flight when the head of the same ref changes.
 fn main = {
-  use sys.home.real sys.home sys.home.data
+  use sys.home.real sys.home sys.home.data sys.home.look
+  if look.parsehash "" then panic "empty hash"
+  if look.parsehash "00000000000000000000000000000000" then panic "invalid base58 digit"
+  if look.parsehash "111111111111111111111111111111111111111111111" then panic "overlong hash"
+  assert data.same (try look.parsehash "11111111111111111111111111111111") real.ZERO_HASH
   var ap = std.gateway.Cell { state = std.gateway.Runnable }
   let binary = "/garden/_build/apps/gardenap.g.bin"
   for i in 0..binary.len { ap.name[i] = binary[i] }
@@ -30,13 +34,13 @@ fn main = {
   let prefix = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh"
   for i in 100..1100 {
     real.mainbytes "fn "
-    real.mainbytes (home.look.num prefix i)
+    real.mainbytes (look.num prefix i)
     real.mainbytes ".main\n"
   }
   real.mainbytes "fn apps.gard"
   real.mainbytes "enap.main\n"
   real.finish 0
-  assert data.isprogram (home.look.num prefix 227)
+  assert data.isprogram (look.num prefix 227)
   assert data.isprogram "apps.gardenap"
   real.pump (ref gateway)
   assert real.nasks == 1 && real.asks[0].kind == real.AskCells

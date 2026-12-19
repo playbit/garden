@@ -230,6 +230,12 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     uint32_t context = ck->types[ps].has_var ? 0 : ps;
     uint32_t t = check_expr(ck, arg, context, ck->types[ps].kind == TY_SLICE ? X_READ : 0, &pl);
     ck->conflict = 0;
+    /* A call without a result cannot supply a value for T. A jump
+     * still fits without binding T, which a later argument may supply. */
+    if (t == TY_UNIT) {
+        type_error(ck, ps, t);
+        t = TY_ERR; /* bind failed letters so the result does not report them again */
+    }
     if (!type_unify(ck, pat, t, bindings, pl.is_place)) {
         unify_error(ck, pat, t, bindings);
         return;

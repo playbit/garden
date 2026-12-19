@@ -401,11 +401,38 @@ fn forward a A, b B = relay (pair a b)
 {calls}
 """)
             yield "forwarded_result_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printint x T = probe.show true\n"
+                                        "fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                      "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
+        yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
                 ("later_index", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
 fn show ys T = print ys[0]
 fn relay xs arr 1 T = { let ys, _ = pair xs; show ys }
 fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("range", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
+fn show ys T = print ys[0]
+fn relay xs arr 1 T = { let ys, _ = pair xs; show ys[0..1] }
+fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("record_element", "bool", """type Item T = rec flag T
+fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0].flag
+fn relay x T = { let _, ys = pair (arr 1 (Item T)); show ys }
+fn main x Queue = { relay 1; relay true }"""),
+                ("cap_argument", "bool", """fn show xs arr 1 opt cap prog T = { let ys = arr 1 T; print ys[0] }
+fn main x Queue = { show (arr 1 opt cap prog int); show (arr 1 opt cap prog bool) }"""),
+                ("bound_element", "bool", """fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0]
+fn relay x T = { let _, ys = pair (arr 1 T); show ys }
+fn main x Queue = relay true"""),
+                ("bound_after_jump", "bool", """fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0]
+fn relay xs arr 1 T, x T = { let _, ys = pair (arr 1 T); show ys }
+fn main x Queue = relay (loop { }) true"""),
+                ("nested_array", "uint", """fn pair x T -> int, T = 0, x
+fn relay xs arr 1 arr 1 T, x T = { let _, y = pair x; print y }
+fn main x Queue = relay (arr 1 arr 1 byte) 1"""),
                 ("earlier_array", "uint", """fn pair x T -> int, T = 0, x
 fn relay xs arr 1 T, x T = { let _, y = pair x; print y }
 fn main x Queue = relay (arr 1 byte) 1""")):
@@ -417,6 +444,18 @@ fn main x Queue = relay (arr 1 byte) 1""")):
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("program_argument", """type Box A = rec value A
+fn show xs arr 1 Box (prog T) = { let ys = arr 1 T; print ys[0] }
+fn main = show (arr 1 (Box (prog bool)))"""),
+                ("record", """type Item T = rec flag T
+fn pair x Item T -> Item T, int = x, 0
+fn show x T = print x.flag
+fn relay x Item T = { let y, _ = pair x; show y }
+fn main x Item bool = relay x"""),
+                ("constructed", """type Item T = rec flag T
+fn show x T = print x.flag
+fn relay x T = show (Item { flag = x })
+fn main = relay true"""),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))
@@ -663,9 +702,64 @@ fn tick = helper (monotime ())
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main = f0 true\n")
         yield "shared_forward", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} (left x); f{i+1} (right x) }}\n" for i in range(24))
+        (tree / "probe.g").write_text("fn left xs arr 1 T -> arr 1 T = xs\nfn right xs arr 1 T -> arr 1 T = xs\n"
+                                      + forwarders + "fn f24 x T = print x[0]\nfn main = f0 (arr 1 bool)\n")
+        yield "shared_elements", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ let a, _ = {{ {{ x, arr 1 prog0 }}, 0 }}; "
+                             f"let b, _ = {{ {{ x, arr 1 prog0 }}, 0 }}; f{i+1} a; f{i+1} b }}\n" for i in range(16))
+        (tree / "probe.g").write_text(forwarders + "fn f16 x T = { }\nfn main = f0 true\n")
+        yield "shared_programs", "probe.main", freeze(tree, "probe.main")
+        for element in ("opt bool", "prog int", "opt cap Memory"):
+            source = "".join(f"fn f{i} x T = {{ if true then {{ let a, _ = {{ {{ x, arr 1 {element} }}, 0 }}; f{i+1} a }} "
+                             f"else {{ let b, _ = {{ {{ x, arr 1 {element} }}, 0 }}; f{i+1} b }} }}\n" for i in range(16))
+            (tree / "probe.g").write_text(source + "fn f16 x T = { let _, a = x; print a.len }\nfn main = f0 true\n")
+            yield "shared_" + element, "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ let a = Box {{ Wrap {{ Item {{ x }} }} }}; let b = Box {{ Wrap {{ Item {{ x }} }} }}; "
+                             f"f{i+1} a.mid.child; f{i+1} b.mid.child }}\n" for i in range(16))
+        for label, body in (("unused", "{ }"), ("read", "print x" + ".flag" * 16)):
+            (tree / "probe.g").write_text("type Item T = rec flag T\ntype Wrap T = rec child Item T\ntype Box T = rec mid Wrap T\n"
+                                          + forwarders + f"fn f16 x T = {body}\nfn main = f0 true\n")
+            yield "shared_child_" + label, "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} (Item {{ x }}); f{i+1} (Item {{ flag = x }}) }}\n"
+                             for i in range(16))
+        (tree / "probe.g").write_text("type Item T = rec flag T\n" + forwarders
+                                      + "fn f16 x T = print x" + ".flag" * 16 + "\nfn main = f0 true\n")
+        yield "shared_constructions", "probe.main", freeze(tree, "probe.main")
+        for label, definitions, left, right, end in (
+                ("strings", 'fn left x T -> T, str = x, ""\nfn right x U -> U, str = x, ""',
+                 "left", "right", "{ let _, y = x; print y }"),
+                ("results", "fn pair x T -> T, int = x, 0", "pair", "pair", "{ let _, y = x; print y }"),
+                ("records", "type Item T = rec flag T\nfn left x T -> Item T = Item { x }\n"
+                            "fn right x U -> Item U = Item { x }", "left", "right", "print x" + ".flag" * 16)):
+            forwarders = "".join(f"fn f{i} x T = {{ f{i+1} ({left} x); f{i+1} ({right} x) }}\n" for i in range(16))
+            (tree / "probe.g").write_text(definitions + "\n" + forwarders + f"fn f16 x T = {end}\nfn main = f0 true\n")
+            yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        # A terminal value cannot distinguish two paths by syntax alone.
+        for label, left, right in (("digest", "sourceof draft", "binary PIN"),
+                                   ("program", "prog draft", "prog second"),
+                                   ("typed_program", "prog first", "prog other")):
+            forwarders = "".join(f"fn f{i} x T = {{ let a, _ = {{ {{ x, {left}, true }}, 0 }}; "
+                                 f"let b, _ = {{ {{ x, {right}, true }}, 0 }}; f{i+1} a; f{i+1} b }}\n" for i in range(16))
+            (tree / "probe.g").write_text('const PIN str = "' + "1" * 64 + '"\nfn draft = { }\nfn second = { }\n'
+                                          "fn first x bool = { }\nfn other x bool = { }\n" + forwarders
+                                          + "fn f16 x T = { let _, _, y = x; print y }\nfn main = f0 true\n")
+            yield "shared_terminal_" + label, "probe.main", freeze(tree, "probe.main")
+        # Sharing a subtuple does not change its type. Selecting a
+        # concrete field drops the other fields' type arguments.
+        forwarders = "".join(f"fn f{i} x T = {{ let z, _ = {{ {{ true, true }}, 0 }}; let w, _ = {{ {{ true, true }}, 0 }}; "
+                             f"let a, _ = {{ {{ x, z, z }}, 0 }}; let b, _ = {{ {{ x, z, w }}, 0 }}; f{i+1} a; f{i+1} b }}\n"
+                             for i in range(16))
+        (tree / "probe.g").write_text(forwarders + "fn f16 x T = { let _, y, _ = x; let v, _ = y; print v }\nfn main = f0 true\n")
+        yield "shared_subtuple", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ let a = Wrap {{ Fixed {{ true }}, x }}; let b = Wrap {{ Fixed {{ true }}, Item {{ x }} }}; "
+                             f"f{i+1} a.fixed; f{i+1} b.fixed }}\n" for i in range(16))
+        (tree / "probe.g").write_text("type Fixed = rec flag bool\ntype Item T = rec val T\ntype Wrap T = rec fixed Fixed, value T\n"
+                                      + forwarders + "fn f16 x T = print x.flag\nfn main = f0 true\n")
+        yield "shared_fixed", "probe.main", freeze(tree, "probe.main")
         # Distinct syntax sites forward the same application on both sides.
         # Concrete fields replace the enclosing argument in either branch.
         for label, left, right, value in (
@@ -999,6 +1093,15 @@ def bad_bindings(peer):
 
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    keep = b"\x01fn keep xs arr 1 T -> arr 1 T = xs\n"
+    wrapper = group(member(b"keep", keep))
+    again = b"\x01fn again x T = @again (@keep x)\n"
+    cycle = group(member(b"again", again, (b"again", bytes(32)), (b"keep", digest(wrapper))))
+    main = b"\x01fn main = @again (arr 1 bool)\n"
+    root = group(member(b"main", main, (b"again", digest(cycle))))
+    packet = lex.unit(root, main, cycle, again, wrapper, keep)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
 
     # All builtin signatures are checked before checking calls.
     clock = b"\x01type MonoTime = int\n"

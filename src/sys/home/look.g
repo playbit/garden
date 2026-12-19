@@ -226,7 +226,7 @@ fn sourcehash hex str -> buffer 64 byte = std.base58.encode (unhex hex)
 -- A pasted base58 hash as the 64 hex digits the source service accepts.
 -- Each leading zero byte must have its own leading '1'.
 fn parsehash text str -> opt buffer 64 byte = {
-  let bytes = try std.base58.decode32 text
+  let bytes = if let value = std.base58.decode32 text then value else return None
   let digits = "0123456789abcdef"
   var hex = buffer 64 byte
   for b in bytes {
