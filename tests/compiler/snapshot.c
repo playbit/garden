@@ -129,7 +129,9 @@ static void instances(struct checker* ck, const struct hasher* h) {
     putchar(0);
 }
 
-static int pack(struct graph* g, const char* name, int calls, int hashes) {
+enum mode { PACK, INSTANCES, HASHES, REQUIREMENTS };
+
+static int pack(struct graph* g, const char* name, enum mode mode) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
         return 1;
@@ -141,7 +143,27 @@ static int pack(struct graph* g, const char* name, int calls, int hashes) {
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
         return graph_end(g, 1);
-    if (calls) {
+    if (mode == REQUIREMENTS) {
+        struct checker* ck = g->ck;
+        _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
+        uint32_t* targets = (void*)g->passes;
+        uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
+        if (count > DEFS_MAX || fwrite(&count, sizeof count, 1, stdout) != 1
+            || fwrite(ck->program_hash[ck->root], 1, 32, stdout) != 32)
+            return graph_end(g, 1);
+        for (uint32_t i = 0; i < count; i++) {
+            char     full[DEF_STR_MAX];
+            uint32_t d = targets[i];
+            putchar(ck->defs[d].binary ? 'B' : 'P');
+            if (fwrite(ck->program_hash[d], 1, 32, stdout) != 32 || puts(def_str(ck, d, full)) < 0)
+                return graph_end(g, 1);
+        }
+    } else if (mode == INSTANCES || mode == HASHES) {
+        int hashes = mode == HASHES;
+        /* With named children the executable check has already dropped
+         * their instances. Use the saved program hashes instead. */
+        if (hashes && g->ck->executable)
+            return graph_end(g, 1);
         struct hasher* h = (void*)g->passes;
         uint8_t        code[SHA256_SIZE];
         if (hashes
@@ -171,8 +193,14 @@ static int pack(struct graph* g, const char* name, int calls, int hashes) {
 }
 
 int main(int argc, char** argv) {
-    int hashes = argc == 4 && !strcmp(argv[3], "--hashes");
-    if (!hashes && argc != 3 && (argc != 4 || strcmp(argv[3], "--instances")))
+    enum mode mode = PACK;
+    if (argc == 4 && !strcmp(argv[3], "--hashes"))
+        mode = HASHES;
+    else if (argc == 4 && !strcmp(argv[3], "--instances"))
+        mode = INSTANCES;
+    else if (argc == 4 && !strcmp(argv[3], "--requirements"))
+        mode = REQUIREMENTS;
+    else if (argc != 3)
         return 2;
     static struct kv    store;
     static struct graph g;
@@ -182,9 +210,8 @@ int main(int argc, char** argv) {
     if (!work || !blocks || kv_open(&store, blocks, 1, 64, 1, 0))
         return 2;
     graph_attach(&g, &store, work, 1, &out, &err);
-    int status =
-        graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
-        || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2], argc == 4, hashes);
+    int status = graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
+              || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2], mode);
     free(blocks);
     free(work);
     return status || fclose(stdout);

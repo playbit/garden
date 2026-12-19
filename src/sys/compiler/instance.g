@@ -647,9 +647,29 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
   value
 }
 
+-- A program reference selects a hash dependency without making
+-- an ordinary call. A direct call can use the same instance.
+fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int -> u32 = {
+  if s.definitions[member].mark != 0 then return s.definitions[member].mark
+  let decl = tree.nodes[int tree.definitions[member].node]
+  if decl.kind != parse.Function || decl.c == 0 then {
+    types.fail t "prog needs a function"
+    return 0
+  }
+  let sig = types.declared t tree decl
+  if t.error.len != 0 then return 0
+  if t.items[int sig].variable then {
+    types.fail t "generic program"
+    return 0
+  }
+  let id = require q t { member = u32 member, signature = sig }
+  s.definitions[member].mark = id
+  id
+}
+
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
-fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
@@ -678,8 +698,13 @@ fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, wo
       types.fail t "binary needs a named string constant"
       return 0
     }
-    let _ = string_type t tree decl
-    if let _ = reach.pin (types.spelling tree tree.nodes[int decl.b]) then s.definitions[index].mark = u32 resolve.BINARY else types.fail t "invalid binary digest"
+    if s.definitions[index].mark == 0 then {
+      let _ = string_type t tree decl
+      if let pin = reach.pin (types.spelling tree tree.nodes[int decl.b]) then {
+        push pins pin
+        s.definitions[index].mark = u32 pins.len
+      } else types.fail t "invalid binary digest"
+    }
   } else if decl.kind != parse.Type && (decl.kind != parse.Function || decl.c == 0) then {
     types.fail t "sourceof needs a function or type"
     return 0
@@ -693,7 +718,7 @@ fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, wo
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
-fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call = {
+fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   var targets = buffer types.Kind
   var top = 0
   var locals = arr 4096 u32
@@ -779,7 +804,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
           if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "binary" || lex.same word "sourceof") then {
-            value = operand s t tree word n.b
+            value = operand pins s t tree word n.b
+            if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
+              let member = fold.declaration tree tree.nodes[int n.b]
+              calls[int frame.node] = program q t tree s member
+            }
           } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
@@ -1040,7 +1069,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 
 -- Drain each declaration's calls before starting the next body.
 -- Discovery order selects the final instance after name erasure.
-fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, index int -> bool = {
+fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, calls ref buffer u32, pins ref buffer arr 32 byte, index int -> bool = {
   while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
@@ -1049,7 +1078,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     let n = tree.nodes[int d.node]
     if n.kind == parse.Global && n.b != 0 then {
       var initial = buffer Call
-      body q t tree { member = member } b s initial
+      body q t tree { member = member } b s initial calls pins
       continue
     }
     if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
@@ -1065,13 +1094,21 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
   index < q.functions.len && t.error.len == 0
 }
 
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   var i = 0
-  while pending q t tree b s i {
+  var cursor = 0
+  while t.error.len == 0 {
+    if !pending q t tree b s calls pins i then {
+      if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
+      let d = s.definitions[cursor]
+      if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then { let _ = program q t tree s cursor }
+      cursor = cursor + 1
+      continue
+    }
     let f = q.functions[i]
     q.functions[i].first = sites.len
-    body q t tree f b s sites
+    body q t tree f b s sites calls pins
     q.functions[i].end = sites.len
     i = i + 1
   }

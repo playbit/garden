@@ -957,6 +957,24 @@ def bad_bindings(peer):
                                     (b"probe.warm", digest(warm_group))))
                 pack = lex.unit(root, main, queue_group, queue, warm_group, warm, job_group, job, *objects)
                 test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+            # The complete program warms N0 before checking Cold. The
+            # executable skips child's body and reaches depth 65.
+            parts = list(objects)
+            targets = {b"N0": objects[0], b"N63": dep}
+            for name, text, refs in (
+                    (b"Cold", b"type Cold = arr @probe.N63 byte", (b"N63",)),
+                    (b"warm", b"fn warm x arr @probe.N0 byte = { }", (b"N0",)),
+                    (b"child", b"fn child = { let _ = prog @probe.warm }", (b"warm",)),
+                    (b"cold", b"fn cold x @probe.Cold = { }", (b"Cold",)),
+                    (b"helper", b"fn helper = { let _ = prog @probe.cold }", (b"cold",)),
+                    (b"main", b"fn main = {\n  let _ = prog @probe.child\n  @probe.helper ()\n}", (b"child", b"helper"))):
+                source = b"\x01" + text + b"\n"
+                edges = [(b"probe." + ref, digest(targets[ref])) for ref in refs]
+                targets[name] = group(member(b"probe." + name, source, *edges))
+                parts.extend((targets[name], source))
+            root = targets[b"main"]
+            test.exchange(peer, struct.pack("<I", 0xfffffffa) + digest(root) + lex.unit(*parts[-2:], *parts[:-2]), 0, reason)
         if count == 63 and scalar == b"int":
             decl = b"\x01type Box = rec data arr @" + key + b" byte\n"
             dep = group(member(b"probe.Box", decl, (key, digest(dep))))
@@ -1376,6 +1394,108 @@ def bad_bindings(peer):
         reject("disconnected source group", selector, pair, a, b)
 
 
+def requirements(peer):
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+
+        def compare_rows(label, source, kinds):
+            (tree / "probe.g").write_text(source + "\n")
+            data = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--requirements"])
+            count, = struct.unpack_from("<I", data)
+            end = 36
+            rows = []
+            for _ in range(count):
+                stop = data.index(b"\n", end + 33)
+                rows.append((data[end:end+1], data[end+1:end+33], data[end+33:stop]))
+                end = stop + 1
+            root, pack, _, _ = unpack(data[end:])
+            actual = test.exchange(peer, struct.pack("<I", 0xfffffffa) + root + pack, 1 << 20)
+            assert actual == data[4:end], (label, actual.hex(), data[4:end].hex())
+            assert sorted(r[0] for r in rows) == sorted(k.encode() for k in kinds)
+            print(label, count, "direct requirements")
+            return actual[:32], rows
+
+        first, rows = compare_rows("prog_comment", """-- first
+fn child = { }
+fn main = { let _ = prog child }""", "P")
+        second, more = compare_rows("prog_edit", """-- changed
+fn child = { }
+fn main = { let _ = prog child }""", "P")
+        assert first == second and rows == more
+        pin = rows[0][1].hex()
+        changed, _ = compare_rows("prog_body", """fn child = { let _ = true }
+fn main = { let _ = prog child }""", "P")
+        assert first != changed
+        chain = "const N0 int = 1\n" + "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+        for kind in ("arr", "buffer"):
+            compare_rows("prog_nested_" + kind, chain + f"""fn leaf x {kind} N63 byte = {{ }}
+fn child = {{ let _ = prog leaf }}
+fn main = {{ let _ = prog child }}""", "P")
+        compare_rows("prog_direct_signature", chain + """type Job = rec data arr N0 byte
+type Big = rec data arr N63 byte
+fn entry x prog Job = { }
+fn get -> prog prog Job = prog entry
+fn warm x prog Big = { }
+fn child = { let _ = get (); let _ = prog warm }
+fn main = { let _ = prog child }""", "P")
+        compare_rows("prog_deferred_order", chain + """type Job = rec data arr N0 byte
+type Big = rec data arr N63 byte
+type Warm = prog Job
+type Cold = prog Big
+fn a x Cold = { }
+fn z x Warm = { }
+fn main = { let _ = prog z; let _ = prog a }""", "PP")
+        compare_rows("prog_deferred_boot", chain + """type Job = rec data arr N63 byte
+type Queue = prog Job
+fn warm x arr N0 byte = { }
+fn later = { let _ = prog warm }
+fn next = { let _ = prog later }
+fn child x Queue = { let _ = prog next }
+fn middle = { let _ = prog child }
+fn main = { let _ = prog middle }""", "P")
+        compare_rows("prog_received", "fn main x cap prog byte = { }", "")
+        compare_rows("prog_helper", """fn child x byte = { }
+fn helper x T = { let _ = prog child }
+fn main = { helper true; helper 1 }""", "P")
+        compare_rows("prog_alias_cycle", """type Count = int
+fn save x T = { let _ = prog child }
+fn wrap x T = save x
+fn child = save 1
+fn main x Count = { wrap x; let _ = prog child }""", "P")
+        compare_rows("prog_self", "fn main = { let _ = prog main }", "P")
+        compare_rows("prog_cycle", """fn child = { let _ = prog main }
+fn main = { let _ = prog child }""", "P")
+        compare_rows("prog_separate", """fn leaf = { }
+fn child = { let _ = prog leaf }
+fn main = { let _ = prog child }""", "P")
+        compare_rows("prog_called", """fn leaf = { }
+fn child = { let _ = prog leaf }
+fn main = { let _ = prog child; child () }""", "PP")
+        compare_rows("binary", f'''const PIN str = "{pin}"
+fn main = {{ let _ = binary PIN }}''', "B")
+        compare_rows("binary_separate", f'''const PIN str = "{pin}"
+fn child = {{ let _ = binary PIN }}
+fn main = {{ let _ = prog child }}''', "P")
+        compare_rows("binary_called", f'''const PIN str = "{pin}"
+fn child = {{ let _ = binary PIN }}
+fn main = {{ let _ = prog child; child () }}''', "PB")
+        compare_rows("prog_order", '''fn z = { }
+fn a = { }
+fn b = { }
+fn main = { let _ = prog z; let _ = prog b; let _ = prog a }''', "PPP")
+        (tree / "a.g").write_text("fn child = { }\n")
+        (tree / "b.g").write_text("fn child = { }\n")
+        _, both = compare_rows("prog_and_pin", f'''const SECOND str = "{pin}"
+const FIRST str = "{pin}"
+fn main = {{
+    let _ = binary SECOND
+    let _ = prog b.child
+    let _ = prog a.child
+    let _ = binary FIRST
+}}''', "PB")
+        assert both[0][1] == both[1][1] == bytes.fromhex(pin)
+
+
 def instances(peer):
     from itertools import product
     calls = "; ".join("wrap " + " ".join(row) for row in product(("x", "1"), repeat=6))
@@ -1734,6 +1854,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 
 
 def check(peer, cases):
+    requirements(peer)
     instances(peer)
     bad_bindings(peer)
     namespace_limits(peer)
