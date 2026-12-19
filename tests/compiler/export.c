@@ -2059,10 +2059,7 @@ static bool prelude_print(struct writer* w, const struct node* e) {
 /* The root number is local to the transaction. Only the 16-byte id
  * lives in the field, and only its child stores the payload bytes. */
 static uint32_t owner(struct writer* w, uint32_t n) {
-    const struct node* nodes = w->ck->u->nodes;
-    while (nodes[n].kind == N_FIELD || nodes[n].kind == N_INDEX)
-        n = nodes[n].a;
-    return global_id(w, nodes[n].tok);
+    return global_id(w, w->ck->u->nodes[place_root(w->st, n)].tok);
 }
 
 static bool child(struct writer* w, const struct node* e, uint32_t op, enum kind result) {

@@ -426,8 +426,9 @@ static void consume(struct stacks* st, uint32_t b, int dropped) {
 }
 
 /* The innermost name of a place: x of x.f[i]; 0 when there is none. */
-static uint32_t place_root(const struct stacks* st, uint32_t n) {
-    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+uint32_t place_root(const struct stacks* st, uint32_t n) {
+    /* Postfix fields and indices need no nested parser invocation. */
+    for (uint32_t depth = 0; depth < st->ck->u->node_count; depth++) {
         const struct node* e = at(st, n);
         if (e->kind == N_NAME) {
             return n;
