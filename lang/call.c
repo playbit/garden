@@ -478,6 +478,10 @@ static uint32_t call_fn(
 /* A call through a fn-typed parameter: the block bound to it in this
  * instance is what runs, so the edge goes to the block. */
 static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32_t name) {
+    if (ck->scope[b].kind == B_PARAM && !ck->scope[b].node) {
+        check_error(ck, 15, "Escape", "a function-typed value has no block to call");
+        return TY_ERR;
+    }
     uint32_t sig = ck->scope[b].type;
     uint32_t none[FN_VARS_MAX] = { 0 };
     check_args(ck, args, sig, none, NULL, NULL, name, 0);

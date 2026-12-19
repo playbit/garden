@@ -2706,12 +2706,13 @@ static void walk_call_block(
     tuple_operands(st, args, list, NULL, 1);
     uint32_t na = walk_args(st, args, list, xa, 0, held);
     call_shrinks(st, args, list, xa, na, 0, held);
-    /* the block this instance was given for b, the k-th fn-typed parameter */
+    /* the block this instance was given for b, the k-th declared block parameter */
     uint32_t k = 0;
     for (uint32_t p = 1; p < b; p++) {
         k += st->binds[p].kind == WB_BLOCK;
     }
-    uint32_t block = k < FN_BLOCKS_MAX ? st->ck->gnodes[st->inst].blocks[k] : 0;
+    const struct gnode* gn = &st->ck->gnodes[st->inst];
+    uint32_t block = st->binds[b].kind == WB_BLOCK && k < gn->nblocks ? gn->blocks[k] : 0;
     place_call(st, n, st->ck->gnodes[block].def, args);
     if (block != 0 && st->co->suspends[block]) {
         wait_check(st, list, xa, na);
@@ -4719,7 +4720,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     for (uint32_t p = fn->a; p != 0; p = at(st, p)->next, l = ty(st, l)->b, k++) {
         uint32_t t = type_subst(ck, ty(st, l)->a, gn->bindings);
         uint8_t  kind =
-            ty(st, t)->kind == TY_FN ? WB_BLOCK
+            ty(st, ty(st, l)->a)->kind == TY_FN ? WB_BLOCK
             : is_ref_type(st, t)
                 ? WB_PARAM_REF
                 : WB_PARAM_VAL;

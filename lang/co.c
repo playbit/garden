@@ -88,45 +88,15 @@ static void walk_go(struct co* co, uint32_t n) {
     }
 }
 
-/* The block bound to the fn-typed parameter named tok of the instance being
- * walked, or 0: a call through such a parameter runs that block. */
-static uint32_t param_block(struct co* co, uint32_t tok) {
-    struct checker* ck = co->ck;
-    if (ck->u->toks[tok].qual) {
-        return 0; /* scene.put: never a parameter */
-    }
-    const struct gnode* gn = &ck->gnodes[co->inst];
-    const struct node*  fn = at(co, ck->defs[gn->def].node);
-    uint32_t            sig = ck->defs[gn->def].type;
-    uint32_t            l = sig != TY_ERR ? ty(co, sig)->a : 0;
-    uint32_t            k = 0;
-    for (uint32_t p = fn->a; p != 0 && l != 0; p = at(co, p)->next, l = ty(co, l)->b) {
-        if (ty(co, ty(co, l)->a)->kind != TY_FN) {
-            continue;
-        }
-        if (tok_eq(ck, at(co, p)->tok, tok)) {
-            return gn->blocks[k];
-        }
-        k++;
-    }
-    return 0;
-}
-
 static void walk_call(struct co* co, uint32_t n) {
     struct checker*    ck = co->ck;
     const struct node* e = at(co, n);
-    uint32_t           tok = at(co, e->a)->tok;
     walk_args(co, e->b);
     uint32_t g = ck->ninst[n];
     if (g != 0 && co->gnode == 0 && co->called[g] == 0) {
         co->called[g] = ck->def; /* a global's initializer: globals_calls */
     }
-    if (g != 0 || tok_kind(co, tok) == T_UPPER || param_block(co, tok) != 0
-        || names_lookup(ck, tok) != 0)
-    {
-        return; /* a function of the program, Some, a block, or a type */
-    }
-    uint32_t s = sys_lookup(tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
+    uint32_t s = builtin_of(ck, n);
     if (s == 0) {
         return;
     }
@@ -281,7 +251,6 @@ static void co_walk_instance(struct co* co, uint32_t g) {
     }
     ck->def = d;
     ck->stmt = 1;
-    co->inst = g;
     co->gnode = g;
     if (at(co, fn->c)->kind == N_BLOCK && at(co, fn->c)->a == 0) {
         walk_stmts(co, fn->c, 1);
@@ -305,7 +274,6 @@ static void walk_globals(struct co* co) {
         }
         ck->def = d;
         ck->stmt = 1;
-        co->inst = 0;
         co->gnode = 0;
         co->direct[0] = 0;
         xwalk(co, at(co, def->node)->b);
