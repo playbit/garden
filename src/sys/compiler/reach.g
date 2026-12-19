@@ -7,6 +7,7 @@ type Seen = rec
   previous u32
 
 type Argument = rec node u32, level int
+type Comparison = rec left Argument, right Argument
 
 -- A type letter is a one-based parameter slot. Resolve it at
 -- the application that supplied it. A construction instead infers
@@ -30,10 +31,20 @@ fn follow p ref parse.Parser, r ref resolve.Scope, path slice u32, cursor Argume
   pos
 }
 
+-- A type like Trio T T T can expand the same subtree three
+-- times per level. Compare each pair of argument lists once.
+fn compare work ref buffer Comparison, a u32, i int, b u32, j int = {
+  if a == 0 && b == 0 then return
+  for pair in work {
+    if pair.left.node == a && pair.left.level == i && pair.right.node == b && pair.right.level == j then return
+  }
+  push work Comparison { Argument { a, i }, Argument { b, j } }
+}
+
 -- A diamond of generic calls can reorder or replace earlier
 -- arguments. Compare the arguments still used by the terminal
--- type. Visit the siblings at their original level before following
--- a letter into its enclosing application.
+-- type. Siblings stay at their original level even when a
+-- letter leads into an enclosing application.
 fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, left slice u32, right slice u32 -> bool = {
   if left.len == 0 || right.len == 0 then return left.len == right.len
   if left[0] != right[0] && (p.nodes[int left[0]].kind == parse.Construct || p.nodes[int right[0]].kind == parse.Construct) then return false
@@ -43,34 +54,26 @@ fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, lef
   let b = resolve.application p p.nodes[int y]
   if a.kind != parse.NamedType || b.kind != parse.NamedType then return x == y
   if r.refs[int a.token] == 0 || r.refs[int a.token] != r.refs[int b.token] then return false
-  var lhs = arr 129 Argument
-  var rhs = arr 129 Argument
-  lhs[0] = Argument { a.b, left.len - 1 }
-  rhs[0] = Argument { b.b, right.len - 1 }
-  var top = 1
-  while top != 0 {
-    top = top - 1
-    let l = lhs[top]
-    let h = rhs[top]
-    if l.node == 0 || h.node == 0 then {
-      if l.node != h.node then return false
-      continue
+  var work = buffer Comparison
+  compare work a.b (left.len - 1) b.b (right.len - 1)
+  var i = 0
+  while i < work.len {
+    var pair = work[i]
+    i = i + 1
+    while pair.left.node != 0 && pair.right.node != 0 {
+      let first = follow p r left pair.left
+      let second = follow p r right pair.right
+      if first.node == 0 || second.node == 0 then return false
+      let u = p.nodes[int first.node]
+      let v = p.nodes[int second.node]
+      if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
+      if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
+      compare work u.a first.level v.a second.level
+      compare work u.b first.level v.b second.level
+      pair.left.node = p.nodes[int pair.left.node].next
+      pair.right.node = p.nodes[int pair.right.node].next
     }
-    let first = follow p r left l
-    let second = follow p r right h
-    if first.node == 0 || second.node == 0 then return false
-    let u = p.nodes[int first.node]
-    let v = p.nodes[int second.node]
-    if u.kind != v.kind || r.refs[int u.token] != r.refs[int v.token] then return false
-    if !lex.same (parse.spelling input (int u.token)) (parse.spelling input (int v.token)) then return false
-    if top + 3 > lhs.len then return false
-    lhs[top] = Argument { p.nodes[int l.node].next, l.level }
-    rhs[top] = Argument { p.nodes[int h.node].next, h.level }
-    lhs[top + 1] = Argument { u.b, first.level }
-    rhs[top + 1] = Argument { v.b, second.level }
-    lhs[top + 2] = Argument { u.a, first.level }
-    rhs[top + 2] = Argument { v.a, second.level }
-    top = top + 3
+    if pair.left.node != pair.right.node then return false
   }
   true
 }
