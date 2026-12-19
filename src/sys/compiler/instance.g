@@ -2142,10 +2142,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
+          if !frame.read || !access.range then lend t frame.param value access
           for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
-          if !frame.read || !access.range then lend t frame.param value access
           access = Access { }
         } else {
           lend t 0 value access

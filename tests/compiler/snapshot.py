@@ -1702,6 +1702,8 @@ def bad_bindings(peer):
             (b'fn main = {\n  var xs = buffer int\n  push xs\n}', "wrong number of arguments"),
             (b'fn main = {\n  var xs = buffer int\n  trim xs 1\n}', "wrong number of arguments"),
             (b'fn main src slice arr 2 byte = {\n  var xs = buffer view byte\n  push xs src[0]\n}', "cannot write through a slice"),
+            (b'fn main src slice arr 2 byte = {\n  var xs = buffer view byte\n  push xs {\n'
+             b'    let unused = 1\n    src[0]\n  }\n}', "cannot write through a slice"),
             (b'fn main = drop 1', "drop needs a handle"),
             (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
             (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
