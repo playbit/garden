@@ -193,10 +193,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
 
 -- Resolve the three C entry points by name. Their two parameters are
 -- the only borrowed values in this leaf subset. No imports or calls.
-fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, dst view byte -> int, str = {
-  var page = arm64.Buffer { bytes = dst }
-  if !arm64.begin page target then return 0, "invalid runtime target"
-  var t = types.create tree.definitions.len
+fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, dst view byte -> int, str = {
   let octet = types.intern t types.Byte 0 0
   let readable = types.intern t types.Slice octet 0
   let writable = types.intern t types.View octet 0
@@ -205,7 +202,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
   for _ in tree.nodes { push inferred 0 }
   var graph = buffer instance.Vertex
   var q = instance.Queue { clock = instance.clock_type t tree b snapshot_data }
-  var f = Func { }
+  var entries = arr 3 u32
   var sites = buffer instance.Call
   var calls = buffer u32
   var pins = buffer arr 32 byte
@@ -227,14 +224,21 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
     instance.body q graph t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
     if t.error.len != 0 then return 0, "invalid runtime body"
     if q.functions.len != 0 then return 0, "runtime needs a leaf"
+    entries[entry - 1] = tree.definitions[int member].node
+  }
+  instance.constants q graph t tree b snapshot_data sites calls pins
+  if t.error.len != 0 then return 0, "invalid runtime constant"
+  var page = arm64.Buffer { bytes = dst }
+  if !arm64.begin page target then return 0, "invalid runtime target"
+  var f = Func { }
+  for entry in 1..4 {
+    let decl = tree.nodes[int entries[entry - 1]]
     let why = lower f tree t inferred[0..inferred.len] decl entry
     if why.len != 0 then return 0, why
     let err = optimize f 3
     if err.len != 0 then return 0, err
     if !arm64.emit page f true then return 0, "runtime encoding failed"
   }
-  instance.constants q graph t tree b snapshot_data sites calls pins
-  if t.error.len != 0 then return 0, "invalid runtime constant"
   if !linker.runtime target dst[0..page.size] then return 0, "invalid standalone runtime"
   return page.size, ""
 }
