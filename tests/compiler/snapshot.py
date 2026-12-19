@@ -1381,7 +1381,22 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, target, printer, binding, device)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024, error)
 
+    device = b"\x01fn identity -> arr 16 byte\n"
+    binding = group(member(b"std.instance.identity", device))
+    printer = b"\x01fn printbool x T = { let _ = @std.instance.identity () }\n"
+    target = group(member(b"printbool", printer, (b"std.instance.identity", digest(binding))))
+    main = b'\x01fn main = print "literal"\n'
+    root = group(member(b"main", main, (b"printbool", digest(target))))
+    packet = lex.unit(root, main, target, printer, binding, device)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024)
+
     for name, decl, call, reason in (
+            (b"std.display.present", b"fn present d cap Display, k int -> bool",
+             b'let _ = @std.display.present 0 0', "wrong builtin signature"),
+            (b"std.input.caret", b"fn caret d cap Input, x int -> bool",
+             b'let _ = @std.input.caret 0 0', "wrong builtin signature"),
+            (b"std.crypto.aes", b"fn aes keys str, data str -> arr 15 byte",
+             b'let _ = @std.crypto.aes "a" "b"', "wrong builtin signature"),
             (b"std.mailbox.post", b"fn post output wchan int, message int -> bool",
              b'let _ = @std.mailbox.post 1 2', "wrong builtin signature"),
             (b"std.mailbox.packets", b"fn packets port cap Mailbox -> wchan arr byte, rchan int",
@@ -2097,9 +2112,9 @@ def bad_bindings(peer):
             (b"x opt ref int = { if x then x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
             (b"x view byte = { x = 1 }", b" = {\n  var n = arr 1 byte\n  @take n\n}", "incompatible assignment"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
-            (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
-            (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
-            (b"x opt opt ref T = { }", b" x int = @take x", "incompatible argument"),
+            (b"x ref int = { }", b" x int = @take x", "immutable binding"),
+            (b"x opt ref T = { }", b" x int = @take x", "immutable binding"),
+            (b"x opt opt ref T = { }", b" x int = @take x", "immutable binding"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         helper = b"\x01fn take " + signature + b"\n"
@@ -2454,6 +2469,21 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Box", digest(group_box))))
         packet = lex.unit(entry, source, group_box, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    # A failed type match never borrows the field. A matched borrow
+    # checks writability before the field's deprecation.
+    for name, declaration, cap, tail, result in (
+            (b"std.input.write", b"fn write d ref cap Input, bytes str -> int", b"Input", b' "event"', b"_"),
+            (b"std.clipboard.device.open", b"fn open d ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte",
+             b"Clipboard", b"", b"_, _")):
+        device = b"\x01" + declaration + b"\n"
+        binding = group(member(name, device))
+        for ty, reason in ((b"int", "incompatible argument"), (b"cap " + cap, "immutable binding")):
+            record = b"\x01type Bag = rec old " + ty + b" deprecated\n"
+            bag = group(member(b"Bag", record))
+            source = b"\x01fn main b @Bag = { let " + result + b" = @" + name + b" b.old" + tail + b" }\n"
+            entry = group(member(b"main", source, (b"Bag", digest(bag)), (name, digest(binding))))
+            packet = lex.unit(entry, source, bag, record, binding, device)
+            test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     user = b"\x01type User = rec age int deprecated\n"
     person = group(member(b"User", user))
     for param in (b"ref int", b"ref T", b"opt ref T"):
@@ -2777,8 +2807,9 @@ def instances(peer):
         (tree / "sys").mkdir()
         (tree / "std").mkdir()
         (tree / "std.g").write_text("fn blit dst view byte, src str\n")
-        for device in ("mailbox", "input", "display", "atomic"):
+        for device in ("mailbox", "input", "display", "atomic", "clipboard/device", "crypto"):
             path = Path("std", device + ".g")
+            (tree / path).parent.mkdir(exist_ok=True)
             (tree / path).write_bytes((Path("src") / path).read_bytes())
         runtime = """fn main data arr 31 byte = {
   var dst = data
@@ -2953,6 +2984,28 @@ fn main m cap Mailbox = {
 }"""),
                 ("device_letter", """fn pair x T, m cap Mailbox -> wchan T, rchan T = std.mailbox.split T m
 fn main m cap Mailbox = { let _, _ = pair 1 m }"""),
+                ("device_frames", """fn main d cap Display = {
+  if let pixels = std.display.map d 0 then pixels[0] = 0
+  let _ = std.display.present d 0
+}"""),
+                ("device_input", """fn main input cap Input = {
+  var device = input
+  assert std.input.caret device 1 2 0.1 0.2 0.3 0.4
+  let _ = std.input.write device "event"
+}"""),
+                ("device_clipboard", """fn main clipboard cap Clipboard = {
+  var device = clipboard
+  let tx, rx = std.clipboard.device.open device
+  assert tx
+  assert rx
+}"""),
+                ("device_crypto", """fn main = {
+  let key = arr 176 byte
+  let data = arr 16 byte
+  let bytes = std.crypto.aes key data
+  let words = std.crypto.ghashmul 0 1 2 3
+  assert bytes.len == 16 && words.len == 2
+}"""),
                 ("device_info", """type Mode = rec width u32, height u32
 fn take x T = { }
 fn main d cap Display = take (std.display.info Mode d)"""),
@@ -4101,6 +4154,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
                                      "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
+                                     "device_frames", "device_input", "device_clipboard", "device_crypto",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",

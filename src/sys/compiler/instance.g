@@ -400,11 +400,13 @@ fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access A
   }
   let formal = outer t target
   if formal.kind == types.Ref && value.kind != types.Ref then {
+    if !access.place then return false
+    let borrowed = types.intern t types.Ref actual 0
+    if !unify t f (unnamed t target) borrowed then return false
+    if !access.writable then types.fail t (if access.readonly then "element is read-only" else "immutable binding")
     if access.deprecated then types.fail t "deprecated field"
     if access.made then types.fail t "field only set at construction"
-    if !access.writable then return false
-    let borrowed = types.intern t types.Ref actual 0
-    return unify t f (unnamed t target) borrowed
+    return true
   }
   let ok = if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
   if ok && (access.deprecated || access.readonly) then lend t (subst t f pattern) actual access
@@ -925,7 +927,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
-fn mailbox name str -> bool = name.len > 12 && lex.same name[0..12] "std.mailbox."
+fn belongs name str, namespace str -> bool = name.len > namespace.len && lex.same name[0..namespace.len] namespace
 
 -- Packet is the declaration in std.mailbox, even if another record
 -- has exactly the same fields. Check the name before using its type.
@@ -1098,8 +1100,6 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
-fn atomic name str -> bool = name.len > 11 && lex.same name[0..11] "std.atomic."
-
 -- The parser wraps every program target in prog. Only a named
 -- entry keeps the wrapper. Other operands already supply the value.
 fn program_head tree ref types.Source, target parse.Node -> u32 = {
@@ -1160,12 +1160,11 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.signature = types.declared t tree callee
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
+      if !supported_device name then types.fail t "expected a direct function call"
       frame.device = true
-      frame.atomic = atomic name
+      frame.atomic = belongs name "std.atomic."
       frame.explicit = resolve.typed_device name
-      if frame.explicit then {
-        let _ = typed_signature q t tree frame n name ordinals calls
-      } else if !frame.atomic && !lex.same name "std.blit" && !mailbox name then types.fail t "expected a direct function call"
+      if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
@@ -2090,7 +2089,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   if frame.callbacks then {
     let output = result t (unnamed t item.a)
     var returned = access
-    returned.writable = false
+    returned.place = false
     if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.fail t "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -2267,7 +2266,7 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     let target = ref stack[frame.mark - 1]
     let pattern = result t (unnamed t t.items[int target.param].a)
     var returned = access
-    returned.writable = false
+    returned.place = false
     if !argument t target.call pattern value returned then types.fail t "wrong return type"
     target.subject = subst t target.call pattern
   } else {
@@ -3002,7 +3001,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Construct => {
         if value != 0 then {
-          access.writable = false
+          access.place = false
           if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
             types.fail t "incompatible field"
             return
@@ -3248,15 +3247,25 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
   calls[decl] = u32 (index + 1)
 }
 
+-- A generic printer may refer to a declaration before this checker
+-- supports calling it. Validate the families we can call.
+fn supported_device name str -> bool = {
+  if lex.same name "std.blit" || lex.same name "std.clipboard.device.open" then return true
+  belongs name "std.atomic." || belongs name "std.mailbox." || belongs name "std.display." || belongs name "std.input." || belongs name "std.crypto."
+}
+
 -- Device declarations belong to the source closure even when their
 -- only caller is a generic printer that needs no instance.
 fn device_signature t ref types.Table, word str -> u32 = {
-  var args = buffer 2 u32
+  var args = buffer 7 u32
   var results = buffer 2 u32
   let letter = types.intern t types.Variable 0 0
+  let octet = types.intern t types.Byte 0 0
+  let bytes = types.intern t types.Slice octet 0
+  let integer = types.intern t types.Int 0 0
   if lex.same word "std.atomic.load" then {
-    push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
-    push args (types.intern t types.Int 0 0)
+    push args bytes
+    push args integer
     push results letter
   } else if lex.same word "std.mailbox.split" then {
     push args (types.intern t types.Cap (types.capability "Mailbox") 0)
@@ -3265,7 +3274,39 @@ fn device_signature t ref types.Table, word str -> u32 = {
   } else if lex.same word "std.display.info" then {
     push args (types.intern t types.Cap (types.capability "Display") 0)
     push results (types.intern t types.Optional letter 0)
-  } else push results (types.intern t types.Receive letter 0)
+  } else if lex.same word "std.input.events" || lex.same word "std.display.frames" then {
+    push results (types.intern t types.Receive letter 0)
+  } else if lex.same word "std.display.map" || lex.same word "std.display.present" then {
+    push args (types.intern t types.Cap (types.capability "Display") 0)
+    push args integer
+    let result = if lex.same word "std.display.map" then types.intern t types.View octet 0 else integer
+    push results (types.intern t types.Optional result 0)
+  } else if lex.same word "std.input.write" then {
+    push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Input") 0) 0)
+    push args bytes
+    push results integer
+  } else if lex.same word "std.input.caret" then {
+    push args (types.intern t types.Cap (types.capability "Input") 0)
+    for _ in 0..2 { push args (types.intern t types.U32 0 0) }
+    for _ in 0..4 { push args (types.intern t types.F32 0 0) }
+    push results (types.intern t types.Bool 0 0)
+  } else if lex.same word "std.clipboard.device.open" then {
+    push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Clipboard") 0) 0)
+    let payload = types.intern t types.Array octet 0
+    push results (types.intern t types.Optional (types.intern t types.Send payload 0) 0)
+    push results (types.intern t types.Optional (types.intern t types.Receive payload 0) 0)
+  } else if lex.same word "std.crypto.aes" then {
+    push args bytes
+    push args bytes
+    push results (types.intern t types.Fixed octet 16)
+  } else if lex.same word "std.crypto.ghashmul" then {
+    let wide = types.intern t types.U64 0 0
+    for _ in 0..4 { push args wide }
+    push results (types.intern t types.Fixed wide 2)
+  } else {
+    types.fail t "unknown builtin declaration"
+    return 0
+  }
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
@@ -3277,11 +3318,15 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let decl = tree.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
-    let typed = resolve.typed_device name
-    if !typed && !atomic name && !lex.same name "std.blit" && !mailbox name then continue
+    if !supported_device name then continue
     let sig = types.declared t tree decl
     if t.error.len != 0 then return
-    let expected = if typed then device_signature t name else if mailbox name then mailbox_signature t tree name[12..name.len] sig else system_signature t q.clock name
+    let explicit = resolve.typed_device name
+    let expected = if !explicit && belongs name "std.mailbox." then {
+      mailbox_signature t tree name[12..name.len] sig
+    } else if !explicit && belongs name "std.atomic." || lex.same name "std.blit" then {
+      system_signature t q.clock name
+    } else device_signature t name
     if sig != expected then {
       types.fail t "wrong builtin signature"
       return
