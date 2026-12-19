@@ -521,6 +521,10 @@ fn contextual = { print (same 1) }
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
+        # Following bindings can cross more conditionals than syntax can nest.
+        branches = "".join(f"  let a{i} = if true then a{i-1} else false\n" for i in range(1, 66))
+        (tree / "probe.g").write_text("fn main a0 bool = {\n" + branches + "  print a65\n}\n")
+        yield "branch_chain", "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main = f0 true\n")
         yield "shared_forward", "probe.main", freeze(tree, "probe.main")

@@ -178,7 +178,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.parameter = 0
   r.origin = 0
   var selectors = arr 64 u32
-  var alternatives = arr 64 u32
+  var alternatives = buffer u32
   var pending = 0
   var remaining = chain.len
   var params = u32 0
@@ -311,9 +311,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
       }
       parse.If | parse.IfLet => {
-        if n.c == 0 || pending == alternatives.len then return types.Invalid
+        if n.c == 0 then return types.Invalid
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
-        alternatives[pending] = if reverse then n.b else n.c
+        let other = if reverse then n.b else n.c
+        if pending == alternatives.len then push alternatives other else alternatives[pending] = other
         pending = pending + 1
         id = if reverse then n.c else n.b
       }
