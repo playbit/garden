@@ -2387,8 +2387,9 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
       } else {
         var initial = buffer Call
         body q t tree { member = member } b s initial calls pins None
-        if d.roles & resolve.LIVE != 0 then {
-          for edge in initial { q.functions[int edge.target - 1].live = true }
+        for edge in initial {
+          if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
+          if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
         }
       }
       continue

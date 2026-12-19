@@ -521,19 +521,15 @@ fn structural q ref instance.Queue, t ref types.Table = {
 
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
-fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, index int = {
+fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
   if decl.kind == parse.Global then {
-    if decl.b != 0 then {
-      types.fail t "global initializer in code hash"
-      return
-    }
     let d = tree.definitions[index]
     hash.put g 4
     token g tree.input.source[d.name..d.end]
     put_type g t (instance.field_type t tree decl 0)
-    hash.put g 0
+    expression g t tree calls printers globals decl.b
     hash.word g 0
     return
   }
@@ -587,7 +583,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
     hash.begin g id
     if id < FUNCTIONS then {
       boot.named g t tree t.items[int (id - NAMED)] fields[0..0]
-    } else if id >= globals then data g t tree (int (id - globals)) else {
+    } else if id >= globals then data g t tree slots printers[0..printers.len] globals (int (id - globals)) else {
       let f = q.functions[int (id - FUNCTIONS) - 1]
       for j in f.first..f.end {
         let edge = sites[j]
