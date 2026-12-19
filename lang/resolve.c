@@ -922,6 +922,8 @@ static void walk_list(struct resolver* rs, uint32_t n) {
  * holds to what a build refuses (lang/run.c run_tree). What is no
  * function is the checker's to refuse (lang/call.c check_prog). */
 static void prog_named(struct resolver* rs, uint32_t args) {
+    if (rs->source_operand)
+        return; /* like reach: a source reference never adds a program requirement */
     if (args == 0 || at(rs, args)->next != 0 || at(rs, args)->kind != N_NAME
         || rs->u->tok_local[at(rs, args)->tok] != 0)
     {
