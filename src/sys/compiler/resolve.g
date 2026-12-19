@@ -462,16 +462,20 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
         if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
-        if n.kind == parse.Call && (lex.same name "sourceof" || lex.same name "binary") then n.kind = parse.Blob else if n.kind == parse.Call && lex.same name "prog" then {
-          let member = declaration b s p input p.nodes[int n.b]
-          if member == 0 then return types.Invalid
-          let f = p.nodes[int s.definitions[int member - 1].node]
-          if f.kind != parse.Function then return types.Invalid
-          if f.a == 0 then return types.Prog
-          n = head
-          n.kind = parse.Constructor
-          n.a = p.nodes[int f.a].a
-        } else if parse.constructor name then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
+        if n.kind == parse.Call && (lex.same name "sourceof" || lex.same name "binary") then n.kind = parse.Blob else if parse.constructor name then {
+          let call = n.kind == parse.Call
+          n = sequence b s p input head (if call then n.b else n.next)
+          if call && lex.same name "prog" then {
+            let member = declaration b s p input p.nodes[int n.a]
+            if member != 0 then {
+              let f = p.nodes[int s.definitions[int member - 1].node]
+              if f.kind == parse.Function then {
+                if f.a == 0 then return types.Prog
+                n.a = p.nodes[int f.a].a
+              }
+            }
+          }
+        }
       }
     }
     let token = int n.token
