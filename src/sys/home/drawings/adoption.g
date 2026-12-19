@@ -35,15 +35,13 @@ fn check s ref std.fs.Session, root ref std.fs.Root, expected std.session.Record
   let checked, record = inspect s file
   var status = checked
   if checked == fs.Ok then {
+    if !batch then trial.reviewed = record
     let changed = !fs.same record.revision expected.revision
     if record.target.file != expected.target.file || !std.ap.equal record.target.filesystem expected.target.filesystem || !std.ap.equal record.entry expected.entry || batch && changed then {
       status = fs.Conflict
     } else {
       if batch || changed then status = verify s root file entry opener
-      if !batch && status == fs.Ok then {
-        trial.reviewed = record
-        thumbnail s file
-      }
+      if !batch && status == fs.Ok then thumbnail s file
     }
   }
   let closed = fs.close s file.file 0 { }
