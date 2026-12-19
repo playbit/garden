@@ -3845,6 +3845,8 @@ fn main b Bag = {
                 ("callback_loop", deep + "fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { loop { return true } })"),
                 ("callback_escape", deep + 'fn invoke f (fn -> T) -> T = f ()\nfn main x Queue = print (invoke { if true then return true; panic "no" })'),
                 ("callback_element", deep + "fn invoke f (fn -> T) = { let ys = arr 1 T; print ys[0] }\nfn main x Queue = invoke { true }"),
+                ("callback_optional", deep + "fn invoke a (fn -> opt T), b (fn -> T) -> T = b ()\nfn main x Queue = print (invoke { Some (loop { }) } { true })"),
+                ("callback_tail", deep + "fn invoke a (fn -> opt T) -> T = try a ()\nfn main x Queue = print (invoke { if false then return Some (loop { }); Some true })"),
                 ("callback_retry", deep + "fn invoke f (fn -> T), x opt T -> T = f ()\nfn main x Queue = print (invoke { true } (Some (loop { })))"),
                 ("callback_before", deep + "fn invoke a (fn -> T), b (fn T) = b (a ())\nfn main x Queue = invoke { true } { print it }"),
                 ("callback_byte", deep + "fn invoke f (fn -> T), x T = print (f ())\nfn main x Queue = invoke { 1 } (byte 2)"),
