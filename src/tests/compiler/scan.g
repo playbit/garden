@@ -72,6 +72,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
   instance.check q t tree b s sites calls pins executable
+  if t.error.len == 0 then compiler.placement.definitions t tree fields
   if t.error.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement

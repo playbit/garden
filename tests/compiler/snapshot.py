@@ -1541,6 +1541,25 @@ def bad_bindings(peer):
         compare_site(b"fn main = { let _ = " + call + b" }", b"scrub fn wipe " + callee + b"\n",
                      dependency=dependency)
 
+    for body in (
+            b"rec xs buffer 4 arr byte", b"rec xs arr byte, b int",
+            b"rec xs buffer buffer int", b"rec xs arr 2 arr byte",
+            b"rec xs slice str", b"rec xs slice ref int", b"rec xs slice cap Memory",
+            b"rec xs slice obj int", b"rec xs ref str", b"rec xs obj cap Memory",
+            b"rec xs arr str", b"rec xs str, ys arr byte",
+            b"rec xs arr 536870912 int", b"rec xs arr 4294967295 byte, z byte",
+            b"rec xs buffer 4294967295 byte", b"enum One xs arr 4294967295 byte | Two",
+            b"rec xs opt arr 4294967295 byte", b"rec xs arr 4294967287 byte, z int",
+            b"enum#u32 One#1 xs arr 4294967292 byte | Two#2"):
+        compare_site(b"fn main x @Bad = { }", b"type Bad = " + body + b"\n")
+
+    inline = b"\x01type Bad = rec next @Bad\n"
+    cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
+    main = b"\x01fn main x @Bad = { }\n"
+    root = group(member(b"main", main, (b"Bad", digest(cycle))))
+    packet = lex.unit(root, main, cycle, inline)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "E025 Bad:0 ")
+
     for initializer, dependency in (
             (b"{\n  yield ()\n  1\n}", b""),
             (b"{\n  let tx, _ = channel int\n  try send tx 1\n  1\n}", b""),
@@ -3990,6 +4009,9 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("layout_limit", "type Big = rec xs arr 4294967295 byte\nfn main x Big = { }"),
+                ("layout_tail", "type Tail = rec start int, rest buffer byte\nglobal x Tail\nfn main = { let _ = x.start }"),
+                ("layout_link", "type Node = rec next link Node\nfn main x Node = { }"),
                 ("scrub_alias", """type Text = str
 type OK = bool
 scrub fn wipe x Text -> OK = true
