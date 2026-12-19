@@ -4,6 +4,9 @@
 -- expect: E007 failed:1 Unresolved nope (pending)
 -- expect: E011 diverging:1 Generic T is not determined by the arguments
 -- expect: E011 boot:1 Generic T is not determined by the arguments
+-- expect: E008 argument:1 Type expected T, got no value
+-- expect: E008 encoded:1 Type expected T, got no value
+-- expect: E008 stored:2 Type expected T, got no value
 -- A type variable is one type per use (lang.md 2): a generic used at two
 -- types in one call, a result the arguments do not determine, and a
 -- variable met inside two arguments' types, which the message names. A
@@ -18,3 +21,7 @@ fn failed -> bool = same nope "y"
 fn take x ref T = { }
 fn diverging = take (loop { })
 fn boot i ref cap Instance -> int = std.instance.open_boot i "" (loop { })
+fn consume x T = { }
+fn argument = consume (yield ())
+fn encoded = { let _ = encode (yield ()) }
+fn stored = { var bytes = arr 8 byte; store bytes 0 (yield ()) }
