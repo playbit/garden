@@ -311,7 +311,12 @@ bootLoader.commandLine = commandLine
 // as a hand does, stays down for the guest (EventView). To the event's
 // window, as a press goes.
 final class Application: NSApplication {
+    private(set) var sendingEvent = false
+
     override func sendEvent(_ event: NSEvent) {
+        let previous = sendingEvent
+        sendingEvent = true
+        defer { sendingEvent = previous }
         switch event.type {
         case .mouseMoved, .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             eventView?.pointer.dispatch(event, button: false)
