@@ -1533,7 +1533,11 @@ fn printer_inputs r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p r
       link_id = callers[j].previous
       if arg.sources != 0 || needed[target] & u64 1 << u64 arg.parameter == 0 then continue
       let projected = sources r b s p input arg
-      if r.exhausted then return
+      if r.exhausted then {
+        s.definitions[owner].projection_limit = true
+        r.exhausted = false
+        continue
+      }
       args[j].sources = projected
       let mask = needed[owner] | projected
       if mask == needed[owner] then continue
@@ -1555,7 +1559,8 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
     push_task r Visit d.node
     let issue = walk r b args sites s p input
     if issue.len != 0 then return issue
-    if r.exhausted then return "too many printer projections"
+    s.definitions[i].projection_limit = r.exhausted
+    r.exhausted = false
     s.definitions[i].end_call = u32 sites.len
     s.definitions[i].end_arg = u32 args.len
     if r.reached != d.count then return "wrong source edge count"
@@ -1569,5 +1574,5 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
     }
   }
   printer_inputs r b s p input args
-  if r.exhausted then "too many printer projections" else ""
+  ""
 }

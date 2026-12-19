@@ -152,6 +152,10 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     next = next + 1
     let active = !d.deferred || d.roles & resolve.CALLED != 0
     if active then {
+      if d.projection_limit then {
+        r.exhausted = true
+        return false
+      }
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
         if arg.sources & 1 == 0 then continue

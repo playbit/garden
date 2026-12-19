@@ -2400,6 +2400,10 @@ fn main = { let a, b = pair (); assert b; let _ = a }"""),
 fn main = { let a, b = pair true; let _ = a; let _ = b }"""),
                 ("quiet_tuple", "fn consume x opt T, y T = { let _ = y }\nfn main = { "
                  + quiet + "let z = if true then a16 else b16; consume z true }"),
+                ("print_draft", "fn draft = { " + quiet + "let z = if true then a16 else b16; "
+                 "if let y = z then print y }\nfn main = { let _ = sourceof draft }"),
+                ("print_draft_forward", "fn consume x opt T, y T = print y\nfn draft = { " + quiet +
+                 "let z = if true then a16 else b16; consume z true }\nfn main = { let _ = sourceof draft }"),
                 ("many_unused", """fn pair -> int, byte = 1, 2
 fn main = pair ()"""),
                 ("convert_digits", """fn take x T = { }
