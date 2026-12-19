@@ -829,8 +829,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
-        if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
-        id = n.a
+        if n.a == 0 then {
+          if n.kind == parse.Decimal then return types.Float
+          id = r.refs[input.tokens.len + token]
+          if id == 0 then return types.Int
+        } else id = n.a
       }
       parse.String | parse.Blob | parse.Primitive => {
         if n.kind == parse.Primitive && !lex.same word "str" then {
@@ -1605,35 +1608,14 @@ type Expected = rec
   kind types.Kind,
   selector u32
 
--- Follow the operand checked first. An unadorned integer inside
--- a block or arithmetic expression still takes a conversion hint.
-fn takes_integer_hint p ref parse.Parser, input ref parse.Input, start u32 -> bool = {
-  var id = start
-  while id != 0 && id < 0x80000000 {
-    let n = p.nodes[int id]
-    match n.kind {
-      parse.Block => {
-        id = n.b
-        while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
-      }
-      parse.Unary => id = n.a
-      parse.Binary => {
-        let op = input.tokens[int n.token].kind
-        if instance.comparison op || op == lex.And || op == lex.Or then return false
-        id = first_operand p input n
-      }
-      _ => return n.kind == parse.Integer && n.a == 0
-    }
-  }
-  false
-}
-
 -- The second token slot is the origin of a local. For a named
 -- function call it can instead point to the expected result type
 -- or the assignment target supplying it.
 -- A nested tuple projects through the enclosing position first.
 -- An integer conversion is a hint. As in instance.arm_hint,
 -- a typed earlier branch takes precedence over that hint.
+-- Save the hint on its integer leaves so a later arm can follow
+-- the inferred type through the same path as any other value.
 fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, context Expected = {
   let expected = context.ty
   if expected == 0 then return
@@ -1648,7 +1630,9 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
     current.ty = ty
     while top != end { top = instance.save contexts top current }
     let n = p.nodes[int leaf]
-    if n.kind == parse.Multi then {
+    if n.kind == parse.Integer && n.a == 0 && current.kind == types.IntOperand && current.selector == 0 then {
+      r.refs[input.tokens.len + int n.token] = ty
+    } else if n.kind == parse.Multi then {
       let project = current.selector != 0 || p.nodes[int ty].next == 0
       if current.selector != 0 then {
         current.ty = u32 r.origins.len | 0x80000000
@@ -1675,7 +1659,7 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
         let slot = input.tokens.len + int head.token
         let previous = r.refs[slot]
         let hint = previous >= 0x80000000 && r.origins[int (previous & 0x7fffffff)].kind == types.IntOperand
-        if previous == 0 || hint && !takes_integer_hint p input ty then {
+        if previous == 0 || hint then {
           if current.kind != types.Invalid || current.selector != 0 || current.site != 0 && mentions p input ty "" false then {
             r.refs[slot] = u32 r.origins.len | 0x80000000
             push r.origins Origin { output = ty, site = current.site, literal = current.stop, kind = current.kind, selector = current.selector }

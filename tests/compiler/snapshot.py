@@ -3853,7 +3853,7 @@ fn main b Bag = {
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
                 ("callback_generic_tuple", deep + invoke + "fn pair -> int, bool = 1, true\nfn take a T, f (fn -> T) = { }\nfn main x Queue = take (pair ()) { 1, invoke { loop { } } }"),
-                ("callback_cast_literal", deep + invoke + "fn main x Queue = { let _ = byte (if true then { 1 + 2 } else invoke { loop { } }) }"),
+                ("callback_cast_literal", deep + invoke + "fn main x Queue = { let _ = byte (if true then { if true then 1 + 2 else 3 } else invoke { loop { } }) }"),
                 ("callback_received", deep + invoke + 'fn main x Queue = { let _, rx = channel cap prog bool; let p = try recv rx; let _ = spawn prog p "worker" (invoke { loop { } }) }'),
                 ("start_callback", deep + invoke + "fn work v bool = { }\nfn main x Queue = { let _ = spawn prog work (invoke { loop { } }) }"),
                 ("callback_builtin_len", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.len; loop { } }\nfn main x Queue = write (invoke { loop { } })"),
