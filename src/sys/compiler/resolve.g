@@ -537,7 +537,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             selectors[depth] = id
             depth = depth + 1
             id = n.b
-          } else if lex.same name "Some" || lex.same name "clone" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
+          } else if lex.same name "Some" || lex.same name "clone" then id = n.b else if bind.integer_query name then return types.Int else if lex.same name "sendraw" then return types.Bool else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth

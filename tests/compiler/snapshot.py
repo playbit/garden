@@ -1068,6 +1068,10 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
 
     for name, decl, call, reason in (
+            (b"std.mailbox.post", b"fn post output wchan int, message int -> bool",
+             b'let _ = @std.mailbox.post 1 2', "wrong builtin signature"),
+            (b"std.mailbox.packets", b"fn packets port cap Mailbox -> wchan arr byte, rchan int",
+             b'let _ = @std.mailbox.packets 1', "wrong builtin signature"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
@@ -1087,6 +1091,15 @@ def bad_bindings(peer):
         root = group(member(b"main", main, (name, digest(binding))))
         packet = lex.unit(root, main, binding, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
+    gift = b"\x01fn gift -> cap Any = loop { }\n"
+    grant = group(member(b"gift", gift))
+    for expr in (b"(@gift ())", b"(Some (@gift ()))"):
+        main = b'\x01fn main ch wchan int = { let _ = sendraw ch "x" ' + expr + b' }\n'
+        root = group(member(b"main", main, (b"gift", digest(grant))))
+        packet = lex.unit(root, main, grant, gift)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                      "expected a Memory or sending handle gift")
 
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
@@ -1622,6 +1635,7 @@ def bad_bindings(peer):
             (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
             (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main rx rchan int = { let _ = sendraw rx "x" rx }', "expected a Memory or sending handle gift"),
             (b'fn main = select { }', "select has no cases"),
             (b'fn main = select { recv 1 _ => { } }', "wrong select operand"),
             (b'fn main = select { until true => { } }', "expected a clock reading"),
@@ -2430,6 +2444,38 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
                 ("atomic_letter", """type Count = u32
 fn read xs str, x T -> T = std.atomic.load T xs 0
 fn main x Count = { let _ = read "abcd" x }"""),
+                ("mail_post", """fn put tx wchan T, item T -> bool = std.mailbox.post tx item
+fn main = { let tx, _ = channel byte; assert put (clone tx) (byte 1); assert std.mailbox.post tx 2 }"""),
+                ("mail_gift", """fn main ch wchan arr byte = {
+  let tx, _ = channel bool
+  try sendraw ch "handle" tx
+  let m = try memcreate 16
+  try sendraw ch "memory" (Some m)
+}"""),
+                ("mail_packet", """fn main m cap Mailbox = {
+  let tx, rx = std.mailbox.packets m
+  var stream = rx
+  assert std.mailbox.valid stream
+  try sendraw tx "hello" None
+  let p = try recv stream
+  assert p.size > 0
+}"""),
+                ("mail_offer", """fn main m cap Mailbox = {
+  let writer, reader = std.mailbox.split arr byte m
+  var tx = writer
+  var rx = reader
+  let result, _ = std.mailbox.offer tx "head"
+  assert std.mailbox.prefetch rx result
+  let _ = std.mailbox.submit tx "payload"
+  var results = arr 2 int
+  assert std.mailbox.submit_many tx "ab" 1 results
+}"""),
+                ("mail_share", """fn main m cap Memory = {
+  var storage = m
+  let tx, _ = channel int
+  var out = tx
+  let _ = std.mailbox.share out "data" storage
+}"""),
                 ("device_split", """type Notice = rec value byte
 fn take x T = { }
 fn main m cap Mailbox = {
@@ -3383,6 +3429,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
+                                     "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
