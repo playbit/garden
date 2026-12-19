@@ -62,6 +62,9 @@ enum room_use {
 int      room_try(uint64_t bytes, enum room_use use, uint64_t* retry);
 int      room_has(uint64_t bytes, enum room_use use);
 uint64_t room_shared_absent(const uint8_t* at, uint64_t size);
+/* Whole blocks of a Memory object in its own vm_extent_alloc mapping.
+ * The address is the backing file offset. Never pass a remapped view. */
+uint64_t room_extent_absent(const uint8_t* at, uint64_t size);
 uint64_t room_page(void);
 
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);

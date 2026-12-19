@@ -54,8 +54,7 @@ const META u32 = std.scene.MOD_META
 const MS u64 = 1000000
 
 fn main = {
-  var name = arr 32 byte
-  std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
   coord = std.ui.latin.medium ()
   moves ()
   deletes ()

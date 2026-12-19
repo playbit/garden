@@ -87,13 +87,10 @@ in ordinary G arguments. Keep [native adapters](../src/std/mailbox.g)
 where a device or a foreign peer dictates the wire format. As each
 caller moves, delete obsolete builtins, lowering, tests and docs together.
 
-- Try decoding the gateway's short and full boot records at the protocol
-  boundary. Preserve length and attachment checks. Retire `padded` if
-  the [gateway](../src/sys/gateway.g) no longer needs runtime support.
-- For each remaining operation record its caller and what ordinary
-  Channels cannot express. A pending submission can outlive the call.
-  A nonblocking `select` that declines leaves no pending value. Preserve
-  ownership, error reporting, batching and backpressure when comparing.
+For each remaining operation record its caller and what ordinary
+Channels cannot express. A pending submission can outlive the call.
+A nonblocking `select` that declines leaves no pending value. Preserve
+ownership, error reporting, batching and backpressure when comparing.
 
 ### Completion dispatch
 
@@ -114,9 +111,10 @@ and sharing is invisible to the program.
 
 I want to change how my window manager arranges windows. I edit its
 source in Garden, build it and replace it while two clients keep running.
-I can also extend the scene protocol by changing the G definitions its
-participants use. Neither edit should require a new SDK or invalidate
-the build of an unrelated filesystem. The same freedom should extend
+I can [extend the scene protocol](m4.md#outline-and-state-changes) in G
+and keep using a client built before the extension. Neither edit should
+require a new SDK or invalidate the build of an unrelated filesystem.
+The same freedom should extend
 to building my own filesystem, database, network protocol or editor.
 
 #### Move the behavior to its owner

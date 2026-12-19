@@ -38,6 +38,26 @@ def exercise(tmp):
     def launch(*args, ok=True):
         return run("./run.sh", "dev", "installed", *args, "offscreen=1", ok=ok)
 
+    def desktop():
+        fresh = not disk.exists()
+        start = time.monotonic()
+        launch()
+        ready = time.monotonic()
+        while '"Your first drawing"' not in garden("tree"):
+            assert time.monotonic() - ready < 30, "Personal did not finish opening"
+            time.sleep(.05)
+        personal = time.monotonic()
+        log = (build / "dev-installed.console").read_text(errors="replace")
+        jobs = log.count("cc-service: build ")
+        if fresh:
+            # The failed import above never reaches staging. Activation
+            # keeps the installer console while the real boot has its own.
+            staged = sum(p.read_text(errors="replace").count("cc-service: build ")
+                         for p in build.glob("install.*.console"))
+            print(f"first install with {staged} compiler jobs", flush=True)
+        print(f"launch {ready - start:.3f}s, Personal {personal - start:.3f}s, {jobs} builds", flush=True)
+        assert jobs == 0 and "/garden/_build/apps/home.g.bin.files," in log, log[-1500:]
+
     def garden(op, *args, **kwargs):
         return run("_build/garden", op, "-n", "dev-installed", *args, **kwargs)
 
@@ -61,7 +81,7 @@ def exercise(tmp):
     (tmp / "entry").rename(entry)
 
     try:
-        launch()
+        desktop()
         assert disk.samefile(link) and key.read_bytes() == original and key.stat().st_ino == inode
         roots = garden("roots")
         base = garden("src", "log", "main").split()[0]
@@ -89,15 +109,18 @@ def exercise(tmp):
 
         # A visible Home without the compiler device isn't a managed desktop.
         ramdisk = build / "initramfs.cpio"
+        size = ramdisk.stat().st_size
         with ramdisk.open("ab") as f:
             f.write(bytes(512))  # valid cpio padding, mismatched runner manifest
         assert "compiler grants" in launch(ok=False)
         assert "image differs from runner manifest" in (build / "dev-installed.console").read_text(errors="replace")
         halt()
-        shutil.copy2(ROOT / "_build/initramfs.cpio", ramdisk)
+        # Restore this runner’s image even if another test rebuilt the checkout.
+        with ramdisk.open("r+b") as f:
+            f.truncate(size)
         (repo / "src").rename(tmp / "source")
         (build / "apps").rename(tmp / "apps")
-        launch()
+        desktop()
         assert garden("roots") == roots
         halt()
         (tmp / "apps").rename(build / "apps")

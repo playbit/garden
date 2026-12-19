@@ -196,7 +196,12 @@ fn sheet = {
       }
       ui.rect { w = 8 }
       if side >= 440 then ui.box { w = 96 } {
-        ui.label (if size == 0 then "Radius 1" else if size == 1 then "Radius 3" else "Radius 9") INK 11 false
+        var label = buffer 16 byte
+        for c in "Radius " { push label c }
+        let r = radius size
+        if r >= 10 then push label (byte (48 + r / 10))
+        push label (byte (48 + r % 10))
+        ui.label label INK 11 false
       }
       swatchbutton drawing.ERASER width
       for i in 0..drawing.ERASER { swatchbutton i width }

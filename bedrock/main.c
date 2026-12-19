@@ -223,9 +223,11 @@ uint64_t bedrock_thread(void) {
  * woken contender is still registered, even if a fast arrival holds 1.
  * The last slow winner can hold 2 with nobody left to wake. */
 static uint32_t lock_waiters;
-/* Only the holder changes the turn. Odd means a slow winner is owed.
+/* Only the holder changes these. An odd turn owes as many slow wins
+ * as there were contenders when the first volunteer opened it.
  * Even after wrap a matching odd value still has a contender. */
 static uint32_t lock_turn;
+static uint32_t lock_pending;
 
 /* Keep the calls and their stack frame off the fast path. */
 static __attribute__((noinline)) void lock_slow(uint32_t c) {
@@ -239,8 +241,8 @@ static __attribute__((noinline)) void lock_slow(uint32_t c) {
     }
     lock_owner = 1 + bedrock_thread();
     __atomic_fetch_sub(&lock_waiters, 1, __ATOMIC_RELAXED);
-    uint32_t turn = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
-    if (turn & 1) {
+    if (lock_pending && --lock_pending == 0) {
+        uint32_t turn = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
         __atomic_store_n(&lock_turn, turn + 1, __ATOMIC_RELEASE);
         /* Several fast arrivals may have volunteered on the same turn. */
         if (linux_futex_wake(&lock_turn, INT32_MAX) < 0)
@@ -323,6 +325,14 @@ void bedrock_unmap_now(void) {
     unmap_later_count = 0;
 }
 
+/* At most one deferred batch per thread. Publish before letting
+ * the next holder in. Only completions can race its read. */
+static uint32_t unmapping;
+
+bool bedrock_unmapping(void) {
+    return __atomic_load_n(&unmapping, __ATOMIC_RELAXED) != 0;
+}
+
 void bedrock_unlock(void) {
     if (!bedrock_locked()) {
         bedrock_die("bug: unlock by a thread that does not hold the lock");
@@ -335,27 +345,34 @@ void bedrock_unlock(void) {
     if (count != 0) {
         memcpy(gone, unmap_later, count * sizeof gone[0]);
         unmap_later_count = 0;
+        __atomic_fetch_add(&unmapping, 1, __ATOMIC_RELAXED);
     }
     lock_release();
     for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
         vm_extent_free(gone[i].mapping, gone[i].size);
     }
+    if (count != 0)
+        __atomic_fetch_sub(&unmapping, 1, __ATOMIC_RELEASE);
 }
 
 /* Between independent steps only. A registered contender cannot withdraw.
- * Let one slow acquisition finish before competing again. The turn may
- * already have changed during the deferred unmaps in bedrock_unlock. */
+ * One winner can keep beating another waiter between Space faults.
+ * Allow one slow win per registered contender. Later volunteers share
+ * the same turn without extending it. */
 void bedrock_batch_break(void) {
     if (!bedrock_locked())
         bedrock_die("bug: batch break without the lock");
-    uint32_t request = 0;
-    if (__atomic_load_n(&lock_waiters, __ATOMIC_RELAXED)) {
-        request = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED) | 1;
-        __atomic_store_n(&lock_turn, request, __ATOMIC_RELAXED);
+    uint32_t request = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
+    if (!(request & 1)) {
+        lock_pending = __atomic_load_n(&lock_waiters, __ATOMIC_RELAXED);
+        if (lock_pending) {
+            request |= 1;
+            __atomic_store_n(&lock_turn, request, __ATOMIC_RELAXED);
+        }
     }
     bedrock_unlock();
-    /* Bound: the first slow winner advances the turn and wakes all. */
-    while (request && __atomic_load_n(&lock_turn, __ATOMIC_ACQUIRE) == request)
+    /* Bound: the last owed win advances the turn and wakes all. */
+    while ((request & 1) && __atomic_load_n(&lock_turn, __ATOMIC_ACQUIRE) == request)
         host_wait(&lock_turn, request);
     bedrock_lock();
 }
@@ -1605,27 +1622,6 @@ static void slot_run(struct cell* c) {
     cell_wake(c);
 }
 
-/* "started by cell N" or "spawned by cell N": what, 16 bytes, the index in
- * decimal, at most ten digits, and the NUL: 27 bytes of the 32. */
-static void by_cell(char by[32], const char* what, uint32_t index) {
-    _Static_assert(16 + 10 + 1 <= 32, "what, the digits of any index and the NUL fit by");
-    for (uint32_t i = 0; i < 16; i++) {
-        by[i] = what[i];
-    }
-    char     digits[10];
-    uint32_t d = sizeof digits;
-    uint32_t v = index;
-    do { /* Bound: ten digits, a uint32_t's */
-        digits[--d] = (char)('0' + v % 10);
-        v /= 10;
-    } while (v != 0);
-    uint32_t n = 16;
-    while (d < sizeof digits) { /* Bound: the digits */
-        by[n++] = digits[d++];
-    }
-    by[n] = 0;
-}
-
 /* The name is for the console. A start on the bare line also has a slot. */
 static bool store_writer_refuses(
     int64_t            object,
@@ -1798,7 +1794,6 @@ static void program_heap_name(
  * first memory is held against; then a root's, and a child's. */
 struct admitted {
     char                name[SYS_BOOT_PATH_MAX];
-    char                by[32];
     int64_t             index;
     uint32_t            binary;
     uint64_t            size;
@@ -1872,7 +1867,6 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     a->entry = d->entry;
     a->entry.one_writer = !!a->binary_flags;
     memcpy(a->name, s->name, sizeof a->name);
-    by_cell(a->by, "started by cell ", parent->index);
     return 0;
 }
 
@@ -1913,7 +1907,6 @@ static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, stru
      * read twice. */
     a->entry = d->entry;
     a->entry.assets = p ? p->assets : parent->assets;
-    by_cell(a->by, "spawned by cell ", parent->index);
     return 0;
 }
 
@@ -1989,7 +1982,7 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0) {
         return r;
     }
-    r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, a.by);
+    r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, parent);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -2998,11 +2991,12 @@ static void boot_root_cells(const char** envp) {
         blocks,
         (struct cell_entry){ .one_writer = !!flags },
         root_init_name,
-        by);
+        NULL);
     if (r < 0) {
         cell_report(); /* what the host refused, and by which call */
         bedrock_die("the host refused the root's init a cell");
     }
+    cell_say_binary(init, by);
     boot_share(init, room_blocks);
     init->one_writer = !!flags;
     space_heap(init, root_init_name, 0);

@@ -588,6 +588,20 @@ fn printbool x T = {{ let _ = prog draft }}
         assert case[3][2][b"draft"] == 2 and b"draft" not in case[3][5]
         yield "unchecked_signature", "probe.main", case
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn child x Queue = {{ let _ = N0 }}
+fn main = {{ let _ = prog child }}
+""")
+        yield "deferred_queue", "probe.main", freeze(tree, "probe.main")
+        record = "Long" + "x" * 29
+        param = "x" * 33
+        (tree / "probe.g").write_text(f"""type {record} = rec n int
+fn take {param} = {{ }}
+fn main x {record} = take x
+""")
+        yield "display_names", "probe.main", freeze(tree, "probe.main")
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
         yield "long_local", "probe.main", freeze(tree, "probe.main")
