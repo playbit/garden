@@ -107,7 +107,12 @@ or for USB.
   focus releases held buttons. The runner disables AppKit mouse coalescing
   after launch. AppKit handles native cursor visibility and text input.
   The view delivers Quartz button transitions in order with keys, paste
-  and composition. The tap holds up to 8,192 samples following a button
+  and composition. When the tap sees a press or release first, it asks
+  the main thread to dispatch queued events through that transition.
+  The main thread takes up to 32 events in queue order, including earlier
+  keys. It leaves nested dispatch, tracking and modal loops alone. If
+  the queue is empty, ordinary AppKit dispatch handles the event later.
+  The tap holds up to 8,192 samples following a button
   change until AppKit dispatches it, so a move cannot overtake a release.
   When AppKit wins the race, it forwards the original Quartz sample and
   the tap skips that copy. Both sides count events with equal timestamps

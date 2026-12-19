@@ -139,6 +139,8 @@ final class PointerInput {
         switch type {
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
             tappedButton = tapped
+            let target = tapped
+            DispatchQueue.main.async { self.drain(through: target) }
         default:
             if tappedButton > dispatched {
                 guard pending.count < 8192, let copy = event.copy() else { return overflow() }
@@ -146,6 +148,22 @@ final class PointerInput {
             } else {
                 deliver(event)
             }
+        }
+    }
+
+    // AppKit can batch dispatch until a display tick. On a button edge,
+    // give the main thread one chance to dispatch the queued prefix now.
+    // Include earlier keys and window events. Leave tracking loops, an
+    // empty queue and long backlogs to AppKit's ordinary event loop.
+    private func drain(through target: Position) {
+        guard let app = NSApp as? Application, !app.sendingEvent,
+              RunLoop.current.currentMode == .default, app.modalWindow == nil else { return }
+        for _ in 0..<32 {
+            guard lock.withLock({ focusedSince != 0 && focusedSince <= target.time && dispatched < target }),
+                  let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
+            else { return }
+            app.sendEvent(event)
+            if let sample = event.cgEvent, sample.timestamp > target.time { return }
         }
     }
 
