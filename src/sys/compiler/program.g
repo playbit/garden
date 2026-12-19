@@ -67,7 +67,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.REPLICA_RESTRICT] != 0 then p.builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
   if p.builtin[input.REPLICA_SELECTED] != 0 then p.builtin[input.REPLICA_SELECTED] = object.symbol obj "cell_replica_selected"
   if p.builtin[input.REPLICA_UNWATCH] != 0 then p.builtin[input.REPLICA_UNWATCH] = object.symbol obj "cell_replica_unwatch"
-  if p.builtin[input.REPLICA_CHANGES] != 0 then p.builtin[input.REPLICA_CHANGES] = object.symbol obj "app_replica_changes"
+  if p.builtin[input.INSTANCE_CHANGES] != 0 then p.builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
   if p.replica then {
     p.builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
     p.builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"

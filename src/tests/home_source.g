@@ -38,8 +38,8 @@ fn main = {
   real.finish 0
   assert data.isprogram (home.look.num prefix 227)
   assert data.isprogram "apps.gardenap"
-  assert real.nasks == 1 && real.asks[0].kind == real.AskCells
   real.pump (ref gateway)
+  assert real.nasks == 1 && real.asks[0].kind == real.AskCells
   real.cell ap
   real.finish 0
   assert data.same data.cells[0].program "apps.gardenap.main"
@@ -68,7 +68,9 @@ fn main = {
   cancelledop ()
   aliaslinks ()
   fragmented ()
-  reusedslot ()
+  replacement ()
+  stopping ()
+  crowded ()
   runtimebuilt ()
   launches ()
   availability ()
@@ -99,18 +101,96 @@ fn launches = {
   assert editor.preview 7 12 == -1 && editor.previews.len == 0
 }
 
--- An exit queued for a former occupant must leave Source connected.
-fn reusedslot = {
-  use sys.gateway
-  let _, boots = channel gateway.Boot
-  var state = gateway.State { boots = boots, sourceCell = 1 }
+-- An operator query and a Source answer both belong to the old link.
+-- Replace a trusted Home before its reader closes. A late reply, the old
+-- writer closing and Source EOF must leave the new link alone.
+fn replacement = {
+  use sys.gateway.home sys.gateway sys.gateway.service sys.home.data
+  let grants, boots = channel gateway.Boot
+  var state = gateway.State { boots = boots }
   var port = gateway.Output { }
-  var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1 }
-  gateway.event state msg port
-  assert state.sourceCell == 1
-  msg.fullinc = 2
-  gateway.event state msg port
-  assert state.sourceCell == -1
+  let tx, old = channel arr byte
+  let writer, reader = channel arr byte
+  gateway.attach state port tx reader true
+  var request = gateway.Output { homeGeneration = home.generation }
+  assert home.port port (u32 std.gateway.MsgThreads) ""
+  if let output = state.homeTx then {
+    try send output (try home.next ())
+    state.homeTx = Some output
+    state.busy = true
+  } else panic "missing old writer"
+  let answers, packets = channel std.mailbox.Packet 1
+  state.service.sourceRx = Some packets
+  let next, replies = channel arr byte
+  let input, inbox = channel arr byte 1
+  gateway.attach state port next inbox false
+  assert !home.relaying () && !home.management && !state.busy
+  gateway.done request (u32 std.gateway.MsgSource) 42
+  assert home.ready ()
+  drop answers
+  let source = state.service.sourceRx
+  if let _ = service.source.replies state request (try source) 1 "" then panic "reply after EOF"
+  assert (service.source.closed (ref state.service)).status == service.CLOSED
+  drop writer
+  drop old
+  try send input (copy "new")
+  let current = state.inputs.home
+  let received = try recv (try current)
+  assert data.same received "new" && home.active
+  let output = state.homeTx
+  try send (try output) received
+  assert data.same (try recv replies) "new"
+  let ack = state.written
+  assert try recv (try ack)
+  gateway.closehome state port
+  drop grants
+}
+
+-- An accepted stop can still be present on the next page. A replacement
+-- at the same index completes observation of the old incarnation.
+fn stopping = {
+  use sys.home.data sys.home.real
+  data.acting = 7
+  data.actinginc = 41
+  data.action = data.Ending
+  data.acted 7
+  real.nfresh = 0
+  real.cell { index = 7, state = std.gateway.Waiting, incarnation = 41 }
+  real.cell { index = 8, state = std.gateway.Waiting, incarnation = 2 }
+  real.cells 2
+  let queued = real.nasks
+  data.pause 8
+  data.stop 7
+  assert real.nasks == queued
+  assert data.acting == 7 && data.ended < 0
+  real.nfresh = 0
+  real.stillrunning = false
+  real.cell { index = 7, state = std.gateway.Waiting, incarnation = 42 }
+  real.cells 1
+  assert data.acting < 0 && data.ended == 7 && data.endedinc == 41
+}
+
+-- The 65th live row may be a new window. A role refusal survives a
+-- refresh of that client, but never follows it into the next occupant.
+fn crowded = {
+  use sys.home.data sys.home.real std.gateway
+  data.showingcells = false
+  real.nfresh = 0
+  for i in 0..64 { real.cell { index = u32 i, state = gateway.Waiting, incarnation = 1 } }
+  let client = gateway.Cell { index = 64, state = gateway.Waiting, incarnation = 1, flags = real.CLIENT }
+  real.cell client
+  real.cells 65
+  assert data.truncated && data.cellindex 63 < 0
+  assert data.ncells == 64 && data.cellindex 64 == 63 && data.showcell == 64
+  data.refused 63 true
+  real.nfresh = 0
+  real.cell client
+  real.cells 1
+  assert !data.truncated && data.cells[0].role && data.noted == 64
+  real.nfresh = 0
+  real.cell { index = 64, state = gateway.Waiting, incarnation = 2 }
+  real.cells 1
+  assert !data.cells[0].role && data.noted == -1
 }
 
 -- Both links may build a runtime. Only management can choose a cell to restart.

@@ -46,6 +46,7 @@ fn wrote op u32, payload str = {
 fn closed state ref State -> SourceReply = {
   state.sourceTx = None
   state.sourceRx = None
+  state.answers = ReplyMemory { }
   home.share ()
   SourceReply { status = CLOSED }
 }

@@ -438,7 +438,14 @@ harness charges the person's account.
 To check Home’s Show Source action with an older source graph, run
 `./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
-and a thread query during a 35-message namespace save.
+and a thread query during a 35-message namespace save. It also checks
+Home replacement during a request, Source closure and the difference
+between accepting a stop and observing the old incarnation disappear.
+
+For [live inspection](m6.md#observing-the-live-cell-list), run
+`./run.sh incognito=1 first=0 _build/tests/live_cells.bin`. Expect
+`live cells: ok` after one-record pages, a full CQ, pause, resume,
+exit and slot reuse with the boot reader closed.
 
 ## Keep a development Garden on this Mac
 

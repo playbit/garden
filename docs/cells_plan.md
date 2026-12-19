@@ -163,17 +163,20 @@ Keep [queue and transfer tests](../bedrock/test/ring_test.c) and
 [writer exclusion after release](../tests/start/admission.c).
 Today [managed boots](m6.md#5-cells-at-run-time) still retain slots when
 the boot queue fills. [Raw replication](kvr.md#progress-without-cell-exits)
-already runs independently. Move the remaining consumers, then delete
-the stream. Keep the reporting code for each remaining caller.
+and the gateway run independently. Init drains the reports without
+forwarding them. The remaining boot fixtures still use the stream.
 
 | Work | What replaces the report | What goes away |
 |---|---|---|
 | [G4 supervision](source_plan.md#supervise-each-launch-once) | Implemented. Init consumes ENDED by handle. The G root supervises Home. | Slot-based start chains and duplicate display supervision |
-| [Watched launches](m6.md#targeted-completion-and-live-inspection) | Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
-| [Live inspection](m6.md#observing-the-live-cell-list) | Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
+| [Watched launches](m6.md#targeted-completion-and-live-inspection) | Implemented. Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
+| [Live inspection](m6.md#observing-the-live-cell-list) | Implemented. Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
 
-**Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c),
-[start failure](../tests/start/init.c) and [display contention](../tests/desktop/contention.c).
+[Display contention](../tests/desktop/contention.c) observes the original
+display owner through armed CELLS inspection.
+
+**Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c)
+and [start failure](../tests/start/init.c).
 Remove `SYS_BOOT_EXITED`, its flags, the global dispatcher and the
 [list of undelivered exits](../bedrock/main.c) with its checks and counters. Remove
 `exit_owed`, `exit_next` and the long-lived done state. Keep a transient

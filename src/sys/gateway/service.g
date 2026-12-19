@@ -111,9 +111,8 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
 
 fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) else None
 
--- Init can report a cell exit while either service is still working.
--- Drain these notices in the same coroutine that writes complete port
--- records, including when the request being served came from Home.
+-- A new Home grant may arrive while either service is working. Init's
+-- completion notices also share the reply Channel with ordinary answers.
 -- AGENT_WAITING tells the host when a port request may be queued behind
 -- this Home turn. Keep its timeout for the time it actually gets to run.
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
@@ -124,7 +123,6 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
       recv state.boots message => {
         var b = try message
         event state b port
-        if source && state.sourceCell < 0 then return None
       }
       recv rx reply => {
         if let packet = reply then {
@@ -216,7 +214,6 @@ fn handle state ref gateway.State, out ref Output, kind u32, payload str -> bool
     }
     let op = if kind == u32 gateway.MsgStop then INIT_STOP else if kind == u32 gateway.MsgPause then INIT_PAUSE else INIT_RESUME
     let r = ask state out { kind = op, cell = u64 cell, incarnation = generation } ""
-    if kind != u32 gateway.MsgStop && r.result == 0 then home.cells ()
     done out kind r.result
     return true
   }

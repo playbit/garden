@@ -1,8 +1,9 @@
 -- The inspector belongs to Home. A client's picture belongs in its own window.
 fn view id int = {
+  data.wantcells ()
   data.wantcell id
   let c = selectedrow ()
-  if c < 0 && data.ended == id then {
+  if c < 0 && data.ended == id && data.endedinc == selinc then {
     data.ended = -1
     if placeat > 0 then {
       placeat = placeat - 1
@@ -41,7 +42,8 @@ const STANDIN u64 = 0x3C0031F02E912AFB
 
 const STANDINPAUSED u64 = 0x3C00341134113411
 
--- The card of a cell that is no row: it ended, or was stopped.
+-- A missing row in a partial list says nothing about whether it ended.
+-- An exact log result or a replacement at that index still settles it.
 fn gone id int = {
   use std.ui
   if status != LIVE && loaded then {
@@ -51,7 +53,8 @@ fn gone id int = {
     return
   }
   ui.rect { h = 24 }
-  let t = look.num2 id " is not running."
+  let omitted = data.truncated && data.cellindex id < 0
+  let t = look.num2 id (if omitted then " is outside the displayed list." else " is not running.")
   var line = look.words "Cell "
   data.add (ref line) t
   look.note line
@@ -144,7 +147,7 @@ fn toolbar c int = {
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   let controls = data.management && !cell.role
-  let busy = data.acting == cell.id
+  let busy = data.acting == cell.id && data.actinginc == cell.incarnation
   var over = 0
   ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
     ui.rect { w = 4 }

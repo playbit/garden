@@ -2269,8 +2269,7 @@ static int exit_tell(const struct cell* c) {
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
             | (c->ready ? 0 : SYS_BOOT_EXITED_START);
     m.incarnation = (uint32_t)c->incarnation;
-    /* The gateway still needs the launch identity after the starter
-     * collected its Cell. Descendants have no external launch. */
+    /* Only independent launches carry a full incarnation on the boot reader. */
     if (!c->named && !c->unnamed)
         m.exited.incarnation = c->incarnation;
     uint64_t n = 0;

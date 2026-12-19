@@ -264,7 +264,7 @@ enum intrinsic {
     REPLICA_RESTRICT,
     REPLICA_SELECTED,
     REPLICA_UNWATCH,
-    REPLICA_CHANGES,
+    INSTANCE_CHANGES,
     SPACE_READ,
     SPACE_WRITE,
     CACHE_READ,
@@ -2509,7 +2509,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [REPLICA_RESTRICT] = "std.replica.restrict",
         [REPLICA_SELECTED] = "std.replica.selected",
         [REPLICA_UNWATCH] = "std.replica.unwatch",
-        [REPLICA_CHANGES] = "std.replica.changes",
+        [INSTANCE_CHANGES] = "std.instance.changes",
         [RECORD_MOUNT] = "recordmount",
         [RECORD_STAGE] = "recordstage",
         [RECORD_EDIT] = "recordedit",
@@ -2546,7 +2546,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [ATOMIC_CAS] = "std.atomic.cas",
         [ATOMIC_FENCE] = "std.atomic.fence"
     };
-    for (enum intrinsic op = WALLTIME; op <= REPLICA_CHANGES; op++) {
+    for (enum intrinsic op = WALLTIME; op <= INSTANCE_CHANGES; op++) {
         if (!intrinsics[op] || strcmp(name, intrinsics[op]))
             continue;
         if (op == REPLICA_ADAPT && replica_control(w->em) == TY_ERR)

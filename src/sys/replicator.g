@@ -1108,7 +1108,7 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   account = true
   binding.selection = Some selection
   binding.control = Some control
-  let changes = std.replica.changes ()
+  let changes = std.instance.changes ()
   while !admission.controlclosed || !admission.selectionclosed {
     select {
       recv binding.selection msg => if let update = msg then controlmessage update true else {
@@ -1152,7 +1152,7 @@ fn main input rchan std.replica.Boot = {
   if second.kind != INSTANCE then return
   handles.instance = second.instance
   print "replicator: the peer port and the Instance are held\n"
-  let changes = std.replica.changes ()
+  let changes = std.instance.changes ()
   spaces (ref handles) true
   identity = std.instance.identity ()
   let events, replies = channel Reply

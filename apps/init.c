@@ -27,7 +27,7 @@
  * to its cell, but for the home's two, queued before its start
  * (start_home), and init never pulls from an end it makes
  * for another cell. Each launch is supervised through its owning Cell.
- * Bedrock's global reports still feed the gateway and raw replication.
+ * Only watched launches send a completion to the gateway.
  * A failure wiring the line ends the run. While serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
@@ -6160,7 +6160,7 @@ static void role_ended(const struct cell* c, int64_t code) {
     } else if (role == ROLE_SOURCE) {
         drop(source_asset_updates);
         source_asset_updates = 0;
-        source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
+        source_cell = NONE; /* the gateway drains the Channel to EOF */
     } else if (role == ROLE_QUIC) {
         quic = NONE;
     } else if (role == ROLE_GARDENAP) {
@@ -6565,13 +6565,6 @@ static void restore_desktop(void) {
     }
     connect_home();
     desktop_count = desktop_next = 0;
-}
-
-static void forward_exit(const struct sys_boot_message* m) {
-    if (to_gateway && (!m->exited.incarnation || m->cell != gateway)
-        && (!system_root.ready || system_root.managed)
-        && cell_msg_send(to_gateway, m, sizeof *m, NULL, 0, 0) < 0)
-        SAY("init: a message to the gateway dropped\n");
 }
 
 static bool holds_role(const struct cell* c) {
@@ -7382,7 +7375,7 @@ static void lifecycle(const struct sys_event* e) {
         if (m.kind != SYS_BOOT_EXITED) {
             fail("a boot message after boot that is not EXITED");
         }
-        forward_exit(&m);
+        /* Drain the legacy boot queue. Launches complete on their owning Cells. */
     } else if (
         e->kind == SYS_EVENT_MESSAGE && source_asset_updates
         && e->endpoint == (uint64_t)source_asset_updates)
