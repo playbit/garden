@@ -1,9 +1,7 @@
 // host/web/input.js: the window's keyboard and pointer, for Bedrock
-// (docs/vzrun.md 1; bedrock/input.c). What vzrun's view sends on the input
-// port the page sends on the same port, a vsock stream here (bedrock/port.c):
-// an 8-byte evdev header, plus the layout and text on a key record.
-// EV_SYN ends a report. Bedrock
-// looks for the port when its line has window=1.
+// (docs/vzrun.md 1; bedrock/input.c). On the window=1 input port, a vsock
+// stream here, the page sends evdev axes and EV_SYN for pointer reports.
+// It shares the Mac's 8-byte header and key layout and text records.
 import { PORT_VSOCK } from "./gpu.js";
 
 const PORT_INPUT = 0;

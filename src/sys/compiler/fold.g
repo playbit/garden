@@ -447,6 +447,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- origin. Independent parameters never need a product of origins.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
   var seen_args = buffer reach.Seen
+  var applications = buffer u32
   var bodies = buffer Demand
   var path = buffer resolve.Cursor
   var cursor = 0
@@ -477,8 +478,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             let arg = args[a]
             if !trace path bodies[0..bodies.len] sites args job.parent arg.source then continue
             let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
-            if reach.remember snapshot_data seen_args arg (resolve.origin r kind) then replay = true
-            if seen_args.len > lex.MAX then {
+            if reach.remember snapshot_data p input seen_args applications arg r kind then replay = true
+            if seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
               return
             }

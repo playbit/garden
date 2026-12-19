@@ -324,7 +324,7 @@ fn exercise state ref sys.gateway.State = {
 }
 
 fn main boots rchan sys.gateway.Boot = {
-  var state = sys.gateway.State { sourceCell = -1, boots = clone boots }
+  var state = sys.gateway.State { boots = clone boots }
   for message in boots {
     var b = message
     let portgrant = b.port
@@ -338,7 +338,6 @@ fn main boots rchan sys.gateway.Boot = {
       state.service.initRx = Some checked
     } else if b.kind == u32 sys.BootSource then {
       sys.gateway.sourceport (ref state) (try portgrant)
-      state.sourceCell = int b.cell
     } else if b.kind == u32 sys.BootAgent then {
       exercise (ref state)
       let tx, rx = std.mailbox.split arr byte (try portgrant)

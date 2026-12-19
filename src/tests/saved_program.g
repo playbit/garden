@@ -140,7 +140,7 @@ fn launch state ref sys.gateway.State, hash arr 32 byte -> int = {
 }
 
 fn main boots rchan sys.gateway.Boot = {
-  var state = sys.gateway.State { sourceCell = -1, boots = clone boots }
+  var state = sys.gateway.State { boots = clone boots }
   for message in boots {
     var b = message
     let portgrant = b.port
@@ -154,7 +154,6 @@ fn main boots rchan sys.gateway.Boot = {
       state.service.initRx = Some checked
     } else if b.kind == u32 sys.BootSource then {
       sys.gateway.sourceport (ref state) (try portgrant)
-      state.sourceCell = int b.cell
     } else if b.kind == u32 sys.BootAgent then {
       let start, requests = channel sys.saved_program.Start
       let setup, seed = channel wchan sys.saved_program.Hash

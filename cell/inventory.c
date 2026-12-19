@@ -158,7 +158,10 @@ int64_t cell_kvts_snapshot(const uint8_t* id, size_t len, bool collect) {
 }
 
 int64_t cell_kvts_pull(const uint8_t* id, size_t len) {
-    return open_store(id, len, true, false, 0);
+    int64_t prior = cell_record_retry(1);
+    int64_t r = open_store(id, len, true, false, 0);
+    cell_record_retry(prior);
+    return r;
 }
 
 int64_t cell_kvts_selected(int64_t grant, const uint8_t* id, size_t len, bool collect) {
@@ -228,7 +231,11 @@ int64_t cell_kvts_feed(const uint8_t* frame, size_t len) {
         return KVTS_E_FRAME;
     phase = WALKING;
     /* Drain any ERROR or REFUSED frame before reporting the engine error. */
-    if (pulling)
+    if (source == DIRECT) {
+        int64_t prior = cell_record_retry(1);
+        (void)kvts_pull_in(&session.pull, frame, size);
+        cell_record_retry(prior);
+    } else if (pulling)
         (void)kvts_pull_in(&session.pull, frame, size);
     else
         (void)kvts_serve_in(&session.serve, frame, size);
@@ -298,5 +305,10 @@ int64_t cell_kvts_next(uint8_t* dst, size_t cap, int64_t* count) {
         (void)kvts_pull_resume(p);
         return KEY;
     }
-    return finish(dst, count);
+    if (source != DIRECT)
+        return finish(dst, count);
+    int64_t prior = cell_record_retry(1);
+    int64_t r = finish(dst, count);
+    cell_record_retry(prior);
+    return r;
 }

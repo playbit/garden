@@ -10,6 +10,7 @@
 #include "cell/sys.h"
 
 struct cell;
+struct cap;
 
 /* One of a cell's SYS_SPACE_WINDOWS space windows: a block of a space at
  * its virtual address in the cell, with a grant onto the block's unit
@@ -114,6 +115,7 @@ void space_release_cap(struct cell* c, uint32_t cap_index);
  * held: when only snapshot readers and the replicator remain,
  * discard uncommitted writes as on the last live capability's close. */
 void space_cap_gone(uint32_t object);
+void space_close_direct(struct cell* c, struct cap* k);
 void space_release_cell(struct cell* c);
 /* c's VM is busy from here, in a call to the host that Bedrock's lock is given
  * up for (bedrock/cell.h, vm_busy), or busy no longer: then every window whose
@@ -154,7 +156,6 @@ struct spawn_data {
     uint64_t           default_id[2];
     int64_t            owner;
 };
-struct cap;
 void    space_table_id(const uint64_t parent[2], const char* word, uint64_t id[2]);
 int64_t space_spawn_check(
     struct cell*       parent,

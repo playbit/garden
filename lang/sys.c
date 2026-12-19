@@ -110,7 +110,7 @@ static const struct builtin builtins[] = {
     { "std.kvts.selected", "ref cap Space, str, bool -> int", SB_NONE },
     { "std.kvts.cancel", "->", SB_NONE },
     { "std.replica.root", "str, view byte -> int, u64", SB_NONE },
-    { "std.replica.changes", "-> rchan bool", SB_NONE },
+    { "std.instance.changes", "-> rchan bool", SB_NONE },
     { "std.kvts.pull", "str -> int", SB_NONE },
     { "std.kvts.snapshot", "str, bool -> int", SB_NONE },
     { "std.kvts.feed", "str -> int", SB_NONE },

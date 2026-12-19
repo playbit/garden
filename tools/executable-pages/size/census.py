@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 import json
+import random
 import re
 import struct
 import sys
@@ -144,44 +145,53 @@ def verify(words, after, refs, edges, shift, share):
 
 
 def samples(path):
-    groups = defaultdict(list)
-    extra = {}
+    groups = defaultdict(lambda: defaultdict(dict))
     for line in path.read_text().splitlines():
-        if line.startswith(('frame_us ', 'polls ')):
-            key, value = line.split()
-            extra[key] = int(value)
-            continue
         if not line.startswith('{'):
             continue
         row = json.loads(line)
-        if row['sample'] == 0:
-            extra.clear()
+        sample = row['sample']
+        if sample == 0:
             continue
-        if 'backend' in row:
-            tag = 'base' if row['backend'] == 'native' else 'one'
-            for k, value in extra.items():
-                groups[k, tag].append(value)
-            extra.clear()
-            for k in ('sync_ns', 'batch_ns'):
-                groups[k, tag].append(row[k])
-            for k in ('home', 'sketch'):
-                groups[k + '_ms', tag].append(row[k + '_ns'] / 1e6)
+
+        def record(metric, value):
+            pair = groups[metric][sample]
+            assert row['tag'] not in pair
+            pair[row['tag']] = value
+
+        if 'ticks' in row:
+            record('Sketch ms', 1000 * row['ticks'] / row['hz'])
+            record('Home ms', row['home_ns'] / 1e6)
         elif 'app' in row:
-            groups[row['app'], row['tag']].append(row['ns']/1e6)
+            record(row['app'] + ' compile ms', row['ns'] / 1e6)
+        elif 'sync' in row:
+            for key in ('sync', 'batch'):
+                record(key + ' ns/op', row[key])
         else:
             for data in row['lines']:
                 words = data.split()
                 if words[0] == 'returns':
-                    groups['ns/call', row['tag']].append(100*int(words[1])/int(words[2]))
+                    record('ns/call', 100*int(words[1])/int(words[2]))
                 else:
                     assert words[1] == '8388608'
-                    groups['QUIC ' + words[7].rstrip(','), row['tag']].append(int(words[4])/1000)
-    for (metric, tag), values in groups.items():
-        assert len(values) == 10, metric
-        print(metric, tag, 'median, min, max', *[round(f(values), 3) for f in (median, min, max)])
-        if tag == 'one':
-            delta = [v - b for v, b in zip(values, groups[metric, 'base'])]
-            print(metric, 'median paired change', round(median(delta), 3))
+                    record('QUIC ' + words[7].rstrip(','), int(words[4])/1000)
+
+    def change(pairs):
+        a, b = zip(*pairs)
+        return 100 * (median(b) / median(a) - 1)
+
+    for metric, rows in groups.items():
+        n = len(rows)
+        assert n >= 10 and n % 2 == 0
+        pairs = [(rows[i]['base'], rows[i]['one']) for i in range(1, n + 1)]
+        for tag, values in zip(('base', 'one'), zip(*pairs)):
+            print(metric, tag, n, 'median, min, max', *[round(f(values), 4) for f in (median, min, max)])
+        # Bootstrap whole pairs so drift across the run affects both arms together.
+        rng = random.Random(460)
+        estimates = sorted(change(rng.choices(pairs, k=n)) for _ in range(10000))
+        print(metric, 'median paired change', median(b-a for a, b in pairs),
+              'change in medians (%)', change(pairs), '95% interval', estimates[249], estimates[9749],
+              'by order', change(pairs[::2]), change(pairs[1::2]))
 
 
 def unreachable(words, stops):
@@ -295,7 +305,7 @@ def inspect(app, flat, one):
         for ops in accesses.values():
             if any(w & 0x400000 for w in ops):
                 c['spill_min'] += len(ops)*4
-        share = frame > 16 or '--large' not in sys.argv
+        share = frame > 16
         returns = verify(words, *new[i], edges, end-tail, share)
         c['returns'] += returns
         # Entry and exit share the same frame words. The exit replaces
@@ -310,8 +320,6 @@ def inspect(app, flat, one):
             assert delta == 4 * (returns - 1) * (j - fp)
             savings[label] += delta
             c['redirects'] += returns - 1
-            if frame == 16:
-                c['minimum_frame_saving'] += delta
             c['changed'] += 1
     many = {name: sizes for name, sizes in by_name.items() if len(sizes) > 1}
     print(app, len(funcs), 'functions', dict(c), 'reasons', reasons.most_common(8))
@@ -330,10 +338,9 @@ if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('Enable Python assertions')
     for log in sys.argv[1:]:
-        if log != '--large':
-            samples(Path(log))
-    for path in sorted(OUT.glob('*.base.bin')):
-        app = path.name.removesuffix('.base.bin')
+        samples(Path(log))
+    for path in sorted(OUT.glob('*.base.o')):
+        app = path.name.removesuffix('.base.o')
         account(app, 'c')
         inspect(app, account(app, 'base'), account(app, 'one'))
 

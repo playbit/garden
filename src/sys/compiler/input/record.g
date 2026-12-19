@@ -55,7 +55,7 @@ fn session s ref Check, t ref layout.Table, x Op -> bool = {
   if id == KVTS_CANCEL || id == REPLICA_UNWATCH then return x.ty == UNIT && n == 0
   if !layout.valid t x.ty then return false
   if id == REPLICA_ADAPT then return x.ty == CAP && n == 1 && pop s CAP
-  if id == REPLICA_CHANGES then return x.ty == CAP && n == 0
+  if id == INSTANCE_CHANGES then return x.ty == CAP && n == 0
   let r = t.types[x.ty]
   if id == REPLICA_IDENTIFY then {
     if r.kind != layout.RECORD || r.count != 2 || t.fields[r.first].ty != BOOL then return false

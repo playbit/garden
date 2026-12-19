@@ -18,8 +18,9 @@ must be zero, otherwise `SYS_E_INVALID`.
 
 Asynchronous news arrives on the completion queue as a `struct
 sys_event`: messages, `COMMITTED`, `FRAME`, `INPUT`, `REVISION`,
-`TAKEN`, `CLOSED`, `READY`, `ENDED`, `RETURNED`, `ROOM` and
-[`SPACES`](kvr.md#discover-committed-stores). `WAIT` is the one
+`TAKEN`, `CLOSED`, `READY`, `ENDED`, `RETURNED`, `ROOM`,
+[`SPACES`](kvr.md#discover-committed-stores) and
+[`CELLS`](m6.md#observing-the-live-cell-list). `WAIT` is the one
 op that can block. With the queue empty, the cell stops at that slot
 until an event arrives, or until the clock reaches the deadline the
 `WAIT` gave, if it gave one.

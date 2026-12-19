@@ -505,7 +505,12 @@ def output(log, expected, main_bounds=None, *, control=False):
         seen = []
         live = {}
         lines = []
-        for line in text.splitlines(keepends=True):
+        # A child may finish its last send before the parent exits
+        # and log its exit afterwards. Check the same ID and status
+        # in either order. Keep the parent's output boundary intact.
+        late = (line for line in rest.splitlines(keepends=True)
+                if re.match(r"bedrock: cell [1-9]\d*: exit ", line))
+        for line in chain(text.splitlines(keepends=True), late):
             child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*(?:#(\d+)|\.([a-z_0-9]+)), \d+ bytes at "
                                  r"0x[0-9a-f]+, \d+ shared, spawned by cell (\d+)\n", line)
             end = re.fullmatch(r"bedrock: cell (\d+): (?:exit (\d+): exits=\d+ wall=\d+ ms|stopped)\n", line)
@@ -523,6 +528,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 assert expected[0].startswith("start_fail:") and seen[i] == 3, text
                 lines.append(FAULT + "\n")
             elif end:
+                assert end[1] in live, line
                 i = live.pop(end[1])
                 if expected[0] == "duplicate:4 clone failed" and i in (1, 3):
                     # ordered and forward return their last loans before exit.

@@ -348,10 +348,11 @@ static int g_bedrock_notice(const struct sys_event* e) {
         g_bedrock_cell(e);
         return 1;
     }
-#if G_REPLICA_CHANGES
+#if G_INSTANCE_CHANGES
     /* A collection change can pass a blocked message. Only the
      * selected account's own watch converts REVISION into this wake. */
-    if (e->kind == SYS_EVENT_SPACES || e->kind == SYS_EVENT_REVISION) {
+    if (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES || e->kind == SYS_EVENT_REVISION)
+    {
         if (e->kind == SYS_EVENT_REVISION) {
             int64_t handle;
             memcpy(&handle, e->payload, sizeof handle);
@@ -366,7 +367,7 @@ static int g_bedrock_notice(const struct sys_event* e) {
         } else if (!ch->count) {
             uint8_t* value = g_stash_alloc(ch, 1);
             if (!value)
-                G_FAIL("replica: no room for a change\n");
+                G_FAIL("instance: no room for a change\n");
             *value = 1;
         }
         return 1;

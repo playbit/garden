@@ -27,16 +27,10 @@ struct grow_run {
 static struct grow_run runs[CELL_RUNS_MAX];
 static uint32_t        run_count;
 
-/* Enabled for one synchronous record primitive. Only its caller can
- * reclaim from this owner's inventory and repeat the refused operation. */
+/* Scoped to one synchronous record or replication operation. */
 static uint32_t disk_report;
-static bool     refused_grow;
-bool            cell_space_grow_refused(void) {
-    return refused_grow;
-}
-int64_t cell_record_retry(int64_t enable) {
+int64_t         cell_record_retry(int64_t enable) {
     int64_t prior = disk_report != 0;
-    refused_grow = false;
     disk_report = enable ? SYS_REPORT_DISK_FULL : 0;
     return prior;
 }
@@ -59,9 +53,7 @@ int64_t cell_space_grow(int64_t handle, uint64_t blocks) {
      * and the interrupted record operation's disk report alone. */
     if (cell_handling_fault)
         return hcall_fault(SYS_OP_SPACE_GROW, (uint64_t)handle, blocks, 0, 0, 0, 0);
-    int64_t r = hcall_flags(SYS_OP_SPACE_GROW, disk_report, (uint64_t)handle, blocks, 0, 0, 0, 0);
-    refused_grow = r == SYS_E_DISK_FULL;
-    return r;
+    return hcall_flags(SYS_OP_SPACE_GROW, disk_report, (uint64_t)handle, blocks, 0, 0, 0, 0);
 }
 
 int64_t cell_space_discard(int64_t handle, const struct sys_block_range* ranges, uint32_t count) {

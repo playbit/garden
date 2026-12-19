@@ -25,8 +25,9 @@ struct time_record {
     int32_t  utc_offset_s; /* seconds east of UTC in force at wall_ns */
     uint32_t reserved;     /* 0 */
     char     zone[40];     /* the IANA name, NUL-terminated and padded */
+    uint64_t uptime_ns;    /* host monotonic clock, shared with pointer samples */
 };
-_Static_assert(sizeof(struct time_record) == 64, "the time port's record is 64 bytes");
+_Static_assert(sizeof(struct time_record) == 72, "the time port's record is 72 bytes");
 _Static_assert(
     sizeof(((struct time_record*)0)->zone) == sizeof(((struct sys_zone*)0)->name),
     "a record's zone name is a struct sys_zone's");
@@ -40,6 +41,8 @@ void time_open(void);
 /* A descriptor of the main thread's wait is readable: the port's records
  * are taken. 1 when fd was the time port's, else 0. */
 int time_readable(int64_t fd);
+/* Host uptime in the guest's monotonic clock. Main thread only. */
+uint64_t time_from_host(uint64_t uptime_ns);
 /* The zone the host last said, UTC before it said any. Under the lock. */
 void time_zone(struct sys_zone* out);
 

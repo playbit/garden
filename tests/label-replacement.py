@@ -224,7 +224,7 @@ def main():
             call("stop", {"cell": tile["index"], "incarnation": tile["incarnation"]})
 
             # A silent client's exit can arrive during TREE, before the caller
-            # begins waiting for EXITED. Another caller reuses the label.
+            # begins waiting for COMPLETED. Another caller reuses the label.
             with ThreadPoolExecutor(1) as pool:
                 original = pool.submit(start_from_client, {"label": "waited", "hash": waiting,
                                                            "client": True, "wait": 5})

@@ -18,6 +18,7 @@ type Store = rec
   synced bool,
   want bool,
   blocked bool,
+  disk bool,
   absent bool
 
 type Owner = rec
@@ -43,15 +44,15 @@ const SYNC_APPLY u32 = 2
 const SYNC_ACK u32 = 3
 const SYNC_RETRY u32 = 4
 const KV_E_FULL int = -67
+const DISK_FULL int = -9
 
 type Reply = rec slot int, serial int, data Sync
 
 global serial int
 
 -- Boot messages and Space records of cell/sys.h.
-const EXITED u32 = 5
-
 const INSTANCE u32 = 7
+
 const PEER u32 = 9
 const OWNER u32 = 10
 const REPLACE u32 = 1
@@ -207,6 +208,38 @@ fn slot -> int = {
 
 global aftersession bool
 global retryread bool
+global diskarmed bool
+global diskcheck bool
+
+-- One device arm covers all refused stores. Compare again on SPACES,
+-- which can also mean an unrelated edit. A replaced binding, retirement
+-- or a hint withdrawing demand cancels the corresponding wait.
+fn capacity h ref Handles = {
+  diskcheck = false
+  let capslot = h.instance
+  var grant = try capslot
+  var armed = false
+  for i in 0..LIMIT {
+    if !stores[i].disk then continue
+    stores[i].disk = false
+    if !stores[i].live || !stores[i].want then continue
+    let id = stores[i].id
+    let r = std.instance.inspect grant std.instance.ADMISSION (load u64 id 0) (load u64 id 8) page
+    if r == 0 then {
+      stores[i].disk = true
+      armed = true
+    } else if r == 1 then changed i true
+  }
+  if diskarmed && !armed then assert std.instance.inspect grant std.instance.ADMISSION 0 0 page == 0
+  diskarmed = armed
+  h.instance = Some grant
+}
+
+fn diskfull = {
+  if owner >= 0 then owners[owner].refused = false
+  stores[active].disk = true
+  diskcheck = true
+}
 
 -- Cache only the generation we read. Zero is a valid first generation.
 -- Wait for the final owner ACK before comparing the merged result.
@@ -247,6 +280,7 @@ fn discover i int, generation u64 -> bool = {
 -- A release changes neither the generation nor the root. Recheck
 -- the ID and hold count even when discovery uses its cached root.
 fn spaces h ref Handles, arm bool = {
+  if diskarmed then diskcheck = true
   let capslot = h.instance
   var grant = try capslot
   for pass in 0..2 {
@@ -354,6 +388,7 @@ fn complete result int = {
     print "replicator: served " frames " frames, " bytes " bytes\n"
   } else if result < 0 || lost || applied < 0 then {
     stores[active].want = true
+    if !account && !lost && (result == DISK_FULL || applied == DISK_FULL) then diskfull ()
     if result < 0 then {
       print "replicator: pull failed, error " result ", kept for the next change\n"
     } else print "replicator: pull failed, kept for the next change\n"
@@ -442,6 +477,10 @@ fn ownerchanged id Id = {
   if !heard then return
   let i = find id
   if i < 0 || !stores[i].want then return
+  if stores[i].disk then {
+    stores[i].disk = false
+    diskcheck = true
+  }
   if lead then wanted = true else hint i true
 }
 
@@ -470,7 +509,7 @@ fn readowner k int, gen int, rx rchan Sync, events wchan Reply -> int = {
 }
 
 -- Only the owner can signal relief for its own limit. Physical
--- admission failures (SYS_E_FULL) have a different wake source.
+-- admission failures (DISK_FULL) have a different wake source.
 fn response r Reply = {
   let k = r.slot
   if !owners[k].live || owners[k].serial != r.serial then return
@@ -484,6 +523,10 @@ fn response r Reply = {
     owners[k].refused = false
     ownerchanged owners[k].id
   } else if waiting && owner == k && msg.kind == SYNC_ACK && msg.count <= 1 && msg.bytes == 0 && msg.applied <= count then {
+    if msg.applied == DISK_FULL && (msg.count != 0 || msg.generation != 0) then {
+      ownerended k
+      return
+    }
     let n = if msg.count == 1 then KV_E_FULL else msg.applied
     if n == KV_E_FULL then owners[k].refused = true
     ack n
@@ -533,9 +576,6 @@ fn bootmessage msg std.replica.Boot, events wchan Reply = {
         register id b.cell flags port events
       } else print "replicator: invalid owner store\n"
     }
-  } else if b.kind == EXITED then {
-    print "replicator: cell " b.cell " ended; its stores may be pulled now\n"
-    wanted = true
   } else return
   if retryread then spaces (ref handles) false
 }
@@ -549,6 +589,7 @@ fn advance = {
     aftersession = false
     spaces (ref handles) false
   }
+  if diskcheck then capacity (ref handles)
   if failed || !heard || work != Free || account && !admission.said then return
   if lead && turn == Idle && wanted then {
     wanted = false
@@ -565,7 +606,7 @@ fn advance = {
   while cursor < LIMIT {
     let i = cursor
     cursor = cursor + 1
-    if !stores[i].live || !stores[i].want || stores[i].absent || !stores[i].tree && !stores[i].known then continue
+    if !stores[i].live || !stores[i].want || stores[i].disk || stores[i].absent || !stores[i].tree && !stores[i].known then continue
     if account && !stores[i].tree then continue
     lost = false
     active = i
@@ -608,7 +649,7 @@ fn pull = {
   if !account then stores[active].blocked = owner < 0 && !lost && stores[active].live && r == -7
   if r < 0 then {
     sendframe 7 "\0\0"
-    if temporary r then retrylater PULL_AGAIN else {
+    if !account && r == DISK_FULL then diskfull () else if temporary r then retrylater PULL_AGAIN else {
       stores[active].want = false
       stores[active].tree = false
     }
@@ -741,6 +782,7 @@ fn frame data str = {
     stores[i].known = true
     stores[i].absent = false
     stores[i].want = !stores[i].synced || !same stores[i].remote stores[i].pulled
+    if stores[i].disk && !stores[i].want then diskcheck = true
     wanted = true
   } else if (kind == HAVE || kind == NONE) && body.len == 0 && work == Opening then {
     if kind == HAVE then pull () else {
@@ -1066,7 +1108,7 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   account = true
   binding.selection = Some selection
   binding.control = Some control
-  let changes = std.replica.changes ()
+  let changes = std.instance.changes ()
   while !admission.controlclosed || !admission.selectionclosed {
     select {
       recv binding.selection msg => if let update = msg then controlmessage update true else {
@@ -1110,7 +1152,7 @@ fn main input rchan std.replica.Boot = {
   if second.kind != INSTANCE then return
   handles.instance = second.instance
   print "replicator: the peer port and the Instance are held\n"
-  let changes = std.replica.changes ()
+  let changes = std.instance.changes ()
   spaces (ref handles) true
   identity = std.instance.identity ()
   let events, replies = channel Reply

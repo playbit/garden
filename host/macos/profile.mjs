@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 import { dnsName, readBase } from '../web/blob.js';
 
 // AGENT_AP_SETUP is one message to the development AP. The gateway
-// acknowledges the send with DONE. EXITED records may arrive first.
+// acknowledges the send with DONE.
 const AP_SETUP = 33, AP_SELECT = 34, AP_RESTART = -200n, DONE = 107, ERROR = 108;
 async function setup(path, body, op = AP_SETUP) {
   const client = createConnection(path);
