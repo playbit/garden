@@ -203,7 +203,11 @@ fn projection r ref Scope, p ref parse.Parser, input ref parse.Input, body parse
 fn constructed p ref parse.Parser, input ref parse.Input, fields u32, first u32, selected u32 -> u32 = {
   let result = p.nodes[int selected].a
   let target = p.nodes[int result]
-  if !variable input target then return result
+  var inner = target
+  while inner.kind == parse.Fixed || inner.kind == parse.Constructor {
+    inner = p.nodes[int (if inner.kind == parse.Fixed then inner.b else inner.a)]
+  }
+  if !variable input inner && inner.b == 0 then return result
   var field = fields
   var init = first
   var bound = arr 26 u32
@@ -216,14 +220,16 @@ fn constructed p ref parse.Parser, input ref parse.Input, fields u32, first u32,
     if field == 0 then return 0
     let param = p.nodes[int field]
     let ty = p.nodes[int param.a]
+    let value = if item.kind == parse.Named then item.a else init
+    if field == selected && !variable input target && supplies p value then return value
     if variable input ty then {
       let slot = int (parse.spelling input (int ty.token))[0] - 65
-      let value = if item.kind == parse.Named then item.a else init
       if bound[slot] == 0 && supplies p value then bound[slot] = value
     }
     field = param.next
     init = item.next
   }
+  if !variable input target then return result
   bound[int (parse.spelling input (int target.token))[0] - 65]
 }
 

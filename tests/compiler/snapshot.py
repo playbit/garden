@@ -487,6 +487,8 @@ fn tag_jump x Switch bool = loop { print (match x { Disabled => break; Enabled y
 type Packet = rec field packed Switch bool
 fn tag_packed = packed_value (Packet { Enabled { true } })
 fn packed_value x Packet = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
+type Flagged T = enum Empty | Flags bits arr 1 T
+fn tag_array = { let x = Flags { arr 1 bool }; loop { print (match x { Empty => break; Flags ys => ys[0] }); break } }
 fn tag_local = { let x = Enabled { true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn tag_named = { let x = Enabled { on = true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn matched_jump x int = loop { print (match x { 1 => break; _ => true }); break }
@@ -548,7 +550,8 @@ fn contextual = { print (same 1) }
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
                       "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
-                      "tag_local", "tag_named", "tag_packed", "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
+                      "tag_local", "tag_named", "tag_packed", "tag_array",
+                      "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
                       "copied", "forwarded", "projected",
