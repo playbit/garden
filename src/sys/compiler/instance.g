@@ -1160,7 +1160,6 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.signature = types.declared t tree callee
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
-      if !supported_device name then types.fail t "expected a direct function call"
       frame.device = true
       frame.atomic = belongs name "std.atomic."
       frame.explicit = resolve.typed_device name
@@ -3108,6 +3107,14 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
         } else {
           value = finish_call q t tree frame n start edges
+          if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
+            let d = tree.definitions[int frame.call.member]
+            if belongs tree.input.source[d.name..d.end] "std.instance." then {
+              let ty = frame.call.bindings[0]
+              if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+              selection q t tree calls n.a t.items[int ty].plain
+            }
+          }
           access = Access { }
         }
       }
@@ -3325,12 +3332,54 @@ fn storage_signature t ref types.Table, tree ref types.Source, word str, signatu
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
--- A generic printer may refer to a declaration before this checker
--- supports calling it. Validate the families we can call.
-fn supported_device name str -> bool = {
-  if lex.same name "std.blit" || lex.same name "std.clipboard.device.open" then return true
-  if storage_builtin name then return true
-  belongs name "std.atomic." || belongs name "std.mailbox." || belongs name "std.display." || belongs name "std.input." || belongs name "std.crypto."
+fn instance_signature t ref types.Table, word str -> u32 = {
+  let integer = types.intern t types.Int 0 0
+  let octet = types.intern t types.Byte 0 0
+  let wide = types.intern t types.U64 0 0
+  var args = buffer 9 u32
+  var results = buffer 3 u32
+  if lex.same word "std.instance.identity" then push results (types.intern t types.Fixed octet 16) else if lex.same word "std.instance.changes" then {
+    push results (types.intern t types.Receive (types.intern t types.Bool 0 0) 0)
+  } else {
+    push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Instance") 0) 0)
+    push results integer
+    if lex.same word "std.instance.stop" then {
+      push args integer
+      push args wide
+    } else if lex.same word "std.instance.inspect" then {
+      push args (types.intern t types.U32 0 0)
+      push args wide
+      push args wide
+      push args (types.intern t types.View octet 0)
+    } else {
+      push args (types.intern t types.Slice octet 0)
+      let space = types.intern t types.Optional (types.intern t types.Cap (types.capability "Space") 0) 0
+      let letter = types.intern t types.Variable 0 0
+      if lex.same word "std.instance.spaces" then {
+        push results space
+        push results space
+      } else if lex.same word "std.instance.open_boot" then {
+        let program = types.intern t types.Program letter 0
+        push args (types.intern t types.Ref (types.intern t types.Optional program 0) 0)
+      } else {
+        if lex.same word "std.instance.start_program" then {
+          push args (types.intern t types.Ref (types.intern t types.Program letter 0) 0)
+        } else if lex.same word "std.instance.start" || lex.same word "std.instance.start0" then {
+          let memory = types.intern t types.Cap (types.capability "Memory") 0
+          push args (types.intern t types.Ref memory 0)
+          push args integer
+          push args (types.intern t types.Ref (types.intern t types.Optional memory 0) 0)
+        } else return 0
+        push args integer
+        push args (types.intern t types.Ref space 0)
+        push args (types.intern t types.Ref space 0)
+        if !lex.same word "std.instance.start0" then push args (types.intern t types.Ref (types.intern t types.Optional letter 0) 0)
+        push results wide
+        push results (types.intern t types.Optional (types.intern t types.Cell 0 0) 0)
+      }
+    }
+  }
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
 -- Device declarations belong to the source closure even when their
@@ -3397,7 +3446,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let decl = tree.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
-    if !supported_device name then continue
     let sig = types.declared t tree decl
     if t.error.len != 0 then return
     let explicit = resolve.typed_device name
@@ -3405,6 +3453,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       mailbox_signature t tree name[12..name.len] sig
     } else if !explicit && belongs name "std.atomic." || lex.same name "std.blit" then {
       system_signature t q.clock name
+    } else if belongs name "std.instance." then {
+      instance_signature t name
     } else if storage_builtin name then {
       storage_signature t tree name sig
     } else device_signature t name

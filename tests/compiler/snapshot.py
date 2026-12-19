@@ -1404,6 +1404,10 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "wrong builtin signature")
 
     for name, decl, call, reason in (
+            (b"std.instance.open_boot", b"fn open_boot m ref cap Instance, header str, target ref opt prog T -> int",
+             b'let _ = @std.instance.open_boot 1 2 3', "wrong builtin signature"),
+            (b"std.instance.changes", b"fn changes -> rchan int",
+             b'let _ = @std.instance.changes ()', "wrong builtin signature"),
             (b"std.replica.adapt", b"fn adapt input rchan int -> rchan int",
              b'let _ = @std.replica.adapt 1', "wrong builtin signature"),
             (b"std.kvts.next", b"fn next dst str -> int, int",
@@ -2623,6 +2627,13 @@ def requirements(peer):
             return actual[:32], rows
 
         compare_rows("hello", None, "")
+        (tree / "std").mkdir()
+        (tree / "std/instance.g").write_bytes(Path("src/std/instance.g").read_bytes())
+        compare_rows("received_start", """type Job = rec instance cap Instance, program cap prog byte, heap opt cap Space, data opt cap Space, input opt byte
+fn main received Job = {
+  var job = received
+  let _, _, _ = std.instance.start_program job.instance "run" job.program 4096 job.heap job.data job.input
+}""", "")
 
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
@@ -2827,7 +2838,7 @@ def instances(peer):
         (tree / "std").mkdir()
         (tree / "std.g").write_text("fn blit dst view byte, src str\n")
         for device in ("mailbox", "input", "display", "atomic", "clipboard/device", "crypto",
-                       "binary_cache", "space", "replica", "kvts"):
+                       "binary_cache", "space", "replica", "kvts", "instance"):
             path = Path("std", device + ".g")
             (tree / path).parent.mkdir(exist_ok=True)
             (tree / path).write_bytes((Path("src") / path).read_bytes())
@@ -3004,6 +3015,46 @@ fn main m cap Mailbox = {
 }"""),
                 ("device_letter", """fn pair x T, m cap Mailbox -> wchan T, rchan T = std.mailbox.split T m
 fn main m cap Mailbox = { let _, _ = pair 1 m }"""),
+                ("instance_generic", """type Choice T = rec entry opt cap prog T
+type Pair = rec first Choice int, second Choice bool
+fn install authority ref cap Instance, choice ref Choice T = {
+  let _ = std.instance.open_boot authority "header" choice.entry
+}
+fn main input cap Instance = {
+  var authority = input
+  var pair = Pair { }
+  install authority pair.first
+  install authority pair.second
+}"""),
+                ("instance_open", """type Choice = rec entry opt cap prog byte
+fn main authority cap Instance = {
+  var instance = authority
+  var choice = Choice { }
+  let _ = std.instance.open_boot instance "header" choice.entry
+  let _, _, _ = std.instance.spaces instance "home"
+  let _ = std.instance.changes ()
+  let _ = std.instance.identity ()
+  var dst = arr 64 byte
+  let _ = std.instance.inspect instance 1 0 0 dst
+  let _ = std.instance.stop instance 1 2
+}"""),
+                ("instance_start", """type Job = rec authority cap Instance, image cap Memory, assets opt cap Memory, heap opt cap Space, data opt cap Space, input opt int
+fn main received Job = {
+  var job = received
+  let _, _, _ = std.instance.start job.authority "label" job.image 128 job.assets 4096 job.heap job.data job.input
+}"""),
+                ("instance_tuple", """type Job = rec authority cap Instance, image cap Memory, assets opt cap Memory, heap opt cap Space, data opt cap Space
+fn pair -> int, bool = 1, true
+fn main received Job = {
+  var job = received
+  var input = Some (pair ())
+  let _, _, _ = std.instance.start job.authority "label" job.image 128 job.assets 4096 job.heap job.data input
+}"""),
+                ("instance_start0", """type Job = rec authority cap Instance, image cap Memory, assets opt cap Memory, heap opt cap Space, data opt cap Space
+fn main received Job = {
+  var job = received
+  let _, _, _ = std.instance.start0 job.authority "label" job.image 128 job.assets 4096 job.heap job.data
+}"""),
                 ("space_io", """fn main grant cap Space = {
   var space = grant
   var page = arr 128 byte
@@ -4221,6 +4272,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
                                      "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
+                                     "instance_generic", "instance_open", "instance_start", "instance_tuple", "instance_start0",
                                      "space_io", "cache_io", "replica_owner", "replica_grant", "replica_restrict", "kvts_ops",
                                      "device_frames", "device_input", "device_clipboard", "device_crypto",
                                      "device_split", "device_letter", "device_info", "device_events",

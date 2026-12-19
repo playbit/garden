@@ -225,6 +225,8 @@ fn start_end g ref hash.Graph, tree ref types.Source, n parse.Node = {
   token g tree.input.source[first..end]
 }
 
+-- open_boot and both typed starts include the structural
+-- boot type even though ordinary Program types erase it.
 fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, body u32, owner u32, fields ref buffer u32 = {
   var work = buffer Step
   push work Step { body, Single }
@@ -508,6 +510,11 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             hash.put g 15
             hash.put g 9
             token g tree.input.source[d.name..d.end]
+            if calls[int n.a] != 0 then {
+              types.expand t tree fields calls[int n.a]
+              if t.error.len != 0 then return
+              hash.edge g fields[0]
+            }
           }
         }
         hash.word g (list_length g t tree calls n.b)

@@ -548,6 +548,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         if t.error.len != 0 then return
         for j in first..values.len { values[j] = t.items[int values[j]].plain }
       }
+      Tuple => signature t values limit x.a
       Function => {
         signature t values limit x.a
         signature t values limit x.b
