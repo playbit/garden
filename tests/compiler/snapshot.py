@@ -1542,6 +1542,8 @@ def bad_bindings(peer):
                      dependency=dependency)
 
     for body in (
+            b"rec xs arr byte, ys arr arr byte",
+            b"enum One xs arr 4294967295 byte, z byte | Two ys arr arr byte",
             b"rec xs buffer 4 arr byte", b"rec xs arr byte, b int",
             b"rec xs buffer buffer int", b"rec xs arr 2 arr byte",
             b"rec xs slice str", b"rec xs slice ref int", b"rec xs slice cap Memory",

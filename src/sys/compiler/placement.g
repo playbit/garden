@@ -39,52 +39,69 @@ fn extent t ref types.Table, size int -> u32 = {
   u32 size
 }
 
--- Consecutive variants share one field list. Each starts at offset
--- zero within the payload and contributes its own tail padding.
-fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields slice u32, values slice Value -> Value = {
+type Visit = rec
+  id u32,
+  cursor u32,
+  arm u32,
+  field u32,
+  size int,
+  alignment byte,
+  value Value
+
+-- Consume fields in declaration order, pausing for a missing layout.
+-- Finish each variant before looking at the next one's fields so a
+-- later child cannot hide an earlier placement or extent error.
+fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields slice u32, values slice Value, v ref Visit -> u32 = {
   let body = tree.nodes[int tree.nodes[int ty.a].a]
   let record = body.kind == parse.Record
-  var out = Value { alignment = 1 }
-  if record && body.a == 0 then {
-    out.size = 1
-    return out
+  if v.value.alignment == 0 then {
+    v.value.alignment = 1
+    v.arm = body.a
+    v.cursor = ty.first
+    if record && v.arm == 0 then v.value.size = 1
   }
-  var index = int ty.first
-  var arm = body.a
-  while arm != 0 && t.error.len == 0 {
-    var field = if record then arm else tree.nodes[int arm].a
-    var size = 0
-    var a = byte 1
-    while field != 0 {
-      let item = values[int fields[index]]
-      index = index + 1
-      field = tree.nodes[int field].next
-      if item.shape >= SIZED && field != 0 then types.reject t 25 "variable-size field before the last field"
-      if item.shape > out.shape then out.shape = item.shape
-      if item.alignment > a then a = item.alignment
-      out.flags = out.flags | item.flags
-      size = aligned size item.alignment + int item.size
+  while v.arm != 0 && t.error.len == 0 {
+    if v.alignment == 0 then {
+      v.alignment = 1
+      v.field = if record then v.arm else tree.nodes[int v.arm].a
     }
-    let bytes = extent t (aligned size a)
-    if bytes > out.size then out.size = bytes
-    if a > out.alignment then out.alignment = a
-    arm = if record then 0 else tree.nodes[int arm].next
+    while v.field != 0 {
+      let child = fields[int v.cursor]
+      let item = values[int child]
+      if item.state != 2 then return child
+      v.cursor = v.cursor + 1
+      v.field = tree.nodes[int v.field].next
+      if item.shape >= SIZED && v.field != 0 then {
+        types.reject t 25 "variable-size field before the last field"
+        return 0
+      }
+      if item.shape > v.value.shape then v.value.shape = item.shape
+      if item.alignment > v.alignment then v.alignment = item.alignment
+      v.value.flags = v.value.flags | item.flags
+      v.size = aligned v.size item.alignment + int item.size
+    }
+    let bytes = extent t (aligned v.size v.alignment)
+    if bytes > v.value.size then v.value.size = bytes
+    if v.alignment > v.value.alignment then v.value.alignment = v.alignment
+    v.arm = if record then 0 else tree.nodes[int v.arm].next
+    v.size = 0
+    v.alignment = 0
   }
   if !record then {
     let tag = if body.b == 0 then byte 1 else width (types.scalar (types.spelling tree tree.nodes[int body.b]))
-    let payload = aligned (int tag) out.alignment
-    if tag > out.alignment then out.alignment = tag
-    out.size = extent t (aligned (payload + int out.size) out.alignment)
+    let payload = aligned (int tag) v.value.alignment
+    if tag > v.value.alignment then v.value.alignment = tag
+    v.value.size = extent t (aligned (payload + int v.value.size) v.value.alignment)
   }
-  out
+  0
 }
 
-fn measure t ref types.Table, tree ref types.Source, ty types.Type, fields slice u32, values slice Value -> Value = {
+fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_value Value, values slice Value -> Value = {
   let k = ty.kind
   let a = width k
   var out = Value { size = u32 a, alignment = a }
   match k {
-    types.Named => out = aggregate t tree ty fields values
+    types.Named => out = aggregate_value
     types.Unit | types.Never | types.Function => out = Value { alignment = 1 }
     types.Prog => out = Value { size = 32, alignment = 1 }
     types.Cell | types.Cap | types.Program | types.Send | types.Receive | types.Task | types.Opened => out.flags = HANDLE
@@ -145,8 +162,6 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, fields slice
   out
 }
 
-type Visit = rec id u32, cursor u32
-
 -- Boot identity follows every type edge. Only inline containment
 -- needs a child's layout. A reference or link ends this walk.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
@@ -164,14 +179,13 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
     values[int v.id].state = 1
     var child = u32 0
     match ty.kind {
-      types.Named => { if v.cursor < ty.count then child = fields[int (ty.first + v.cursor)] }
+      types.Named => child = aggregate t tree ty fields[0..fields.len] values[0..values.len] stack[depth - 1]
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
-        if v.cursor == 0 then child = ty.a
+        if values[int ty.a].state != 2 then child = ty.a
       }
       _ => { }
     }
     if child != 0 then {
-      stack[depth - 1].cursor = v.cursor + 1
       let state = values[int child].state
       if state == 1 then types.reject t 25 "type contains itself" else if state == 0 then {
         if depth == stack.len then {
@@ -182,7 +196,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
         depth = depth + 1
       }
     } else {
-      values[int v.id] = measure t tree ty fields[0..fields.len] values[0..values.len]
+      values[int v.id] = measure t tree ty stack[depth - 1].value values[0..values.len]
       depth = depth - 1
     }
   }
