@@ -328,36 +328,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   let member = declaration b s p input head
   if member == 0 then return 0, depth, 0
   let decl = p.nodes[int s.definitions[int member - 1].node]
-  if decl.kind == parse.Function then {
-    var param = decl.a
-    var arg = site.b
-    var ready = resume_at == 0
-    while param != 0 && arg != 0 {
-      if arg == resume_at then ready = true
-      if ready && supplies p arg then {
-        let pattern = p.nodes[int param].a
-        let value, next = infer b s p input pattern word arg selectors depth
-        if value != 0 then {
-          let ty = p.nodes[int pattern]
-          let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
-          if optional then {
-            var later = p.nodes[int param].next
-            var actual = p.nodes[int arg].next
-            while later != 0 && actual != 0 {
-              if mentions p input p.nodes[int later].a word false then return value, next, actual
-              later = p.nodes[int later].next
-              actual = p.nodes[int actual].next
-            }
-          }
-          return value, next, 0
-        }
-      }
-      param = p.nodes[int param].next
-      arg = p.nodes[int arg].next
-    }
-    return 0, depth, 0
-  }
-  if site.kind == parse.NamedType || site.kind == parse.Call then {
+  if decl.kind != parse.Function && (site.kind == parse.NamedType || site.kind == parse.Call) then {
     var param = decl.b
     var arg = site.b
     while param != 0 && arg != 0 {
@@ -367,15 +338,21 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     }
     return 0, depth, 0
   }
-  let body = p.nodes[int decl.a]
-  var fields = body.a
-  if body.kind == parse.Enumeration then {
-    let variant = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int site.token))
-    fields = p.nodes[int variant].a
+  var fields = decl.a
+  var init = site.b
+  if decl.kind != parse.Function then {
+    let body = p.nodes[int decl.a]
+    fields = body.a
+    if body.kind == parse.Enumeration then {
+      let variant = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int site.token))
+      fields = p.nodes[int variant].a
+    }
+    init = site.a
   }
   var field = fields
-  var init = site.a
+  var ready = resume_at == 0
   while init != 0 {
+    if init == resume_at then ready = true
     let item = p.nodes[int init]
     if item.kind == parse.Named then field = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int item.token))
     if field == 0 then break
@@ -383,9 +360,13 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     let id = p.nodes[int field].a
     field = p.nodes[int field].next
     init = item.next
-    if !supplies p value then continue
+    if !ready || !supplies p value then continue
     let source, top = infer b s p input id word value selectors depth
-    if source != 0 then return source, top, 0
+    if source != 0 then {
+      let ty = p.nodes[int id]
+      let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
+      return source, top, if optional then init else u32 0
+    }
   }
   0, depth, 0
 }
@@ -452,7 +433,8 @@ type Alternative = rec
   next u32,
   levels int,
   depth int,
-  remaining int
+  remaining int,
+  tagged bool
 
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
@@ -539,7 +521,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then id = n.b else if bind.integer_query name then return types.Int else return types.scalar name
+          if lex.same name "Some" then {
+            while pending > 0 && alternatives[pending - 1].site == 0 { pending = pending - 1 }
+            if pending > 0 then {
+              if alternatives[pending - 1].tagged then pending = 0 else alternatives[pending - 1].tagged = true
+            }
+            id = n.b
+          } else if bind.integer_query name then return types.Int else return types.scalar name
         } else {
           r.remaining = remaining
           let value, top = result r b s p input id selectors depth
@@ -588,8 +576,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
+          if resume_at != 0 && arg == 0 then return types.Never
           resume_at = 0
-          if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining }
+          if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining, false }
           id = arg
           depth = top
         } else if target >= 0x80000000 || slot != 0 then {
