@@ -627,7 +627,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
           if depth == 0 && replay then {
-            if lex.same word "cap" then return types.Cap
+            if lex.same word "cap" && !lex.same (parse.spelling input (int p.nodes[int n.a].token)) "prog" then return types.Cap
             r.elements = r.elements + 1
             id = if n.kind == parse.Fixed then n.b else n.a
             continue

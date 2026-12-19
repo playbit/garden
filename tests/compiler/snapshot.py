@@ -420,6 +420,8 @@ fn pair x T -> int, T = 0, x
 fn show ys T = print ys[0].flag
 fn relay x T = { let _, ys = pair (arr 1 (Item T)); show ys }
 fn main x Queue = { relay 1; relay true }"""),
+                ("cap_argument", "bool", """fn show xs arr 1 opt cap prog T = { let ys = arr 1 T; print ys[0] }
+fn main x Queue = { show (arr 1 opt cap prog int); show (arr 1 opt cap prog bool) }"""),
                 ("bound_element", "bool", """fn pair x T -> int, T = 0, x
 fn show ys T = print ys[0]
 fn relay x T = { let _, ys = pair (arr 1 T); show ys }
