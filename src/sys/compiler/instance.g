@@ -240,7 +240,10 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
       let old = f.bindings[int x.a]
       if old == 0 then {
         if y.kind != types.Unbound then f.bindings[int x.a] = pair.actual else if tags != 0 then return false
-      } else if old != pair.actual && (!whole || !across t pair.actual old true) then return false
+      } else if old != pair.actual && (!whole || !across t pair.actual old true) then {
+        t.conflict = true
+        return false
+      }
       continue
     }
     if whole && x.kind == types.Optional then {
@@ -1279,7 +1282,10 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
-    if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
+    if lex.same word "binary" then {
+      let named = args != 0 && arg.next == 0 && arg.kind == parse.Name
+      types.reject t (if named then 10 else 8) "binary needs a named string constant"
+    } else types.fail t "expected one declaration name"
     return 0
   }
   let node = tree.definitions[index].node
@@ -2174,8 +2180,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.reject t 8 "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
+    t.conflict = false
     if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
-      types.reject t 8 "incompatible argument"
+      types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
@@ -2367,6 +2374,8 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
 -- A reference already denotes the borrowed value.
 -- The old value determines the integer restriction, even
 -- when only the replacement binds T. Check both operands first.
+-- Body locals go out of scope before unifying the result.
+-- The callback parameters remain until after unification.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -2694,7 +2703,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Block => {
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
+            stack[depth - 1].mark = count
             count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1].fields
+            frame.mark = count
           } else if n.a != 0 then {
             types.fail t "parameterized block outside call"
             return
@@ -3018,10 +3029,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = n.b
           context = types.intern t types.Unit 0 0
         } else {
+          discard t tree value
           check_used t locals[frame.mark] "unused loop variable"
           count = frame.mark
           narrowed = frame.narrowed
-          discard t tree value
           value = types.intern t types.Unit 0 0
         }
       }
@@ -3046,7 +3057,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if (depth == 0 || stack[depth - 1].callbacks) && t.items[int frame.param].kind == types.Unit then discard t tree value
+          if t.items[int frame.param].kind == types.Unit then discard t tree value
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
@@ -3201,7 +3212,13 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
           continue
         }
-        if value != 0 then accept_argument t tree frame value access
+        if value != 0 then {
+          accept_argument t tree frame value access
+          if frame.callbacks then {
+            for i in frame.mark..count { check_used t locals[i] "unused binding" }
+            count = frame.mark
+          }
+        }
         let wanted = next_argument q graph t tree frame n start
         if t.error.len != 0 then return
         if frame.arg != 0 then {

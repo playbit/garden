@@ -29,6 +29,7 @@ type Table = rec
   buckets arr 4096 u32,
   error buffer 128 byte,
   code byte,
+  conflict bool,
   member u32,
   statement u32,
   variables buffer 8 u32,

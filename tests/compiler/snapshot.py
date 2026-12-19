@@ -1393,6 +1393,14 @@ def bad_bindings(peer):
                 b"fn main = {\n  let _ = 1\n  let _ = memsize 0\n}",
                 b"fn main = {\n  let _ = 1\n  let _ = memsize ()\n}"):
             compare_site(source)
+        compare_site(b"fn main x str = { let _ = binary x }")
+        compare_site(b'fn main = { let _ = binary "x" }')
+        compare_site(b"fn main = {\n  if true then {\n    let x = 1\n    true\n  }\n}")
+        compare_site(b"fn main = { for i in 0..1 { true } }")
+        compare_site(b"fn main x u32 = @helper true x", b"fn helper x T, y T = { }\n")
+        compare_site(b"fn main x arr u32 = @helper true x", b"fn helper x T, y arr T = { }\n")
+        compare_site(b"fn main = @helper true { x => true }",
+                     b"fn helper x T, f (fn T -> int) = { let _ = f x }\n")
         compare_site(b"fn main = @helper 1", b"fn helper x T = {\n  let _ = x\n  true\n}\n")
         compare_site(b"fn main = {\n  let _ = 1\n  @helper 1 { let y = 1 }\n}",
                      b"fn helper x T, f (fn) = {\n  let _ = x\n  f ()\n}\n")
