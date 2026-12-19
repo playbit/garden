@@ -26,11 +26,13 @@ def unpack(data):
     count, = struct.unpack_from("<I", data)
     assets = data[4:4 + 32 * count]
     entries, data = data[4 + 32 * count:].split(b"\0", 1)
-    roles, pins, schemas = {}, {}, {}
+    roles, pins, schemas, signatures = {}, {}, {}, {}
     for line in entries.splitlines():
-        member, flags, *pin = line.split()
+        member, flags, *pin = line.split(maxsplit=2)
         roles[member] = int(flags)
-        if pin and pin[0].startswith(b"schema="):
+        if pin and pin[0].startswith(b"signature="):
+            signatures[member] = pin[0][10:]
+        elif pin and pin[0].startswith(b"schema="):
             schemas[member] = bytes.fromhex(pin[0][7:].decode())
         elif pin:
             pins[member] = bytes.fromhex(pin[0].decode())
@@ -39,7 +41,7 @@ def unpack(data):
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas)
+    return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas, signatures)
 
 
 def fixtures():
@@ -516,19 +518,19 @@ fn contextual = { print (same 1) }
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
-        chain = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
-        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main = f0 true\n")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
+        (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main = f0 true\n")
         yield "shared_forward", "probe.main", freeze(tree, "probe.main")
-        chain = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
-        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
+        (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
-        chain = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
-        chain += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
+        forwarders = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
+        forwarders += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
                          f"fn b{i} x T = f{i+1} x\n" for i in range(35))
-        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main x R0 = f0 x\n")
+        (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main x R0 = f0 x\n")
         yield "shared_across_helpers", "probe.main", freeze(tree, "probe.main")
-        chain = "".join(f"fn f{i} x T, y U = {{ f{i+1} x true; f{i+1} true y }}\n" for i in range(35))
-        (tree / "probe.g").write_text(chain + "fn f35 x T, y U = { }\nfn main = f0 true true\n")
+        forwarders = "".join(f"fn f{i} x T, y U = {{ f{i+1} x true; f{i+1} true y }}\n" for i in range(35))
+        (tree / "probe.g").write_text(forwarders + "fn f35 x T, y U = { }\nfn main = f0 true true\n")
         yield "shared_replay", "probe.main", freeze(tree, "probe.main")
         # Each parameter has sixteen possible origins, but all the
         # arrays have one type. Never enumerate their Cartesian product.
@@ -558,15 +560,48 @@ fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
         for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
-                                  "prog (prog draft)", "prog (prog PIN)")):
+                                  "prog (prog draft)", "prog (prog PIN)", "prog draft")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
-fn draft = {{ }}
+type Span = int
+type Position = point Span
+type Box T = rec value T
+fn draft p Box Position = {{ }}
 fn printbool x T = {{ let _ = {expr} }}
 """)
             for entry in ("main", "named"):
                 name = "probe." + entry
                 yield f"deferred_{i}_{entry}", name, freeze(tree, name)
+        (tree / "prelude.g").write_text(f"""const N0 int = 1
+{chain}fn warm = {{ let _ = N0 }}
+fn draft x arr N63 byte = {{ }}
+fn printbool x T = {{ let _ = prog draft }}
+""")
+        (tree / "probe.g").write_text('fn main = { let _ = prog warm; print "hi" }\n')
+        yield "deferred_signature", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text(f"""const N0 int = 1
+{chain}type Data = arr N63 byte
+fn draft x Data = {{ }}
+fn printbool x T = {{ let _ = prog draft }}
+""")
+        (tree / "probe.g").write_text('fn main = { let _ = N1; print "hi" }\n')
+        case = freeze(tree, "probe.main")
+        assert case[3][2][b"draft"] == 2 and b"draft" not in case[3][5]
+        yield "unchecked_signature", "probe.main", case
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn child x Queue = {{ let _ = N0 }}
+fn main = {{ let _ = prog child }}
+""")
+        yield "deferred_queue", "probe.main", freeze(tree, "probe.main")
+        record = "Long" + "x" * 29
+        param = "x" * 33
+        (tree / "probe.g").write_text(f"""type {record} = rec n int
+fn take {param} = {{ }}
+fn main x {record} = take x
+""")
+        yield "display_names", "probe.main", freeze(tree, "probe.main")
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
         yield "long_local", "probe.main", freeze(tree, "probe.main")
@@ -575,6 +610,26 @@ fn shadow print int = arr 1 print
 fn main = { let _ = sourceof helper; let _ = sourceof shadow }
 """)
         yield "printer_word", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""type Box T = rec val T
+type Count = u32
+fn choose ignored, x T, convert (fn T -> U) -> U = { let _ = ignored; convert x }
+fn value x Box (arr 3 Count) -> Count = x.val[0]
+fn main = {
+  let _ = choose true 3 { it + 1 }
+  let _ = value (Box { arr 3 Count })
+}
+""")
+        yield "generic_signatures", "probe.main", freeze(tree, "probe.main")
+        params = ", ".join(f"x{i} arr 3 byte" for i in range(32))
+        args = " ".join("(arr 3 byte)" for _ in range(32))
+        (tree / "probe.g").write_text(f"fn many {params} = {{ }}\nfn main = many {args}\n")
+        yield "long_signature", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""const pair int = 2
+const N int = 3pair
+fn take x arr N byte -> byte = x[0]
+fn main = { let _ = take (arr 6 byte) }
+""")
+        yield "scaled_helper", "probe.main", freeze(tree, "probe.main")
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
     for name in ("tests.hello.main", "tests.compiler.rebuild.main", "sys.home.main"):
@@ -594,11 +649,14 @@ def records(data):
 def compare(peer, root, data, name, expected_refs=None, manifest=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
     op = 0xffffffff if manifest is None else 0xfffffffd
-    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 44 + 65535 * 69 + 60 * 32)
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 48 + 65535 * (69 + 258) + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)
     nroots, nassets, npins, boot = struct.unpack_from("<III32s", result, len(result) - 44)
-    end = len(result) - 44 - 36 * nroots
-    roots = struct.iter_unpack("<I32s", result[end:-44])
+    length, = struct.unpack_from("<I", result, len(result) - 48)
+    start = len(result) - 48 - length
+    end = start - 36 * nroots
+    roots = struct.iter_unpack("<I32s", result[end:start])
+    declared = result[start:-48]
     base = end - 32 * (nassets + npins) - total
     flags = result[base:base + total]
     assets = result[base + total:base + total + 32 * nassets]
@@ -616,7 +674,18 @@ def compare(peer, root, data, name, expected_refs=None, manifest=None):
                 binary[member], = next(pins)
         assert next(pins, None) is None
         schemas = {data[rows[i][2]:rows[i][3]]: value for i, value in roots}
-        expected_boot, expected_assets, expected_roles, expected_binary, expected_schemas = manifest
+        expected_boot, expected_assets, expected_roles, expected_binary, expected_schemas, signatures = manifest
+        pos = 0
+        signatures = signatures.copy()
+        while pos < len(declared):
+            i, length = struct.unpack_from("<HB", declared, pos)
+            member = data[rows[i][2]:rows[i][3]]
+            pos += 3
+            expected = signatures.pop(member)
+            actual = declared[pos:pos + length]
+            assert actual == expected, (name, member, expected, actual)
+            pos += length
+        assert pos == len(declared) and not signatures, (name, list(signatures)[:10])
         assert len(schemas) == nroots and schemas == expected_schemas, (name, schemas, expected_schemas)
         assert boot == expected_boot, (name, expected_boot.hex(), boot.hex())
         assert assets == expected_assets, (name, expected_assets.hex(), assets.hex())

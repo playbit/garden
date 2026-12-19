@@ -1479,6 +1479,9 @@ overflow, division by zero, invalid shifts and cycles in constants.
 Compare the schema digest of each executable persistent root with
 `lang/shape.c`. Cover recursive links, variant tags, shared types,
 field and type renames and the stored schema limits.
+Compare the executable's checked signatures by name against the C checker's
+type display, including untyped parameters, generic records, callbacks,
+multiple results and the display's byte limit.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

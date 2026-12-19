@@ -78,6 +78,14 @@ static int manifest(struct checker* ck) {
         char name[DEF_STR_MAX];
         if (printf("%s %u", def_str(ck, i, name), roles) < 0)
             return 0;
+        /* Named-only targets in uncalled generic bodies have no
+         * signature in this executable. Compare exactly what was checked. */
+        if (d->kind == D_FN && d->type) {
+            char sig[TYPE_STR_MAX];
+            ck->var_def = i;
+            printf(" signature=%s", type_str(ck, d->type, sig));
+            ck->var_def = 0;
+        }
         if (d->kind == D_PERSIST) {
             uint8_t  schema[SCHEMA_BYTES_MAX], digest[32];
             uint32_t len = shape_write(ck, d->type, schema);

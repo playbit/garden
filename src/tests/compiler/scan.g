@@ -41,6 +41,24 @@ fn check data str, tx wchan arr byte = {
   sendbytes tx out[0..size]
 }
 
+-- Compare normalized signatures by declaration. The definition index
+-- fits in two bytes, the diagnostic spelling in one length byte.
+fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source = {
+  for i in 0..tree.definitions.len {
+    let d = tree.definitions[i]
+    let n = tree.nodes[int d.node]
+    if t.values[i].state == sys.compiler.fold.NEW || n.kind != sys.compiler.parse.Function then continue
+    let sig = sys.compiler.types.function t tree n
+    if t.error.len != 0 then return
+    var text = sys.compiler.describe.Text { }
+    sys.compiler.describe.write text t tree sig
+    push out (byte (i % 256))
+    push out (byte (i / 256))
+    push out (byte text.bytes.len)
+    for c in text.bytes { push out c }
+  }
+}
+
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, program bool, tx wchan arr byte = {
@@ -82,6 +100,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   var boot = arr 32 byte
   var manifest = reach.Manifest { }
   var roots = buffer compiler.shape.Root
+  var declared = buffer byte
   if program then {
     let order = reach.mark s bindings parser scope source args[0..args.len]
     var types = compiler.types.create s.definitions.len
@@ -95,6 +114,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     var fields = buffer u32
     if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
     if types.error.len == 0 then compiler.shape.collect types tree fields roots
+    if types.error.len == 0 then signatures declared types tree
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
       return
@@ -108,7 +128,8 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   let assets = roles + s.definitions.len
   let pins = assets + manifest.assets.len * 32
   let schemas = pins + manifest.pins.len * 32
-  let size = schemas + roots.len * 36 + 44
+  let start = schemas + roots.len * 36
+  let size = start + declared.len + 48
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
@@ -152,6 +173,8 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     store out p roots[i].member
     for j in 0..32 { out[p + 4 + j] = roots[i].digest[j] }
   }
+  for i in 0..declared.len { out[start + i] = declared[i] }
+  store out (size - 48) (u32 declared.len)
   store out (size - 44) (u32 roots.len)
   store out (size - 40) (u32 manifest.assets.len)
   store out (size - 36) (u32 manifest.pins.len)
