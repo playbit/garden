@@ -542,7 +542,7 @@ fn view p ref Page, w int, h int = {
           ui.para p.note look.BLACK
           if !p.editing && p.step == Idle && !data.same p.note "Draft saved." then ui.box { row = true, gap = 6 } {
             if look.button 11 "Reload" false then ask p (if saved then Entry else Reading)
-            if saved && p.field.len == 0 && look.button 14 "Keep Offline" false then sharing.pin p.pin
+            if saved && p.field.len == 0 && !sharing.receiving () && look.button 14 "Keep Offline" false then sharing.pin p.pin
           }
         }
         ui.key (if p.editing then 99 else 100 + int p.field.version + p.first)

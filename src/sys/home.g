@@ -290,7 +290,7 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
-fn dialog -> bool = programs.confirming || trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+fn dialog -> bool = programs.confirming || trial.modal () || revision.modal () || sign_in.dialog || sharing.modal () || editor.phase != editor.Closed
 
 global hadmodal bool
 
@@ -367,7 +367,7 @@ fn browser width int = {
   let mw = width - sw - pw
   panelshown = pw > 0
   if !panelshown then {
-    if ui.focus != 0 && frame.front () == frame.HOME && !sign_in.dialog && editor.phase == editor.Closed && sharing.phase == sharing.Closed then ui.letgo ()
+    if ui.focus != 0 && frame.front () == frame.HOME && !sign_in.dialog && editor.phase == editor.Closed && !sharing.modal () then ui.letgo ()
     menu = false
   }
   ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
