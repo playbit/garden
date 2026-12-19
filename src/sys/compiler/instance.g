@@ -8,8 +8,8 @@ type Function = rec
   signature u32,
   first int,
   end int,
-  first_field u32,
-  end_field u32,
+  first_slot u32,
+  end_slot u32,
   previous u32,
   color byte,
   live bool,
@@ -552,7 +552,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
   if n.kind == parse.Construct then frame.arg = n.a
 }
 
-fn next_field t ref types.Table, tree ref types.Source, frame ref Frame -> u32 = {
+fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let a = tree.nodes[int frame.arg]
   let named = a.kind == parse.Named
   if named != (tree.nodes[int tree.nodes[int frame.node].a].kind == parse.Named) then {
@@ -567,6 +567,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame -> u32 =
       let bit = u64 1 << u64 (i % 64)
       if frame.given[i / 64] & bit != 0 then types.fail t "duplicate field"
       if f.flags & 2 != 0 then types.fail t "deprecated field"
+      if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
       frame.param = field_type t tree f t.items[int frame.call.signature].b
@@ -579,7 +580,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame -> u32 =
   0
 }
 
-fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 = {
+fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let ty = subst t frame.call frame.call.signature
   if t.items[int ty].variable then {
     types.fail t "unbound type variable"
@@ -596,6 +597,10 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
     i = i + 1
     field = f.next
   }
+  if calls.len != 0 && ty != 0 && t.error.len == 0 then {
+    if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+    selection q t tree calls frame.node t.items[int ty].plain
+  }
   ty
 }
 
@@ -610,7 +615,7 @@ fn read_type t ref types.Table, ty u32 -> u32 = {
   ty
 }
 
--- A generic x.len can select a record field or a collection length.
+-- A field position or constructor type can vary between instances.
 -- Keep the first decision in the syntax slot. Only differing instances
 -- need an override, even when many aliases reach a large body.
 -- A field contributes five hash bytes. A length contributes one
@@ -621,7 +626,7 @@ fn selection q ref Queue, t ref types.Table, tree ref types.Source, calls ref bu
   let common = calls[int node]
   if common == 0 then calls[int node] = value else if common != value then {
     if q.used - tree.nodes.len == hash.MAX_BYTES + 2 * lex.MAX then {
-      types.fail t "too many field selections"
+      types.fail t "too many instance selections"
       return
     }
     q.used = save calls q.used node
@@ -1552,7 +1557,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               value = string_type t tree data
             } else {
               construct t tree frame n context
-              value = constructed t tree frame
+              value = constructed q t tree frame calls
             }
           } else {
             let at_slot = local_slot tree locals[0..count] n
@@ -2211,14 +2216,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           frame.arg = tree.nodes[int frame.arg].next
         }
         if frame.arg != 0 then {
-          id = next_field t tree frame
+          id = next_field t tree frame calls
           let wanted = subst t frame.call frame.param
           reading = (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           depth = save stack depth frame
         } else {
           access = Access { }
-          value = constructed t tree frame
+          value = constructed q t tree frame calls
         }
       }
       parse.Call => {
@@ -2445,20 +2450,20 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
   var prior = calls[decl]
   while prior != 0 {
     let f = q.functions[int prior - 1]
-    if int (f.end_field - f.first_field) == count then {
+    if int (f.end_slot - f.first_slot) == count then {
       var i = 0
-      while i < count && calls[int f.first_field + i] == calls[start + i] { i = i + 1 }
+      while i < count && calls[int f.first_slot + i] == calls[start + i] { i = i + 1 }
       if i == count then {
-        q.functions[index].first_field = f.first_field
-        q.functions[index].end_field = f.end_field
+        q.functions[index].first_slot = f.first_slot
+        q.functions[index].end_slot = f.end_slot
         q.used = start
         return
       }
     }
     prior = f.previous
   }
-  q.functions[index].first_field = u32 start
-  q.functions[index].end_field = u32 q.used
+  q.functions[index].first_slot = u32 start
+  q.functions[index].end_slot = u32 q.used
   q.functions[index].previous = calls[decl]
   calls[decl] = u32 (index + 1)
 }
@@ -2479,10 +2484,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     let f = q.functions[i]
     q.functions[i].first = sites.len
-    let start_field = q.used
+    let start_slot = q.used
     body q t tree f b s sites calls pins None
     q.functions[i].end = sites.len
-    selections q calls (int tree.definitions[int f.member].node) i start_field
+    selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1
   }
   constants q t tree b s sites calls pins
