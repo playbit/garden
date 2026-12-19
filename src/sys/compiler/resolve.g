@@ -361,8 +361,6 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     field = p.nodes[int field].next
     init = item.next
     if !ready || !supplies p value then continue
-    let actual = p.nodes[int value]
-    if actual.kind == parse.Name && lex.same (parse.spelling input (int actual.token)) "None" then continue
     let source, top = infer b s p input id word value selectors depth
     if source != 0 then {
       let ty = p.nodes[int id]
@@ -534,6 +532,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     if depth != 0 && selectors[depth - 1] == 0 then {
       if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
     }
+    var retry = false
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -623,7 +622,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
-          if resume_at != 0 && arg == 0 then return types.Never
+          retry = resume_at != 0 && arg == 0
           resume_at = 0
           if next != 0 then pending = instance.save alternatives pending Alternative { id, site, next, r.levels, depth, remaining }
           id = arg
@@ -683,16 +682,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if slot <= 32 then r.parameters = r.parameters | u64 1 << u64 slot
             while pending != 0 && alternatives[pending - 1].site == 0 { pending = pending - 1 }
             if pending == 0 then return types.Invalid
-            pending = pending - 1
-            let fallback = alternatives[pending]
-            id = fallback.node
-            r.applications[fallback.levels] = fallback.site
-            r.levels = fallback.levels + 1
-            depth = fallback.depth
-            remaining = fallback.remaining
-            resume_at = fallback.next
+            retry = true
           }
-        } else {
+        } else if n.kind == parse.Name && target == 0 && lex.same word "None" then retry = true else {
           let member = declaration b s p input n
           if member == 0 then return types.scalar word
           let decl = s.definitions[int member - 1].node
@@ -748,19 +740,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if first.kind == parse.Name && second.kind == parse.Name && r.refs[int first.token] > 0x80000000 && r.refs[input.tokens.len + int first.token] == r.refs[input.tokens.len + int second.token] then continue
         pending = instance.save alternatives pending Alternative { node = other }
       }
-      parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => {
-        if pending == 0 then return types.Never
-        pending = pending - 1
-        let fallback = alternatives[pending]
-        id = fallback.node
-        if fallback.site != 0 then {
-          r.applications[fallback.levels] = fallback.site
-          r.levels = fallback.levels + 1
-          depth = fallback.depth
-          remaining = fallback.remaining
-          resume_at = fallback.next
-        }
-      }
+      parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
         id = n.b
         let first = p.nodes[int id].b
@@ -787,6 +767,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
       }
       _ => return types.Invalid
+    }
+    if retry then {
+      if pending == 0 then return types.Never
+      pending = pending - 1
+      let fallback = alternatives[pending]
+      id = fallback.node
+      if fallback.site != 0 then {
+        r.applications[fallback.levels] = fallback.site
+        r.levels = fallback.levels + 1
+        depth = fallback.depth
+        remaining = fallback.remaining
+        resume_at = fallback.next
+      }
     }
   }
   types.Invalid

@@ -407,6 +407,20 @@ fn forward a A, b B = relay (pair a b)
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("push_slice", "bytes", 'fn main x Queue = { var xs = buffer slice byte; let v = push xs "yes"; print v }'),
+                ("push_str", "bytes", 'fn main x Queue = { var xs = buffer str; let v = push xs "yes"; print v }'),
+                ("push_fixed", "bytes", "fn main x Queue = { var xs = buffer arr 2 byte; let v = push xs (arr 2 byte); print v }"),
+                ("push_index", "uint", 'fn main x Queue = { var xs = buffer slice byte; let v = push xs "yes"; print v[0] }'),
+                ("some_unwrap", "bool", """fn show x opt T, y T = print y
+fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
+                ("some_retry", "bool", """fn pick x opt T, z int -> T = if let y = x then y else loop { }
+fn main x Queue = {
+  let z = if false then pick (Some (Some (loop { }))) 0 else Some true
+  if let y = z then print y
+}"""),
+                ("some_none", "bytes", """fn wrap x T -> opt T = Some x
+fn show x opt T, z T = { if let y = x then { if let v = y then print v } }
+fn main x Queue = show (wrap (Some (loop { }))) (if false then None else Some (loop { }))"""),
                 ("some_join", "bool", """fn main x Queue = {
   let z = if false then Some (loop { }) else Some true
   if let y = z then print y
