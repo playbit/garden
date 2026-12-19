@@ -37,6 +37,7 @@ type Queue = rec
   edge_count int,
   used int,
   cursor int,
+  pin_initializer u32,
   buckets arr BUCKETS u32,
   literals arr BUCKETS u16,
   functions buffer Function
@@ -1302,7 +1303,7 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
-fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = types.operand tree args
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
@@ -1310,6 +1311,10 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return 0
   }
   if lex.same word "binary" && !string_constant tree arg then {
+    if index >= 0 then {
+      let d = tree.nodes[int tree.definitions[index].node]
+      if d.kind == parse.Global && d.b != 0 then q.pin_initializer = u32 (index + 1)
+    }
     types.reject t 10 "binary needs a named string constant"
     return 0
   }
@@ -2662,7 +2667,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             depth = save stack depth frame
             continue
           } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "sourceof") then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
               let member = fold.declaration tree tree.nodes[int n.b]
               calls[int frame.node] = program q t tree s member
@@ -3210,7 +3215,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             access = Access { }
             continue
           }
@@ -3606,6 +3611,8 @@ fn device_signature t ref types.Table, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
+-- Reading a global checks its initializer before binary rejects the
+-- value. On this refusal path the ordinary queue stops at the use.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
@@ -3660,6 +3667,18 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     i = i + 1
   }
   constants q graph t tree b s sites calls pins
+  if q.pin_initializer != 0 then {
+    let member = t.member
+    let statement = t.statement
+    trim t.error
+    t.code = 0
+    body q graph t tree { member = q.pin_initializer - 1 } b s sites calls pins None
+    if t.error.len != 0 then return
+    t.member = member
+    t.statement = statement
+    types.reject t 10 "binary needs a named string constant"
+    return
+  }
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]

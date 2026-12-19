@@ -291,6 +291,14 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
             return 0
           }
           let declared = scalar t s decl.a (active + 1) false
+          if declared == types.Bool then {
+            let value = s.nodes[int decl.b]
+            if n.kind == parse.Name then types.fail t "expected an integer constant" else if value.kind == parse.Boolean then {
+              let yes = s.input.tokens[int value.token].kind == lex.True
+              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED }
+            }
+            return 0
+          }
           if n.kind == parse.Name && floating declared != floating kind then {
             types.fail t "incompatible constant initializer"
             return 0

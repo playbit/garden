@@ -1430,6 +1430,9 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = binary @Off }", b"type Mode = enum Off | On v int\n")
     compare_site(b"fn main = { let _ = binary @helper }", b"fn helper = { }\n")
     compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
+    for decl in (b"global key int = true", b"global key bool = 1", b"global key int = 1"):
+        compare_site(b"fn main = { let _ = binary @key }", decl + b"\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = true\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
     compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
     compare_site(b"fn main x str = { let _ = binary x.len }")
@@ -3513,6 +3516,8 @@ fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); wr
 const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
+                ("bool_true", "const X bool = true\nfn main = { let _ = X }"),
+                ("bool_false", "const X bool = false\nfn main = { let _ = X }"),
                 ("real_int", "const X f32 = 16777217\nfn main = { let _ = X }"),
                 ("real_exact", "const X f32 = 16777217.0\nfn main = { let _ = X }"),
                 ("real_narrow", "const X f32 = 16777216.0\nfn main = { let _ = X }"),
