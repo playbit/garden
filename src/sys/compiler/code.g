@@ -198,7 +198,7 @@ fn list_length g ref hash.Graph, t ref types.Table, tree ref types.Source, calls
   count
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Word#6 | Arguments#7 | StartEnd#8 | StartBoot#9
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Word#6 | Arguments#7 | StartEnd#8 | StartBoot#9 | From#10
 type Step = rec id u32, visit Visit
 
 -- A cell without an explicit word inherits the last component
@@ -243,6 +243,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
     }
     if step.visit == StartEnd then {
       start_end g tree tree.nodes[int step.id]
+      continue
+    }
+    if step.visit == From then {
+      hash.put g (if step.id == 0 then 0 else 1)
       continue
     }
     if step.visit == Word then {
@@ -414,7 +418,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.Return => {
         hash.put g 38
-        top = instance.save work top Step { 0, Single }
+        top = instance.save work top Step { n.b, From }
         top = instance.save work top Step { n.a, Single }
       }
       parse.Unary | parse.Binary | parse.Prefix => {

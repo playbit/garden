@@ -2052,6 +2052,8 @@ def bad_bindings(peer):
             (b"f (fn int) = f 1", b" = @take { a => }", "unused binding"),
             (b"f (fn int) = f 1", b" it int = @take { }", "name already bound"),
             (b"f (fn T) = { }", b" = @take { }", "unknown block parameter type"),
+            (b"f (fn) = f ()", b" = @take { return from take }", "not the enclosing function"),
+            (b"f (fn) = f ()", b" = @take { return true from main }", "wrong return type"),
             (b"f (fn) = f 1", b" = @take { }", "wrong number of arguments"),
             (b"f (fn) = f ()", b" = @take { true }", "discarded result"),
             (b"f (fn) = f ()", b" = loop { @take { break } }", "break outside a loop"),
@@ -3374,6 +3376,11 @@ fn main = { pages[0].data[1][2] = 42 }"""),
                 ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
 fn data -> ref Data = loop { }
 fn main = { (data ()).cells[0] = 1 }"""),
+                ("block_from", """fn invoke f (fn) = f ()
+fn escape -> int = { invoke { invoke { return 2 from escape } }; 1 }
+fn main = { let _ = escape () }"""),
+                ("block_bind", """fn invoke f (fn -> T) -> T = f ()
+fn main = { let _ = invoke { return 1 } }"""),
                 ("block_it", """fn invoke f (fn int -> int) -> int = f 3
 fn main = { let _ = invoke { it + 1 } }"""),
                 ("block_word", """fn invoke f (fn int -> int) -> int = f 3
@@ -3852,7 +3859,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("block_it", "block_word", "block_names", "block_unused_it",
+            compare_code = label in ("block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",

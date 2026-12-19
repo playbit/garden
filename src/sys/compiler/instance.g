@@ -2057,6 +2057,33 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
   end
 }
 
+-- Plain returns target the innermost callback. A named return
+-- always targets the function that wrote the block.
+fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, decl parse.Node, output u32, stack slice Frame -> u32 = {
+  var i = stack.len
+  while i != 0 && !stack[i - 1].callbacks { i = i - 1 }
+  if n.b == 0 && i != 0 then {
+    frame.mark = i
+    return stack[i - 1].subject
+  }
+  if decl.kind != parse.Function then types.fail t "return outside function" else if n.b != 0 then {
+    if i == 0 then types.fail t "return from outside a block" else if !lex.same (types.spelling tree tree.nodes[int n.b]) (types.spelling tree decl) then types.fail t "not the enclosing function"
+  }
+  output
+}
+
+fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
+  if frame.mark != 0 && t.items[int frame.param].variable then {
+    let target = ref stack[frame.mark - 1]
+    let pattern = result t t.items[int target.param].a
+    if !argument t target.call pattern value access then types.fail t "wrong return type"
+    target.subject = subst t target.call pattern
+  } else {
+    lend t frame.param value access
+    if !fits t frame.param value true then types.fail t "wrong return type"
+  }
+}
+
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
@@ -2311,30 +2338,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           continue
         }
         parse.Return => {
-          if global_init then {
-            types.fail t "return outside function"
-            return
-          }
-          if n.b != 0 then {
-            types.fail t "return from outside a block"
-            return
-          }
-          var expected = body_result
-          var i = depth
-          while i != 0 {
-            i = i - 1
-            if stack[i].callbacks then {
-              expected = stack[i].subject
-              break
-            }
-          }
+          let expected = return_target t tree frame n decl body_result stack[0..depth]
           if n.a == 0 then {
             if t.items[int expected].kind != types.Unit then types.fail t "missing return value"
             value = types.intern t types.Never 0 0
           } else {
             frame.param = expected
             depth = save stack depth frame
-            context = if t.items[int expected].kind == types.Unit then u32 0 else expected
+            context = if t.items[int expected].variable || t.items[int expected].kind == types.Unit then u32 0 else expected
             id = n.a
             continue
           }
@@ -2693,9 +2704,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
       }
       parse.Return => {
-        lend t frame.param value access
+        check_return t stack[0..depth] frame value access
         access = Access { }
-        if !fits t frame.param value true then types.fail t "wrong return type"
         value = types.intern t types.Never 0 0
       }
       parse.Field => {
