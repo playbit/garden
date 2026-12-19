@@ -1756,6 +1756,27 @@ def bad_bindings(peer):
     packet = lex.unit(root, source, target, printer, constant, bad)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "expected a string constant")
 
+    # A printer with no concrete call still contributes declarations.
+    printer = b"\x01fn printbool x T = { let _ = @doc }\n"
+    state = b"\x01type State = enum#byte Ready#0\n"
+    record = group(member(b"State", state))
+    doc = b"\x01persist doc @State\n"
+    declaration = group(member(b"doc", doc, (b"State", digest(record))))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    root = group(member(b"main", source, (b"printbool", digest(target))))
+    packet = lex.unit(root, source, target, printer, declaration, doc, record, state)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "only u32 enum tags can persist")
+
+    doc = b"\x01persist doc packed int\n"
+    declaration = group(member(b"doc", doc))
+    target = group(member(b"printbool", printer, (b"doc", digest(declaration))))
+    child = b'\x01fn child = print "literal"\n'
+    program = group(member(b"child", child, (b"printbool", digest(target))))
+    main = b"\x01fn main = { let _ = prog @child }\n"
+    root = group(member(b"main", main, (b"child", digest(program))))
+    packet = lex.unit(root, main, program, child, target, printer, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, "packed needs an enum")
+
     box = b"\x01type Box A = rec value A\n"
     record = group(member(b"Box", box))
     printer = b"\x01fn printbool x T = {\n  let xs = buffer (@Box T)\n  let _ = xs[0].value\n}\n"
