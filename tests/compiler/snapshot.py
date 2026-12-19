@@ -1229,6 +1229,9 @@ type Back = opt link Node
 type Row = rec prev Back
 fn save x T = { }
 fn main = { let xs = arr 1 Back; save xs[0]; let row = Row { }; save row.prev }"""),
+                ("slice_context", """type Bag = rec old arr 4 byte deprecated
+type Shown T = rec s slice T
+fn main b Bag = { let x = Shown { s = { b.old[0..2] } }; let _ = x.s.len }"""),
                 ("measure_old", """type Bag = rec old arr 4 byte deprecated
 fn main b Bag = { let _ = { let _ = 1; { b.old[0..2] } }.len }"""),
                 ("slice_old", """type Bag = rec old arr 4 byte deprecated

@@ -764,6 +764,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         if frame.arg != 0 then {
           id = next_field t tree frame
           let wanted = subst t frame.call frame.param
+          reading = (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           depth = save stack depth frame
         } else {
