@@ -88,7 +88,7 @@ fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, lef
 fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind, prefix u32, first u32 -> u32 = {
   var key = r.origin
   var count = r.levels
-  if kind != types.Invalid && byte kind <= byte types.Cell || kind == types.Prog && p.nodes[int key].kind == parse.Primitive then {
+  if kind != types.Invalid && byte kind <= byte types.Cell || kind == types.Prog && p.nodes[int key].kind != parse.Constructor then {
     key = 0x80000000 | u32 (byte kind)
     count = 0
   }
