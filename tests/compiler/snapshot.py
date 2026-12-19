@@ -373,6 +373,28 @@ fn pass x T = helper x
 fn main x Queue = {{ {body} }}
 """)
             yield "deferred_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn pair x T -> int, T = 0, x
+fn show p T = {{ let _, y = p; print y }}
+fn forward x T = show (pair x)
+fn main x Queue = forward true
+""")
+        yield "forwarded_result_order", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
+                                        'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
+        for label, source in (
+                ("second", """fn pair x T -> int, T = 0, x
+fn show p T = { let _, y = p; print y }
+fn forward x T = show (pair x)
+fn main = forward true"""),
+                ("array", """fn first xs slice T -> T, int = xs[0], 0
+fn relay xs arr 1 T = { let y, _ = first xs; print y }
+fn main = relay (arr 1 bool)""")):
+            (tree / "probe.g").write_text(source + "\n")
+            yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",
                  "fn helper x T = { print x }\nfn main = { helper true; helper 1 }"),

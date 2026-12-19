@@ -170,6 +170,9 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
 
 -- Follow the selected result before substituting its letters.
 -- Indexing an arr 1 T result can demand T after leaving the call.
+-- Forwarding a whole tuple has no selector yet. Keep the source
+-- of its generic result even if a concrete result precedes it.
+-- The consumer supplies the actual selector when it prints.
 fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref arr 64 u32, depth int -> u32, int = {
   let call = p.nodes[int site]
   let member = declaration b s p input p.nodes[int call.a]
@@ -185,7 +188,17 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
       for _ in 0..index { out = p.nodes[int out].next }
     }
   }
-  if out != 0 && mentions p input out "" then {
+  if depth == 0 && p.nodes[int out].next != 0 then {
+    var item = out
+    while item != 0 {
+      if mentions p input item "" false then {
+        out = item
+        break
+      }
+      item = p.nodes[int item].next
+    }
+  }
+  if out != 0 && mentions p input out "" false then {
     if r.levels == r.applications.len then return 0, top
     r.applications[r.levels] = site
     r.levels = r.levels + 1
@@ -229,15 +242,16 @@ fn application p ref parse.Parser, site parse.Node -> parse.Node = {
 }
 
 -- Search a single type argument, including its nested applications.
--- An empty word asks about any free letter in the argument list.
-fn mentions p ref parse.Parser, input ref parse.Input, start u32, word str -> bool = {
+-- An empty word asks about any free letter. Only a whole argument
+-- list follows siblings of the starting type.
+fn mentions p ref parse.Parser, input ref parse.Input, start u32, word str, list bool -> bool = {
   var siblings = arr 64 u32
   var top = 0
   var id = start
   while id != 0 {
     let n = p.nodes[int id]
     if variable input n && (word.len == 0 || lex.same word (parse.spelling input (int n.token))) then return true
-    if (word.len == 0 || id != start) && n.next != 0 then {
+    if (list || id != start) && n.next != 0 then {
       if top == siblings.len then return false
       siblings[top] = n.next
       top = top + 1
@@ -287,7 +301,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
       var param = p.nodes[int s.definitions[int owner - 1].node].b
       var arg = ty.b
       while param != 0 && arg != 0 {
-        if mentions p input arg word then break
+        if mentions p input arg word false then break
         param = p.nodes[int param].next
         arg = p.nodes[int arg].next
       }
@@ -479,7 +493,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             id = origin.a
             continue
           }
-          if origin.kind == parse.Parameter && (origin.a == 0 || variable input p.nodes[int origin.a]) then {
+          if origin.kind == parse.Parameter && (origin.a == 0 || mentions p input origin.a "" false) then {
             if remaining != 0 then {
               remaining = remaining - 1
               id = chain[remaining].value
@@ -493,7 +507,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if member == 0 then return types.scalar word
           let decl = s.definitions[int member - 1].node
           if n.kind == parse.Construct || n.kind == parse.NamedType && n.b != 0 then {
-            if n.kind == parse.NamedType && r.levels != 0 && !mentions p input n.b "" then r.levels = 0
+            if n.kind == parse.NamedType && r.levels != 0 && !mentions p input n.b "" true then r.levels = 0
             if r.levels == r.applications.len then return types.Invalid
             r.applications[r.levels] = id
             r.levels = r.levels + 1
@@ -626,9 +640,9 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
   var position = u32 1
   while param != 0 && arg != 0 && position <= 32 {
     let ty = p.nodes[int p.nodes[int param].a]
-    if ty.kind == parse.Missing || variable input ty then {
+    if ty.kind == parse.Missing || mentions p input p.nodes[int param].a "" false then {
       var value = arg
-      if ty.kind != parse.Missing then {
+      if variable input ty then {
         let index = int (parse.spelling input (int ty.token))[0] - 65
         if bound[index] != 0 then value = bound[index]
       }
