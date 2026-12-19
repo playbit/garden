@@ -3858,6 +3858,10 @@ fn main b Bag = {
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),
                 ("callback_some_context", deep + invoke + "fn take x opt bool = { }\nfn main x Queue = take (Some (invoke { loop { } }))"),
+                ("callback_if_in_argument", deep + invoke + "fn take x T = { }\nfn main x Queue = take (if true then true else invoke { loop { } })"),
+                ("callback_if_in_block", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then true else invoke { loop { } } }"),
+                ("callback_match_byte", deep + invoke + "fn main x Queue = { let _ = match 1 { 0 => 0; 1 => byte 2; _ => invoke { loop { } } } }"),
+                ("callback_select_context", deep + invoke + "fn main x Queue = { let tx, _ = channel int; let _ = select { send tx 1 ok => ok; default => invoke { loop { } } } }"),
                 ("callback_tuple_block", deep + invoke + "fn take f (fn -> int, bool) = { let _, _ = f () }\nfn main x Queue = take { 1, invoke { loop { } } }"),
                 ("callback_other_arm", deep + invoke + "fn main x Queue = { let _ = if true then true else invoke { loop { } } }"),
                 ("callback_prior_array", deep + invoke + "fn take a arr 1 T, b T = { }\nfn main x Queue = take (arr 1 bool) (invoke { loop { } })"),
@@ -3950,7 +3954,7 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
-            elif label == "callback_byte":
+            elif label in ("callback_byte", "callback_match_byte"):
                 prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label.startswith("callback_"):
                 # Only the selected printer warms N0 before Queue hits the depth limit.

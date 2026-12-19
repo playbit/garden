@@ -31,6 +31,7 @@ type Origin = rec
   literal u32,
   inputs u32,
   output u32,
+  prior u32,
   first u32,
   last u32
 
@@ -429,6 +430,8 @@ fn initializers p ref parse.Parser, input ref parse.Input, decl parse.Node, site
 -- Like finish_call, use the result context only after all the
 -- arguments failed to bind this letter. A callback's inputs
 -- must already be known when that callback is checked.
+-- An unresolved formal supplies no context. A prior arm can
+-- still determine the result inside that argument.
 fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, application_id u32, word str, resume_at Retry, selectors ref buffer u32, depth int -> u32, int, Retry = {
   var stop = u32 0
   var caller = application_id
@@ -467,7 +470,10 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   var blocks = resuming
   var ready = resume_at.node == 0
   while !resuming && init != 0 {
-    if init == stop && p.nodes[int stop].kind != parse.Block then return 0, depth, Retry { }
+    if init == stop && p.nodes[int stop].kind != parse.Block then {
+      blocks = false
+      break
+    }
     let current = init
     let item = p.nodes[int init]
     if item.kind == parse.Named then field = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int item.token))
@@ -517,6 +523,13 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
       }
       field = p.nodes[int field].next
       init = arg.next
+    }
+  }
+  if application_id >= 0x80000000 then {
+    let context = r.origins[int (application_id & 0x7fffffff)]
+    if context.prior != 0 then {
+      let source, top = infer b s p input context.output word context.prior selectors depth
+      return source, top, Retry { }
     }
   }
   if expected != 0 then {
@@ -1569,6 +1582,9 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
             r.refs[slot] = u32 r.origins.len | 0x80000000
             push r.origins Origin { output = ty, site = context.site, literal = context.stop }
           } else r.refs[slot] = ty
+        } else if r.refs[slot] >= 0x80000000 && context.site == 0 then {
+          let earlier = ref r.origins[int (r.refs[slot] & 0x7fffffff)]
+          if earlier.prior == 0 then earlier.prior = ty
         }
         let formal = p.nodes[int ty]
         if head.kind == parse.Name && lex.same (parse.spelling input (int head.token)) "Some" && formal.kind == parse.Constructor && lex.same (parse.spelling input (int formal.token)) "opt" then {
@@ -1895,7 +1911,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
       }
       parse.If | parse.IfLet => {
         if n.c != 0 then {
-          expect r p input n.c { ty = n.b }
+          if supplies p n.b && !literal p.nodes[0..p.nodes.len] input n.b then expect r p input n.c { ty = n.b }
           push_task w Restore mark
         }
         push_task w Visit n.c
@@ -1910,7 +1926,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         while arm != 0 {
           let item = p.nodes[int arm]
           if prior != 0 then expect r p input item.b { ty = prior }
-          if prior == 0 && supplies p item.b then prior = item.b
+          if prior == 0 && !literal p.nodes[0..p.nodes.len] input item.b && supplies p item.b then prior = item.b
           if item.a != 0 then r.refs[input.tokens.len + int item.token] = n.a
           var name = item.a
           while name != 0 {
@@ -1947,7 +1963,18 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         push_task w List n.b
         push_task w List n.a
       }
-      parse.Record | parse.Enumeration | parse.Variant | parse.Multi | parse.Await | parse.Select => push_task w List n.a
+      parse.Select => {
+        var arm = n.a
+        var prior = u32 0
+        while arm != 0 {
+          let item = p.nodes[int arm]
+          if prior != 0 then expect r p input item.c { ty = prior }
+          if prior == 0 && supplies p item.c then prior = item.c
+          arm = item.next
+        }
+        push_task w List n.a
+      }
+      parse.Record | parse.Enumeration | parse.Variant | parse.Multi | parse.Await => push_task w List n.a
       parse.Index | parse.Range | parse.Binary | parse.Assign | parse.At | parse.Fixed => {
         if n.kind == parse.Assign then expect r p input n.b { ty = n.a }
         if n.kind == parse.Binary then {
