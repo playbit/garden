@@ -398,6 +398,8 @@ type Frame = rec
   read bool,
   broke bool,
   device bool,
+  explicit bool,
+  atomic bool,
   order ArmOrder,
   blank bool,
   subject u32,
@@ -817,6 +819,10 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0
   if head.kind == parse.Field then {
+    if lex.same word "std.atomic.load" then {
+      if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
+    }
     frame.call.bindings[0] = ty
     return frame.call.signature
   }
@@ -850,14 +856,14 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
--- Ordinary root builtins use the same argument and result checker
+-- Ordinary builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
 fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   let integer = types.intern t types.Int 0 0
-  var args = buffer 3 u32
+  var args = buffer 4 u32
   var output = u32 0
-  if lex.same word "yield" then return types.intern t types.Function 0 0
+  if lex.same word "yield" || lex.same word "std.atomic.fence" then return types.intern t types.Function 0 0
   if lex.same word "exit" then push args integer else if lex.same word "monotime" then output = clock else if bind.integer_query word then output = integer else {
     let elem = types.intern t types.Byte 0 0
     let bytes = types.intern t types.Slice elem 0
@@ -866,6 +872,9 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
     if lex.same word "write" then push args bytes else if lex.same word "sha256" then {
       push args bytes
       output = types.intern t types.Fixed elem 32
+    } else if lex.same word "std.blit" then {
+      push args dst
+      push args bytes
     } else if lex.same word "randombytes" || lex.same word "erasebytes" then {
       push args dst
       if lex.same word "randombytes" then output = boolean
@@ -891,10 +900,14 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
       } else if lex.same word "encode" then {
         push args ty
         output = types.intern t types.Array elem 0
-      } else if lex.same word "store" then {
+      } else if lex.same word "store" || lex.same word "std.atomic.store" || lex.same word "std.atomic.add" || lex.same word "std.atomic.swap" || lex.same word "std.atomic.cas" then {
         push args dst
         push args integer
         push args ty
+        if lex.same word "std.atomic.cas" then {
+          push args ty
+          output = boolean
+        } else if lex.same word "std.atomic.add" || lex.same word "std.atomic.swap" then output = ty
       } else {
         types.fail t "expected a direct function call"
         return 0
@@ -905,6 +918,8 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
+fn atomic name str -> bool = name.len > 11 && lex.same name[0..11] "std.atomic."
+
 fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, ordinals slice u32, calls ref buffer u32 = {
   let head = tree.nodes[int n.a]
   let token = tree.refs[int head.token]
@@ -912,6 +927,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
     if resolve.typed word tree.nodes[int n.b].next then {
+      frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
     } else frame.call.signature = system_signature t q.clock word
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
@@ -924,7 +940,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     let d = tree.definitions[i]
     let callee = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
-    if callee.kind != parse.Function || callee.c == 0 && !resolve.typed_device name then {
+    if callee.kind != parse.Function then {
       types.fail t "expected a function body"
       return
     }
@@ -933,11 +949,16 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
       frame.device = true
-      let _ = typed_signature q t tree frame n name ordinals calls
+      frame.atomic = atomic name
+      frame.explicit = resolve.typed_device name
+      if frame.explicit then {
+        let _ = typed_signature q t tree frame n name ordinals calls
+      } else if !frame.atomic && !lex.same name "std.blit" then types.fail t "expected a direct function call"
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
   frame.param = t.items[int frame.call.signature].a
+  if !frame.explicit && types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
 }
 
 -- Check the receiver before giving the new element its context.
@@ -1543,6 +1564,8 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- A view can make this element writable without giving
 -- a later, read-only element a binding at its root.
 -- A reference already denotes the borrowed value.
+-- The old value determines the integer restriction, even
+-- when only the replacement binds T. Check both operands first.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -2347,6 +2370,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         if value != 0 then {
           let item = t.items[int frame.param]
+          if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
           if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
             types.fail t "incompatible argument"
             return
@@ -2359,10 +2383,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           return
         }
         if frame.arg != 0 then {
-          let head = tree.nodes[int n.a]
-          let name = types.spelling tree head
-          let expression = frame.device || head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
-          if tree.nodes[int frame.arg].kind == parse.Block && !expression then {
+          if tree.nodes[int frame.arg].kind == parse.Block && !frame.explicit then {
             types.fail t "block argument not supported"
             return
           }
@@ -2389,6 +2410,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               types.fail t "unbound type variable"
               return
             }
+          }
+          if frame.atomic && frame.subject != 0 && fold.maximum (outer t frame.subject).kind == 0 then {
+            types.fail t "atomic operation takes an integer"
+            return
           }
           if !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
           access = Access { }
@@ -2533,7 +2558,11 @@ fn device_signature t ref types.Table, word str -> u32 = {
   var args = buffer 2 u32
   var results = buffer 2 u32
   let letter = types.intern t types.Variable 0 0
-  if lex.same word "std.mailbox.split" then {
+  if lex.same word "std.atomic.load" then {
+    push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
+    push args (types.intern t types.Int 0 0)
+    push results letter
+  } else if lex.same word "std.mailbox.split" then {
     push args (types.intern t types.Cap (types.capability "Mailbox") 0)
     push results (types.intern t types.Send letter 0)
     push results (types.intern t types.Receive letter 0)
@@ -2552,7 +2581,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let decl = tree.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
-    if resolve.typed_device name && types.declared t tree decl != device_signature t name then {
+    let typed = resolve.typed_device name
+    if !typed && !atomic name && !lex.same name "std.blit" then continue
+    let expected = if typed then device_signature t name else system_signature t q.clock name
+    if types.declared t tree decl != expected then {
       types.fail t "wrong builtin signature"
       return
     }
