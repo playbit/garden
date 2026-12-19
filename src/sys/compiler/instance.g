@@ -616,9 +616,34 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     types.fail t "more than 256 fields"
     return
   }
-  if n.kind == parse.Construct && n.a != 0 && tree.nodes[int n.a].kind != parse.Named && boot.count tree n.a != count then {
-    types.fail t "wrong number of fields"
-    return
+  if n.kind == parse.Construct && n.a != 0 then {
+    let named = tree.nodes[int n.a].kind == parse.Named
+    var arg = n.a
+    var supplied = u32 0
+    while arg != 0 {
+      let item = tree.nodes[int arg]
+      if named != (item.kind == parse.Named) then {
+        types.reject t 8 "mixed field syntax"
+        return
+      }
+      supplied = supplied + 1
+      arg = item.next
+    }
+    if !named then {
+      if supplied != count then {
+        types.reject t 9 "wrong number of fields"
+        return
+      }
+      var field = fields
+      while field != 0 {
+        let f = tree.nodes[int field]
+        if f.flags & 2 != 0 then {
+          types.reject t 37 "deprecated field"
+          return
+        }
+        field = f.next
+      }
+    }
   }
   let vars = types.parameters t tree decl
   frame.call.signature = types.intern t types.Named def vars
@@ -634,10 +659,6 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
 fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let a = tree.nodes[int frame.arg]
   let named = a.kind == parse.Named
-  if named != (tree.nodes[int tree.nodes[int frame.node].a].kind == parse.Named) then {
-    types.fail t "mixed field syntax"
-    return 0
-  }
   var field = frame.fields
   var i = 0
   while field != 0 {
@@ -645,7 +666,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
     if named && lex.same (types.spelling tree f) (types.spelling tree a) || !named && i == frame.mark then {
       let bit = u64 1 << u64 (i % 64)
       if frame.given[i / 64] & bit != 0 then types.fail t "duplicate field"
-      if f.flags & 2 != 0 then types.reject t 37 "deprecated field"
+      if named && f.flags & 2 != 0 then types.reject t 37 "deprecated field"
       if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
@@ -1559,6 +1580,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   frame.param = locals[slot].ty
   if let result_types = inferred then result_types[int n.a] = frame.param
   var expected = frame.param
+  if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
@@ -2114,8 +2136,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   if range then {
     let kind = if frame.access.readonly then types.Slice else types.View
     frame.param = types.intern t kind base.a 0
-    frame.arg = index.b
-    return index.a
+    return n.b
   } else {
     frame.param = read_type t base.a
     return n.b
@@ -2787,22 +2808,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Index => {
         if frame.param == 0 then {
           id = index_base t tree frame n value access place
+          if id != 0 then {
+            depth = save stack depth frame
+            context = if frame.access.range then 0 else types.intern t types.Int 0 0
+          }
         } else {
-          if !fits t (types.intern t types.Int 0 0) value true then {
-            types.reject t 8 "index must be an int"
-            return
-          }
-          id = frame.arg
-          frame.arg = 0
-          if id == 0 then {
-            value = frame.param
-            access = frame.access
-            place = frame.place
-          }
-        }
-        if id != 0 then {
-          depth = save stack depth frame
-          context = types.intern t types.Int 0 0
+          if !frame.access.range && !fits t (types.intern t types.Int 0 0) value true then types.reject t 8 "index must be an int"
+          value = frame.param
+          access = frame.access
+          place = frame.place
         }
       }
       parse.Prefix => {
@@ -2991,16 +3005,14 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Range => {
-        if !fits t (types.intern t types.Int 0 0) value true then {
-          types.fail t "range needs int endpoints"
-          return
-        }
+        let integer = types.intern t types.Int 0 0
         if frame.param == 0 then {
-          frame.param = types.intern t types.Int 0 0
+          frame.param = value
           depth = save stack depth frame
           id = n.b
-          context = frame.param
+          context = integer
         } else {
+          if !fits t integer frame.param true || !fits t integer value true then types.reject t 8 "range needs int endpoints"
           access = Access { }
           value = types.intern t types.Range 0 0
         }

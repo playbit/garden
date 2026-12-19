@@ -1348,16 +1348,16 @@ def bad_bindings(peer):
     # code, definition and outer statement on identical source.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "site.g"
-        def compare_site(source, helper=b""):
-            path.write_bytes(helper + source.replace(b"@helper", b"helper") + b"\n")
+        def compare_site(source, helper=b"", name=b"helper"):
+            path.write_bytes(helper + source.replace(b"@" + name, name) + b"\n")
             control = subprocess.run(["_build/lang", "check", path], capture_output=True)
             assert control.returncode and control.stderr.startswith(b"E"), (source, control.stderr)
             site = b" ".join(control.stderr.split()[:2]) + b" "
             text = b"\x01" + source + b"\n"
             if helper:
                 decl = b"\x01" + helper
-                callee = group(member(b"helper", decl))
-                root = group(member(b"main", text, (b"helper", digest(callee))))
+                callee = group(member(name, decl))
+                root = group(member(b"main", text, (name, digest(callee))))
                 data = lex.unit(root, text, callee, decl)
             else:
                 root = group(member(b"main", text))
@@ -1393,6 +1393,13 @@ def bad_bindings(peer):
                 b"fn main = {\n  let _ = 1\n  let _ = memsize 0\n}",
                 b"fn main = {\n  let _ = 1\n  let _ = memsize ()\n}"):
             compare_site(source)
+        compare_site(b"fn main = @helper { }", b"fn helper f (fn) = { f = 1 }\n")
+        compare_site(b"fn main x int = { x = 1 }")
+        compare_site(b"fn main = { let _ = @Bag { 1 + true, 0 } }",
+                     b"type Bag = rec fresh int, old int deprecated\n", b"Bag")
+        compare_site(b"fn main x str = { let _ = x[true..ref 1] }")
+        compare_site(b"fn main x str = { let _ = x[true..1] }")
+        compare_site(b"fn main = { for i in true..ref 1 { let _ = i } }")
         compare_site(b"fn main = @helper { }", b"fn helper x (fn) = { let _ = binary x }\n")
         compare_site(b"fn main = { let _ = binary None }")
         compare_site(b"fn main = { let _ = binary memsize }")
@@ -2587,8 +2594,8 @@ def bad_bindings(peer):
             (b"buffer int byte", "extra type operand"),
             (b"arr 2", "missing element type"),
             (b"a[true]", "index must be an int"),
-            (b"a[true..1]", "index must be an int"),
-            (b"a[0..false]", "index must be an int"),
+            (b"a[true..1]", "range needs int endpoints"),
+            (b"a[0..false]", "range needs int endpoints"),
             (b"a.len[0]", "expected an array")):
         source = b"\x01fn main a arr 3 int = " + expr + b"\n"
         entry = group(member(b"main", source))
