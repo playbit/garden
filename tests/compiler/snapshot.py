@@ -2211,10 +2211,7 @@ def bad_bindings(peer):
             (b'fn main x arr 2 int = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 byte = {\n  var y = x\n  y[0] = true\n}', "incompatible assignment"),
             (b'fn main x byte = { for i in 0..x { let _ = i } }', "range needs int endpoints")):
-        text = b"\x01" + source + b"\n"
-        entry = group(member(b"main", text))
-        packet = lex.unit(entry, text)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(source, reason=reason)
     for signature, call, reason in (
             (b"x T, y T", b"1 x", "incompatible argument"),
             (b"x T, y T", b"true x", "incompatible argument"),
