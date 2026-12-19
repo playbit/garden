@@ -8,6 +8,8 @@ type Function = rec
   signature u32,
   first int,
   end int,
+  first_field u32,
+  end_field u32,
   color byte,
   live bool,
   next u32
@@ -606,21 +608,25 @@ fn read_type t ref types.Table, ty u32 -> u32 = {
   ty
 }
 
+-- Positions are one-based. Zero is an unchecked expression.
+const LENGTH u32 = 0xffffffff
+
 -- A mapped view and the handle that owns its storage
 -- are initialized together. Neither may be retargeted.
-fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32 = {
+fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
     access = Access { }
-    return types.intern t types.Int 0 0
+    return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
     types.fail t "expected a record"
-    return 0
+    return 0, 0
   }
   let body = tree.nodes[int tree.nodes[int x.a].a]
   if body.kind == parse.Record then {
     var id = body.a
+    var position = u32 1
     while id != 0 {
       let n = tree.nodes[int id]
       if lex.same (types.spelling tree n) name then {
@@ -632,13 +638,14 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then access.made = true
           other = f.next
         }
-        return read_type t (field_type t tree n x.b)
+        return read_type t (field_type t tree n x.b), position
       }
       id = n.next
+      position = position + 1
     }
   }
   types.fail t "unknown field"
-  0
+  0, 0
 }
 
 fn result t ref types.Table, signature u32 -> u32 = {
@@ -1468,6 +1475,9 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
 -- a supplied slice context makes a range read-only.
 -- A view can make this element writable without giving
 -- a later, read-only element a binding at its root.
+-- A generic x.len can select a record field or the length
+-- of a collection. Append the node and position after the
+-- shared syntax slots until we know which instances survive.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -2047,13 +2057,23 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         value = types.intern t types.Never 0 0
       }
       parse.Field => {
-        if calls.len != 0 && sized (through t value).kind then calls[int frame.node] = 1
         if (outer t value).kind == types.Ref then {
           if place != Temporary then place = Rooted
           access.writable = true
           access.made = false
         }
-        value = field t tree value (types.spelling tree n) access
+        let ty, position = field t tree value (types.spelling tree n) access
+        value = ty
+        if calls.len != 0 then {
+          if fnc.arity == 0 then calls[int frame.node] = position else {
+            if calls.len - tree.nodes.len == 2 * lex.MAX then {
+              types.fail t "too many field selections"
+              return
+            }
+            push calls frame.node
+            push calls position
+          }
+        }
         if place == Immutable && narrowed != 0 && (outer t value).kind == types.Optional then {
           value = refined tree facts[0..narrowed] frame.node value
         }
@@ -2422,8 +2442,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     let f = q.functions[i]
     q.functions[i].first = sites.len
+    q.functions[i].first_field = u32 calls.len
     body q t tree f b s sites calls pins None
     q.functions[i].end = sites.len
+    q.functions[i].end_field = u32 calls.len
     i = i + 1
   }
   constants q t tree b s sites calls pins

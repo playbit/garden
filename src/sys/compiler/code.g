@@ -72,7 +72,7 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6
 type Step = rec id u32, visit Visit
 
 fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, body u32 = {
@@ -82,6 +82,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
   while top != 0 && t.error.len == 0 && !g.overflow {
     top = top - 1
     let step = work[top]
+    if step.visit == Position then {
+      hash.word g (step.id - 1)
+      continue
+    }
     if step.visit == Printers then {
       hash.word g (u32 printers.len)
       for target in printers { hash.edge g (FUNCTIONS + target) }
@@ -214,11 +218,15 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { n.a, Single }
       }
       parse.Field => {
-        if calls[int step.id] == 0 then {
-          types.fail t "unsupported field in code hash"
+        let position = calls[int step.id]
+        if position == 0 then {
+          types.fail t "unchecked field in code hash"
           return
         }
-        hash.put g 12
+        if position == instance.LENGTH then hash.put g 12 else {
+          hash.put g 11
+          top = instance.save work top Step { position, Position }
+        }
         top = instance.save work top Step { n.a, Single }
       }
       parse.Index | parse.Range | parse.For | parse.Assign => {
@@ -412,6 +420,11 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
       boot.named g t tree t.items[int (id - NAMED)] fields[0..0]
     } else if id >= globals then data g t tree (int (id - globals)) else {
       let f = q.functions[int (id - FUNCTIONS) - 1]
+      var field = int f.first_field
+      while field < int f.end_field {
+        slots[int slots[field]] = slots[field + 1]
+        field = field + 2
+      }
       for j in f.first..f.end {
         let edge = sites[j]
         if edge.node == 0 then continue
