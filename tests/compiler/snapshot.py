@@ -1341,6 +1341,13 @@ def bad_bindings(peer):
     packet = lex.unit(root, main, cycle, again, wrapper, keep)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
 
+    again = b"\x01fn again f (fn) = @again { f () }\n"
+    cycle = group(member(b"again", again, (b"again", bytes(32))))
+    main = b"\x01fn main = @again { }\n"
+    root = group(member(b"main", main, (b"again", digest(cycle))))
+    packet = lex.unit(root, main, cycle, again)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
+
     # All builtin signatures are checked before checking calls.
     clock = b"\x01type MonoTime = int\n"
     binding = group(member(b"MonoTime", clock))
@@ -2050,7 +2057,22 @@ def bad_bindings(peer):
     for signature, main, reason in (
             (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
             (b"x T = { }", b" = { x => @take 1 }", "parameterized block outside call"),
-            (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
+            (b"x T = { }", b" = @take { 1 }", "expected a value argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take 1", "expected a block argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take { true }", "wrong block result"),
+            (b"f (fn) = { let _ = f }", b" = @take { }", "a function is not a value"),
+            (b"f (fn -> view T) = { }", b" a slice arr 2 int = @take { a[0] }", "cannot write through a slice"),
+            (b"x T, f (fn -> T) = { }", b" = @take (Some true) { return true }", "wrong return type"),
+            (b"f (fn -> ref T) = { }", b" = {\n  var x = 1\n  @take { return x }\n}", "wrong return type"),
+            (b"f (fn int) = f 1", b" = @take { a b => }", "wrong number of block parameters"),
+            (b"f (fn int) = f 1", b" = @take { a => }", "unused binding"),
+            (b"f (fn int) = f 1", b" it int = @take { }", "name already bound"),
+            (b"f (fn T) = { }", b" = @take { }", "unknown block parameter type"),
+            (b"f (fn) = f ()", b" = @take { return from take }", "not the enclosing function"),
+            (b"f (fn) = f ()", b" = @take { return true from main }", "wrong return type"),
+            (b"f (fn) = f 1", b" = @take { }", "wrong number of arguments"),
+            (b"f (fn) = f ()", b" = @take { true }", "discarded result"),
+            (b"f (fn) = f ()", b" = loop { @take { break } }", "break outside a loop"),
             (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x opt T = { }", b' = @take (Some (loop { }))', "unbound type variable"),
@@ -2720,6 +2742,16 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("ignored_block", """fn ignore f (fn) = { }
+fn main = ignore { main () }"""),
+                ("named_block", """type Unary = (fn int -> int)
+fn invoke f Unary -> int = f 3
+fn main = { let _ = invoke { it } }"""),
+                ("block_alias", """type Count = int
+fn save x T = { }
+fn wrap x Count, f (fn) = { save x; f () }
+fn helper = save 1
+fn main x Count = { wrap x { }; helper () }"""),
                 ("mixed_alias", """type Count = int
 fn save x T = { }
 fn wrap x T = save x
@@ -3370,6 +3402,30 @@ fn main = { pages[0].data[1][2] = 42 }"""),
                 ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
 fn data -> ref Data = loop { }
 fn main = { (data ()).cells[0] = 1 }"""),
+                ("block_from", """fn invoke f (fn) = f ()
+fn escape -> int = { invoke { invoke { return 2 from escape } }; 1 }
+fn main = { let _ = escape () }"""),
+                ("block_bind", """fn invoke f (fn -> T) -> T = f ()
+fn main = { let _ = invoke { return 1 } }"""),
+                ("block_it", """fn invoke f (fn int -> int) -> int = f 3
+fn main = { let _ = invoke { it + 1 } }"""),
+                ("block_word", """fn invoke f (fn int -> int) -> int = f 3
+fn main = { let _ = invoke { n => n + 1 } }"""),
+                ("block_names", """fn invoke f (fn T, T -> int), x T -> int = f x x
+fn main = { let _ = invoke { a b => a + b } 4 }"""),
+                ("block_unused_it", """fn invoke f (fn int) = f 3
+fn main = invoke { }"""),
+                ("block_capture", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let x = 1; let _ = invoke { x + 2 }; let _ = invoke { x + 3 } }"""),
+                ("block_nested", """fn invoke f (fn -> int) -> int = f ()
+fn wrapped f (fn -> int) -> int = invoke { f () }
+fn main = { let _ = wrapped { 1 }; let _ = wrapped { 2 } }"""),
+                ("block_return", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let _ = invoke { return 123 } }"""),
+                ("block_first", """fn invoke f (fn -> T), x T -> T = f ()
+fn main = { let _ = invoke { 1 } (byte 2) }"""),
+                ("block_pair", """fn invoke a (fn), b (fn) = { a (); b () }
+fn main = { var x = 0; invoke { x = 2 } { x = x + 3 } }"""),
                 ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
                 ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
                 ("global_call", """fn identity x T -> T = x
@@ -3829,7 +3885,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
+            compare_code = label in ("ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
+                                     "block_capture", "block_nested", "block_return", "block_first", "block_pair",
+                                     "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",
@@ -3908,7 +3966,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashes[label] = value
                 rows = expected.splitlines()
                 reached = [row for row in rows if not row.endswith(b"\t" + b"0" * 64)]
-                if label in ("mixed_alias", "forward_alias", "direct_alias"):
+                if label in ("block_alias", "mixed_alias", "forward_alias", "direct_alias"):
                     saves = [row for row in reached if row.startswith(b"probe.save\tint\t")]
                     assert len(saves) == (2 if label == "direct_alias" else 1)
                 if label in ("runtime", "runtime_edit"):
