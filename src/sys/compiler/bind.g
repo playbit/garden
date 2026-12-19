@@ -1,15 +1,17 @@
 -- A definition is a nominal identity. Two records with the same fields
 -- can have different names, or the same name in two different snapshots.
 -- Within each member, target follows the stored name order.
--- written maps first executable use back to those offsets. References
--- made only by sourceof follow the executable ones. Both
--- orders have at most one edge per definition (at most 65535).
+-- Map first uses back to those offsets, with and without
+-- named children. A program operand can precede an ordinary
+-- call of the same function. Each order and the source index
+-- fit in the snapshot limit of 65535 definitions.
 type Edge = rec
-  source u32,
   target u32,
   previous u32,
-  roles byte,
-  written u16
+  source u16,
+  written u16,
+  ordinary u16,
+  roles byte
 
 -- One site per completed call, in evaluation order. A generic
 -- printer takes its target from the projected expression instead.
@@ -140,7 +142,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str =
         previous = target.reverse
         s.definitions[j].reverse = u32 (b.edges.len + 1)
       } else if !lex.same hash target.hash then return "wrong source revision"
-      push b.edges Edge { u32 i, u32 j, previous, 0, 0 }
+      push b.edges Edge { target = u32 j, previous = previous, source = u16 i }
       pos = pos + 33
     }
   }
@@ -166,7 +168,7 @@ fn connected b ref Bindings, s ref snapshot.Snapshot, reverse bool -> bool = {
         let edge = b.edges[int index - 1]
         if !s.definitions[int edge.source].seen then {
           s.definitions[int edge.source].seen = true
-          push queue edge.source
+          push queue (u32 edge.source)
         }
         index = edge.previous
       }

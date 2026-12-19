@@ -49,6 +49,7 @@ type Scope = rec
   exhausted bool,
   reached int,
   used int,
+  ordinary int,
   parameters u64,
   nominal u32,
   elements u32,
@@ -103,6 +104,10 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if s.definitions[i].roles == 0 then {
     s.definitions[i].position = u16 r.used
     r.used = r.used + 1
+  }
+  if role & LIVE != 0 && s.definitions[i].roles & LIVE == 0 then {
+    s.definitions[i].ordinary = u16 r.ordinary
+    r.ordinary = r.ordinary + 1
   }
   s.definitions[i].roles = s.definitions[i].roles | role
 }
@@ -2262,6 +2267,7 @@ fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bi
     r.current = u32 (i + 1)
     r.reached = 0
     r.used = 0
+    r.ordinary = 0
     s.definitions[i].first_call = u32 sites.len
     s.definitions[i].first_arg = u32 args.len
     push_task w Visit d.node
@@ -2278,6 +2284,12 @@ fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bi
       let position = if s.definitions[target].roles == 0 then r.used else int s.definitions[target].position
       if s.definitions[target].roles == 0 then r.used = r.used + 1
       b.edges[int d.edge + position].written = u16 j
+      var ordinary = int s.definitions[target].ordinary
+      if s.definitions[target].roles & LIVE == 0 then {
+        ordinary = r.ordinary
+        r.ordinary = r.ordinary + 1
+      }
+      b.edges[int d.edge + ordinary].ordinary = u16 j
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }

@@ -28,11 +28,14 @@ type Vertex = rec
   parent u16,
   next u16,
   last u32,
+  initializer u16,
+  suspends bool,
   color byte
 
 type Queue = rec
   clock u32,
   active u32,
+  suspending_global u32,
   count int,
   edge_count int,
   used int,
@@ -147,14 +150,27 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
   return 0, 0
 }
 
+fn earlier s ref snapshot.Snapshot, member u32, prior u32 -> bool = prior == 0 || s.definitions[int member].position < s.definitions[int prior - 1].position
+
+-- A global runs before the first coroutine. Defer its diagnostic
+-- until type and cycle checks finish. A literal block has its own
+-- vertex even when written in an initializer.
+fn suspend q ref Queue, graph ref buffer Vertex, t ref types.Table, s ref snapshot.Snapshot = {
+  if q.active != 0 then graph[int q.active - 1].suspends = true else if s.definitions[int t.member].roles & resolve.LIVE != 0 && earlier s t.member q.suspending_global then q.suspending_global = t.member + 1
+}
+
 -- The checker visits the last call first and reserves half the
 -- instance worklist for the edge cursors (lang/check.c check_cycles).
 type Visit = rec index u32, end u32
 
 -- A repeated literal in an unused callback can point back
 -- to itself. Only a cycle through a function is recursion.
--- After discovery the read cursor can hold the preceding edge.
-fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, order slice u16 = {
+-- Revisit an ordinary call after its callee. A spawned
+-- coroutine suspends on its own stack.
+-- First-use order is known. Reuse each call's read cursor
+-- for its predecessor in the caller's reverse list.
+fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, q ref Queue, order slice u16 = {
+  var initializer = q.suspending_global
   var stack = buffer Visit
   for i in 0..graph.len {
     graph[i].color = 0
@@ -205,8 +221,16 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
         }
         if n.kind != parse.Prefix then stack[depth - 1].end = end
         depth = save stack depth Visit { dest, graph[int dest].last }
+      } else if n.kind != parse.Prefix && graph[int dest].suspends then {
+        graph[id].suspends = true
       }
     }
+    if initializer == 0 && graph[root].suspends then initializer = u32 graph[root].initializer
+  }
+  if initializer != 0 then {
+    t.member = initializer - 1
+    t.statement = 1
+    types.reject t 20 "global initializer suspends"
   }
 }
 
@@ -2141,7 +2165,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
     }
-    if arm.a != 0 then {
+    if arm.a == 0 then frame.blank = true else {
       frame.expected = 0
       if arm.d == 0 then frame.expected = if tree.nodes[int arm.a].kind == parse.Integer then clock else types.intern t types.Optional clock 0
       return arm.a, frame.mark
@@ -2669,6 +2693,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Prefix => {
           let op = tree.input.tokens[int n.token].kind
           if op == lex.Spawn then {
+            if n.flags != 1 then suspend q graph t s
             let target = start_call t tree n
             if t.error.len != 0 then return
             if n.flags == 3 then {
@@ -2762,6 +2787,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
+          if head.kind == parse.Name && token == 0 && (lex.same word "yield" || lex.same word "send" || lex.same word "recv") then suspend q graph t s
           if head.kind == parse.Name && token == 0 && (lex.same word "binary" || lex.same word "bedrock") then {
             if lex.same word "binary" then {
               let arg = types.operand tree n.b
@@ -2887,6 +2913,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           value = 0
         }
         parse.Multi | parse.Await => {
+          if n.kind == parse.Await then suspend q graph t s
           if n.kind == parse.Multi && t.items[int context].kind == types.Unit then {
             types.reject t 13 "discarded values after a comma"
             return
@@ -3086,6 +3113,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
+          if !frame.blank then suspend q graph t s
           value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
           all_literal = frame.literal
         }
@@ -3174,6 +3202,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.For => {
         if frame.param == 0 then {
           let mutable = n.flags != 0
+          if (outer t value).kind == types.Receive then suspend q graph t s
           let ty = loop_element t value mutable
           if t.error.len != 0 then return
           frame.mark = count
@@ -3472,6 +3501,10 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   while graph.len < q.count { push graph Vertex { } }
   for edge in sites[first..sites.len] {
     if edge.target == 0 then continue
+    if d.roles & resolve.LIVE != 0 && edge.caller == 0 && tree.nodes[int edge.node].kind != parse.Prefix then {
+      let callee = ref graph[int edge.destination - 1]
+      if earlier s member (u32 callee.initializer) then callee.initializer = u16 (member + 1)
+    }
     if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
     if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
   }
@@ -3829,9 +3862,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   t.statement = statement
 }
 
--- Instance identities stay stable. Their work queue follows the
--- first call, including calls made in nested initializers.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+-- A named child may have reached a shared global before its parent.
+-- Break ties in the executable's own declaration order.
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32 = {
   let start = t.items.len
   q.clock = clock_type t tree b s
   for member in tree.program {
@@ -3854,6 +3887,15 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     if sig != expected then {
       types.fail t "wrong builtin signature"
       return
+    }
+  }
+  var rank = u16 0
+  let total = if executable.len == 0 then tree.program.len else executable.len
+  for k in 0..total {
+    let member = if executable.len == 0 then tree.program[k] else executable[k]
+    if tree.nodes[int tree.definitions[int member].node].kind == parse.Global then {
+      s.definitions[int member].position = rank
+      rank = rank + 1
     }
   }
   var bodies = buffer Body
@@ -3931,8 +3973,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   constants q graph t tree b s sites calls pins bodies[0..bodies.len]
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] order[0..order.len]
   trim t.variables
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
   types.normalize t tree start
 }

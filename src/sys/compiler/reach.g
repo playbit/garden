@@ -163,7 +163,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       }
     }
     for i in 0..d.count {
-      let offset = b.edges[int d.edge + i].written
+      let slot = b.edges[int d.edge + i]
+      let offset = if separate then slot.ordinary else slot.written
       let e = b.edges[int d.edge + int offset]
       let old = s.definitions[int e.target].roles
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)

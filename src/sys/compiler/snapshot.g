@@ -29,6 +29,7 @@ type Definition = rec
   seen bool,
   mark u32,
   position u16,
+  ordinary u16,
   first_call u32,
   end_call u32,
   sources u32,
