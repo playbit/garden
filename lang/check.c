@@ -940,6 +940,12 @@ void check_instance(struct checker* ck, uint32_t g) {
         uint32_t t = type_subst(ck, ck->types[l].a, gn->bindings);
         uint32_t block = 0;
         if (ck->types[t].kind == TY_FN) {
+            /* A type variable can become a function type after the
+             * call checked the written block parameters. */
+            if (blocks == FN_BLOCKS_MAX) {
+                check_error(ck, 4, "Limit", "more than %u block parameters", FN_BLOCKS_MAX);
+                goto done;
+            }
             block = gn->blocks[blocks++];
         }
         scope_bind(ck, B_PARAM, ck->u->nodes[p].tok, t, block);
@@ -962,6 +968,7 @@ void check_instance(struct checker* ck, uint32_t g) {
         check_error(
             ck, 8, "Type", "expected %s, got %s", type_str(ck, result, x), type_str(ck, t, y));
     }
+done:
     ck->frame_count = 0;
     scope_pop(ck, 1);
     ck->inst = 0;
