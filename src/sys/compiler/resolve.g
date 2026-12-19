@@ -489,6 +489,10 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- A forwarded sequence is identified by its dimensions
 -- and projected element, independent of wrapper call sites.
 -- A closed field type has no free letters from its owner.
+-- Once a receiver supplies a nominal type, all producing arms
+-- agree on its type arguments. Commit the choices made while
+-- finding that receiver before projecting any of its fields.
+-- Choices outside the projection can still supply another value.
 -- Charge the step guard only for fresh work. A memo hit
 -- consumes an alternative without expanding another node.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
@@ -754,6 +758,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           r.nominal = id
           delayed r b s p input remaining
           return types.Invalid
+        }
+        while pending != 0 {
+          let arm = alternatives[pending - 1]
+          if arm.next != 0 || arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
+          pending = pending - 1
         }
         depth = depth - 1
         id = projection r p input n selectors[depth]

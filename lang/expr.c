@@ -1360,8 +1360,11 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
                 return TY_ERR;
             }
             if (ck->types[v].kind == TY_REF) {
+                /* ref r keeps the borrow, but is a value. Retargeting must
+                 * name r so the binding and root checks both see it. */
                 *pl = vp;
-                return v; /* the reference itself */
+                pl->is_place = 0;
+                return v;
             }
             if (!vp.is_place) {
                 check_error(ck, 19, "Place", "ref needs a place");

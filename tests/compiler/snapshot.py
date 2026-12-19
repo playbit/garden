@@ -449,6 +449,16 @@ fn main x Queue = relay (Some (loop { })) (Some true)"""),
                 ("some_shared_field", "bool", "type Item T = rec value T\nfn show x opt T, y T = print y\nfn main x Queue = { let z0 = "
                  + "Item { value = " * 12 + "Some (loop { })" + " }" * 12 + "; "
                  + "".join(f"let z{i+1} = if true then z{i}.value else z{i}.value; " for i in range(12)) + "show z12 true }"),
+                ("some_projected_join", "bool", "type Item T = rec a T, b T\nfn show x opt T, y T = print y\n"
+                 "fn main x Queue = { let x0 = Some (loop { }); "
+                 + "".join(f"let x{i+1} = Item {{ a = x{i}, b = x{i} }}; " for i in range(12)) + "let z0 = x12; "
+                 + "".join(f"let z{i+1} = if true then z{i}.a else z{i}.b; " for i in range(12)) + "show z12 true }"),
+                ("some_distinct_fields", "bool", """type Item A B = rec a A, b B
+fn main x Queue = {
+  let pair = Item { a = Some (loop { }), b = Some true }
+  let z = if true then pair.a else pair.b
+  if let y = z then print y
+}"""),
                 ("some_whole_nested", "bytes", """fn show x opt T, z int = { if let y = x then { if let v = y then print v } }
 fn main x Queue = show (Some (Some (loop { }))) 0"""),
                 ("some_array", "bool", """fn show x opt arr 1 T, y T = { if let ys = x then print ys[0] }
