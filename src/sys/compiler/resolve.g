@@ -458,6 +458,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       let head = if n.kind == parse.Call then p.nodes[int n.a] else n
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
+        if n.kind == parse.Name && parse.primitive name then n.kind = parse.Primitive
         if lex.same name "arr" || lex.same name "buffer" || lex.same name "slice" || lex.same name "view" then n = sequence b s p input head (if n.kind == parse.Call then n.b else n.next)
       }
     }
@@ -470,7 +471,15 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
         id = n.a
       }
-      parse.String | parse.Blob => {
+      parse.String | parse.Blob | parse.Primitive => {
+        if n.kind == parse.Primitive && !lex.same word "str" then {
+          if lex.same word "prog0" then return types.Prog
+          return types.scalar word
+        }
+        if depth == 0 && replay then {
+          r.elements = r.elements + 1
+          return types.Byte
+        }
         if depth == 0 then return types.Slice
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
@@ -611,11 +620,6 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Function => id = n.b
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
-      parse.Primitive => {
-        if !lex.same word "str" then return types.scalar word
-        if depth == 0 then return types.Slice
-        return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
-      }
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
           if depth == 0 && replay && (n.kind == parse.Fixed || lex.same word "arr" || lex.same word "buffer" || lex.same word "slice" || lex.same word "view") then {

@@ -702,6 +702,8 @@ fn tick = helper (monotime ())
                                       + forwarders + "fn f24 x T = print x[0]\nfn main = f0 (arr 1 bool)\n")
         yield "shared_elements", "probe.main", freeze(tree, "probe.main")
         for label, definitions, left, right, end in (
+                ("strings", 'fn left x T -> T, str = x, ""\nfn right x U -> U, str = x, ""',
+                 "left", "right", "{ let _, y = x; print y }"),
                 ("results", "fn pair x T -> T, int = x, 0", "pair", "pair", "{ let _, y = x; print y }"),
                 ("records", "type Item T = rec flag T\nfn left x T -> Item T = Item { x }\n"
                             "fn right x U -> Item U = Item { x }", "left", "right", "print x" + ".flag" * 16)):
