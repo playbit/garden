@@ -91,8 +91,14 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           continue
         }
         if slot <= 0x80000000 then {
-          types.fail t "expected a local in code hash"
-          return
+          let index = fold.declaration tree n
+          if index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Constant then {
+            types.fail t "unsupported declaration in code hash"
+            return
+          }
+          hash.put g 6
+          hash.edge g (CONSTANTS + u32 index)
+          continue
         }
         hash.put g 1
         hash.word g (slot - 0x80000000)
@@ -164,19 +170,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             hash.put g 49
             for c in tree.definitions[index].hash { hash.put g c }
             continue
-          } else if lex.same word "arr" || lex.same word "buffer" then {
+          } else if lex.same word "arr" || lex.same word "buffer" || lex.same word "binary" then {
             hash.put g 15
             hash.put g 9
             token g word
-          } else if lex.same word "binary" then {
-            let index = fold.declaration tree tree.nodes[int n.b]
-            hash.put g 15
-            hash.put g 9
-            token g word
-            hash.word g 1
-            hash.put g 6
-            hash.edge g (CONSTANTS + u32 index)
-            continue
           } else {
             types.fail t "unsupported call in code hash"
             return
@@ -274,6 +271,25 @@ fn structural q ref instance.Queue, t ref types.Table = {
   }
 }
 
+-- A reference covers the folded count or the string as written.
+-- Only emit constants reached by the selected instance graph.
+fn constant g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 = {
+  let index = int (id - CONSTANTS)
+  let decl = tree.nodes[int tree.definitions[index].node]
+  let value = t.values[index]
+  hash.begin g id
+  hash.put g 3
+  if tree.nodes[int decl.b].kind == parse.String then {
+    hash.put g (byte types.Slice)
+    hash.put g (byte types.Byte)
+    token g (types.spelling tree tree.nodes[int decl.b])
+  } else if value.state == fold.FOLDED && value.negative == 0 then {
+    hash.put g (byte (fold.scalar t tree decl.a 0 false))
+    hash.wide g value.magnitude
+  } else types.fail t "unsupported constant in code hash"
+  hash.finish g id
+}
+
 -- Queue only the selected targets. A nominal instance that an
 -- erased call bypasses consumes no hash bytes or graph edges.
 -- The hash covers every rooted concrete printer even when a
@@ -318,6 +334,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
     for j in int n.first..int n.stop {
       let target = g.edges[j].target
       if target > FUNCTIONS && target < CONSTANTS then push work (target - FUNCTIONS)
+      if target >= CONSTANTS && g.nodes[int target].end == 0 then constant g t tree target
     }
   }
 }
@@ -326,18 +343,6 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 -- overwrites its slot before the current body is written.
 fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
   var g = hash.create (int CONSTANTS + s.definitions.len) 524288
-  for member in 0..s.definitions.len {
-    let d = s.definitions[member]
-    let decl = tree.nodes[int d.node]
-    if decl.kind != parse.Constant || d.mark == 0 then continue
-    let id = CONSTANTS + u32 member
-    hash.begin g id
-    hash.put g 3
-    hash.put g (byte types.Slice)
-    hash.put g (byte types.Byte)
-    token g (types.spelling tree tree.nodes[int decl.b])
-    hash.finish g id
-  }
   structural q t
   bodies g q t tree b s sites calls fields
   if t.error.len != 0 then return arr 32 byte
