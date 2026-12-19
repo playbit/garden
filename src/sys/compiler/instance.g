@@ -2210,6 +2210,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "push" || lex.same word "trim" then {
             if frame.param == 0 then {
+              lend t 0 value access
               frame.param = buffer_element t value access
               if lex.same word "push" then {
                 id = tree.nodes[int n.b].next
