@@ -1107,7 +1107,35 @@ def bad_bindings(peer):
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
+    for body, op in ((b"enum A | B", b"=="), (b"enum#byte A#0 x int | B#1", b"!="),
+                     (b"enum#byte A#0 | B#1", b"<")):
+        state = b"\x01type State = " + body + b"\n"
+        owner = group(member(b"State", state))
+        text = b"\x01fn main x @State = { let _ = x " + op + b" x }\n"
+        entry = group(member(b"main", text, (b"State", digest(owner))))
+        packet = lex.unit(entry, text, owner, state)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected numeric operands")
+    text = b"\x01fn main x @Pos = {\n  let y = 1\n  let _ = x == y\n}\n"
+    entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
+    packet = lex.unit(entry, text, group_pos, position)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible operands")
+    full = (b"\x01fn main x opt int = {\n" + b"  let _ = 0\n" * 4094
+            + b"  if if x then 1 else x then return\n}\n")
+    entry = group(member(b"main", full))
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, full),
+                  0, "too many visible bindings")
     for source, reason in (
+            (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
+            (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
+            (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
+            (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
+            (b'fn main x byte = { if x then return }', "expected a boolean condition"),
+            (b'fn main x byte = { let _ = x == true }', "incompatible operands"),
+            (b'fn main x byte = { let _ = x && x }', "expected boolean operands"),
+            (b'fn main x bool = { return if x then { } else if x then 1 else 2 }', "incompatible branches"),
+            (b'fn main x bool = { return if x then 1 else 2 }', "wrong return type"),
+            (b'fn main x bool = { let _ = if x then 1 else false }', "incompatible branches"),
+            (b'fn main x byte = { if x == 0 then return 1 }', "wrong return type"),
             (b'fn main x opt wchan int = {\n  var dst = arr 1 opt cap Channel\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt rchan int = {\n  var dst = arr 1 opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x opt opt cap Memory = {\n  var dst = arr 1 opt opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
@@ -1142,6 +1170,11 @@ def bad_bindings(peer):
             (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
             (b"x view int = { }", b" a slice arr 2 int = @take a[0]", "cannot write through a slice"),
             (b"x view T = { }", b" a slice arr 2 int = @take a[0]", "cannot write through a slice"),
+            (b"x view int = { }", b" a slice arr 2 int = {\n  let b = arr 2 int\n  @take (if true then a[0] else b)\n}", "cannot write through a slice"),
+            (b"x view int = { }", b" a slice arr 2 int = {\n  let b = arr 2 int\n  @take (if true then b else a[0])\n}", "cannot write through a slice"),
+            (b"x ref bool = { }", b" = {\n  var x = true\n  @take (if true then x else x)\n}", "incompatible argument"),
+            (b"x ref bool = { }", b" = {\n  var x = true\n  @take (!x)\n}", "incompatible argument"),
+            (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true && x)\n}", "incompatible argument"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
             (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
@@ -1301,6 +1334,18 @@ def bad_bindings(peer):
         entry = group(member(b"main", source))
         packet = lex.unit(entry, source)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    broken = b"\x01global printbool int = { return }\n"
+    target = group(member(b"printbool", broken))
+    source = b'\x01fn main = print "literal"\n'
+    entry = group(member(b"main", source, (b"printbool", digest(target))))
+    packet = lex.unit(entry, source, target, broken)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "return outside function")
+    record = b"\x01type Bag = rec old arr 4 byte deprecated, fresh arr 4 byte\n"
+    bag = group(member(b"Bag", record))
+    source = b"\x01fn main b @Bag = { let _ = if true then b.old[0..2] else b.fresh[0..2] }\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
@@ -1551,11 +1596,17 @@ def instances(peer):
     from itertools import product
     calls = "; ".join("wrap " + " ".join(row) for row in product(("x", "1"), repeat=6))
     hashes = {}
+    runtime_rows = {}
     hashed_instances = 0
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
-        (tree / "sys/runtime.g").write_text(test.STOCK)
+        runtime = """fn main data arr 31 byte = {
+  var dst = data
+  sys.runtime.memcpy dst "abcdefghijklmnopqrstuvwxyz12345"
+  let _ = sys.runtime.memcmp dst data
+  sys.runtime.memset dst 0
+}"""
         for label, source in (
                 ("erased_limit", f"""type Count = int
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
@@ -1573,11 +1624,6 @@ fn main x Count = { wrap x; wrap 1 }"""),
                 ("direct_alias", """type Count = int
 fn save x T = { }
 fn main x Count = { save x; save 1 }"""),
-                ("copy", """fn main data arr 31 byte = {
-  var dst = data
-  sys.runtime.memcpy dst "abcdefghijklmnopqrstuvwxyz12345"
-  sys.runtime.memset dst 0
-}"""),
                 ("store_point", """type Tick = int
 type Beat = point Tick
 fn store dst view int, x Beat = { dst[0] = x }
@@ -1592,6 +1638,75 @@ fn main x Pos = { var a = arr 2 opt int; store a x }"""),
 fn update dst view int, n Pos = { for i in 0..n { dst[i] = n } }
 fn main n Pos = { var dst = arr 2 int; update dst n }"""),
                 ("loop_blank", "fn main = { for _ in 0..3 { } }"),
+                ("runtime", runtime),
+                ("runtime_edit", runtime),
+                ("literal_arms", """type Count = int
+fn pick x Count -> int = if true then x else 0
+fn reverse x Count -> int = if true then 0 else x
+fn braced x Count -> int = if true then { 0 } else x
+fn main x Count = {
+  let _ = pick x
+  let _ = reverse x
+  let _ = braced x
+  let _ = (if true then 1 else 2) == x
+}"""),
+                ("nested_option", """fn main x opt byte = {
+  if (if true then x else 1) then return
+  if (if true then 1 else x) then return
+}"""),
+                ("rooted_option", "fn main x opt cap Memory = { if x then return }"),
+                ("rooted_index", "fn main x arr 1 opt cap Memory = { if x[0] then return }"),
+                ("rooted_field", """type Item = rec value opt cap Memory
+fn main x Item = { if x.value then return }"""),
+                ("field_never", """type Box = rec value int
+fn main x bool = { let _ = Box { value = if x then return else return } }"""),
+                ("generic_never", """type Pair A = rec a A, b A
+fn main x bool = { let _ = Pair { if x then return else return, 1 } }"""),
+                ("index_never", "fn main x bool = { var dst = arr 1 int; dst[if x then { return } else { return }] = 0 }"),
+                ("range_never", "fn main x bool = { for _ in 0..(if x then { return } else { return }) { } }"),
+                ("narrow", """fn take v T = { }
+fn main x opt int = {
+  if x then { take x; let _ = x == 1 }
+  take x
+}"""),
+                ("field_option", """type Info = rec x opt int, y opt int
+fn take v T = { }
+fn main info Info = { if info.x then { take info.x; take info.y }; take info.x }"""),
+                ("mutable_option", """fn take v T = { }
+fn main x opt int = { var y = x; if y then take y }"""),
+                ("borrow_never", """fn take x ref int = { }
+fn nested x opt opt ref int = { }
+fn main x bool = {
+  if x then take (if x then return else return)
+  nested (if x then return else return)
+}"""),
+                ("assign_never", "fn main x bool = { var a = arr 1 int; a[0] = if x then return else return }"),
+                ("logical_never", """fn yes a bool -> bool = a
+fn choose x bool -> bool = x && (if x then return true else return false)
+fn other x bool -> bool = (if x then return false else return true) || x
+fn arg x bool -> bool = yes (if x then return true else return false)
+fn main x bool = { let _ = choose x; let _ = other x; let _ = arg x }"""),
+                ("sign", "fn main x i8 = { let _ = x == -(-(-128)) }"),
+                ("not", "fn main x bool = { let _ = !x && true }"),
+                ("return_any", """fn widen x cap Memory -> cap Any = { return x }
+fn main x cap Memory = { let _ = widen x }"""),
+                ("tag_only", """type State = enum#byte A#0 | B#1
+fn main x State = { let _ = x == x; let _ = x != x }"""),
+                ("branch_loan", """fn take m view int = { }
+fn main = { let b = arr 2 int; take (if true then b else b) }"""),
+                ("branch_scope", "fn main x bool = { if x then let _ = 0; let y = true; if y then return }"),
+                ("branch_else", "fn main x bool = { if x then { } else let _ = 0; let y = true; if y then return }"),
+                ("branch_never", """fn choose x bool -> int = { return if x then return 1 else return 2 }
+fn main x bool = { let _ = choose x }"""),
+                ("branch_option", """fn choose x opt int -> opt int = if true then x else 1
+fn main x opt int = { let _ = choose x }"""),
+                ("branch_bool", """type Flag = bool
+fn both x Flag -> bool = x && true
+fn main x Flag = { let _ = both x }"""),
+                ("branch_float", """fn low x f32 -> bool = x < -1
+fn main x f32 = { let _ = low x }"""),
+                ("branches", """fn save x T = { }
+fn main x byte = { save (if 1 < x then 0 else x); save (if x == 1 then -1 else 0) }"""),
                 ("range_binding", "fn take x T = { }\nfn main = take (0..1)"),
                 ("source_scope", "fn draft = {\n" + "  let _ = 0\n" * 4096 + "}\nfn main = { let _ = sourceof draft }"),
                 ("scope_limit", "fn main x int = {\n" + "  let _ = 0\n" * 4093 + "  for _ in 0..x { }\n}"),
@@ -1828,7 +1943,14 @@ fn main r Row = { show r[0]; show r.len }"""),
                 ("print_buffer", """fn show x T = print (buffer T)
 fn main n byte = show n"""),
                 ("print_read", """type Bag = rec old arr 4 byte deprecated
-fn main b Bag = { print b.old[0..2]; print { b.old[0..2] } }"""),
+fn take xs slice T = { }
+fn main b Bag = {
+  print b.old[0..2]
+  print { b.old[0..2] }
+  print (if true then { b.old[0..2] } else { b.old[0..2] })
+  take (if true then b.old[0..2] else b.old[0..2])
+}"""),
+                ("print_never", "fn main x bool = print (if x then return else return)"),
                 ("print_forward_letter", "fn main = print true"),
                 ("print_lower_unit", 'fn main = print "literal"'),
                 ("print_typed_buffer", "fn main = print true"),
@@ -1862,6 +1984,8 @@ fn main x prog byte = save x"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")
+            if label in ("runtime", "runtime_edit"):
+                (tree / "sys/runtime.g").write_text(test.EDITED if label == "runtime_edit" else test.STOCK)
             prelude = tree / "prelude.g"
             if label == "print_global_pin":
                 prelude.write_text('const PIN str = "' + "1" * 64 + '"\n'
@@ -1905,7 +2029,11 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
-                                     "range_binding", "copy", "loop_blank", "loop_scope", "positions",
+                                     "nested_option", "rooted_option", "rooted_index", "range_never",
+                                     "literal_arms", "narrow", "mutable_option", "logical_never", "sign", "not",
+                                     "runtime", "runtime_edit", "branches", "branch_scope",
+                                     "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
+                                     "range_binding", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])
@@ -1931,6 +2059,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 if label in ("mixed_alias", "forward_alias", "direct_alias"):
                     saves = [row for row in reached if row.startswith(b"probe.save\tint\t")]
                     assert len(saves) == (2 if label == "direct_alias" else 1)
+                if label in ("runtime", "runtime_edit"):
+                    runtime_rows[label] = dict(row.split(b"\t") for row in reached)
                 if label == "erased_limit":
                     assert count == 129 and len(reached) == 66
                 hashed_instances += len(reached)
@@ -1938,6 +2068,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
     assert hashes["source_a"] != hashes["source_b"]
     assert hashes["local_a"] == hashes["local_b"]
+    before, after = runtime_rows["runtime"], runtime_rows["runtime_edit"]
+    assert before.keys() == after.keys() and len(before) == 4
+    assert {name for name in before if before[name] != after[name]} == {b"probe.main", b"sys.runtime.memcpy"}
     print(len(hashes), "program code hashes and", hashed_instances, "function hashes")
 
 

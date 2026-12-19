@@ -95,11 +95,9 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
   reach r s sym.owner Visit
 }
 
-fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
-  var n = p.nodes[int id]
-  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
-    n = p.nodes[int n.a]
-  }
+fn literal nodes slice parse.Node, input ref parse.Input, id u32 -> bool = {
+  var n = nodes[int id]
+  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus { n = nodes[int n.a] }
   (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
 }
 
@@ -204,7 +202,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
-        id = if n.kind == parse.Binary && literal p input n.a && !literal p input n.b then n.b else n.a
+        id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
       }
       parse.Call => {
         let head = p.nodes[int n.a]
@@ -324,7 +322,7 @@ fn printer kind types.Kind -> str = match kind {
   types.Byte | types.U16 | types.U32 | types.U64 => "printuint"
   types.Float | types.F32 => "printfloat"
   types.Bool => "printbool"
-  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View => "printbytes"
+  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View | types.Never => "printbytes"
   _ => ""
 }
 

@@ -1503,9 +1503,11 @@ root source identity and pack to each guest. Include a comment edit under
 sourceof and a local rename. The former changes the code hash and the
 latter preserves it. This comparison currently covers scalar, sequence,
 optional and program parameters, locals, blocks, indexing and slicing.
-Check the actual sys.runtime.memcpy and memset bodies through a caller
-with a local byte array. Exercise nested integer ranges, the lifetime
-of loop bindings, writable indexed elements and read-only refusals.
+Compare all three sys.runtime bodies through a caller with a local byte
+array. Repeat with the byte-copy edit. Check that only memcpy and its
+caller change digest. Exercise nested integer ranges, loop scopes,
+indexed writes, comparisons, short-circuit operators, branches and early
+returns. Include read-only refusals and incompatible branch results.
 
 Compare the root and ordered direct requirements with
 `program_requirements` separately. Hash through prog edges, including a
