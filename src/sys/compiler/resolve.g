@@ -152,27 +152,45 @@ fn supplies p ref parse.Parser, start u32 -> bool = {
   }
 }
 
--- A bare type variable in a result takes its type from the
--- corresponding argument. Leave concrete result types intact.
-fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node, index int -> u32 = {
-  let member = declaration b s p input p.nodes[int call.a]
-  if member == 0 then return 0
-  let f = p.nodes[int s.definitions[int member - 1].node]
-  if f.kind != parse.Function then return 0
-  var out = f.b
-  for _ in 0..index { out = p.nodes[int out].next }
-  let ty = p.nodes[int out]
-  if !variable input ty then return out
-  let name = parse.spelling input (int ty.token)
-  var param = f.a
-  var arg = call.b
-  while param != 0 && arg != 0 {
-    let t = p.nodes[int p.nodes[int param].a]
-    if variable input t && lex.same name (parse.spelling input (int t.token)) && supplies p arg then return arg
-    param = p.nodes[int param].next
-    arg = p.nodes[int arg].next
+-- Keep a destructuring name as a selector until we reach the
+-- producing call or comma expression, even through branches.
+fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u32 -> int = {
+  let name = p.nodes[int selector]
+  if name.kind != parse.Name then return -1
+  let parent = p.nodes[int r.refs[input.tokens.len + int name.token]]
+  if parent.kind != parse.Let then return -1
+  var index = 0
+  var id = parent.a
+  while id != 0 && id != selector {
+    index = index + 1
+    id = p.nodes[int id].next
   }
-  out
+  if id == 0 then -1 else index
+}
+
+-- Follow the selected result before substituting its letters.
+-- Indexing an arr 1 T result can demand T after leaving the call.
+fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, site u32, selectors ref arr 64 u32, depth int -> u32, int = {
+  let call = p.nodes[int site]
+  let member = declaration b s p input p.nodes[int call.a]
+  if member == 0 then return 0, depth
+  let f = p.nodes[int s.definitions[int member - 1].node]
+  if f.kind != parse.Function then return 0, depth
+  var out = f.b
+  var top = depth
+  if depth != 0 && p.nodes[int out].next != 0 then {
+    let index = component r p input selectors[depth - 1]
+    if index >= 0 then {
+      top = depth - 1
+      for _ in 0..index { out = p.nodes[int out].next }
+    }
+  }
+  if out != 0 && mentions p input out "" then {
+    if r.levels == r.applications.len then return 0, top
+    r.applications[r.levels] = site
+    r.levels = r.levels + 1
+  }
+  return out, top
 }
 
 fn named nodes slice parse.Node, input ref parse.Input, first u32, name str -> u32 = {
@@ -233,6 +251,55 @@ fn mentions p ref parse.Parser, input ref parse.Input, start u32, word str -> bo
   false
 }
 
+-- Follow the path to a letter through a field or parameter type.
+-- Apply the same projections to its initializer or actual argument.
+fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, word str, value u32, selectors ref arr 64 u32, depth int -> u32, int = {
+  var id = start
+  var top = depth
+  loop {
+    let ty = p.nodes[int id]
+    let name = parse.spelling input (int ty.token)
+    if variable input ty then {
+      if lex.same name word then {
+        var lo = depth
+        var hi = top - 1
+        while lo < hi {
+          let tmp = selectors[lo]
+          selectors[lo] = selectors[hi]
+          selectors[hi] = tmp
+          lo = lo + 1
+          hi = hi - 1
+        }
+        return value, top
+      }
+      break
+    }
+    if top == selectors.len then break
+    if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
+      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "packed" then {
+        selectors[top] = id
+        top = top + 1
+      }
+      id = if ty.kind == parse.Fixed then ty.b else ty.a
+    } else if ty.kind == parse.NamedType && ty.b != 0 then {
+      let owner = declaration b s p input ty
+      if owner == 0 then break
+      var param = p.nodes[int s.definitions[int owner - 1].node].b
+      var arg = ty.b
+      while param != 0 && arg != 0 {
+        if mentions p input arg word then break
+        param = p.nodes[int param].next
+        arg = p.nodes[int arg].next
+      }
+      if param == 0 || arg == 0 then break
+      selectors[top] = param
+      top = top + 1
+      id = arg
+    } else break
+  }
+  0, depth
+}
+
 -- Resolve one letter at a time. A construction infers it from the
 -- first producing initializer, even when we are looking at a different
 -- variant. Follow the same element or type parameter on that value.
@@ -240,6 +307,19 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   let member = declaration b s p input site
   if member == 0 then return 0, depth
   let decl = p.nodes[int s.definitions[int member - 1].node]
+  if decl.kind == parse.Function then {
+    var param = decl.a
+    var arg = site.b
+    while param != 0 && arg != 0 {
+      if supplies p arg then {
+        let value, next = infer b s p input p.nodes[int param].a word arg selectors depth
+        if value != 0 then return value, next
+      }
+      param = p.nodes[int param].next
+      arg = p.nodes[int arg].next
+    }
+    return 0, depth
+  }
   if site.kind == parse.NamedType then {
     var param = decl.b
     var arg = site.b
@@ -263,52 +343,12 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
     if item.kind == parse.Named then field = named p.nodes[0..p.nodes.len] input fields (parse.spelling input (int item.token))
     if field == 0 then break
     let value = if item.kind == parse.Named then item.a else init
-    var id = p.nodes[int field].a
+    let id = p.nodes[int field].a
     field = p.nodes[int field].next
     init = item.next
     if !supplies p value then continue
-    var top = depth
-    loop {
-      let ty = p.nodes[int id]
-      let name = parse.spelling input (int ty.token)
-      if variable input ty then {
-        if lex.same name word then {
-          var lo = depth
-          var hi = top - 1
-          while lo < hi {
-            let tmp = selectors[lo]
-            selectors[lo] = selectors[hi]
-            selectors[hi] = tmp
-            lo = lo + 1
-            hi = hi - 1
-          }
-          return value, top
-        }
-        break
-      }
-      if top == selectors.len then break
-      if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
-        if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "packed" then {
-          selectors[top] = id
-          top = top + 1
-        }
-        id = if ty.kind == parse.Fixed then ty.b else ty.a
-      } else if ty.kind == parse.NamedType && ty.b != 0 then {
-        let owner = declaration b s p input ty
-        if owner == 0 then break
-        var param = p.nodes[int s.definitions[int owner - 1].node].b
-        var arg = ty.b
-        while param != 0 && arg != 0 {
-          if mentions p input arg word then break
-          param = p.nodes[int param].next
-          arg = p.nodes[int arg].next
-        }
-        if param == 0 || arg == 0 then break
-        selectors[top] = param
-        top = top + 1
-        id = arg
-      } else break
-    }
+    let source, top = infer b s p input id word value selectors depth
+    if source != 0 then return source, top
   }
   0, depth
 }
@@ -369,7 +409,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             let named = count != 0 && p.nodes[int s.definitions[int count - 1].node].kind == parse.Constant
             id = if first.next != 0 && (first.kind == parse.Integer || named) then first.next else n.b
           } else if bind.integer_query name then return types.Int else return types.scalar name
-        } else id = result b s p input n 0
+        } else {
+          let value, top = result r b s p input id selectors depth
+          depth = top
+          id = value
+        }
+      }
+      parse.Multi => {
+        if depth == 0 then return types.Invalid
+        depth = depth - 1
+        let index = component r p input selectors[depth]
+        if index < 0 then return types.Invalid
+        id = n.a
+        for _ in 0..index { id = p.nodes[int id].next }
       }
       parse.For | parse.Index | parse.Field => {
         if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
@@ -401,6 +453,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let origin = p.nodes[int id]
           if origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
             let arm = p.nodes[int r.refs[input.tokens.len + int origin.token]]
+            if arm.kind == parse.Let then {
+              if depth == selectors.len then return types.Invalid
+              selectors[depth] = id
+              depth = depth + 1
+              id = arm.b
+              continue
+            }
             if arm.kind != parse.Arm then return types.Invalid
             if !lex.same (parse.spelling input (int arm.token)) "Some" || p.nodes[int arm.c].a != 0 then {
               if depth == selectors.len then return types.Invalid
@@ -958,17 +1017,14 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       }
       BindValue => {
         var name = n.a
-        let value = p.nodes[int n.b]
-        var item = value.a
-        var index = 0
+        let split = p.nodes[int name].next != 0
         while name != 0 {
           if r.count == r.locals.len then return "too many visible bindings"
           r.locals[r.count] = name
-          r.values[r.count] = if index == 0 && p.nodes[int name].next == 0 then n.b else if value.kind == parse.Multi then item else if value.kind == parse.Call then result b s p input value index else 0
+          r.values[r.count] = if split then name else n.b
+          if split then r.refs[input.tokens.len + int p.nodes[int name].token] = id
           r.count = r.count + 1
-          index = index + 1
           name = p.nodes[int name].next
-          if value.kind == parse.Multi then item = p.nodes[int item].next
         }
         continue
       }

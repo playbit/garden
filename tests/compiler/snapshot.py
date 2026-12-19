@@ -1216,6 +1216,17 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
     position = b"\x01type Pos = int\n"
     group_pos = group(member(b"Pos", position))
+    wrap = b"\x01fn wrap x T -> opt T = x\n"
+    wrapper = group(member(b"wrap", wrap))
+    text = (b"\x01fn main x @Pos = {\n  let pair, _ = { { 1, 2 }, 0 }\n"
+            b"  let _ = if true then @wrap pair else { x, 2 }\n}\n")
+    entry = group(member(b"main", text, (b"Pos", digest(group_pos)), (b"wrap", digest(wrapper))))
+    packet = lex.unit(entry, text, group_pos, position, wrapper, wrap)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible branches")
+    text = b"\x01fn main x @Pos = { let _, _ = if true then { { 1, 2 }, 0 } else { { x, 2 }, 0 } }\n"
+    entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
+    packet = lex.unit(entry, text, group_pos, position)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible branches")
     text = b"\x01fn main n int = {\n  var dst = arr 2 @Pos\n  dst[0] = n\n}\n"
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
@@ -1267,6 +1278,11 @@ def bad_bindings(peer):
             (b'fn main x int = { let _ = match x { 1 => 2 } }', "integer match needs a default arm"),
             (b'fn main x int = {\n  match x {\n    1 => assert 42\n    1 => { }\n    _ => { }\n  }\n}', "expected a boolean condition"),
             (b'fn main x bool = { match x { _ => { } } }', "expected an integer match"),
+            (b'fn main x int = { let x, _ = 1 }', "wrong number of bindings"),
+            (b'fn main = { let _, _ = 1 }', "wrong number of bindings"),
+            (b'fn main = { let _ = { 1, 2 } }', "wrong number of bindings"),
+            (b'fn main = { let _, _ = { 1, { } } }', "tuple element has no value"),
+            (b'fn main = { 1, 2 }', "discarded values after a comma"),
             (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
             (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
             (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
@@ -1334,6 +1350,8 @@ def bad_bindings(peer):
             (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
             (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
+            (b"-> int, bool = 1, true", b" = @take ()", "discarded result"),
+            (b"-> int, byte = 1, 256", b" = @take ()", "integer literal out of range"),
             (b"x T -> T = x", b" = @take true", "discarded result"),
             (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
             (b"x view int = { }", b" a slice arr 2 int = @take a[0]", "cannot write through a slice"),
@@ -1734,6 +1752,18 @@ def requirements(peer):
         # Hash the child before separating the parent's executable.
         # Its printer is absent from the parent's live calls.
         prelude = tree / "prelude.g"
+        prelude.write_text('fn printflush = { }\nfn printint x int = { }\n'
+                           'const PIN str = "' + "1" * 64 + '"\nfn printbool x T = { let _ = binary PIN }\n')
+        compare_rows("print_split", "fn main = { let _, y = { 1, true }; print y }", "B")
+        compare_rows("print_join", "fn main = { let _, y = if true then { 1, true } else { 2, false }; print y }", "B")
+        compare_rows("print_forward_pair", """fn id x T -> T = x
+fn pair -> int, bool = 1, true
+fn main = { let _, y = id (pair ()); print y }""", "B")
+        compare_rows("print_slice_pair", """fn first xs slice T -> T, int = xs[0], 0
+fn main = { let xs = arr 1 bool; let y, _ = first xs; print y }""", "B")
+        compare_rows("print_array_pair", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
+fn main = { let xs = arr 1 bool; let ys, _ = pair xs; print ys[0] }""", "B")
+        compare_rows("print_other", "fn main = { let x, _ = { 1, true }; print x }", "")
         child = 'fn child = print "hi"\nfn main = { let _ = prog child }'
         prelude.write_text("fn printint x int = { }\n")
         first, rows = compare_rows("prog_print", child, "P")
@@ -1985,6 +2015,33 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("many_names", """fn take x T = { }
+fn main = { var a, _, c = { 1, true, "str" }; a = a + 1; take a; take c }"""),
+                ("many_argument", """fn pair -> int, bool = 1, true
+fn take x T = { }
+fn main = take (pair ())"""),
+                ("many_nested", """fn pair -> int, byte = 1, 2
+fn take x T = { }
+fn main = { let a, b = { pair (), 2 }; let x, y = a; take x; take y; take b }"""),
+                ("many_join", """fn optional -> opt int, bool = 1, true
+fn plain -> int, bool = 1, false
+fn box x T -> T, int = x, 0
+fn main c bool = { let _, _ = if c then box (box (optional ())) else box (box (plain ())) }"""),
+                ("many_generic", """fn swap x A, y B -> B, A = y, x
+fn take x T = { }
+fn main x byte = { let a, b = swap x true; take a; take b }"""),
+                ("many_return", """fn parts x bool -> byte, opt int = {
+  if x then return 255, 1
+  0, 2
+}
+fn main = { let a, b = parts true; assert a == 255; assert b }"""),
+                ("many_context", """fn fail -> T, bool = { panic "stop" }
+fn pair -> byte, bool = fail ()
+fn main = { let a, b = pair (); assert b; let _ = a }"""),
+                ("many_branch", """fn pair x bool -> i16, float = if x then { 1, 2.5 } else { -1, 0 }
+fn main = { let a, b = pair true; let _ = a; let _ = b }"""),
+                ("many_unused", """fn pair -> int, byte = 1, 2
+fn main = pair ()"""),
                 ("convert_digits", """fn take x T = { }
 fn main y float = {
   take (int (y * 1000000))
@@ -2462,6 +2519,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "many_names", "many_argument", "many_nested", "many_join", "many_generic", "many_return", "many_context", "many_branch", "many_unused",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",

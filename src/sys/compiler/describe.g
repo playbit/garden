@@ -85,6 +85,7 @@ type Frame = rec
   list u32,
   results u32,
   named bool,
+  function bool,
   parens bool,
   comma bool
 
@@ -109,7 +110,9 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
           frame.named = true
           frame.list = x.b
         }
+        types.Tuple => frame.list = x.a
         types.Function => {
+          frame.function = true
           put out "(fn"
           if x.a != 0 then put out " "
           frame.list = x.a
@@ -158,7 +161,7 @@ fn write out ref Text, t ref types.Table, s ref types.Source, root u32 = {
       frame.comma = false
     }
     if frame.list == 0 then {
-      if !frame.named then put out ")"
+      if frame.function then put out ")"
       depth = top
       continue
     }

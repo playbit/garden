@@ -133,12 +133,28 @@ fn across t ref types.Table, src u32, dst u32, wanted bool -> bool = {
 
 type Pair = rec pattern u32, actual u32
 
+fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
+  let dst = t.items[int pattern]
+  let src = t.items[int actual]
+  if dst.kind != types.Tuple || src.kind != types.Tuple then return unify_one t f pattern actual
+  var a = dst.a
+  var b = src.a
+  while a != 0 && b != 0 {
+    let x = t.items[int a]
+    let y = t.items[int b]
+    if !unify_one t f x.a y.a then return false
+    a = x.b
+    b = y.b
+  }
+  a == b
+}
+
 -- A value can be wrapped in an option. Under a type constructor
 -- the representation is fixed, including the nominal declaration of
 -- each element and the count of each fixed array or bounded buffer.
 -- An absent printer letter leaves the slot for a later argument.
 -- Under a supplied option tag the payload must already match.
-fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
+fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
   var top = 1
@@ -203,40 +219,64 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   true
 }
 
--- A quantity can supply its number. A number does not acquire
--- the unit of the place being written. Under an existing option tag,
--- keep the payload bytes. A capability can widen to Any, but a channel
--- end cannot become a capability under the tag.
+-- A result can itself be a tuple. Each component is a value,
+-- including at a branch join where numeric names must agree.
+-- A quantity can supply its number. Under an existing option tag
+-- keep the payload bytes, including the elements of a tuple.
 fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
-  if t.items[int value].kind == types.Never then return true
-  var src = value
-  var dst = target
-  var tags = 0
-  while src != dst {
-    let a = unnamed t src
-    let b = unnamed t dst
-    if src != a && dst != b then return false
-    let x = t.items[int a]
-    let y = t.items[int b]
-    if a == b then return across t src dst wanted
-    if y.kind != types.Optional then {
+  var work = buffer Pair
+  var top = 0
+  var pair = Pair { target, value }
+  loop {
+    var src = pair.actual
+    var dst = pair.pattern
+    var tags = 0
+    while src != dst && t.items[int src].kind != types.Never {
+      let a = unnamed t src
+      let b = unnamed t dst
+      if src != a && dst != b then return false
+      let x = t.items[int a]
+      let y = t.items[int b]
+      if a == b then {
+        if !across t src dst wanted then return false
+        break
+      }
+      if y.kind == types.Optional then {
+        if x.kind == types.Optional then {
+          tags = tags + 1
+          src = x.a
+        } else if tags != 0 then return false
+        dst = y.a
+        continue
+      }
       if y.kind == types.Cap && tags <= 1 then {
         let any = y.a == types.capability "Any"
-        if x.kind == types.Cap then return any
-        return tags == 0 && (x.kind == types.Send || x.kind == types.Receive) && (any || y.a == types.capability "Channel")
+        if x.kind == types.Cap then {
+          if !any then return false
+        } else if tags != 0 || !(x.kind == types.Send || x.kind == types.Receive) || !(any || y.a == types.capability "Channel") then return false
+      } else if y.kind == types.Link && x.kind == types.Ref && tags <= 1 then {
+        if y.a != x.a then return false
+      } else if tags != 0 then return false else if y.kind == types.Tuple && x.kind == types.Tuple then {
+        var left = y.a
+        var right = x.a
+        while left != 0 && right != 0 {
+          let l = t.items[int left]
+          let r = t.items[int right]
+          top = save work top Pair { l.a, r.a }
+          left = l.b
+          right = r.b
+        }
+        if left != right then return false
+      } else {
+        var f = Function { }
+        if !unify t f b a then return false
       }
-      if y.kind == types.Link && x.kind == types.Ref && tags <= 1 then return y.a == x.a
-      if tags != 0 then return false
-      var f = Function { }
-      return unify t f b a
+      break
     }
-    if x.kind == types.Optional then {
-      tags = tags + 1
-      src = x.a
-    } else if tags != 0 then return false
-    dst = y.a
+    if top == 0 then return true
+    top = top - 1
+    pair = work[top]
   }
-  true
 }
 
 type Access = rec
@@ -594,8 +634,7 @@ fn result t ref types.Table, signature u32 -> u32 = {
   let results = t.items[int signature].b
   if results == 0 then return types.intern t types.Unit 0 0
   let first = t.items[int results]
-  if first.b != 0 then types.fail t "multiple results not supported"
-  first.a
+  if first.b == 0 then first.a else types.intern t types.Tuple results 0
 }
 
 -- A unit supplies both the scale and the nominal type. The runtime
@@ -659,8 +698,15 @@ fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
 }
 
 fn discard t ref types.Table, tree ref types.Source, value u32 = {
-  let k = (outer t value).kind
-  if k == types.Bool || k == types.Optional || holds_handle t tree value then types.fail t "discarded result"
+  var list = if t.items[int value].kind == types.Tuple then t.items[int value].a else u32 0
+  loop {
+    let item = if list == 0 then value else t.items[int list].a
+    let k = (outer t item).kind
+    if k == types.Bool || k == types.Optional || holds_handle t tree item then types.fail t "discarded result"
+    if list == 0 then break
+    list = t.items[int list].b
+    if list == 0 then break
+  }
 }
 
 -- The prelude supplies the result of monotime. Check the signature
@@ -822,12 +868,41 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, token u3
   Local { ty, token, mutable, blank }
 }
 
+fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, n parse.Node, value u32 -> int = {
+  var count = start
+  if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
+    types.fail t "binding has no value"
+    return count
+  }
+  if t.items[int value].kind == types.Range then {
+    types.fail t "a range is not a value"
+    return count
+  }
+  let mutable = tree.input.tokens[int n.token].kind == lex.Var
+  var name = n.a
+  var list = if t.items[int value].kind == types.Tuple then t.items[int value].a else u32 0
+  let arity = if list == 0 then u32 1 else types.count t list
+  if boot.count tree name != arity then {
+    types.fail t "wrong number of bindings"
+    return count
+  }
+  while name != 0 {
+    let item = if list == 0 then value else t.items[int list].a
+    locals[count] = declare t tree locals[0..count] tree.nodes[int name].token item mutable
+    if t.error.len != 0 then return count
+    count = count + 1
+    name = tree.nodes[int name].next
+    list = t.items[int list].b
+  }
+  count
+}
+
 -- A tested temporary has no binding to drop its handles. Follow
 -- owned fields and elements, stopping at borrowed views and links.
 fn holds_handle t ref types.Table, tree ref types.Source, root u32 -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return true
-    types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named => { }
+    types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
   var work = buffer u32
@@ -844,6 +919,7 @@ fn holds_handle t ref types.Table, tree ref types.Source, root u32 -> bool = {
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return true
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
+      types.Tuple => types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
@@ -1093,6 +1169,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     }
   }
   var all_literal = false
+  var values = buffer u32
+  var used = 0
   var patterns = buffer u64
   var heads = 0
   var facts = buffer Narrowing
@@ -1406,8 +1484,20 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
         }
+        parse.Multi => {
+          if t.items[int context].kind == types.Unit then {
+            types.fail t "discarded values after a comma"
+            return
+          }
+          frame.arg = n.a
+          frame.mark = used
+          if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
+          depth = save stack depth frame
+          context = t.items[int frame.param].a
+          id = n.a
+          continue
+        }
         parse.Let => {
-          if tree.nodes[int n.a].next != 0 then types.fail t "multiple bindings not supported"
           depth = save stack depth frame
           id = n.b
           context = 0
@@ -1744,20 +1834,33 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           reading = last && frame.read
         }
       }
+      parse.Multi => {
+        lend t t.items[int frame.param].a value access
+        access = Access { }
+        used = save values used value
+        frame.arg = tree.nodes[int frame.arg].next
+        if frame.arg != 0 then {
+          if used - frame.mark == 32 then {
+            types.fail t "more than 32 values"
+            return
+          }
+          frame.param = t.items[int frame.param].b
+          context = t.items[int frame.param].a
+          depth = save stack depth frame
+          id = frame.arg
+        } else {
+          let items = values[frame.mark..used]
+          for item in items {
+            if t.items[int item].kind == types.Unit || t.items[int item].kind == types.Never then types.fail t "tuple element has no value"
+          }
+          value = types.intern t types.Tuple (types.list_of t items) 0
+          used = frame.mark
+        }
+      }
       parse.Let => {
         lend t 0 value access
         access = Access { }
-        if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
-          types.fail t "binding has no value"
-          return
-        }
-        if t.items[int value].kind == types.Range then {
-          types.fail t "a range is not a value"
-          return
-        }
-        let mutable = tree.input.tokens[int n.token].kind == lex.Var
-        locals[count] = declare t tree locals[0..count] tree.nodes[int n.a].token value mutable
-        count = count + 1
+        count = bind_results t tree locals[0..locals.len] count n value
         value = types.intern t types.Unit 0 0
       }
       parse.Construct => {
