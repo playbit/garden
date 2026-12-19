@@ -718,9 +718,11 @@ fn main = relay (arr 1 bool)""")):
                 ("copy", "bool", "let h = try openobj doc.child; print (copy (objref h))"),
                 ("if", "bool", "if let h = openobj doc.child then print (copy (objref h))"),
                 ("field", "Child", "let h = try openobj doc.child; print (objref h).flag"),
+                ("generic", "Child", "let h = try openobj doc.child; print (payload h).flag"),
                 ("index", "arr 3 bool", "let h = try openobj doc.child; print (objref h)[0]")):
             (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                           "type Queue = wchan Job\ntype Child = rec flag bool\n"
+                                          "fn payload h opened T -> T = copy (objref h)\n"
                                           f"type Doc = rec child obj {payload}\npersist doc Doc\n"
                                           f"fn main x Queue = {{ {body} }}\n")
             yield "object_print_" + label, "probe.main", freeze(tree, "probe.main")
@@ -1489,6 +1491,15 @@ def bad_bindings(peer):
         root = group(member(b"main", main, (b"worker", digest(declaration))))
         packet = lex.unit(root, main, declaration, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0, reason)
+
+    # A qualified root looks like a field until names are resolved.
+    doc = b"\x01persist doc obj int\n"
+    target = group(member(b"probe.doc", doc))
+    main = b"\x01fn main = { newobj @probe.doc 1 }\n"
+    root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+    packet = lex.unit(root, main, target, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                  "expected a persistent object field")
 
     for storage, fields, call, reason in (
             (b"global", b"a obj int", b"newobj @doc.a 1", "expected a persistent object field"),

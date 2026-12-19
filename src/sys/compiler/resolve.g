@@ -373,7 +373,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
       break
     }
     if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
-      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "link" && !lex.same name "packed" then {
+      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "link" && !lex.same name "obj" && !lex.same name "opened" && !lex.same name "packed" then {
         top = instance.save selectors top id
       }
       id = if ty.kind == parse.Fixed then ty.b else ty.a

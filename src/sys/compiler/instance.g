@@ -1459,9 +1459,9 @@ fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "o
 
 -- Only fields, single indices and a redundant ref on an existing
 -- reference preserve the persistent root through a place expression.
-fn object_field t ref types.Table, tree ref types.Source, arg u32, value u32, access Access, expected u32 -> u32 = {
+fn object_field t ref types.Table, arg parse.Node, value u32, access Access, expected u32 -> u32 = {
   let ty = outer t value
-  if tree.nodes[int arg].kind != parse.Field || ty.kind != types.Object || !access.persistent then {
+  if arg.kind != parse.Field || ty.kind != types.Object || !access.persistent then {
     types.fail t "expected a persistent object field"
     return 0
   }
@@ -1474,8 +1474,7 @@ fn object_field t ref types.Table, tree ref types.Source, arg u32, value u32, ac
 -- Advance through the roots or slots in source order. Only the
 -- initializer of a new object takes its type from the previous slot.
 fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame ref Frame, value u32, access Access -> u32, u32 = {
-  let id = frame.arg
-  let arg = types.operand tree id
+  let arg = types.operand tree frame.arg
   frame.arg = arg.next
   if lex.same word "commit" then {
     let index = fold.declaration tree arg
@@ -1490,7 +1489,7 @@ fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame
     lend t frame.param value access
     if !fits t frame.param value true then types.fail t "incompatible object initializer"
   } else {
-    let elem = object_field t tree id value access frame.param
+    let elem = object_field t arg value access frame.param
     if lex.same word "openobj" then {
       let handle = types.intern t types.Opened elem 0
       return types.intern t types.Optional handle 0, 0
