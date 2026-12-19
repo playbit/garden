@@ -1346,6 +1346,11 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    draft = b"\x01fn draft = { a = 1 }\n"
+    target = group(member(b"draft", draft))
+    live = b"\x01fn main = { @draft () }\n"
+    entry = group(member(b"main", live, (b"draft", digest(target))))
+    reject("unresolved source name", entry, live, target, draft)
     x, y = b"\x01fn x = 1\n", b"\x01fn y = @load.x ()\n"
     xgroup = group(member(b"load.x", x))
     ygroup = group(member(b"load.y", y, (b"load.x", digest(xgroup))))
@@ -2733,6 +2738,13 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
 fn run x T -> task T = spawn coro identity x
 fn main = { let _ = run 1; let _ = run true }"""),
                 ("start_cycle", "fn main = { let _ = spawn cell main }"),
+                ("start_draft", """type Item = rec a int
+fn work x Item = { }
+fn draft = {
+  let _ = spawn cell work "worker" { }
+  let _ = spawn cell work "worker" { a = 1 }
+}
+fn main = { let _ = sourceof draft }"""),
                 ("start_bound", """persist doc int in shared
 fn work x byte = { assert doc == int x }
 fn main = { let _ = spawn cell work "worker" 1 in shared }"""),
@@ -3250,7 +3262,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
-                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound",
+                                     "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",
                                      "commit_object", "commit_nested",
                                      "persist_local", "persist_shared", "persist_other", "persist_field", "persist_rename",
