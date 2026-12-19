@@ -446,6 +446,8 @@ fn initializers p ref parse.Parser, input ref parse.Input, decl parse.Node, site
 -- must already be known when that callback is checked.
 -- An unresolved formal supplies no context. A prior arm can
 -- still determine the result inside that argument.
+-- A construction takes its type arguments from context first.
+-- An unbound outer letter leaves the initializer list to try.
 fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, application_id u32, word str, resume_at Retry, selectors ref buffer u32, depth int -> u32, int, Retry = {
   var stop = u32 0
   var caller = application_id
@@ -482,9 +484,20 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   var field = fields
   let resuming = resume_at.position != 0
   var blocks = resuming
-  var ready = resume_at.node == 0
+  var ready = resume_at.node == 0 || resume_at.node == caller
+  if site.kind == parse.Construct && resume_at.node == 0 then {
+    let want = r.refs[input.tokens.len + int site.token]
+    if want != 0 then {
+      let param = named p.nodes[0..p.nodes.len] input decl.b word
+      if param != 0 then {
+        let top = instance.save selectors depth param
+        let retry = if want >= 0x80000000 && init != 0 && init != stop then Retry { node = caller } else Retry { }
+        return want, top, retry
+      }
+    }
+  }
   while !resuming && init != 0 {
-    if init == stop && p.nodes[int stop].kind != parse.Block then {
+    if init == stop && (decl.kind != parse.Function || p.nodes[int stop].kind != parse.Block) then {
       blocks = false
       break
     }
@@ -541,41 +554,13 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   }
   if application_id >= 0x80000000 then {
     let context = r.origins[int (application_id & 0x7fffffff)]
-    if context.prior != 0 then {
+    if context.selector == 0 && context.prior != 0 then {
       let source, top = infer b s p input context.output word context.prior selectors depth
       return source, top, Retry { }
     }
   }
-  if site.kind == parse.Construct then {
-    let want = r.refs[input.tokens.len + int site.token]
-    if want != 0 then {
-      let param = named p.nodes[0..p.nodes.len] input decl.b word
-      if param != 0 then {
-        let top = instance.save selectors depth param
-        if want < 0x80000000 then return want, top, Retry { }
-        let context = r.origins[int (want & 0x7fffffff)]
-        if context.site == 0 || context.selector != 0 then return want, top, Retry { }
-        r.applications[r.levels] = want
-        r.levels = r.levels + 1
-        return context.output, top, Retry { }
-      }
-    }
-  }
   if expected != 0 then {
-    var ty = expected
-    if expected >= 0x80000000 then {
-      let origin = r.origins[int (expected & 0x7fffffff)]
-      if origin.site == 0 || origin.selector != 0 then {
-        let source, top = infer b s p input decl.b word expected selectors depth
-        return source, top, Retry { }
-      }
-      ty = origin.output
-    }
-    let source, top = infer b s p input decl.b word ty selectors depth
-    if source != 0 && expected >= 0x80000000 then {
-      r.applications[r.levels] = expected
-      r.levels = r.levels + 1
-    }
+    let source, top = infer b s p input decl.b word expected selectors depth
     return source, top, Retry { }
   }
   0, depth, Retry { }
@@ -719,6 +704,8 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- binding or merge two projections to stay within the work limit.
 -- A generic can take the whole pair and project the
 -- reader later. Its replay key still needs the payload.
+-- A prior arm can supply the entire tuple or just this element.
+-- Restore its own path if the expected element is still unbound.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -751,16 +738,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         id = context.output
         continue
       }
-      if context.selector == 0 then {
+      if context.selector == 0 && context.site == 0 then {
         if depth != 0 && (context.kind == types.Slice || context.kind == types.View) then return if (selection p selectors[depth - 1]).kind == parse.Field then types.Int else types.Byte
         return context.kind
+      }
+      if context.selector != 0 && context.prior != 0 then {
+        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining context.prior { })
       }
       if context.site != 0 then {
         if r.levels == r.applications.len then return types.Invalid
         r.applications[r.levels] = id
         r.levels = r.levels + 1
       }
-      depth = instance.save selectors depth context.selector
+      if context.selector != 0 then depth = instance.save selectors depth context.selector
       id = context.output
       continue
     }
@@ -959,7 +949,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           r.levels = r.levels - 1
           let site = r.applications[r.levels]
           let arg, top, next = actual_type r b s p input site word resume_at selectors depth
-          retry = resume_at.node != 0 && arg == 0
+          retry = arg == 0 && (resume_at.node != 0 || pending != 0)
           resume_at = Retry { }
           if next.node != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
@@ -1681,21 +1671,11 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
             push r.origins Origin { output = ty, site = current.site, literal = current.stop, kind = current.kind, selector = current.selector }
           } else r.refs[slot] = ty
         } else if r.refs[slot] >= 0x80000000 && current.site == 0 then {
-          var earlier = int (previous & 0x7fffffff)
-          var selector = current.selector
-          while selector != 0 && r.origins[earlier].selector == selector {
-            selector = 0
-            let outer = r.origins[earlier].output
-            if outer < 0x80000000 || ty < 0x80000000 then break
-            earlier = int (outer & 0x7fffffff)
-            let parent = r.origins[int (ty & 0x7fffffff)]
-            selector = parent.selector
-            ty = parent.output
-          }
-          if r.origins[earlier].site != 0 && r.origins[earlier].prior == 0 then {
-            if selector == 0 then r.origins[earlier].prior = ty else {
+          let earlier = int (previous & 0x7fffffff)
+          if r.origins[earlier].prior == 0 && (r.origins[earlier].site != 0 || r.origins[earlier].selector != 0) then {
+            if current.selector == 0 then r.origins[earlier].prior = ty else {
               r.origins[earlier].prior = u32 r.origins.len | 0x80000000
-              push r.origins Origin { output = ty, selector = selector }
+              push r.origins Origin { output = ty, selector = current.selector }
             }
           }
         }
