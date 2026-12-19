@@ -1915,6 +1915,18 @@ type Inner = rec tag Value, n Count
 type Outer A = rec old int deprecated, a A, b A, inner arr 2 Inner
 fn save x T = { }
 fn main = save (Outer { a = true })"""),
+                ("count_literal", """const N int = 3
+fn main = { let _ = arr N byte }"""),
+                ("count_folded", """const A int = 1
+const N int = A + 2
+fn main = { let _ = arr N byte }"""),
+                ("count_named", """type Count = u32
+const N Count = 3
+fn main = { let _ = arr N byte }"""),
+                ("count_unsigned", """const N u32 = 3
+fn main = { let _ = arr N byte }"""),
+                ("count_changed", """const N int = 4
+fn main = { let _ = arr N byte }"""),
                 ("built", """const N int = 3
 fn save x T = { }
 fn main = { save (arr N int); save (buffer 4 byte); save (buffer int); save (arr 2 arr 3 byte) }"""),
@@ -2074,6 +2086,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.unlink()
             compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
+                                     "built", "count_literal", "count_folded", "count_changed",
+                                     "count_named", "count_unsigned",
+                                     "print_text", "print_constant", "nested", "pinned",
                                      "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
                                      "print_values", "print_forward", "print_never",
                                      "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
@@ -2118,6 +2133,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
+    assert hashes["count_literal"] == hashes["count_folded"] != hashes["count_changed"]
     assert hashes["print_concrete"] != hashes["print_edited"]
     assert hashes["print_sparse"] == hashes["print_sparse_edit"]
     assert hashes["source_a"] != hashes["source_b"]

@@ -1512,6 +1512,8 @@ latter preserves it. This comparison currently covers scalar, sequence,
 optional and program parameters, locals, blocks, indexing and slicing.
 Compare array and buffer constructors with literal counts, nested type
 words and generic letters, including two letters bound to the same type.
+For named counts compare the folded value and underlying integer type.
+String constants and binary pins hash the literal as written.
 Compare all three sys.runtime bodies through a caller with a local byte
 array. Repeat with the byte-copy edit. Check that only memcpy and its
 caller change digest. Exercise nested integer ranges, loop scopes,
