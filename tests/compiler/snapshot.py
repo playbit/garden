@@ -1403,7 +1403,15 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"pair", digest(binding))))
         packet = lex.unit(entry, source, binding, unit)
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0,
-                      "expected an uppercase count constant")
+                      "a unit must follow a number")
+    for expr in (b"@pair", b"1@pair + @pair"):
+        count = b"\x01const N int = " + expr + b"\n"
+        named = group(member(b"N", count, (b"pair", digest(binding))))
+        source = b"\x01fn main = { let _ = arr @N byte }\n"
+        entry = group(member(b"main", source, (b"N", digest(named))))
+        packet = lex.unit(entry, source, named, count, binding, unit)
+        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0,
+                      "a unit must follow a number")
     for expr, reason in (
             (b"arr int", "array needs a count"),
             (b"arr 2 cap prog0", "array element has no zero value"),
