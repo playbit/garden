@@ -1163,9 +1163,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.device = true
       frame.atomic = atomic name
       frame.explicit = resolve.typed_device name
-      if frame.explicit then {
-        let _ = typed_signature q t tree frame n name ordinals calls
-      } else if !frame.atomic && !lex.same name "std.blit" && !mailbox name then types.fail t "expected a direct function call"
+      if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
   }
   frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
@@ -3251,12 +3249,15 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
 -- Device declarations belong to the source closure even when their
 -- only caller is a generic printer that needs no instance.
 fn device_signature t ref types.Table, word str -> u32 = {
-  var args = buffer 2 u32
+  var args = buffer 7 u32
   var results = buffer 2 u32
   let letter = types.intern t types.Variable 0 0
+  let octet = types.intern t types.Byte 0 0
+  let bytes = types.intern t types.Slice octet 0
+  let integer = types.intern t types.Int 0 0
   if lex.same word "std.atomic.load" then {
-    push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
-    push args (types.intern t types.Int 0 0)
+    push args bytes
+    push args integer
     push results letter
   } else if lex.same word "std.mailbox.split" then {
     push args (types.intern t types.Cap (types.capability "Mailbox") 0)
@@ -3265,7 +3266,39 @@ fn device_signature t ref types.Table, word str -> u32 = {
   } else if lex.same word "std.display.info" then {
     push args (types.intern t types.Cap (types.capability "Display") 0)
     push results (types.intern t types.Optional letter 0)
-  } else push results (types.intern t types.Receive letter 0)
+  } else if lex.same word "std.input.events" || lex.same word "std.display.frames" then {
+    push results (types.intern t types.Receive letter 0)
+  } else if lex.same word "std.display.map" || lex.same word "std.display.present" then {
+    push args (types.intern t types.Cap (types.capability "Display") 0)
+    push args integer
+    let result = if lex.same word "std.display.map" then types.intern t types.View octet 0 else integer
+    push results (types.intern t types.Optional result 0)
+  } else if lex.same word "std.input.write" then {
+    push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Input") 0) 0)
+    push args bytes
+    push results integer
+  } else if lex.same word "std.input.caret" then {
+    push args (types.intern t types.Cap (types.capability "Input") 0)
+    for _ in 0..2 { push args (types.intern t types.U32 0 0) }
+    for _ in 0..4 { push args (types.intern t types.F32 0 0) }
+    push results (types.intern t types.Bool 0 0)
+  } else if lex.same word "std.clipboard.device.open" then {
+    push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Clipboard") 0) 0)
+    let payload = types.intern t types.Array octet 0
+    push results (types.intern t types.Optional (types.intern t types.Send payload 0) 0)
+    push results (types.intern t types.Optional (types.intern t types.Receive payload 0) 0)
+  } else if lex.same word "std.crypto.aes" then {
+    push args bytes
+    push args bytes
+    push results (types.intern t types.Fixed octet 16)
+  } else if lex.same word "std.crypto.ghashmul" then {
+    let wide = types.intern t types.U64 0 0
+    for _ in 0..4 { push args wide }
+    push results (types.intern t types.Fixed wide 2)
+  } else {
+    types.fail t "unknown builtin declaration"
+    return 0
+  }
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
@@ -3277,11 +3310,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let decl = tree.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
-    let typed = resolve.typed_device name
-    if !typed && !atomic name && !lex.same name "std.blit" && !mailbox name then continue
     let sig = types.declared t tree decl
     if t.error.len != 0 then return
-    let expected = if typed then device_signature t name else if mailbox name then mailbox_signature t tree name[12..name.len] sig else system_signature t q.clock name
+    let explicit = resolve.typed_device name
+    let expected = if !explicit && mailbox name then {
+      mailbox_signature t tree name[12..name.len] sig
+    } else if !explicit && atomic name || lex.same name "std.blit" then {
+      system_signature t q.clock name
+    } else device_signature t name
     if sig != expected then {
       types.fail t "wrong builtin signature"
       return
