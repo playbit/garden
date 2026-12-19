@@ -504,6 +504,9 @@ fn main = relay (arr 1 bool)""")):
                 ("composite", "uint", 'if let v = decode arr 2 byte "xx" then print v[0]'),
                 ("nested", "uint", "if let m = memcreate 32 then { if let v = map arr 4 byte m then print v[0][0] }"),
                 ("letter", "uint", "show (byte 0)"),
+                ("optional", "bool", 'print (try try decode opt bool "x")'),
+                ("local_recv", "bool", "let _, rx = channel bool 1; print (try recv rx)"),
+                ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
                 ("local", "float", 'let v = load f32 "abcd" 0; print v'),
                 ("try", "bool", 'print (try decode bool "x")'),
@@ -740,6 +743,15 @@ fn tick = helper (monotime ())
         (tree / "probe.g").write_text("fn left xs arr 1 T -> arr 1 T = xs\nfn right xs arr 1 T -> arr 1 T = xs\n"
                                       + forwarders + "fn f24 x T = print x[0]\nfn main = f0 (arr 1 bool)\n")
         yield "shared_elements", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ let a, _ = {{ {{ x, arr 1 prog0 }}, 0 }}; "
+                             f"let b, _ = {{ {{ x, arr 1 prog0 }}, 0 }}; f{i+1} a; f{i+1} b }}\n" for i in range(16))
+        (tree / "probe.g").write_text(forwarders + "fn f16 x T = { }\nfn main = f0 true\n")
+        yield "shared_programs", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} (Item {{ x }}); f{i+1} (Item {{ flag = x }}) }}\n"
+                             for i in range(16))
+        (tree / "probe.g").write_text("type Item T = rec flag T\n" + forwarders
+                                      + "fn f16 x T = print x" + ".flag" * 16 + "\nfn main = f0 true\n")
+        yield "shared_constructions", "probe.main", freeze(tree, "probe.main")
         for label, definitions, left, right, end in (
                 ("strings", 'fn left x T -> T, str = x, ""\nfn right x U -> U, str = x, ""',
                  "left", "right", "{ let _, y = x; print y }"),

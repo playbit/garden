@@ -373,7 +373,7 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
 -- A later caller can still select a field or index an element.
 -- Compare the result arguments, substituted at this call, so
 -- equivalent wrappers do not contribute paths of their own.
-fn delayed r ref Scope, p ref parse.Parser, remaining int = {
+fn delayed r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, remaining int = {
   if r.levels == 0 then return
   let site = p.nodes[int r.applications[0]]
   if site.kind == parse.Call then {
@@ -383,7 +383,14 @@ fn delayed r ref Scope, p ref parse.Parser, remaining int = {
       r.levels = 0
     } else r.whole = site.b
   }
-  if site.kind == parse.Construct then r.whole = site.a
+  if site.kind == parse.Construct then {
+    let member = declaration b s p input site
+    if member != 0 && r.levels == 1 then {
+      r.whole = p.nodes[int s.definitions[int member - 1].node].b
+      r.supplier = r.applications[0]
+      r.levels = 0
+    } else r.whole = site.a
+  }
   r.remaining = remaining
 }
 
@@ -476,6 +483,16 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       let head = p.nodes[int n.a]
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
+        if lex.same name "channel" then {
+          if depth == 0 then return types.Invalid
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 || index > 1 then return types.Invalid
+          if depth == 0 then return if index == 0 then types.Send else types.Receive
+          depth = depth - 1
+          id = n.b
+          continue
+        }
         if lex.same name "load" || lex.same name "decode" then {
           id = n.b
           continue
@@ -505,6 +522,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let token = int n.token
     let op = input.tokens[token].kind
     let word = parse.spelling input token
+    if n.kind == parse.Name && r.refs[token] == 0 && lex.same word "opt" then {
+      id = n.next
+      continue
+    }
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -664,7 +685,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Record | parse.Enumeration => {
         if depth == 0 then {
-          delayed r p remaining
+          delayed r b s p input remaining
           return types.Invalid
         }
         depth = depth - 1
@@ -680,7 +701,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             continue
           }
           if depth == 0 then {
-            delayed r p remaining
+            delayed r b s p input remaining
             return if n.kind == parse.Fixed then types.Fixed else types.constructor word
           }
           depth = depth - 1
