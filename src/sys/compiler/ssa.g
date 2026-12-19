@@ -318,6 +318,7 @@ fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref a
   finish f s JUMP 0 h 0
   enter f s h
   frame.header = h
+  frame.depth = s.count
   frame.index = index
   for i in 0..s.path.slots.len {
     if s.path.slots[i] == 0 then continue
@@ -393,6 +394,7 @@ fn escape f ref Func, s ref Builder, op int -> bool = {
 -- A receive condition may bind temporaries between the header
 -- and its test. They are local to the loop, including break paths.
 fn endfor f ref Func, s ref Builder, frame ref Frame = {
+  s.count = frame.depth
   incomingpath f s frame.saved frame.continues
   if s.path.current != 0 then {
     if frame.index != 0 then {

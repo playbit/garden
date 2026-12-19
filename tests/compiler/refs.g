@@ -25,7 +25,12 @@ fn condition = {
   while pred (if (mark n) == 1 then continue else break) { panic "unexpected body" }
   assert n == 2
 }
+fn sum stop bool -> int = 40 + (if stop then { return 0 } else {
+  while 2 == value (if true then break else continue) { }
+  1
+})
 fn main = {
+  assert sum false == 41
   dropped ()
   bound ()
   condition ()
