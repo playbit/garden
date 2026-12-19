@@ -465,6 +465,9 @@ fn sum x u32 = { print (1 + x) }
 fn reverse x u32 = { print (x + 1) }
 fn matched = { print (match 1 { 1 => false; _ => true }) }
 fn branch = { let x = if true then { false } else { true }; print x }
+fn neither x bool = print (if x then return else return)
+fn fallthrough x bool = print (if x then { if x then return else return } else true)
+fn hint x u32 = print (if true then 1 else x)
 fn option = { if let v = Some true then print v }
 fn pair -> bool, int = false, 0
 fn split = { let a, b = pair (); print a b }
@@ -510,7 +513,7 @@ fn same x Count -> Count = x
 fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
-                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "neither", "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
                       "via", "generic_size", "generic_field", "generic_index",
                       "forwarded_index", "wrapped", "wrapped_named", "omitted", "declared", "inferred",
@@ -1174,6 +1177,7 @@ def bad_bindings(peer):
             (b"x view int = { }", b" a slice arr 2 int = {\n  let b = arr 2 int\n  @take (if true then b else a[0])\n}", "cannot write through a slice"),
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (if true then x else x)\n}", "incompatible argument"),
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (!x)\n}", "incompatible argument"),
+            (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true == x)\n}", "incompatible argument"),
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true && x)\n}", "incompatible argument"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
@@ -1346,6 +1350,11 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for arm in (b"b.old", b"{ b.old }"):
+        source = b"\x01fn main b @Bag = { let _ = (if true then b.fresh[0..2] else " + arm + b").len }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"

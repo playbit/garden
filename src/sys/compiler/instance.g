@@ -1215,7 +1215,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           reading = frame.read
           depth = save stack depth frame
         } else {
-          if !frame.read then lend t frame.expected value access
+          if !frame.read || !access.range then lend t frame.expected value access
           access = Access { }
           place = Temporary
           if frame.arg == n.c then {
@@ -1330,7 +1330,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         if frame.arg == 0 then {
           for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
-          if !frame.read then lend t frame.param value access
+          if !frame.read || !access.range then lend t frame.param value access
           access = Access { }
         } else {
           lend t 0 value access

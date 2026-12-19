@@ -172,10 +172,14 @@ fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
+-- A returning arm supplies no value. Follow the other arm,
+-- including through nested blocks, before selecting a printer.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
   r.origin = 0
   var selectors = arr 64 u32
+  var alternatives = arr 64 u32
+  var pending = 0
   var remaining = chain.len
   var params = u32 0
   var actual = u32 0
@@ -306,7 +310,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           id = if n.kind == parse.Fixed then n.b else n.a
         }
       }
-      parse.If | parse.IfLet | parse.Match | parse.Arm => id = n.b
+      parse.If | parse.IfLet => {
+        if n.c == 0 || pending == alternatives.len then return types.Invalid
+        let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
+        alternatives[pending] = if reverse then n.b else n.c
+        pending = pending + 1
+        id = if reverse then n.c else n.b
+      }
+      parse.Return => {
+        if pending == 0 then return types.Never
+        pending = pending - 1
+        id = alternatives[pending]
+      }
+      parse.Match | parse.Arm => id = n.b
       parse.Block => {
         id = n.b
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
