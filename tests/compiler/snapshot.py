@@ -1341,6 +1341,13 @@ def bad_bindings(peer):
     packet = lex.unit(root, main, cycle, again, wrapper, keep)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
 
+    again = b"\x01fn again f (fn) = @again { f () }\n"
+    cycle = group(member(b"again", again, (b"again", bytes(32))))
+    main = b"\x01fn main = @again { }\n"
+    root = group(member(b"main", main, (b"again", digest(cycle))))
+    packet = lex.unit(root, main, cycle, again)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
+
     # All builtin signatures are checked before checking calls.
     clock = b"\x01type MonoTime = int\n"
     binding = group(member(b"MonoTime", clock))
@@ -2037,7 +2044,13 @@ def bad_bindings(peer):
     for signature, main, reason in (
             (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
             (b"x T = { }", b" = { x => @take 1 }", "parameterized block outside call"),
-            (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
+            (b"x T = { }", b" = @take { 1 }", "expected a value argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take 1", "expected a block argument"),
+            (b"f (fn -> int) = { let _ = f () }", b" = @take { true }", "wrong block result"),
+            (b"f (fn) = { let _ = f }", b" = @take { }", "a function is not a value"),
+            (b"f (fn) = f 1", b" = @take { }", "wrong number of arguments"),
+            (b"f (fn) = f ()", b" = @take { true }", "discarded result"),
+            (b"f (fn) = f ()", b" = loop { @take { break } }", "break outside a loop"),
             (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x opt T = { }", b' = @take (Some (loop { }))', "unbound type variable"),
@@ -3357,6 +3370,17 @@ fn main = { pages[0].data[1][2] = 42 }"""),
                 ("write_mapped", """type Data = rec memory cap Memory, cells view byte in memory
 fn data -> ref Data = loop { }
 fn main = { (data ()).cells[0] = 1 }"""),
+                ("block_capture", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let x = 1; let _ = invoke { x + 2 }; let _ = invoke { x + 3 } }"""),
+                ("block_nested", """fn invoke f (fn -> int) -> int = f ()
+fn wrapped f (fn -> int) -> int = invoke { f () }
+fn main = { let _ = wrapped { 1 }; let _ = wrapped { 2 } }"""),
+                ("block_return", """fn invoke f (fn -> int) -> int = f ()
+fn main = { let _ = invoke { return 123 } }"""),
+                ("block_first", """fn invoke f (fn -> T), x T -> T = f ()
+fn main = { let _ = invoke { 1 } (byte 2) }"""),
+                ("block_pair", """fn invoke a (fn), b (fn) = { a (); b () }
+fn main = { var x = 0; invoke { x = 2 } { x = x + 3 } }"""),
                 ("global_zero", "global first int = 0\nfn main = { first = first + 1 }"),
                 ("global_one", "global first int = 1\nfn main = { first = first + 1 }"),
                 ("global_call", """fn identity x T -> T = x
@@ -3816,7 +3840,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
+            compare_code = label in ("block_capture", "block_nested", "block_return", "block_first", "block_pair",
+                                     "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
                                      "built", "count_literal", "count_folded", "count_changed",
                                      "count_named", "count_unsigned", "count_unit",

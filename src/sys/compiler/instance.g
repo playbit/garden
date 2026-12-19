@@ -3,6 +3,8 @@
 -- printer can receive no bindings and still use its signature letters.
 type Function = rec
   member u32,
+  site u32,
+  parent u32,
   arity int,
   bindings arr 8 u32,
   signature u32,
@@ -19,13 +21,14 @@ const BUCKETS int = 4096
 
 type Queue = rec
   clock u32,
+  current u32,
   used int,
   cursor int,
   buckets arr BUCKETS u32,
   functions buffer Function
 
 fn bucket f Function -> int = {
-  var slot = int f.member
+  var slot = int f.member + int f.site * 31 + int f.parent
   for ty in f.bindings { slot = (slot * 131 + int ty) % BUCKETS }
   slot
 }
@@ -34,7 +37,7 @@ fn lookup q ref Queue, f Function, slot int -> u32 = {
   var id = q.buckets[slot]
   while id != 0 {
     let other = q.functions[int id - 1]
-    if other.member == f.member then {
+    if other.member == f.member && other.site == f.site && other.parent == f.parent then {
       var same = true
       for i in 0..f.bindings.len { if other.bindings[i] != f.bindings[i] then same = false }
       if same then return id
@@ -410,6 +413,8 @@ type Frame = rec
   explicit bool,
   atomic bool,
   raw_send bool,
+  callbacks bool,
+  local_call bool,
   order ArmOrder,
   blank bool,
   deadline bool,
@@ -1940,6 +1945,92 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
   return 0, temporary
 }
 
+-- A parameter call has a signature but no independently named body.
+-- The caller keeps the written block and its captures.
+fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local = {
+  let index = local_slot tree scope tree.nodes[int n.a]
+  if index < 0 || t.items[int scope[index].ty].kind != types.Function then {
+    types.fail t "expected a function parameter"
+    return
+  }
+  scope[index].used = true
+  frame.local_call = true
+  frame.call.signature = scope[index].ty
+  frame.arg = n.b
+  frame.param = t.items[int frame.call.signature].a
+  if types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
+}
+
+fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
+  let item = t.items[int frame.param]
+  if frame.callbacks then {
+    let output = result t item.a
+    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value access then types.fail t "wrong block result"
+  } else {
+    if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
+    if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
+      types.fail t "incompatible argument"
+      return
+    }
+    if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+  }
+  frame.param = item.b
+  frame.arg = tree.nodes[int frame.arg].next
+}
+
+-- Check values first. A later argument can bind a type needed by
+-- an earlier block. One site and its enclosing instance identify
+-- all the literal blocks supplied by a call.
+-- Re-entering this literal through its own enclosing instances
+-- closes a cycle. Reuse its first environment for cycle checking.
+fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
+  loop {
+    if frame.param == 0 != (frame.arg == 0) then {
+      types.fail t "wrong number of arguments"
+      return 0
+    }
+    if frame.param == 0 then {
+      if frame.call.site == 0 || frame.callbacks then return 0
+      frame.callbacks = true
+      frame.param = t.items[int frame.call.signature].a
+      frame.arg = n.b
+    }
+    let item = t.items[int frame.param]
+    let block = t.items[int item.a].kind == types.Function
+    if block == frame.callbacks then {
+      let arg = tree.nodes[int frame.arg]
+      let wanted = subst t frame.call item.a
+      if !block then {
+        if arg.kind == parse.Block && !frame.explicit then types.fail t "expected a value argument"
+        return wanted
+      }
+      if arg.kind != parse.Block then types.fail t "expected a block argument"
+      if frame.local_call then types.fail t "a block cannot take another block"
+      if frame.heads == 4 then types.fail t "more than 4 block parameters"
+      frame.heads = frame.heads + 1
+      if arg.a != 0 || t.items[int wanted].a != 0 then types.fail t "block parameters not supported"
+      frame.subject = result t wanted
+      return frame.subject
+    }
+    if block && frame.call.site == 0 then {
+      if start then types.fail t "spawn with a block argument"
+      frame.call.site = frame.node
+      frame.call.parent = q.current
+      var parent = q.current
+      while parent != 0 {
+        let enclosing = q.functions[int parent - 1]
+        if enclosing.site == frame.node then {
+          frame.call.parent = enclosing.parent
+          break
+        }
+        parent = enclosing.parent
+      }
+    }
+    frame.arg = tree.nodes[int frame.arg].next
+    frame.param = item.b
+  }
+}
+
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
@@ -2017,6 +2108,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               return
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
+            if t.items[int value].kind == types.Function then types.fail t "a function is not a value"
             locals[at_slot].used = true
             access.place = true
             access.writable = locals[at_slot].mutable || reference t value
@@ -2077,6 +2169,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           var i = depth
           while i != 0 {
             let kind = tree.nodes[int stack[i - 1].node].kind
+            if stack[i - 1].callbacks then {
+              i = 0
+              break
+            }
             if kind == parse.Loop || kind == parse.While || kind == parse.For then break
             i = i - 1
           }
@@ -2197,7 +2293,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "return from outside a block"
             return
           }
-          let expected = result t fnc.signature
+          var expected = body_result
+          var i = depth
+          while i != 0 {
+            i = i - 1
+            if stack[i].callbacks then {
+              expected = stack[i].subject
+              break
+            }
+          }
           if n.a == 0 then {
             if t.items[int expected].kind != types.Unit then types.fail t "missing return value"
             value = types.intern t types.Never 0 0
@@ -2290,7 +2394,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = empty t tree frame.node
             type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
-            begin_call q t tree frame n context ordinals[0..26] calls
+            if head.kind == parse.Name && token > 0x80000000 then {
+              local_call t tree frame n locals[0..count]
+            } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0
           }
@@ -2803,28 +2909,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
           continue
         }
-        if value != 0 then {
-          let item = t.items[int frame.param]
-          if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
-          if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
-            types.fail t "incompatible argument"
-            return
-          }
-          if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
-          frame.param = item.b
-          frame.arg = tree.nodes[int frame.arg].next
-        }
-        if frame.param == 0 != (frame.arg == 0) then {
-          types.fail t "wrong number of arguments"
-          return
-        }
+        if value != 0 then accept_argument t tree frame value access
+        let wanted = next_argument q t tree frame n start
+        if t.error.len != 0 then return
         if frame.arg != 0 then {
-          if tree.nodes[int frame.arg].kind == parse.Block && !frame.explicit then {
-            types.fail t "block argument not supported"
-            return
-          }
-          let wanted = subst t frame.call t.items[int frame.param].a
-          reading = (outer t wanted).kind == types.Slice
+          reading = !frame.callbacks && (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           id = frame.arg
           depth = save stack depth frame
@@ -2851,7 +2940,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "atomic operation takes an integer"
             return
           }
-          if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+          if start || !frame.local_call && !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
           if start then {
             if n.flags == 1 then value = types.intern t types.Task value 0 else {
               if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
@@ -3014,9 +3103,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       types.fail t "unresolved source name"
       return
     }
+    q.current = u32 (i + 1)
     q.functions[i].first = sites.len
     let start_slot = q.used
     body q t tree f b s sites calls pins None
+    q.current = 0
     q.functions[i].end = sites.len
     selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1

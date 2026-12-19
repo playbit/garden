@@ -478,6 +478,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             }
             hash.put g 16
             hash.edge g (FUNCTIONS + calls[int step.id])
+          } else if head.kind == parse.Name && tree.refs[int head.token] > 0x80000000 then {
+            hash.put g 15
+            hash.put g 1
+            hash.word g (tree.refs[int head.token] - 0x80000000)
           } else if lex.same word "print" then {
             hash.put g 17
             top = instance.save work top Step { 0, Printers }
