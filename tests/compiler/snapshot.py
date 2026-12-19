@@ -413,6 +413,11 @@ fn forward a A, b B = relay (pair a b)
                                           "print (match q { " + arms + " }) }\n")
             yield "match_literal_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("copy_link", "bool", """type Bag = rec flag opt link bool
+fn main x Queue = { let b = Bag { flag = None }; print (copy (try b.flag)) }"""),
+                ("copy_link_record", "bool", """type Item = rec flag bool
+type Bag = rec value opt link Item
+fn main x Queue = { let b = Bag { value = None }; let v = copy (try b.value); print v.flag }"""),
                 ("some_unwrap", "bool", """fn show x opt T, y T = print y
 fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
                 ("some_retry", "bool", """fn pick x opt T, z int -> T = if let y = x then y else loop { }
@@ -1565,6 +1570,19 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"guard", digest(guard))))
         packet = lex.unit(entry, source, guard, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "too many visible bindings")
+    record = b"\x01type Bag = rec owner obj int, n int\n"
+    bag = group(member(b"Bag", record))
+    helper = b"\x01fn get -> ref @Bag = { loop { } }\n"
+    callee = group(member(b"get", helper, (b"Bag", digest(bag))))
+    source = b"\x01fn main = { let _ = copy @get () }\n"
+    root = group(member(b"main", source, (b"get", digest(callee))))
+    packet = lex.unit(root, source, bag, record, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "cannot copy an owned object")
+    # The C expression check accepts the length. The later layout
+    # restriction on slices of objects belongs to placement.
+    source = b"\x01fn main x slice obj int = { let _ = (copy x).len }\n"
+    entry = group(member(b"main", source))
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
@@ -1598,6 +1616,16 @@ def bad_bindings(peer):
             (b'fn main = { 1, 2 }', "discarded values after a comma"),
             (b'fn main = { let _ = byte 256 }', "integer literal out of range"),
             (b'fn main = { let _ = int true }', "expected a number or matching enum tag"),
+            (b'fn main = { let _ = try true }', "binding has no value"),
+            (b'fn main = { try 1 }', "try needs a boolean or option"),
+            (b'fn main = { let _ = try None }', "None needs an optional context"),
+            (b'fn main x slice obj int = { let _ = (copy x)[0] }', "cannot copy an owned object"),
+            (b'fn main x slice obj int = { let _ = (copy x)[0..1] }', "cannot copy an owned object"),
+            (b'fn main x arr 1 obj int = { let _ = copy x[0] }', "cannot copy an owned object"),
+            (b'fn main x slice obj int = { let _ = copy x }', "cannot copy an owned object"),
+            (b'fn main x opt obj int = { let _ = try x }', "cannot copy an owned object"),
+            (b'fn main = { let _ = copy 1 }', "copy needs a reference, view or slice"),
+            (b'fn main = { let _ = copy arr 2 byte }', "copy needs a reference, view or slice"),
             (b'fn main = { let _ = memsize 0 }', "incompatible argument"),
             (b'fn main = { let _ = randombytes "abc" }', "incompatible argument"),
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
@@ -1878,6 +1906,10 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    source = b"\x01fn main b @Bag = { try b.old[0..2] }\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
     entry = group(member(b"main", source, (b"Bag", digest(bag))))
     packet = lex.unit(entry, source, bag, record)
@@ -2105,6 +2137,7 @@ fn show p T = {{ let _, y = p; print y }}
 fn forward x T = show (pair x)
 fn child = forward {child_arg}
 fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
+        compare_rows("print_unwrap", "fn main x opt bool = print (try x)", "B")
         compare_rows("print_option_arm", """fn show x opt T = match x { Some v => print v; None => { } }
 fn main = show (Some true)""", "B")
         compare_rows("print_option_result", """fn wrap x T -> opt T = Some x
@@ -2316,6 +2349,26 @@ fn main = { var x = arr 2 byte; edit x[0] }"""),
   dst[0] = 1
 }
 fn main = { var x = arr 2 byte; pick x }"""),
+                ("try_value", """fn unwrap x opt T -> T = try x
+fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
+                ("try_memory", """fn main = {
+  let m = try memcreate 4096
+  let bytes = try map m
+  try randombytes bytes
+  write bytes
+}"""),
+                ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("copy_ref", """fn read x ref T -> T = copy x
+fn main = { var x = true; assert read x }"""),
+                ("copy_field", """type Bag = rec owner obj int, n int
+fn get -> ref Bag = { loop { } }
+fn main = { let _ = (copy (get ())).n }"""),
+                ("copy_old", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { let _ = copy b.old[0..2] }"""),
+                ("copy_owned", """fn own x slice T -> arr T = copy x
+fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
+                ("copy_view", """fn bytes data view byte -> arr byte = copy data
+fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("sys_memory", """fn main m cap Memory = {
   var dst = arr 8 byte
   assert memsize m >= 8
@@ -2979,6 +3032,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",

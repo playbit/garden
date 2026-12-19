@@ -195,8 +195,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         top = instance.save work top Step { 0, Single }
         top = instance.save work top Step { n.a, Single }
       }
-      parse.Unary | parse.Binary => {
-        hash.put g (if n.kind == parse.Unary then 20 else 21)
+      parse.Unary | parse.Binary | parse.Prefix => {
+        hash.put g (if n.kind == parse.Unary then 20 else if n.kind == parse.Binary then 21 else 22)
         token g (types.spelling tree n)
         if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }

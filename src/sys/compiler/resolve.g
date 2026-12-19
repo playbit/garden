@@ -296,7 +296,7 @@ fn infer b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input
       break
     }
     if ty.kind == parse.Fixed || ty.kind == parse.Constructor then {
-      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "packed" then {
+      if !lex.same name "opt" && !lex.same name "ref" && !lex.same name "link" && !lex.same name "packed" then {
         top = instance.save selectors top id
       }
       id = if ty.kind == parse.Fixed then ty.b else ty.a
@@ -565,6 +565,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         if depth == 0 then return types.Slice
         return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
+      parse.Prefix => {
+        if op != lex.Try && op != lex.Copy then return types.Invalid
+        id = n.a
+      }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
         id = if n.kind == parse.Binary && literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
@@ -718,7 +722,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Function => id = n.b
       parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Constructor | parse.Fixed => {
-        if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
+        if lex.same word "ref" || lex.same word "link" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
           if depth == 0 && replay then {
             if lex.same word "cap" && !lex.same (parse.spelling input (int p.nodes[int n.a].token)) "prog" then return types.Cap
             r.elements = r.elements + 1
