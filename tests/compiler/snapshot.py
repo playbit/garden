@@ -1401,6 +1401,13 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = drop 1', "drop needs a handle"),
+            (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
+            (b'fn main m opt cap Memory = { if m then drop m }', "drop needs a local owner"),
+            (b'fn main m cap Memory = { let _ = clone m m }', "expected one handle argument"),
+            (b'fn main d cap Display = { let _ = clone d }', "clone needs a channel or Memory"),
+            (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
+            (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
             (b'fn main = { let _ = load u32 1 }', "wrong number of arguments"),
             (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
@@ -2140,6 +2147,24 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("clone_memory", """fn main m cap Memory = {
+  let twin = clone m
+  drop twin
+  drop m
+}"""),
+                ("clone_channels", """fn main = {
+  let tx, rx = channel int
+  let other = clone tx
+  let reader = clone rx
+  drop other
+  drop reader
+  drop tx
+  drop rx
+}"""),
+                ("drop_nested", """fn release x T = drop x
+fn main m cap Memory = release (Some m)"""),
+                ("drop_program", "fn main p cap prog0 = drop p"),
+                ("lend_memory", "fn main m cap Memory = { let tx, _ = channel cap Memory; try send tx (lend m) }"),
                 ("typed_map", """fn main m cap Memory = {
   if let words = map u32 m then words[0] = 1
   let data = map slice byte m
@@ -2831,6 +2856,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "clone_memory", "clone_channels", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
