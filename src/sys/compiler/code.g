@@ -1,9 +1,11 @@
 -- The code hash format in lang/hash.c. The preimage has no traversal
 -- IDs. A call leaves a reference to the selected concrete instance.
--- Structural boot nodes use type IDs in the first 65536 slots.
-const FUNCTIONS u32 = 65536
+-- The type table can grow as we visit fields. Reserve one slot per
+-- possible type ID for boot, then one for its code encoding. The
+-- function and data counts are known before we allocate the graph.
+const NAMED u32 = 65536
 
-const DATA u32 = 131072
+const FUNCTIONS u32 = 131072
 
 type Requirement = rec member u32, binary bool, digest arr 32 byte
 
@@ -12,26 +14,28 @@ fn token g ref hash.Graph, text str = {
   for c in text { hash.put g c }
 }
 
+-- A function result list starts with its count, even when empty.
+type Tail = rec head u32, counted bool
+
 -- Unlike the structural boot graph, code writes types inline and
 -- erases the argument of a program identity or capability.
 -- A generic argument may itself be the results of another call.
 fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
-  var stack = buffer u32
+  var stack = buffer Tail
   var depth = 0
-  var id = start
+  var id = t.items[int start].plain
   while t.error.len == 0 && !g.overflow {
     if id == 0 then {
       if depth == 0 then return
       depth = depth - 1
-      id = stack[depth]
+      let tail = stack[depth]
+      id = tail.head
+      if tail.counted then hash.word g (types.count t id)
+      if id == 0 then continue
     }
     let x = t.items[int id]
-    if x.kind == types.Alias then {
-      id = x.first
-      continue
-    }
     if x.kind == types.List then {
-      if x.b != 0 then depth = instance.save stack depth x.b
+      if x.b != 0 then depth = instance.save stack depth Tail { x.b, false }
       id = x.a
       continue
     }
@@ -45,7 +49,15 @@ fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
         id = 0
       }
       types.Tuple => hash.word g (types.count t x.a)
-      types.Named | types.Function | types.Variable | types.Invalid => types.fail t "unsupported type in code hash"
+      types.Named => {
+        hash.edge g (NAMED + x.plain)
+        id = 0
+      }
+      types.Function => {
+        hash.word g (types.count t x.a)
+        depth = instance.save stack depth Tail { x.b, true }
+      }
+      types.Variable | types.Invalid => types.fail t "unsupported type in code hash"
       _ => { }
     }
   }
@@ -63,7 +75,7 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
 type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5
 type Step = rec id u32, visit Visit
 
-fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, body u32 = {
+fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, body u32 = {
   var work = buffer Step
   push work Step { body, Single }
   var top = 1
@@ -126,7 +138,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             return
           }
           hash.put g 6
-          hash.edge g (DATA + u32 index)
+          hash.edge g (globals + u32 index)
           continue
         }
         hash.put g 1
@@ -265,7 +277,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
   }
 }
 
-fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, fields ref buffer u32 = {
+fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, globals u32, fields ref buffer u32 = {
   let decl = tree.nodes[int tree.definitions[int f.member].node]
   let sig = t.items[int f.signature]
   hash.put g 6
@@ -282,7 +294,7 @@ fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.
       if t.error.len == 0 then hash.edge g fields[0]
     }
   }
-  expression g t tree calls printers decl.c
+  expression g t tree calls printers globals decl.c
 }
 
 -- Use the same declaration order as the parsed files, independent
@@ -345,11 +357,9 @@ fn structural q ref instance.Queue, t ref types.Table = {
 
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
-fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 = {
-  let index = int (id - DATA)
+fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, index int = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
-  hash.begin g id
   if decl.kind == parse.Global then {
     if decl.b != 0 then {
       types.fail t "global initializer in code hash"
@@ -361,7 +371,6 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 = {
     put_type g t (instance.field_type t tree decl 0)
     hash.put g 0
     hash.word g 0
-    hash.finish g id
     return
   }
   hash.put g 3
@@ -373,7 +382,6 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 = {
     hash.put g (byte (fold.scalar t tree decl.a 0 false))
     hash.wide g (if value.negative == 0 then value.magnitude else 0xffffffffffffffff - value.magnitude + 1)
   } else types.fail t "unsupported constant in code hash"
-  hash.finish g id
 }
 
 -- Queue only the selected targets. A nominal instance that an
@@ -390,37 +398,41 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
     let id = instance.lookup q fnc (instance.bucket fnc)
     if id != 0 && q.functions[int id - 1].arity == 0 then push printers id
   }
+  let globals = FUNCTIONS + 1 + u32 q.functions.len
   var work = buffer u32
-  push work 1
-  for d in s.definitions { if d.roles & resolve.PROGRAM != 0 then push work d.mark }
+  push work (FUNCTIONS + 1)
+  for d in s.definitions { if d.roles & resolve.PROGRAM != 0 then push work (FUNCTIONS + d.mark) }
   var i = 0
   while i < work.len && t.error.len == 0 && !g.overflow {
     let id = work[i]
     i = i + 1
-    if g.nodes[int (FUNCTIONS + id)].end != 0 then continue
-    let f = q.functions[int id - 1]
-    for j in f.first..f.end {
-      let edge = sites[j]
-      if edge.node == 0 then continue
-      var target = edge.target
-      let callee = q.functions[int target - 1]
-      if f.arity != 0 && callee.arity != 0 then {
-        target = instance.lookup q callee (instance.bucket callee)
-        if target == 0 then {
-          types.fail t "missing structural instance"
-          return
+    if g.nodes[int id].end != 0 then continue
+    hash.begin g id
+    if id < FUNCTIONS then {
+      boot.named g t tree t.items[int (id - NAMED)] fields[0..0]
+    } else if id >= globals then data g t tree (int (id - globals)) else {
+      let f = q.functions[int (id - FUNCTIONS) - 1]
+      for j in f.first..f.end {
+        let edge = sites[j]
+        if edge.node == 0 then continue
+        var target = edge.target
+        let callee = q.functions[int target - 1]
+        if f.arity != 0 && callee.arity != 0 then {
+          target = instance.lookup q callee (instance.bucket callee)
+          if target == 0 then {
+            types.fail t "missing structural instance"
+            return
+          }
         }
+        slots[int edge.node] = target
       }
-      slots[int edge.node] = target
+      write g t tree f slots printers[0..printers.len] globals fields
     }
-    hash.begin g (FUNCTIONS + id)
-    write g t tree f slots printers[0..printers.len] fields
-    hash.finish g (FUNCTIONS + id)
-    let n = g.nodes[int (FUNCTIONS + id)]
+    hash.finish g id
+    let n = g.nodes[int id]
     for j in int n.first..int n.stop {
       let target = g.edges[j].target
-      if target > FUNCTIONS && target < DATA then push work (target - FUNCTIONS)
-      if target >= DATA && g.nodes[int target].end == 0 then data g t tree target
+      if target > NAMED && g.nodes[int target].end == 0 then push work target
     }
   }
 }
@@ -428,7 +440,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 -- One call-site table for the syntax tree. Every direct call
 -- overwrites its slot before the current body is written.
 fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
-  var g = hash.create (int DATA + s.definitions.len) 524288
+  var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
   structural q t
   bodies g q t tree b s sites calls fields
   if t.error.len != 0 then return arr 32 byte
