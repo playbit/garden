@@ -1921,6 +1921,13 @@ fn main b Beat = { take b 1; save "abc"[b] }"""),
                 ("named_index", """type Pos = int
 fn save x T = { }
 fn main i Pos = save "abc"[i]"""),
+                ("nested_storage", """fn main = {
+  let _ = arr 2 arr 3 byte
+  let _ = buffer opt byte
+  let _ = buffer 4 int
+}"""),
+                ("second_letter", """fn make x Z, y A = { let _ = arr 2 A }
+fn main = { make 1 1; make false 1 }"""),
                 ("generic_buffer", """fn save x T = { }
 fn make x T = save (buffer T)
 fn main = { make true; make 1 }"""),
@@ -2040,6 +2047,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.unlink()
             compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
+                                     "assign_never", "branch_loan", "nested_storage", "generic_buffer",
+                                     "second_letter", "store_cap", "store_opt_cap", "store_send", "store_receive",
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "rooted_index", "range_never",

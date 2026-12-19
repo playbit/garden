@@ -73,6 +73,17 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
+        if slot == 0 then {
+          let letter = calls[int step.id]
+          if letter != 0 then {
+            hash.put g 8
+            hash.word g (letter - 1)
+          } else {
+            hash.put g 9
+            token g (types.spelling tree n)
+          }
+          continue
+        }
         if slot <= 0x80000000 then {
           types.fail t "expected a local in code hash"
           return
@@ -144,6 +155,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             hash.put g 49
             for c in tree.definitions[index].hash { hash.put g c }
             continue
+          } else if lex.same word "arr" || lex.same word "buffer" then {
+            hash.put g 15
+            hash.put g 9
+            token g word
           } else if lex.same word "binary" then {
             let index = fold.declaration tree tree.nodes[int n.b]
             hash.put g 15

@@ -821,6 +821,8 @@ fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Flo
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
+-- The code hash uses the signature position of a written
+-- letter even when two bindings have the same type.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   var targets = buffer types.Kind
   var top = 0
@@ -838,12 +840,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     count = count + 1
     param = item.b
   }
+  var ordinals = arr 26 u32
   for i in 0..t.letters.len { t.letters[i] = 0 }
   if fnc.arity != 0 then {
     let _ = types.declared t tree decl
     for i in 0..t.variables.len {
       let name = parse.spelling tree.input (int t.variables[i])
       if name.len == 1 && lex.upper name[0] then {
+        ordinals[int name[0] - 65] = u32 i + 1
         let binding = fnc.bindings[i]
         t.letters[int name[0] - 65] = if binding == 0 then types.intern t types.Unbound 0 0 else binding
       }
@@ -1032,6 +1036,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = 0
           } else if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
             value = empty t tree frame.node
+            if calls.len != 0 && fnc.arity != 0 then {
+              var arg = n.b
+              while arg != 0 {
+                let item = tree.nodes[int arg]
+                let name = types.spelling tree item
+                if item.kind == parse.Name && name.len == 1 && lex.upper name[0] then calls[int arg] = ordinals[int name[0] - 65]
+                arg = item.next
+              }
+            }
           } else {
             if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
               types.fail t "expected a direct function call"

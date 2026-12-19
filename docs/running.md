@@ -1503,6 +1503,8 @@ root source identity and pack to each guest. Include a comment edit under
 sourceof and a local rename. The former changes the code hash and the
 latter preserves it. This comparison currently covers scalar, sequence,
 optional and program parameters, locals, blocks, indexing and slicing.
+Compare array and buffer constructors with literal counts, nested type
+words and generic letters, including two letters bound to the same type.
 Compare all three sys.runtime bodies through a caller with a local byte
 array. Repeat with the byte-copy edit. Check that only memcpy and its
 caller change digest. Exercise nested integer ranges, loop scopes,
