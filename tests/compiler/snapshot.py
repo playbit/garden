@@ -428,10 +428,14 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
         (tree / "std/input.g").write_text("fn events -> rchan T\n")
+        (tree / "std/display.g").write_text("fn info d cap Display -> opt T\n")
         (tree / "std/mailbox.g").write_text("fn split port cap Mailbox -> wchan T, rchan T\n")
         for label, printer, source in (
                 ("array", "bytes", "fn main = { let rx = std.input.events arr 4 byte; for msg in rx { print msg } }"),
                 ("index", "uint", "fn main m cap Mailbox = { let _, rx = std.mailbox.split arr byte m; for msg in rx { print msg[0] } }"),
+                ("info", "bytes", "fn main d cap Display = { if let report = std.display.info arr 40 byte d then print report }"),
+                ("box", "bool", "type Box T = rec value T\nfn show rx rchan T = { for msg in rx { print msg.value } }\n"
+                                "fn read x T = show (std.input.events (Box T))\nfn main = read true"),
                 ("relay", "bool", "fn show rx rchan T = { for msg in rx { print msg } }\n"
                                   "fn read x T = show (std.input.events T)\nfn main = read true"),
                 ("letter", "bool", "fn read x T = { let rx = std.input.events T; for msg in rx { print msg } }\nfn main = read true")):

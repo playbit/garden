@@ -194,7 +194,8 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
     }
   }
   let d = s.definitions[int member - 1]
-  if depth == 0 && p.nodes[int out].next != 0 || top == 0 && f.c == 0 && typed_device input.source[d.name..d.end] then {
+  let channel = top == 0 && f.c == 0 && lex.same (parse.spelling input (int p.nodes[int out].token)) "rchan"
+  if depth == 0 && p.nodes[int out].next != 0 || channel && typed_device input.source[d.name..d.end] then {
     r.whole = call.b
     return 0, top
   }
@@ -473,9 +474,15 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
       }
     }
-    if n.kind == parse.Call && depth != 0 then {
+    if n.kind == parse.Call then {
       let owner = declaration b s p input p.nodes[int n.a]
-      if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then n = application p n
+      if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then {
+        if depth == 0 then {
+          r.whole = n.b
+          return types.Invalid
+        }
+        n = application p n
+      }
     }
     let token = int n.token
     let op = input.tokens[token].kind
