@@ -191,6 +191,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
 -- Each source digest occupies four of the 65536 constant words.
 fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, queue ref buffer u32, executable ref buffer u32 -> str = {
   let separate = walk s b p r input args false queue
+  if r.exhausted then return "too many printer projections"
   var sources = u32 0
   var fields = 0
   for d in s.definitions {
@@ -224,6 +225,7 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       let _ = walk s b p r input args true queue
     }
   }
+  if r.exhausted then return "too many printer projections"
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }

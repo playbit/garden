@@ -32,6 +32,7 @@ type Scope = rec
   current u32,
   operand Op,
   with_children bool,
+  exhausted bool,
   reached int,
   used int,
   parameters u64,
@@ -476,6 +477,19 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
   false
 }
 
+-- A projection can revisit a branch through exponentially many
+-- paths. After LOCALS steps, still visit each alternative
+-- in the syntax tree, including later arguments and their own arms.
+-- Allocate this bit set only on that slow path.
+fn branch marks ref buffer u64, node u32 -> bool = {
+  let i = int node / 64
+  let bit = u64 1 << u64 (int node % 64)
+  while marks.len <= i { push marks 0 }
+  if marks[i] & bit != 0 then return false
+  marks[i] = marks[i] | bit
+  true
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -490,8 +504,6 @@ fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buff
 -- agree on its type arguments. Commit the choices made while
 -- finding that receiver before projecting any of its fields.
 -- Choices outside the projection can still supply another value.
--- Charge the step guard only for fresh work. A memo hit
--- consumes an alternative without expanding another node.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -500,6 +512,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var selectors = arr 64 u32
   var alternatives = buffer Alternative
   var seen = buffer Alternative
+  var marks = buffer u64
   var paths = buffer u32
   var resume_at = u32 0
   var pending = 0
@@ -512,7 +525,11 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   var id = start.value
   var depth = 0
   var steps = 0
-  while id != 0 && steps < 4096 {
+  while id != 0 {
+    if steps == lex.MAX || paths.len > lex.MAX then {
+      r.exhausted = true
+      return types.Invalid
+    }
     steps = steps + 1
     var n = p.nodes[int id]
     if n.kind == parse.Call && (depth != 0 || replay) then {
@@ -621,10 +638,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           let arg, top, next = actual_type b s p input p.nodes[int site] word resume_at selectors depth
           retry = resume_at != 0 && arg == 0
           resume_at = 0
-          if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
+          if next != 0 && (steps < LOCALS || branch marks next) then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
-        } else if target >= 0x80000000 && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
+        } else if target >= 0x80000000 && steps < LOCALS && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
           steps = steps - 1
           retry = true
         } else if target >= 0x80000000 || slot != 0 then {
@@ -709,7 +726,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
         while pending != 0 {
           let arm = alternatives[pending - 1]
-          if arm.next != 0 || arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
+          if arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
           pending = pending - 1
         }
         depth = depth - 1
@@ -739,7 +756,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
         id = if reverse then n.c else n.b
-        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
+        if steps < LOCALS || branch marks other then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
@@ -760,7 +777,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Select => id = n.a
       parse.Arm | parse.Case => {
-        if n.next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining n.next 0)
+        if n.next != 0 && (steps < LOCALS || branch marks n.next) then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining n.next 0)
         id = if n.kind == parse.Arm then n.b else n.c
       }
       parse.Block => {
@@ -1524,6 +1541,7 @@ fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites 
     push_task r Visit d.node
     let issue = walk r b args sites s p input
     if issue.len != 0 then return issue
+    if r.exhausted then return "too many printer projections"
     s.definitions[i].end_call = u32 sites.len
     s.definitions[i].end_arg = u32 args.len
     if r.reached != d.count then return "wrong source edge count"

@@ -476,7 +476,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             let arg = args[a]
             if arg.sources == 0 then continue
             if reach.observe snapshot_data b p r input args arg path[0..path.len] seen_args applications then replay = true
-            if seen_args.len > lex.MAX || applications.len > lex.MAX then {
+            if r.exhausted || seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
               return
             }
@@ -543,6 +543,10 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           if call.expression != 0 then {
             trace path bodies[0..bodies.len] sites caller
             let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false 0)
+            if r.exhausted then {
+              types.fail t "too many printer projections"
+              return
+            }
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
             if sym.owner == 0 then continue

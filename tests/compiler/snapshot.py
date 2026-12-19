@@ -449,6 +449,18 @@ fn main x Queue = relay (Some (loop { })) (Some true)"""),
                  "fn main x Queue = { let x0 = Some (loop { }); "
                  + "".join(f"let x{i+1} = Item {{ a = x{i}, b = x{i} }}; " for i in range(12)) + "let z0 = x12; "
                  + "".join(f"let z{i+1} = if true then z{i}.a else z{i}.b; " for i in range(12)) + "show z12 true }"),
+                ("some_bound_join", "bool", "type Item T = rec a opt T, b T\nfn show x opt T, y T = print y\n"
+                 "fn main x Queue = { let x0 = Some (loop { }); "
+                 + "".join(f"let x{i+1} = Item {{ a = Some x{i}, b = x{i} }}; " for i in range(12)) + "let z0 = x12; "
+                 + "".join(f"let z{i+1} = if let v = z{i}.a then v else z{i}.b; " for i in range(12)) + "show z12 true }"),
+                ("some_tuple_join", "bool", "fn show x opt T, z opt T, y T = print y\nfn main x Queue = { let x0 = Some (loop { }); "
+                 + "".join(f"let x{i+1}, _ = {{ {{ x{i}, x{i} }}, 0 }}; " for i in range(12)) + "let a0, b0 = x12; "
+                 + "".join(f"let a{i+1}, b{i+1} = if true then a{i} else b{i}; " for i in range(11))
+                 + "let v = if true then a11 else b11; show v (Some (loop { })) (if true then loop { } else true) }"),
+                ("some_tuple_other", "bool", """fn main x Queue = {
+  let v, _ = if true then { Some (loop { }), 0 } else { Some true, 0 }
+  if let y = v then print y
+}"""),
                 ("some_distinct_fields", "bool", """type Item A B = rec a A, b B
 fn main x Queue = {
   let pair = Item { a = Some (loop { }), b = Some true }
