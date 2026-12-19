@@ -1468,7 +1468,10 @@ and local binding by member and byte offset with the C graph reader.
 Reject missing and extra edges, including a different set of the same
 size. Add `--programs` to check all Garden entry points from the native
 suite, freezing each closure once for both builds. For N8.3 also
-compare the structural boot hash with the host for each program.
+compare the structural boot hash, executable members, named programs,
+binary pins and sorted asset slots with the host for each program.
+A helper can name a child without incorporating its body or assets.
+Check both a direct call of the same child and a source-only reference.
 Include concrete generic records, channel and Program cycles up to
 256 hash nodes, explicit tags and nested Program capabilities.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser

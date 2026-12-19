@@ -44,7 +44,7 @@ fn check data str, tx wchan arr byte = {
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, program bool, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler sys.compiler.snapshot
+  use sys.compiler sys.compiler.parse sys.compiler.snapshot sys.compiler.bind sys.compiler.reach
   var s = snapshot.create ()
   let data = input[32..input.len]
   var why = snapshot.read s data input[0..32]
@@ -69,18 +69,26 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     return
   }
   var source = parse.Input { data, u.tokens[0..u.tokens.len] }
-  var bindings = compiler.bind.create count
-  var issue = compiler.bind.read bindings s source parser
+  var bindings = bind.create count
+  var issue = bind.read bindings s source parser
+  var args = buffer bind.Argument
   var scope = compiler.resolve.create u.tokens.len
-  if issue.len == 0 then issue = compiler.resolve.check scope bindings s parser source
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings args s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
     return
   }
   var boot = arr 32 byte
+  var manifest = reach.Manifest { }
   if program then {
+    reach.mark s bindings parser scope source args[0..args.len]
     var types = compiler.types.Table { }
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len] }
+    let error = reach.read manifest tree
+    if error.len != 0 then {
+      sendbytes (clone tx) error
+      return
+    }
     boot = compiler.boot.digest types tree s.definitions[s.root].node
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
@@ -91,7 +99,10 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   let links = 12 + 100 * s.definitions.len
   let spans = links + 4 * bindings.edges.len
   let base = spans + 16 * u.tokens.len
-  let size = base + 28 * parser.nodes.len + 32
+  let roles = base + 28 * parser.nodes.len
+  let assets = roles + s.definitions.len
+  let pins = assets + manifest.assets.len * 32
+  let size = pins + manifest.pins.len * 32 + 40
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
@@ -99,6 +110,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   store out 8 (u32 s.definitions.len)
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
+    out[roles + i] = d.roles
     let p = 12 + i * 100
     store out p (u32 s.objects[d.group].start)
     store out (p + 4) (u32 d.index)
@@ -125,6 +137,12 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     store out (j + 12) scope.refs[i]
   }
   nodes parser out base
+  for i in 0..manifest.assets.len {
+    for j in 0..32 { out[assets + i * 32 + j] = manifest.assets[i][j] }
+  }
+  for i in 0..manifest.pins.len { for j in 0..32 { out[pins + i * 32 + j] = manifest.pins[i][j] } }
+  store out (size - 40) (u32 manifest.assets.len)
+  store out (size - 36) (u32 manifest.pins.len)
   for i in 0..32 { out[size - 32 + i] = boot[i] }
   sendbytes tx out[0..size]
 }

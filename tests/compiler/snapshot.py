@@ -1,4 +1,4 @@
-"""N8.2. Compare each member, binding and source identity in a pinned Source pack."""
+"""N8.2–3. Compare a pinned Source pack and its executable closure."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -23,12 +23,21 @@ def freeze(tree, name):
 
 def unpack(data):
     boot, data = data[:32], data[32:]
+    count, = struct.unpack_from("<I", data)
+    assets = data[4:4 + 32 * count]
+    entries, data = data[4 + 32 * count:].split(b"\0", 1)
+    roles, pins = {}, {}
+    for line in entries.splitlines():
+        member, flags, *pin = line.split()
+        roles[member] = int(flags)
+        if pin:
+            pins[member] = bytes.fromhex(pin[0].decode())
     bindings, data = data.split(b"\0", 1)
     expected = {}
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected, boot
+    return data[:32], data[32:], expected, (boot, assets, roles, pins)
 
 
 def fixtures():
@@ -147,6 +156,28 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
+const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn child = { let _ = PRIVATE; let _ = binary PIN }
+fn draft = { let _ = prog child; let _ = binary PIN }
+""")
+        (tree / "probe.g").write_text("""const SECOND str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+const FIRST str = blob "2ETuiwvua3swKgv5od7jTL1q4nsZQdNhk7CgfwhY9vZ5"
+const SAME str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+fn helper = { let _ = SECOND; let _ = FIRST; let _ = SAME; let _ = prog children.child }
+fn main = { helper (); let _ = sourceof children.draft }
+fn both = { let _ = prog children.child; children.child () }
+fn draft = { let _ = sourceof children.draft }
+fn received p cap prog0 = drop p
+global target prog0 = prog children.child
+fn indirect = { let _ = spawn prog target () }
+fn direct = { let _ = spawn prog children.child () }
+fn invalid = { let _ = binary { let x = 0; x } }
+fn unchecked = { let _ = sourceof invalid }
+""")
+        for entry in ("main", "both", "draft", "received", "indirect", "direct", "unchecked"):
+            name = "probe." + entry
+            yield "reach_" + entry, name, freeze(tree, name)
         variants = " | ".join(f"V{i}" for i in range(256))
         (tree / "probe.g").write_text(f"type Choice = enum {variants}\nfn main x Choice = {{ }}\n")
         yield "variants", "probe.main", freeze(tree, "probe.main")
@@ -168,6 +199,122 @@ fn main h Handle Many = {{ }}
         back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
         (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
         yield "large", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn printbool x T = { let _ = binary PIN }
+type Count = u32
+const POS str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const NEG str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const BYTES str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+fn printbytes x T = { let _ = binary BYTES }
+fn printint x T = { let _ = binary NEG }
+fn printuint x T = { let _ = binary POS }
+fn printflush = { }
+""")
+        (tree / "probe.g").write_text("""fn main = { print "hi" }
+fn call = { print "hi"; later () }
+fn later = printbool true
+fn literal = { print true }
+fn local = { let b = true; print b }
+fn compare = { print (1 < 2) }
+fn other = { print 5 }
+type Flag = bool
+global enabled Flag
+fn flag = { print enabled }
+type Box = rec on bool
+fn field x Box = { print x.on }
+fn index x arr 3 bool = { print x[1] }
+fn count x arr 3 bool = { print x.len }
+fn sum x u32 = { print (1 + x) }
+fn reverse x u32 = { print (x + 1) }
+fn matched = { print (match 1 { 1 => false; _ => true }) }
+fn branch = { let x = if true then { false } else { true }; print x }
+fn option = { if let v = Some true then print v }
+fn pair -> bool, int = false, 0
+fn split = { let a, b = pair (); print a b }
+fn identity x T -> T = x
+fn result = { print (identity true) }
+fn helper x T = { print x }
+fn generic = { helper true; helper 1 }
+fn second x T, y T = { print y }
+fn repeat x u32 = { second x 1 }
+fn alias x T = { let local = x; print local }
+fn copied = { alias true }
+fn pass x T = { helper x }
+fn forwarded = { pass true }
+type Wrap T = rec on T
+fn projected x Wrap bool = { print x.on }
+fn via x Wrap bool = projected x
+fn length x T = { print x.len }
+fn generic_size = length "hi"
+fn inspect x T = { print x.on }
+fn generic_field x Box = inspect x
+fn element x T = { print x[0] x.len }
+fn generic_index x arr 2 bool = element x
+fn show x T = { helper x.len; helper x[0] }
+fn forwarded_index xs arr 1 bool = { show xs }
+fn wrapped = { let x = Wrap { true }; print x.on }
+fn wrapped_named = { let x = Wrap { on = true }; print x.on }
+type Data T = rec first T, next T, n u32
+fn omitted = { let x = Data { first = true }; print x.next x.n }
+fn declared = { let x = Data { true, false, 1 }; print x.n }
+fn inferred a u32 = { let x = Data { first = a, next = 1, n = 2 }; print x.next }
+fn draft = { print "hi"; let _ = sourceof generic }
+fn boxed = { let x = Box { true }; print x.on }
+fn optional x opt bool = { if let b = x then print b }
+fn saved = { let x = if true then { let t = true; t } else { false }; print x }
+fn scoped = { let x = if true then { let n = 1; let t = n == 1; t } else { false }; let other = 1; print x; let _ = other }
+fn size = { let a = arr 1 bool; print a.len }
+const N int = 2
+fn named_size = { let a = arr N bool; print a[0] }
+fn sliced x arr 3 byte = { print x[0..1] }
+fn each xs arr 3 bool = { for x in xs { print x } }
+fn item xs arr 3 bool = { print xs[0..1][0] }
+fn same x Count -> Count = x
+fn contextual = { print (same 1) }
+""")
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
+                      "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "via", "generic_size", "generic_field", "generic_index",
+                      "forwarded_index", "wrapped", "wrapped_named", "omitted", "declared", "inferred",
+                      "draft", "boxed", "optional", "saved", "scoped",
+                      "size", "named_size", "sliced", "each", "item", "contextual"):
+            name = "probe." + entry
+            yield "printer_" + entry, name, freeze(tree, name)
+        chain = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main = f0 true\n")
+        yield "shared_forward", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
+        yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        chain = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
+        chain += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
+                         f"fn b{i} x T = f{i+1} x\n" for i in range(35))
+        (tree / "probe.g").write_text(chain + "fn f35 x T = print x\nfn main x R0 = f0 x\n")
+        yield "shared_across_helpers", "probe.main", freeze(tree, "probe.main")
+        # More than lex.MAX call/print pairs, but only one printer.
+        prints = "; ".join(["print x"] * 1536)
+        calls = "; ".join(["helper true"] * 1537)
+        (tree / "probe.g").write_text(f"""fn helper x T = {{ {prints} }}
+fn main = {{ {calls} }}
+fn draft = {{ let _ = sourceof main }}
+""")
+        for entry in ("main", "draft"):
+            name = "probe." + entry
+            yield "repeat_" + entry, name, freeze(tree, name)
+        (tree / "probe.g").write_text("""fn child = { }
+fn main = { print "hi" }
+fn named = { print "hi"; let _ = prog child }
+""")
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
+                                  "prog (prog draft)", "prog (prog PIN)")):
+            (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn draft = {{ }}
+fn printbool x T = {{ let _ = {expr} }}
+""")
+            for entry in ("main", "named"):
+                name = "probe." + entry
+                yield f"deferred_{i}_{entry}", name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -193,17 +340,33 @@ def records(data):
     assert pos == len(data)
 
 
-def compare(peer, root, data, name, expected_refs=None, boot=None):
+def compare(peer, root, data, name, expected_refs=None, manifest=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
-    op = 0xffffffff if boot is None else 0xfffffffd
-    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 32)
-    actual = result[-32:]
-    result = result[:-32]
-    if boot is not None:
-        assert boot == actual, (name, boot.hex(), actual.hex())
+    op = 0xffffffff if manifest is None else 0xfffffffd
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 40 + 65535 * 33 + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)
+    nassets, npins, boot = struct.unpack_from("<II32s", result, len(result) - 40)
+    base = len(result) - 40 - 32 * (nassets + npins) - total
+    flags = result[base:base + total]
+    assets = result[base + total:base + total + 32 * nassets]
+    pins = iter(struct.iter_unpack("32s", result[base + total + 32 * nassets:-40]))
+    result = result[:base]
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
+    if manifest is not None:
+        roles, binary = {}, {}
+        for row, role in zip(rows, flags):
+            member = data[row[2]:row[3]]
+            if role:
+                roles[member] = role
+            if role & 4:
+                binary[member], = next(pins)
+        assert next(pins, None) is None
+        expected_boot, expected_assets, expected_roles, expected_binary = manifest
+        assert boot == expected_boot, (name, expected_boot.hex(), boot.hex())
+        assert assets == expected_assets, (name, expected_assets.hex(), assets.hex())
+        assert roles == expected_roles, (name, sorted(roles.items() ^ expected_roles.items())[:10])
+        assert binary == expected_binary, (name, binary, expected_binary)
     base = links + 4 * sum(row[7] for row in rows)
     targets = struct.iter_unpack("<I", result[links:base])
     spans = list(struct.iter_unpack("<4I", result[base:base + 16 * tokens]))
@@ -347,6 +510,17 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    for op, name, target, reason in (
+            (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
+            (b"prog", b"PIN", b"const PIN int = 1", "prog needs a function")):
+        key = b"app." + name
+        decl = b"\x01" + target + b"\n"
+        dep = group(member(key, decl))
+        main = b"\x01fn main = { let _ = " + op + b" @" + key + b" }\n"
+        root = group(member(b"app.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, dep, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
     main = b"\x01fn main x = { }\n"
     root = group(member(b"main", main))
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
@@ -429,11 +603,11 @@ def bad_bindings(peer):
 def check(peer, cases):
     bad_bindings(peer)
     namespace_limits(peer)
-    for key, name, (root, data, expected, boot) in cases:
-        compare(peer, root, data, name, expected, boot)
+    for key, name, (root, data, expected, manifest) in cases:
+        compare(peer, root, data, name, expected, manifest)
         if key == "cycle":
             sequence = [obj for _, obj in records(data)]
-            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, boot)
+            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, manifest)
             selector = sequence[0][:-4] + struct.pack("<I", 2)
             test.exchange(peer, b"\xff" * 4 + digest(selector) + lex.unit(selector, *sequence[1:]),
                           0, "bad source index")
@@ -494,7 +668,7 @@ if __name__ == "__main__":
         def run(peer):
             check(peer, cases)
             for path in paths:
-                root, data, expected, boot = unpack(path.read_bytes())
-                compare(peer, root, data, path.name, expected, boot)
+                root, data, expected, manifest = unpack(path.read_bytes())
+                compare(peer, root, data, path.name, expected, manifest)
 
         lex.main(run)

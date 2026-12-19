@@ -1,10 +1,22 @@
 -- A definition is a nominal identity. Two records with the same fields
 -- can have different names, or the same name in two different snapshots.
-type Edge = rec source u32, target u32, previous u32
+type Edge = rec
+  source u32,
+  target u32,
+  previous u32,
+  roles byte
 
 -- A variant has its own declaration token, but references reach
 -- its owning type when computing source identity.
 type Symbol = rec owner u32, token u32
+
+-- Generic arguments can forward a parameter through a projection.
+-- A zero callee denotes a print, a zero source a concrete value.
+type Argument = rec
+  callee u32,
+  parameter u32,
+  value u32,
+  source u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 
@@ -100,7 +112,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str =
         previous = target.reverse
         s.definitions[j].reverse = u32 (b.edges.len + 1)
       } else if !lex.same hash target.hash then return "wrong source revision"
-      push b.edges Edge { u32 i, u32 j, previous }
+      push b.edges Edge { u32 i, u32 j, previous, 0 }
       pos = pos + 33
     }
   }

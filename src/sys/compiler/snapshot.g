@@ -28,6 +28,10 @@ type Definition = rec
   reverse u32,
   seen bool,
   mark u32,
+  roles byte,
+  deferred bool,
+  first_arg u32,
+  end_arg u32,
   ns int,
   token int,
   sibling int
