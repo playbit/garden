@@ -123,7 +123,7 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
     let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs
     prefix = remember s p input seen paths arg r kind prefix first
     if i == inputs.len then return prefix > before
-    node = bind.Argument { value = inputs[i].node }
+    node = bind.Argument { value = inputs[i].node, application = inputs[i].application }
     depth = inputs[i].depth
     i = i + 1
   }

@@ -10,7 +10,7 @@ type Task = rec op Op, id u32
 -- a projection reaches a specific formal parameter.
 type Cursor = rec first u32, end u32, next u32
 
-type Input = rec node u32, depth int
+type Input = rec node u32, depth int, application u32
 
 const LOCALS int = 4096
 
@@ -30,6 +30,7 @@ type Scope = rec
   origin u32,
   elements u32,
   whole u32,
+  supplier u32,
   remaining int,
   applications arr 64 u32,
   levels int,
@@ -190,7 +191,9 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
     }
   }
   if depth == 0 && p.nodes[int out].next != 0 then {
-    r.whole = call.b
+    r.whole = out
+    r.supplier = site
+    r.origin = 0
     return 0, top
   }
   if out != 0 && mentions p input out "" false then {
@@ -364,11 +367,18 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
 }
 
 -- A later caller can still select a field or index an element.
--- Keep the arguments that determine those types until then.
+-- Compare the result arguments, substituted at this call, so
+-- equivalent wrappers do not contribute paths of their own.
 fn delayed r ref Scope, p ref parse.Parser, remaining int = {
   if r.levels == 0 then return
   let site = p.nodes[int r.applications[0]]
-  if site.kind == parse.Call then r.whole = site.b
+  if site.kind == parse.Call then {
+    if r.levels == 2 && p.nodes[int r.applications[1]].kind == parse.NamedType then {
+      r.whole = p.nodes[int r.applications[1]].b
+      r.supplier = r.applications[0]
+      r.levels = 0
+    } else r.whole = site.b
+  }
   if site.kind == parse.Construct then r.whole = site.a
   r.remaining = remaining
 }
@@ -423,6 +433,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.origin = 0
   r.elements = 0
   r.whole = 0
+  r.supplier = 0
   var selectors = arr 64 u32
   var alternatives = buffer u32
   var pending = 0
@@ -439,7 +450,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     steps = steps + 1
     r.origin = id
     var n = p.nodes[int id]
-    if n.kind == parse.Call && depth != 0 then {
+    if n.kind == parse.Call && (depth != 0 || replay) then {
       let owner = declaration b s p input p.nodes[int n.a]
       if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Type then n = application p n
     }
@@ -481,6 +492,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.Multi => {
         if depth == 0 then {
+          r.origin = 0
           r.whole = n.a
           r.remaining = remaining
           return types.Invalid
@@ -690,12 +702,12 @@ fn printer kind types.Kind -> str = match kind {
 -- tuple twice. Visit each input once at a given caller depth.
 fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input -> u32 = {
   for i in 0..inputs.len {
-    if inputs[i].node == r.whole && inputs[i].depth == r.remaining then return u32 (i + 1)
+    if inputs[i].node == r.whole && inputs[i].depth == r.remaining && inputs[i].application == r.supplier then return u32 (i + 1)
   }
   let first = u32 inputs.len + 1
   var node = r.whole
   while node != 0 {
-    push inputs Input { node, r.remaining }
+    push inputs Input { node, r.remaining, r.supplier }
     node = p.nodes[int node].next
   }
   first
@@ -712,7 +724,7 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
     let _ = value_kind r b s p input node args[0..0] empty[0..0] true
     if r.whole != 0 then { let _ = expand r p inputs } else mask = mask | u64 1 << u64 r.parameter
     if i == inputs.len then return mask
-    node = bind.Argument { value = inputs[i].node }
+    node = bind.Argument { value = inputs[i].node, application = inputs[i].application }
     i = i + 1
   }
 }
@@ -744,7 +756,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
     let ty = p.nodes[int p.nodes[int param].a]
     if ty.kind == parse.Missing || mentions p input p.nodes[int param].a "" false then {
       var item = bind.Argument { callee = member, parameter = position, value = arg }
-      if variable input ty then {
+      if variable input ty || ty.kind != parse.Missing && !supplies p arg then {
         item.value = p.nodes[int param].a
         item.application = site
       }

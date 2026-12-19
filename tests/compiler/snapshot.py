@@ -401,6 +401,11 @@ fn forward a A, b B = relay (pair a b)
 {calls}
 """)
             yield "forwarded_result_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printint x T = probe.show true\n"
+                                        "fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                      "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
+        yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
                 ("later_index", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
 fn show ys T = print ys[0]
@@ -410,10 +415,19 @@ fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
 fn show ys T = print ys[0]
 fn relay xs arr 1 T = { let ys, _ = pair xs; show ys[0..1] }
 fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("record_element", "bool", """type Item T = rec flag T
+fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0].flag
+fn relay x T = { let _, ys = pair (arr 1 (Item T)); show ys }
+fn main x Queue = { relay 1; relay true }"""),
                 ("bound_element", "bool", """fn pair x T -> int, T = 0, x
 fn show ys T = print ys[0]
 fn relay x T = { let _, ys = pair (arr 1 T); show ys }
 fn main x Queue = relay true"""),
+                ("bound_after_jump", "bool", """fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0]
+fn relay xs arr 1 T, x T = { let _, ys = pair (arr 1 T); show ys }
+fn main x Queue = relay (loop { }) true"""),
                 ("nested_array", "uint", """fn pair x T -> int, T = 0, x
 fn relay xs arr 1 arr 1 T, x T = { let _, y = pair x; print y }
 fn main x Queue = relay (arr 1 arr 1 byte) 1"""),
@@ -687,6 +701,13 @@ fn tick = helper (monotime ())
         (tree / "probe.g").write_text("fn left xs arr 1 T -> arr 1 T = xs\nfn right xs arr 1 T -> arr 1 T = xs\n"
                                       + forwarders + "fn f24 x T = print x[0]\nfn main = f0 (arr 1 bool)\n")
         yield "shared_elements", "probe.main", freeze(tree, "probe.main")
+        for label, definitions, left, right, end in (
+                ("results", "fn pair x T -> T, int = x, 0", "pair", "pair", "{ let _, y = x; print y }"),
+                ("records", "type Item T = rec flag T\nfn left x T -> Item T = Item { x }\n"
+                            "fn right x U -> Item U = Item { x }", "left", "right", "print x" + ".flag" * 16)):
+            forwarders = "".join(f"fn f{i} x T = {{ f{i+1} ({left} x); f{i+1} ({right} x) }}\n" for i in range(16))
+            (tree / "probe.g").write_text(definitions + "\n" + forwarders + f"fn f16 x T = {end}\nfn main = f0 true\n")
+            yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
