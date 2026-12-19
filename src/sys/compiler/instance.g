@@ -1282,10 +1282,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   let arg = tree.nodes[int args]
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
-    if lex.same word "binary" then {
-      let named = args != 0 && arg.next == 0 && arg.kind == parse.Name
-      types.reject t (if named then 10 else 8) "binary needs a named string constant"
-    } else types.fail t "expected one declaration name"
+    if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
     return 0
   }
   let node = tree.definitions[index].node
@@ -2447,7 +2444,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               return
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
-            if (outer t value).kind == types.Function then types.fail t "a function is not a value"
+            if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
             locals[at_slot].unused = 0
             access.place = true
             access.writable = locals[at_slot].binding == Var || reference t value
@@ -2609,8 +2606,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
-          if head.kind == parse.Name && token == 0 && lex.same word "bedrock" then {
-            foundation_site t tree fnc decl frame.node n.b
+          let arg = tree.nodes[int n.b]
+          let local_pin = lex.same word "binary" && arg.kind == parse.Name && arg.next == 0 && tree.refs[int arg.token] > 0x80000000
+          if head.kind == parse.Name && token == 0 && (local_pin || lex.same word "bedrock") then {
+            if !local_pin then foundation_site t tree fnc decl frame.node n.b
             if t.error.len != 0 then return
             id = n.b
             context = 0
@@ -2711,10 +2710,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             return
           }
           value = types.intern t types.Unit 0 0
-          if n.b == 0 then {
-            for i in frame.mark..count { check_used t locals[i] "unused binding" }
-            count = frame.mark
-          } else {
+          if n.b != 0 then {
             frame.arg = n.b
             frame.param = context
             depth = save stack depth frame
@@ -3166,6 +3162,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             access = Access { }
             continue
+          }
+          if lex.same word "binary" then {
+            types.reject t 10 "binary needs a named string constant"
+            return
           }
           if lex.same word "bedrock" then {
             foundation_digest t tree n.b
