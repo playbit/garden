@@ -403,6 +403,7 @@ type Frame = rec
   device bool,
   explicit bool,
   atomic bool,
+  raw_send bool,
   order ArmOrder,
   blank bool,
   deadline bool,
@@ -920,6 +921,17 @@ fn mailbox_signature t ref types.Table, tree ref types.Source, word str, signatu
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
+-- sendraw accepts only a Memory capability or a sending handle
+-- as a gift. The opt cap Any signature supplies the hint for None.
+fn check_gift t ref types.Table, tree ref types.Source, arg u32, value u32 = {
+  let gift = tree.nodes[int arg]
+  if gift.kind == parse.Name && lex.same (types.spelling tree gift) "None" then return
+  var ty = outer t value
+  if ty.kind == types.Optional then ty = outer t ty.a
+  if ty.kind == types.Send || ty.kind == types.Cap && ty.a == types.capability "Memory" then return
+  types.fail t "expected a Memory or sending handle gift"
+}
+
 -- Ordinary builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
@@ -1024,6 +1036,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
+    frame.raw_send = lex.same word "sendraw"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
@@ -2656,6 +2669,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             types.fail t "incompatible argument"
             return
           }
+          if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
           frame.param = item.b
           frame.arg = tree.nodes[int frame.arg].next
         }

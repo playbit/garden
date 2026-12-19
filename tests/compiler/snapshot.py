@@ -1092,6 +1092,15 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, binding, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
 
+    gift = b"\x01fn gift -> cap Any = loop { }\n"
+    grant = group(member(b"gift", gift))
+    for expr in (b"(@gift ())", b"(Some (@gift ()))"):
+        main = b'\x01fn main ch wchan int = { let _ = sendraw ch "x" ' + expr + b' }\n'
+        root = group(member(b"main", main, (b"gift", digest(grant))))
+        packet = lex.unit(root, main, grant, gift)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
+                      "expected a Memory or sending handle gift")
+
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
     record = group(member(b"Doc", text))
@@ -1626,6 +1635,7 @@ def bad_bindings(peer):
             (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
             (b'fn main m cap Memory = { let _ = lend (clone m) }', "lend needs a Memory or Display binding"),
             (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main rx rchan int = { let _ = sendraw rx "x" rx }', "expected a Memory or sending handle gift"),
             (b'fn main = select { }', "select has no cases"),
             (b'fn main = select { recv 1 _ => { } }', "wrong select operand"),
             (b'fn main = select { until true => { } }', "expected a clock reading"),
@@ -2436,6 +2446,12 @@ fn read xs str, x T -> T = std.atomic.load T xs 0
 fn main x Count = { let _ = read "abcd" x }"""),
                 ("mail_post", """fn put tx wchan T, item T -> bool = std.mailbox.post tx item
 fn main = { let tx, _ = channel byte; assert put (clone tx) (byte 1); assert std.mailbox.post tx 2 }"""),
+                ("mail_gift", """fn main ch wchan arr byte = {
+  let tx, _ = channel bool
+  try sendraw ch "handle" tx
+  let m = try memcreate 16
+  try sendraw ch "memory" (Some m)
+}"""),
                 ("mail_packet", """fn main m cap Mailbox = {
   let tx, rx = std.mailbox.packets m
   var stream = rx
@@ -3413,7 +3429,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "atomic_bytes", "atomic_letter",
-                                     "mail_post", "mail_packet", "mail_offer", "mail_share",
+                                     "mail_post", "mail_gift", "mail_packet", "mail_offer", "mail_share",
                                      "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
