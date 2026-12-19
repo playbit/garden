@@ -392,7 +392,11 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
           let _ = count t s n.a v.depth
           next.node = n.b
         }
-        parse.Record | parse.Enumeration | parse.Variant | parse.Parameter | parse.Constructor => next.node = n.a
+        parse.Constructor => {
+          if lex.same (types.spelling s n) "obj" then t.objects = true
+          next.node = n.a
+        }
+        parse.Record | parse.Enumeration | parse.Variant | parse.Parameter => next.node = n.a
         _ => { }
       }
     }

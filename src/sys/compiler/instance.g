@@ -713,7 +713,7 @@ fn discard t ref types.Table, tree ref types.Source, value u32 = {
   loop {
     let item = if list == 0 then value else t.items[int list].a
     let k = (outer t item).kind
-    if k == types.Bool || k == types.Optional || holds_handle t tree item then types.fail t "discarded result"
+    if k == types.Bool || k == types.Optional || contains t tree item false then types.fail t "discarded result"
     if list == 0 then break
     list = t.items[int list].b
     if list == 0 then break
@@ -964,11 +964,13 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
--- A tested temporary has no binding to drop its handles. Follow
--- owned fields and elements, stopping at borrowed views and links.
-fn holds_handle t ref types.Table, tree ref types.Source, root u32 -> bool = {
+-- Follow owned fields and elements, stopping at views and links.
+-- Discarding a temporary checks for handles. Copying checks for
+-- object fields, which must move even when their container is copied.
+fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> bool = {
   match (outer t root).kind {
-    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return true
+    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return !objects
+    types.Object => return objects
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
@@ -984,7 +986,10 @@ fn holds_handle t ref types.Table, tree ref types.Source, root u32 -> bool = {
     seen[id / 64] = seen[id / 64] | mask
     let x = outer t (u32 id)
     match x.kind {
-      types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return true
+      types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+        if !objects then return true
+      }
+      types.Object => { if objects then return true }
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
       types.Tuple => types.signature t work lex.MAX x.a
       types.Named => {
@@ -1003,6 +1008,14 @@ fn holds_handle t ref types.Table, tree ref types.Source, root u32 -> bool = {
     }
   }
   false
+}
+
+-- A field or single index reads only the selected value. A range
+-- reads its base. Check an owned result when it leaves that place.
+fn projection tree ref types.Source, stack slice Frame, node u32 -> bool = {
+  if stack.len == 0 then return false
+  let parent = tree.nodes[int stack[stack.len - 1].node]
+  parent.a == node && (parent.kind == parse.Field || parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range)
 }
 
 fn tag_only tree ref types.Source, x types.Type -> bool = {
@@ -1260,7 +1273,7 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, condition type
     return narrowed
   }
   let test = tree.nodes[int n.a]
-  if condition.kind == types.Optional && place == Temporary && !access.writable && holds_handle t tree condition.a then {
+  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree condition.a false then {
     types.fail t "discarded temporary handle"
     return narrowed
   }
@@ -1477,6 +1490,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             all_literal = true
           }
         }
+        parse.Prefix => {
+          let op = tree.input.tokens[int n.token].kind
+          if op != lex.Try && op != lex.Copy then {
+            types.fail t "unsupported expression in specialization"
+            return
+          }
+          depth = save stack depth frame
+          context = 0
+          reading = op == lex.Copy
+          id = n.a
+          continue
+        }
         parse.Unary => {
           if tree.input.tokens[int n.token].kind == lex.Bang then {
             depth = save stack depth frame
@@ -1671,6 +1696,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
     }
     if t.error.len != 0 then return
+    if t.objects && value != 0 && !projection tree stack[0..depth] completed && contains t tree value true then {
+      types.fail t "cannot copy an owned object"
+      return
+    }
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
       let expected = body_result
@@ -1733,6 +1762,16 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
           context = types.intern t types.Int 0 0
         }
+      }
+      parse.Prefix => {
+        let operand = outer t value
+        if tree.input.tokens[int n.token].kind == lex.Try then {
+          lend t 0 value access
+          if operand.kind == types.Bool then value = types.intern t types.Unit 0 0 else if operand.kind == types.Optional then value = operand.a else types.fail t "try needs a boolean or option"
+        } else if operand.kind == types.Ref then value = operand.a else if operand.kind == types.View || operand.kind == types.Slice then {
+          value = types.intern t types.Array operand.a 0
+        } else types.fail t "copy needs a reference, view or slice"
+        access = Access { }
       }
       parse.Unary => {
         access = Access { }
