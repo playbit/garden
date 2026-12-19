@@ -446,8 +446,8 @@ The build preface leaves those notices for the dispatcher.
 [Measurement and regression](measurements/g4-launch-results.md)
 
 The [desktop root](system.md#one-display-attempt) owns Home's Cell.
-The remaining global reports serve [external consumers](cells_plan.md#23-retire-global-exit-reporting).
-Keep the launch result on the owning path as those consumers move.
+Init drains the [remaining boot reports](cells_plan.md#23-retire-global-exit-reporting)
+locally. A watched launch gets its result from the owning Cell.
 [Live executable holds](system.md#executable-lifetime) end with ordinary
 teardown, including cancelled preparation and abandoned replies. Preserve
 independent durable pins. Transfer a child to another owner and verify

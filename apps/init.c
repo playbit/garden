@@ -27,7 +27,7 @@
  * to its cell, but for the home's two, queued before its start
  * (start_home), and init never pulls from an end it makes
  * for another cell. Each launch is supervised through its owning Cell.
- * Bedrock's global reports still feed the gateway and raw replication.
+ * Only watched launches send a completion to the gateway.
  * A failure wiring the line ends the run. While serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
