@@ -487,8 +487,18 @@ fn tag_jump x Switch bool = loop { print (match x { Disabled => break; Enabled y
 type Packet = rec field packed Switch bool
 fn tag_packed = packed_value (Packet { Enabled { true } })
 fn packed_value x Packet = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
-type Flagged T = enum Empty | Flags bits arr 1 T
-fn tag_array = { let x = Flags { arr 1 bool }; loop { print (match x { Empty => break; Flags ys => ys[0] }); break } }
+type Envelope A = rec field Switch A
+fn envelope x Envelope bool = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
+type Item T = rec v T
+type Event T = enum Off | On b Item T
+fn event x Event bool = loop { print (match x { Off => break; On y => y.v }); break }
+fn local_event = { let x = On { Item { true } }; loop { print (match x { Off => break; On y => y.v }); break } }
+type Flagged T = enum Empty | Flags bits arr 1 T | Other values arr 1 T
+fn other_tag c bool = {
+  let x = if c then Other { arr 1 bool } else Flags { arr 1 bool }
+  loop { print (match x { Flags ys => ys[0]; _ => break }); break }
+}
+fn tag_array = { let x = Flags { arr 1 bool }; loop { print (match x { Flags ys => ys[0]; _ => break }); break } }
 fn tag_local = { let x = Enabled { true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn tag_named = { let x = Enabled { on = true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn matched_jump x int = loop { print (match x { 1 => break; _ => true }); break }
@@ -553,6 +563,7 @@ fn contextual = { print (same 1) }
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
                       "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
                       "tag_local", "tag_named", "tag_packed", "tag_array",
+                      "envelope", "event", "local_event", "other_tag",
                       "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
