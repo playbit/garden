@@ -286,41 +286,50 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
   0
 }
 
+-- Field storage follows the syntax node budget, including concrete
+-- type instances. Only the boot hash counts all fields as hash edges.
 -- The root occupies slot zero and is not an edge.
-fn append_field t ref Table, values ref buffer u32, ty u32 = {
-  if values.len > 524288 then fail t "too many field references" else push values ty
+fn append_field t ref Table, values ref buffer u32, limit int, ty u32 = {
+  if values.len > limit then fail t "too many field references" else push values ty
 }
 
-fn fields t ref Table, s ref Source, values ref buffer u32, head u32, bindings u32 = {
+fn fields t ref Table, s ref Source, values ref buffer u32, limit int, head u32, bindings u32 = {
   var id = head
   while id != 0 && t.error.len == 0 {
     let p = s.nodes[int id]
     let ty = read t s p.a bindings
-    append_field t values ty
+    append_field t values limit ty
     id = p.next
   }
 }
 
-fn signature t ref Table, values ref buffer u32, head u32 = {
+fn signature t ref Table, values ref buffer u32, limit int, head u32 = {
   var list = head
   while list != 0 && t.error.len == 0 {
     let x = t.items[int list]
-    append_field t values x.a
+    append_field t values limit x.a
     list = x.b
   }
 }
 
+type Purpose = enum#byte Boot#0 | Stored#1
+
 -- A type argument participates in nominal identity, but only its use
 -- in a field contributes to the boot graph. Use the edges themselves
 -- as a queue. A nonzero first offset marks an expanded type.
-fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
-  normalize t s 1
+-- Slot zero is the next root. Reuse previously expanded fields
+-- without walking earlier roots again.
+fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int, purpose Purpose = {
+  normalize t s start
   if t.error.len != 0 then return
-  push values t.items[int root].plain
+  if values.len == 0 then push values 0
+  values[0] = t.items[int root].plain
+  let limit = if purpose == Boot then 524288 else lex.MAX
+  let fresh = values.len
   var cursor = 0
   while cursor < values.len && t.error.len == 0 {
     let id = int values[cursor]
-    cursor = cursor + 1
+    cursor = if cursor == 0 then fresh else cursor + 1
     let x = t.items[id]
     if x.first != 0 then continue
     let first = values.len
@@ -328,16 +337,31 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
       Named => {
         let before = t.items.len
         let body = s.nodes[int s.nodes[int x.a].a]
-        if body.kind == parse.Record then fields t s values body.a x.b else {
+        if body.kind == parse.Record then fields t s values limit body.a x.b else {
           var v = body.a
+          var tags = arr 256 u64
           var variants = 0
           while v != 0 && t.error.len == 0 {
             if variants == 256 then {
               fail t "more than 256 variants"
               return
             }
+            if body.b != 0 then {
+              let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+              if !valid then {
+                fail t "invalid enum tag"
+                return
+              }
+              for i in 0..variants {
+                if tags[i] == tag then {
+                  fail t "duplicate enum tag"
+                  return
+                }
+              }
+              tags[variants] = tag
+            }
             variants = variants + 1
-            fields t s values s.nodes[int v].a x.b
+            fields t s values limit s.nodes[int v].a x.b
             v = s.nodes[int v].next
           }
         }
@@ -346,11 +370,12 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         for j in first..values.len { values[j] = t.items[int values[j]].plain }
       }
       Function => {
-        signature t values x.a
-        signature t values x.b
+        signature t values limit x.a
+        signature t values limit x.b
       }
       Cap => { }
-      _ => { if x.a != 0 then append_field t values x.a }
+      Prog => { if purpose == Boot then append_field t values limit x.a }
+      _ => { if x.a != 0 then append_field t values limit x.a }
     }
     t.items[id].first = u32 first
     t.items[id].count = u32 (values.len - first)
