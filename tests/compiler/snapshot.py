@@ -2813,6 +2813,10 @@ fn main = { let _ = run 1; let _ = run true }"""),
                 ("select_cell", """fn watch c opt cell -> int = select { await c v => try v; default => 0 }
 fn main = { let _ = watch None }"""),
                 ("select_until", """fn main = { select { until 0 => { }; default => { } } }"""),
+                ("select_alias", """type Inbox = opt rchan int
+fn main x Inbox = select { recv x _ => { }; default => { } }"""),
+                ("select_deadline", """type Deadline = opt int
+fn main x Deadline = select { until x => { }; default => { } }"""),
                 ("select_optional", """fn choose rx opt rchan bool -> bool = select { recv rx value => try value; default => false }
 fn main = { let _ = choose None }"""),
                 ("select_nested", """fn main rx rchan bool = { let result = select { recv rx n => select { recv rx m => try m && try n; default => false }; default => true }; assert result }"""),
@@ -3365,7 +3369,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
                                      "select_recv", "select_send", "select_ordered", "select_cell", "select_until",
-                                     "select_optional", "select_nested", "select_generic",
+                                     "select_optional", "select_nested", "select_generic", "select_alias", "select_deadline",
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",
                                      "commit_pair", "commit_reverse", "commit_branch",

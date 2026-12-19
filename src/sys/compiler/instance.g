@@ -1626,8 +1626,8 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
     }
   } else {
     lend t frame.expected value access
-    var ty = value
-    if t.items[int ty].kind == types.Optional then ty = t.items[int ty].a
+    let operand = outer t value
+    let ty = if operand.kind == types.Optional then operand.a else value
     if arm.d == 0 then {
       if !fits t clock ty true then types.fail t "expected a clock reading"
       if frame.deadline then types.fail t "select has more than one until case"
