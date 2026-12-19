@@ -202,16 +202,14 @@ fn attach state ref State, writer wchan T = {
 }
 
 -- Init grants a Mailbox so full requests already delivered survive handoff.
--- A source-selected Home has no management identity. A new grant
--- retires its previous link even if EOF is still queued.
+-- A source-selected Home has no management identity. In both modes
+-- a new grant retires its previous link even if EOF is still queued.
+-- A late exit by slot cannot identify the current connection.
 -- An earlier child can leave an exit queued for Source's slot.
 -- Only init's own cells have a full incarnation in this message.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
-    if home.active then {
-      if state.homeCell != 0xFFFFFFFF then panic "gateway: invalid Home grant"
-      closehome state port
-    }
+    if home.active then closehome state port
     if let tx = b.tx then {
       if let reader = b.rx then {
         state.homeCell = b.cell
@@ -223,7 +221,6 @@ fn event state ref State, b ref Boot, port ref Output = {
   } else if b.kind == u32 BootExited then {
     emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
-    if home.active && state.homeCell == b.cell then closehome state port
     if b.fullinc != 0 && state.sourceCell == int b.cell then {
       state.service.sourceTx = None
       state.service.sourceRx = None
