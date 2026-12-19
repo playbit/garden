@@ -544,6 +544,7 @@ void mailbox_discard(void) {
  * pager's last SEND can itself offer messages, including another refusal.
  * No table can be created here under the lock. */
 void cell_finish_delivery(void) {
+    store_notify();         /* including private refunds, flushes and last unpins */
     while (unbound_count) { /* Bound: SYS_ASSET_TABLES_MAX */
         mailbox_discard();
     }

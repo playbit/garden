@@ -270,7 +270,7 @@ writable mapping. A grant queued in a Channel still excludes that
 mapping after its sender exits.
 [Tree merge](kvt.md) · [Peer comparison](kvts.md) · [Owner and replicator](kvr.md)
 
-**[K4 target](kvr.md#progress-without-cell-exits).** An explicit binding
+**[K4 raw replication](kvr.md#progress-without-cell-exits).** An explicit binding
 identifies the store an owner will update. Closure retires that binding.
 A resource change can wake a refused operation. Only the operation
 establishes whether it can proceed. Neither discovery nor retry depends

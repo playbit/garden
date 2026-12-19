@@ -69,10 +69,21 @@ static void index_refusals(void) {
 }
 
 void cell_main(const struct sys_boot_info* boot) {
-    /* K4 holds the same pressure until the test stops this cell. */
+    /* Only the stimulus uses a deadline. Return the promises while
+     * keeping the app, its private Space and its writer alive. */
     if (boot->sync) {
-        (void)store_pressure(128, NULL);
+        uint32_t count;
+        int64_t  h = store_pressure(128, &count);
+        cell_assert(count && count < 128 && cell_record_retry(0));
         cell_write("recordroom: holding\n", sizeof "recordroom: holding\n" - 1);
+        uint64_t deadline = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0) + 6000000000;
+        while (cell_wait_until(deadline) > 0) {
+            while (cell_event_next())
+                cell_event_done();
+        }
+        struct sys_block_range all = { 0, count };
+        cell_assert(!cell_space_discard(h, &all, 1));
+        cell_write("recordroom: cancelled\n", sizeof "recordroom: cancelled\n" - 1);
         for (;;) { /* until STOP */
             (void)cell_event_wait();
             cell_event_done();

@@ -539,10 +539,7 @@ static int64_t put_index(
     s->prepare = cell_space_prepare;
     r = kv_put(s, w, index, sizeof index, value, size);
     s->prepare = prepare;
-    if (r < 0) {
-        if (r == KV_E_FULL && cell_space_grow_refused())
-            r = SYS_E_DISK_FULL;
-    } else {
+    if (r >= 0) {
         /* Only the meta page publishes the COW edits. Restore it on a
          * refused multi-Space commit before accounting for any growth. */
         uint8_t before[KV_PAGE_SIZE];

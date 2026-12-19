@@ -81,9 +81,9 @@ def replicate():
             garden("boot", "-n", instance, "offscreen=1", "service=0", "gateway=0", "replicator=1",
                    "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin", app)
             deadline = time.monotonic() + 10
-            while "replicator: cell 2 ended" not in garden("console", "-n", instance, "-l", "60"):
+            while "is a tree" not in garden("console", "-n", instance, "-l", "60"):
                 if time.monotonic() >= deadline:
-                    raise RuntimeError(f"{instance}: initial writer did not exit")
+                    raise RuntimeError(f"{instance}: initial tree was not discovered")
                 time.sleep(.05)
         recipient, sender = instances
         garden("load", "-n", sender, "-w", "5", app)

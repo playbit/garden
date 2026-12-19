@@ -10,7 +10,7 @@
  * the GPU's cell's one client (docs/m7.md 7), and under a replicator
  * every cell is an owner; the home, home=, gets a Channel to the gateway, the one cell beside it
  * that does (start_home). It collects the launches it owns and tells the compositor, the
- * gateway, the replicator and the GPU's cell, and serves the gateway's requests
+ * gateway and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the binary cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The binary cache"), with
  * its pushes, starts by hash, pins, listing and collection, and the boot
@@ -6055,12 +6055,7 @@ static void tell_or_say(
                           : tell(endpoint, kind, cell, 0, NULL, 0, 0);
     if (r < 0) {
         SAY("init: a message to the ");
-        put_str(
-            endpoint == to_display   ? "compositor"
-            : endpoint == to_gateway ? "gateway"
-            : endpoint == to_gpu
-                ? "GPU's cell"
-                : "replicator");
+        put_str(endpoint == to_display ? "compositor" : "GPU's cell");
         SAY(" dropped\n");
     }
 }
@@ -6234,23 +6229,6 @@ static int64_t finish_start(
         return r;
     }
     return c->index;
-}
-
-/* Whether an EXITED is of a cell spawned with a word (docs/mailbox.md 6),
- * which init did not start: its name, its spawner's and a word, holds no
- * "#", where an unnamed spawn's has its entry after one and a label may
- * not have one (start_prepare). The replicator hears its end, since the
- * table the cell kept may be one no scan of its has found, and a pull may
- * have waited for the cell (docs/kvr.md 3); an unnamed cell has none, and
- * its end, which a pool of workers makes often, would be a scan for
- * nothing. */
-static int spawned_named(const struct sys_boot_message* m) {
-    for (uint32_t i = 0; i < SYS_BOOT_PATH_MAX && m->path[i] != 0; i++) { /* Bound: the path */
-        if (m->path[i] == '#') {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 static bool attempt_live(bool require_display);
@@ -6594,8 +6572,6 @@ static void forward_exit(const struct sys_boot_message* m) {
         && (!system_root.ready || system_root.managed)
         && cell_msg_send(to_gateway, m, sizeof *m, NULL, 0, 0) < 0)
         SAY("init: a message to the gateway dropped\n");
-    if (to_replicator && (m->exited.incarnation ? m->cell != replicator : spawned_named(m)))
-        tell_or_say(to_replicator, 0, m->cell, m);
 }
 
 static bool holds_role(const struct cell* c) {
@@ -6757,9 +6733,9 @@ static int64_t retire_data(const char* name) {
 /* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
  * with one is an unnamed spawned cell's alone, its parent's, '#' and the
- * entry (spawned_named tells the named ones by it). A label equal to a
- * named spawned cell's name, its spawner's, '.' and a word, is not
- * refused: the two print one name and reach no space of each other, since
+ * entry. A label equal to a named spawned cell's name, its spawner's,
+ * '.' and a word, is not refused: the two print one name and reach no
+ * space of each other, since
  * a named cell's table is chained from its start's name and its words
  * (bedrock/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the

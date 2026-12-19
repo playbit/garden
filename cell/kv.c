@@ -370,6 +370,7 @@ static int sync_take(const struct sync_message* m) {
         sync.pending = *m;
         return 2;
     }
+    int64_t prior = sync.boot ? cell_record_retry(1) : 0;
     sync.full = 0;
     uint64_t generation = 0;
     int64_t  applied = s->host == sync.space ? cell_space_prepare(s->base) : SYS_E_INVALID;
@@ -380,6 +381,8 @@ static int sync_take(const struct sync_message* m) {
         s->prepare = prepare;
         applied = cell_replica_settle(s, applied);
     }
+    if (sync.boot)
+        cell_record_retry(prior);
     sync.pending.kind = 0;
     return sync_ack(applied, generation);
 }
@@ -449,7 +452,9 @@ int cell_sync_event(const struct sys_event* e) {
         || m.count > m.bytes / (sizeof(struct sync_entry) + 1 + KVT_HEADER))
         return sync_ack(KV_E_CORRUPT, 0);
     if (sync.boot) {
+        int64_t prior = cell_record_retry(1);
         int64_t r = default_store_open ? 0 : default_open(1);
+        cell_record_retry(prior);
         if (r < 0)
             return sync_ack(r, 0);
         if (!sync.store->writable)
@@ -650,13 +655,14 @@ int64_t kv_host_grow(struct kv* s) {
      * block on retry. An out-of-range block gives INVALID before Bedrock checks
      * its window quota (SYS_OP_SPACE_MAP). */
     int64_t r = cell_space_map_at(s->host, s->blocks, 1, va, NULL);
-    if (r != SYS_E_INVALID)
-        return r;
-    int64_t n = cell_space_grow(s->host, 1);
-    if (n < 0)
-        return n;
-    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1);
-    return cell_space_map_at(s->host, s->blocks, 1, va, NULL);
+    if (r == SYS_E_INVALID) {
+        int64_t n = cell_space_grow(s->host, 1);
+        if (n < 0)
+            return n == SYS_E_DISK_FULL ? n : KV_E_FULL;
+        cell_assert((uint64_t)n == (uint64_t)s->blocks + 1);
+        r = cell_space_map_at(s->host, s->blocks, 1, va, NULL);
+    }
+    return r < 0 ? KV_E_FULL : r;
 }
 
 int64_t kv_host_discard(struct kv* s, const uint64_t free_blocks[KV_BLOCKS_MAX / 64]) {
