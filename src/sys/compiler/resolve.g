@@ -29,6 +29,7 @@ type Block = rec
   site u32,
   literal u32,
   inputs u32,
+  output u32,
   first u32,
   last u32
 
@@ -140,22 +141,16 @@ fn variable input ref parse.Input, n parse.Node -> bool = {
   word.len == 1 && lex.upper word[0]
 }
 
--- A jump supplies no type argument. Follow the tails of both arms
--- before letting a later argument bind the same signature letter.
-fn supplies p ref parse.Parser, start u32 -> bool = {
-  var other = buffer u32
-  var top = 0
+-- Expressions which pass the same context into one or more tails.
+-- Keep any remaining arms until the current result is consumed.
+fn tails p ref parse.Parser, start u32, other ref buffer u32, count int -> u32, int = {
+  var top = count
   var id = start
   loop {
     let n = p.nodes[int id]
     match n.kind {
-      parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => {
-        if top == 0 then return false
-        top = top - 1
-        id = other[top]
-      }
       parse.If | parse.IfLet => {
-        if n.c == 0 then return true
+        if n.c == 0 then return id, top
         top = instance.save other top n.c
         id = n.b
       }
@@ -168,6 +163,25 @@ fn supplies p ref parse.Parser, start u32 -> bool = {
       parse.Block => {
         id = n.b
         while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
+      }
+      _ => return id, top
+    }
+  }
+}
+
+-- A jump supplies no type argument. Follow the tails of both arms
+-- before letting a later argument bind the same signature letter.
+fn supplies p ref parse.Parser, start u32 -> bool = {
+  var other = buffer u32
+  var top = 0
+  var id = start
+  loop {
+    let leaf, end = tails p id other top
+    match p.nodes[int leaf].kind {
+      parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => {
+        if end == 0 then return false
+        top = end - 1
+        id = other[top]
       }
       _ => return true
     }
@@ -736,7 +750,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       if n.kind == parse.Fixed || n.kind == parse.Record || n.kind == parse.Enumeration || n.kind == parse.Constructor && !lex.same word "slice" then depth = depth - 1
     }
     match n.kind {
-      parse.Boolean | parse.Assert => return types.Bool
+      parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
         if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
         id = n.a
@@ -846,7 +860,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Construct | parse.Name | parse.NamedType => {
         let target = r.refs[token]
         var slot = u32 0
-        if n.kind == parse.Name && target == 0 && word.len == 1 && lex.upper word[0] then {
+        if (n.kind == parse.Name || r.levels == 0 && variable input n) && target == 0 && word.len == 1 && lex.upper word[0] then {
           let position, top = binding r b s p input n.token word selectors depth
           slot = position
           depth = top
@@ -1506,15 +1520,68 @@ fn components r ref Scope, p ref parse.Parser, input ref parse.Input, value u32 
 -- or the assignment target supplying it.
 fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, expected u32 = {
   if expected == 0 then return
-  var n = p.nodes[int value]
-  while n.kind == parse.Block {
-    n = p.nodes[int n.b]
-    while n.next != 0 { n = p.nodes[int n.next] }
+  var other = buffer u32
+  var contexts = buffer u32
+  var top = 0
+  var id = value
+  var ty = expected
+  loop {
+    let leaf, end = tails p id other top
+    while top != end { top = instance.save contexts top ty }
+    let n = p.nodes[int leaf]
+    if n.kind == parse.Multi then {
+      var part = n.a
+      while part != 0 && ty != 0 {
+        let _ = instance.save other top part
+        top = instance.save contexts top ty
+        ty = p.nodes[int ty].next
+        part = p.nodes[int part].next
+      }
+    } else if n.kind == parse.Call then {
+      let head = p.nodes[int n.a]
+      if head.kind == parse.Name || head.kind == parse.Field then {
+        r.refs[input.tokens.len + int head.token] = ty
+        let formal = p.nodes[int ty]
+        if head.kind == parse.Name && lex.same (parse.spelling input (int head.token)) "Some" && formal.kind == parse.Constructor && lex.same (parse.spelling input (int formal.token)) "opt" then {
+          ty = formal.a
+          id = n.b
+          continue
+        }
+      }
+    } else if n.kind == parse.Unary && input.tokens[int n.token].kind != lex.Bang then {
+      id = n.a
+      continue
+    } else if n.kind == parse.Binary then {
+      let op = input.tokens[int n.token].kind
+      if !instance.comparison op && op != lex.And && op != lex.Or then {
+        id = if literal p.nodes[0..p.nodes.len] input n.a && !literal p.nodes[0..p.nodes.len] input n.b then n.b else n.a
+        continue
+      }
+    }
+    if top == 0 then return
+    top = top - 1
+    id = other[top]
+    ty = contexts[top]
   }
-  if n.kind == parse.Call then {
-    let head = p.nodes[int n.a]
-    if head.kind == parse.Name || head.kind == parse.Field then r.refs[input.tokens.len + int head.token] = expected
+}
+
+-- When an earlier value has already bound this parameter, it gives
+-- the next expression its context. Never take it from a later value
+-- or from a callback still waiting for ordinary arguments.
+fn argument_context p ref parse.Parser, input ref parse.Input, params u32, args u32, stop u32, ty u32 -> u32 = {
+  if !mentions p input ty "" false then return ty
+  let formal = p.nodes[int ty]
+  if !variable input formal then return 0
+  let word = parse.spelling input (int formal.token)
+  var param = params
+  var arg = args
+  while param != 0 && arg != 0 && arg != stop {
+    let earlier = p.nodes[int p.nodes[int param].a]
+    if variable input earlier && lex.same word (parse.spelling input (int earlier.token)) && p.nodes[int arg].kind != parse.Block && supplies p arg then return arg
+    arg = p.nodes[int arg].next
+    param = p.nodes[int param].next
   }
+  0
 }
 
 fn expect_fields r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node = {
@@ -1710,7 +1777,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
     let mark = u32 r.count
     match n.kind {
       parse.Function => {
-        if p.nodes[int n.b].next == 0 then expect r p input n.c n.b
+        expect r p input n.c n.b
         push_task w Visit n.c
         push_task w List n.b
         push_task w Params n.a
@@ -1720,6 +1787,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         push_task w Locals n.b
       }
       parse.Global | parse.Constant => {
+        expect r p input n.b n.a
         push_task w Visit n.b
         push_task w Visit n.a
       }
@@ -1771,14 +1839,20 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
           let first = arguments w r b s p input head n.b
           let callee = declaration b s p input head
           if callee != 0 && p.nodes[int s.definitions[int callee - 1].node].c != 0 then {
-            var param = p.nodes[int s.definitions[int callee - 1].node].a
+            let params = p.nodes[int s.definitions[int callee - 1].node].a
+            var param = params
             var arg = first
             while arg != 0 && param != 0 {
               let block = p.nodes[int arg]
               if block.kind == parse.Block then {
                 let fn_type = callback b s p input p.nodes[int param].a
                 let tag = u32 r.blocks.len | 0x80000000
-                push r.blocks Block { site = id, literal = arg, inputs = fn_type.a }
+                var output = u32 0
+                if fn_type.b != 0 && p.nodes[int fn_type.b].next == 0 then {
+                  output = argument_context p input params first 0 fn_type.b
+                  expect r p input arg output
+                }
+                push r.blocks Block { site = id, literal = arg, inputs = fn_type.a, output = output }
                 r.refs[input.tokens.len + int block.token] = tag
                 var name = block.a
                 while name != 0 {
@@ -1787,7 +1861,7 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
                 }
               } else {
                 let ty = p.nodes[int param].a
-                if !mentions p input ty "" false then expect r p input arg ty
+                expect r p input arg (argument_context p input params first arg ty)
               }
               arg = block.next
               param = p.nodes[int param].next
@@ -1864,6 +1938,13 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
       parse.Record | parse.Enumeration | parse.Variant | parse.Multi | parse.Await | parse.Select => push_task w List n.a
       parse.Index | parse.Range | parse.Binary | parse.Assign | parse.At | parse.Fixed => {
         if n.kind == parse.Assign then expect r p input n.b n.a
+        if n.kind == parse.Binary then {
+          let op = input.tokens[int n.token].kind
+          if op == lex.And || op == lex.Or then {
+            expect r p input n.a id
+            expect r p input n.b id
+          } else if !literal p.nodes[0..p.nodes.len] input n.a || literal p.nodes[0..p.nodes.len] input n.b then expect r p input n.b n.a
+        }
         push_task w Visit n.b
         push_task w Visit n.a
       }
@@ -1886,19 +1967,20 @@ fn walk w ref Work, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argum
         } else push_task w task.op n.a
       }
       parse.Return => {
-        if (active == 0 || n.b != 0) && current_decl.kind == parse.Function && p.nodes[int current_decl.b].next == 0 then expect r p input n.a current_decl.b
+        if (active == 0 || n.b != 0) && current_decl.kind == parse.Function then expect r p input n.a current_decl.b
         if active != 0 && n.b == 0 && n.a != 0 then {
           let block = ref r.blocks[int (active & 0x7fffffff)]
+          expect r p input n.a block.output
           if block.first == 0 then block.first = id else r.refs[input.tokens.len + int p.nodes[int block.last].token] = id
           block.last = id
         }
         push_task w Visit n.a
       }
-      parse.Assert => {
-        expect r p input n.a id
+      parse.Unary => {
+        if input.tokens[int n.token].kind == lex.Bang then expect r p input n.a id
         push_task w Visit n.a
       }
-      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Panic => push_task w Visit n.a
+      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Assert | parse.Panic => push_task w Visit n.a
       _ => { }
     }
   }
