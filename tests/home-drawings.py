@@ -247,9 +247,15 @@ def adopt(out, capture):
     # Mark the trial and the original separately. Move the branch again
     # without changing either open program.
     pattern = r'cell/\d+/node/\d+ box at \S+ \S+ visible (\d+),(\d+) (\d+)x\3 image'
-    pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
-                   if int(side) > 500 and int(y) > 0)
-    assert len(pages) == 2
+    # The pen label can arrive before the compositor has both images.
+    deadline = time.monotonic() + 20
+    while True:
+        pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
+                       if int(side) > 500 and int(y) > 0)
+        if len(pages) == 2 and pages[0][1:] == pages[1][1:]:
+            break
+        assert time.monotonic() < deadline, pages
+        time.sleep(.1)
     for (x, y, side), line in zip(pages, [380, 400]):
         row = y + line * side // 512
         garden("input", f"move {x+110} {row}", "down left", f"move {x+210} {row}", "up left")
@@ -289,6 +295,58 @@ def adopt(out, capture):
     assert capture("updated-alias") == expected
     assert ": fault:" not in CONSOLE.read_text(errors="replace")
     print("The alias reopened the tested pen with the latest original strokes and no trial marks")
+
+
+def defaults(out):
+    # The tested pen is 5, the draft has moved to 6, main to 4 and
+    # the launcher still starts a new, uncustomized drawing with 3.
+    live = canvases()
+    click("Drawing")
+    click("Programs and Defaults...")
+    click("Make Default for New Drawings...")
+    wait('"Make Default"')
+    garden("shot", "-f", out / "default-confirm.png")
+    click("Cancel")
+    wait('"Set Default..."')
+    click("Set Default...")
+    click("Make Default")
+    wait('"Revert Default..."')
+    assert canvases() == live
+    garden("shot", "-f", out / "default.png")
+    garden("halt")
+    # This boot has only the volume, no preparation service. Refusing
+    # creation must leave the name free and the preference intact.
+    boot(HOME, "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin")
+    wait('"My Garden"')
+    name("New Drawing", "Spring")
+    wait("Could not prepare the default")
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    click("Revert Default...")
+    wait('"Revert Default"')
+    click("Cancel")
+    garden("halt")
+    boot()
+    wait('"My Garden"')
+    name("New Drawing", "Spring")
+    wait('"Radius 5"', timeout=155)
+    close_drawing()
+    open_drawing("Summer House")
+    wait('"Radius 3"')
+    click("Drawing")
+    click("Programs and Defaults...")
+    click("Revert Default...", first=True)
+    click("Revert Default")
+    wait('"Set Default..."')
+    click("Window")
+    click("Summer House")
+    close_drawing()
+    name("New Drawing", "Rain")
+    wait('"Radius 3"')
+    close_drawing()
+    open_drawing("Spring")
+    wait('"Radius 5"')
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    print("New drawings followed the tested default across restart and retained their programs after revert")
 
 
 def canvases():
@@ -669,6 +727,7 @@ def run(out, tree, origin):
     assert '"Available offline"' not in garden("tree")
     assert canvases() == live
     adopt(out, capture)
+    defaults(out)
     print("Home checked one program for four drawings and observed its removal")
     print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")

@@ -264,6 +264,40 @@ fn main = {
   filenames "i⌚" 2 3200
   filenames "i⌚" 2 1200
   pixels ()
+  defaults ()
+}
+
+-- An upgrade can make the launcher and the pin identical while the
+-- latest successful trial is a different, locally installed revision.
+fn defaults = {
+  use sys.home sys.home.programs sys.home.files sys.home.trial std.ui
+  trim files.rows
+  files.source[0] = 1
+  programs.preferred = programs.Version { files.source, home.look.words "private-wide" }
+  trial.hash[0] = 2
+  trial.branch = home.look.words "private-fine"
+  programs.remember ()
+  programs.listed = true
+  push programs.installed trial.hash
+  var pane = files.Browser { }
+  ui.describe { programs.sketch (ref pane) }
+  var revert = false
+  var installed = 0
+  var original = 0
+  let hash = std.base58.encode files.source
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let text = ui.latin.lines[e.off].run.source
+    if said text "Revert Default..." then revert = true
+    if said text "Installed" then installed = installed + 1
+    if said text hash then original = original + 1
+  }
+  assert revert && installed == 1 && original == 1
+  trial.hash = files.source
+  programs.remember ()
+  assert !programs.candidate () && programs.custom ()
+  print "home_panel: a pin matching Original can be reverted and an installed trial stays marked\n"
 }
 
 -- At full height these names would take more than the entire scene

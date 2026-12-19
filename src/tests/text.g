@@ -175,7 +175,7 @@ fn indirectmap = {
 -- An ink-bearing path with all 256 segments and enough distinct crossings
 -- to occupy the last legal singleton row. Check the collection height cap too.
 fn maxoutline = {
-  use std.outline std.scene
+  use std.outline std.scene.store std.scene
   var p = outline.Path { }
   for n in 0..127 {
     let i = n % 23
@@ -188,21 +188,19 @@ fn maxoutline = {
   assert outline.quad p outline.Point { 26214, 27114 } outline.Point { 0, 1400 }
   assert outline.close p
   var data = arr 24576 byte
-  let prepared = try outline.prepare p data 2
-  store data 0 (u32 2)
-  store data 4 (u32 prepared.end)
+  let prepared = try outline.prepare p data 0
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
   assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.validcollection data[0..size]
-  var desc = scene.store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
-  assert scene.store.resourcecheck desc == scene.NoReason
+  var desc = store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
+  assert store.resourcecheck desc == scene.NoReason
   assert !outline.validcollection data[0..size + 1024]
   desc.h = u32 outline.COLLECTION_ROWS
   desc.size = u64 desc.h * 1024
-  assert scene.store.resourcecheck desc == scene.NoReason
+  assert store.resourcecheck desc == scene.NoReason
   desc.h = desc.h + 1
   desc.size = desc.size + u64 (outline.WIDTH * 4)
-  assert scene.store.resourcecheck desc == scene.BadKind
+  assert store.resourcecheck desc == scene.BadKind
   print "text: maximal outline " prepared.end " words, " rows " rows admitted in a singleton\n"
 }
 
@@ -216,6 +214,14 @@ fn collections = {
   assert outline.line p outline.Point { 4, 4 }
   assert outline.close p
   var data = arr 1024 byte
+  let single = try outline.prepare p data 0
+  data[1023] = 1
+  assert outline.validcollection data
+  data[1023] = 0
+  let framed = try outline.prepare p data 2
+  store data 0 (u32 2)
+  store data 4 (u32 framed.end)
+  assert framed.end == single.end + 2 && !outline.validcollection data
   let a = try outline.prepare p data 3
   let b = try outline.prepare p data a.end
   store data 0 (u32 3)

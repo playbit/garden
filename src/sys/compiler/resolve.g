@@ -1,0 +1,928 @@
+-- A binding is a one-based declaration token for globals or a
+-- one-based scope slot with the high bit set for locals.
+-- Variant references reach the enclosing enum, but keep their own token.
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21
+
+type Task = rec op Op, id u32
+
+type Cursor = rec
+  value u32,
+  callee u32,
+  parameter u32,
+  next u32
+
+type Scope = rec
+  memory cap Memory,
+  refs view u32 in memory,
+  locals arr 4096 u32,
+  values arr 4096 u32,
+  count int,
+  top int,
+  current u32,
+  operand Op,
+  reached int,
+  used int,
+  parameter u32,
+  origin u64,
+  work buffer Task
+
+fn create tokens int -> Scope = {
+  let memory = try memcreate ((tokens * 8 + 4095) / 4096 * 4096)
+  let refs = try map u32 memory
+  Scope { memory = memory, refs = refs }
+}
+
+fn push_task r ref Scope, op Op, id u32 = {
+  if id == 0 && op != Restore && op != RestoreOperand then return
+  if r.top == r.work.len then push r.work Task { op, id } else r.work[r.top] = Task { op, id }
+  r.top = r.top + 1
+}
+
+-- A single source edge can be both an ordinary call and a named
+-- program. sourceof alone needs no executable code from its target.
+const LIVE byte = 1
+
+const PROGRAM byte = 2
+const BINARY byte = 4
+const CALLED byte = 8
+const CONDITIONAL byte = 16
+const NESTED_PROGRAM byte = 32
+
+fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
+  if owner == 0 then return
+  let i = int owner - 1
+  if s.definitions[i].mark != r.current then {
+    s.definitions[i].mark = r.current
+    r.reached = r.reached + 1
+    s.definitions[i].roles = 0
+  }
+  var role = match op {
+    SourceOperand => byte 0
+    ProgramOperand => PROGRAM
+    BinaryOperand => BINARY | LIVE
+    Head => CALLED | LIVE
+    _ => LIVE
+  }
+  if r.operand == SourceOperand || op == SourceOperand then return
+  if r.operand == ProgramOperand then {
+    role = if op == ProgramOperand then NESTED_PROGRAM else CONDITIONAL
+  }
+  if s.definitions[i].roles == 0 then {
+    s.definitions[i].position = u16 r.used
+    r.used = r.used + 1
+  }
+  s.definitions[i].roles = s.definitions[i].roles | role
+}
+
+fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
+  var i = r.count
+  while i > 0 {
+    i = i - 1
+    let n = p.nodes[int r.locals[i]]
+    if n.kind == parse.Block then {
+      if lex.same word "it" then return 0x80000000 | u32 (i + 1)
+    } else if lex.same word (parse.spelling input (int n.token)) then return 0x80000000 | u32 (i + 1)
+  }
+  0
+}
+
+fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str = {
+  let sym = bind.lookup b s input name
+  reach r s sym.owner Visit
+}
+
+fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
+  var n = p.nodes[int id]
+  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
+    n = p.nodes[int n.a]
+  }
+  (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
+}
+
+fn variable input ref parse.Input, n parse.Node -> bool = {
+  if n.kind != parse.NamedType || n.a != 0 || n.token == 0 || input.tokens[int n.token - 1].kind == lex.Full then return false
+  let word = parse.spelling input (int n.token)
+  word.len == 1 && lex.upper word[0]
+}
+
+-- A bare type variable in a result takes its type from the
+-- corresponding argument. Leave concrete result types intact.
+fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node, index int -> u32 = {
+  let member = declaration b s p input p.nodes[int call.a]
+  if member == 0 then return 0
+  let f = p.nodes[int s.definitions[int member - 1].node]
+  if f.kind != parse.Function then return 0
+  var out = f.b
+  for _ in 0..index { out = p.nodes[int out].next }
+  let ty = p.nodes[int out]
+  if !variable input ty then return out
+  let name = parse.spelling input (int ty.token)
+  var param = f.a
+  var arg = call.b
+  while param != 0 && arg != 0 {
+    let t = p.nodes[int p.nodes[int param].a]
+    if variable input t && lex.same name (parse.spelling input (int t.token)) then return arg
+    param = p.nodes[int param].next
+    arg = p.nodes[int arg].next
+  }
+  out
+}
+
+-- Concrete fields keep their declared type. If a field is a type
+-- variable, its first initializer supplies context for later literals.
+fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first u32, name str -> u32 = {
+  let fields = p.nodes[int decl.a].a
+  var field = fields
+  var init = first
+  var bound = arr 26 u32
+  while init != 0 {
+    let item = p.nodes[int init]
+    if item.kind == parse.Named then {
+      let key = parse.spelling input (int item.token)
+      field = fields
+      while field != 0 && !lex.same key (parse.spelling input (int p.nodes[int field].token)) {
+        field = p.nodes[int field].next
+      }
+    }
+    if field == 0 then return 0
+    let param = p.nodes[int field]
+    let ty = p.nodes[int param.a]
+    if variable input ty then {
+      let slot = int (parse.spelling input (int ty.token))[0] - 65
+      if bound[slot] == 0 then bound[slot] = if item.kind == parse.Named then item.a else init
+    }
+    field = param.next
+    init = item.next
+  }
+  field = fields
+  while field != 0 {
+    let param = p.nodes[int field]
+    if lex.same name (parse.spelling input (int param.token)) then {
+      let ty = p.nodes[int param.a]
+      if !variable input ty then return param.a
+      return bound[int (parse.spelling input (int ty.token))[0] - 65]
+    }
+    field = param.next
+  }
+  0
+}
+
+-- Follow the value back to its declaration, then project the selected
+-- fields and elements from the declared type in the opposite order.
+-- A generic construction infers the field from its initializer.
+fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
+  r.parameter = 0
+  r.origin = 0
+  var selectors = arr 64 u32
+  var remaining = chain.len
+  var params = u32 0
+  var actual = u32 0
+  var instance = u32 0
+  var id = start
+  var depth = 0
+  var steps = 0
+  while id != 0 && steps < 4096 {
+    steps = steps + 1
+    r.origin = u64 id << 32 | u64 instance
+    let n = p.nodes[int id]
+    let token = int n.token
+    let op = input.tokens[token].kind
+    let word = parse.spelling input token
+    match n.kind {
+      parse.Boolean => return types.Bool
+      parse.Integer | parse.Decimal => {
+        if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
+        id = n.a
+      }
+      parse.String | parse.Blob => {
+        if depth == 0 then return types.Slice
+        return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+      }
+      parse.Unary | parse.Binary => {
+        if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
+        id = if n.kind == parse.Binary && literal p input n.a && !literal p input n.b then n.b else n.a
+      }
+      parse.Call => {
+        let head = p.nodes[int n.a]
+        if head.kind == parse.Name && r.refs[int head.token] == 0 then {
+          let name = parse.spelling input (int head.token)
+          if lex.same name "Some" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
+            if depth == 0 then return types.Array
+            depth = depth - 1
+            if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+            let first = p.nodes[int n.b]
+            let count = declaration b s p input first
+            let named = count != 0 && p.nodes[int s.definitions[int count - 1].node].kind == parse.Constant
+            id = if first.next != 0 && (first.kind == parse.Integer || named) then first.next else n.b
+          } else return types.scalar name
+        } else id = result b s p input n 0
+      }
+      parse.For | parse.Index | parse.Field => {
+        if n.kind == parse.Index && p.nodes[int n.b].kind == parse.Range then {
+          if depth == 0 then return types.Slice
+          id = n.a
+          continue
+        }
+        if n.kind == parse.Field && r.refs[token] != 0 then {
+          let member = declaration b s p input n
+          if member == 0 then return types.Invalid
+          id = s.definitions[int member - 1].node
+        } else {
+          if depth == selectors.len then return types.Invalid
+          selectors[depth] = id
+          depth = depth + 1
+          id = n.a
+        }
+      }
+      parse.Construct => {
+        let member = declaration b s p input n
+        if member == 0 then return types.Invalid
+        instance = id
+        id = s.definitions[int member - 1].node
+        let decl = p.nodes[int id]
+        if decl.b != 0 && depth != 0 then {
+          depth = depth - 1
+          let name = parse.spelling input (int p.nodes[int selectors[depth]].token)
+          id = constructed p input decl n.a name
+          instance = 0
+        }
+      }
+      parse.Name | parse.NamedType => {
+        let target = r.refs[token]
+        if params != 0 && variable input n then {
+          while params != 0 && actual != 0 && !lex.same word (parse.spelling input (int p.nodes[int params].token)) {
+            params = p.nodes[int params].next
+            actual = p.nodes[int actual].next
+          }
+          id = actual
+          params = 0
+          instance = 0
+        } else if target >= 0x80000000 then {
+          id = r.refs[input.tokens.len + token]
+          let origin = p.nodes[int id]
+          if origin.kind == parse.Parameter && (origin.a == 0 || variable input p.nodes[int origin.a]) then {
+            if remaining != 0 then {
+              remaining = remaining - 1
+              id = chain[remaining].value
+              continue
+            }
+            if target <= 0x80000020 then r.parameter = target - 0x80000000
+            return types.Invalid
+          }
+        } else {
+          let member = declaration b s p input n
+          if member == 0 then return types.scalar word
+          id = s.definitions[int member - 1].node
+          if n.kind == parse.NamedType then {
+            params = p.nodes[int id].b
+            actual = n.b
+            instance = actual
+          }
+        }
+      }
+      parse.Record => {
+        if depth == 0 then return types.Invalid
+        depth = depth - 1
+        let name = parse.spelling input (int p.nodes[int selectors[depth]].token)
+        id = n.a
+        while id != 0 && !lex.same name (parse.spelling input (int p.nodes[int id].token)) {
+          id = p.nodes[int id].next
+        }
+      }
+      parse.Function => id = n.b
+      parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
+      parse.Primitive => {
+        if !lex.same word "str" then return types.scalar word
+        if depth == 0 then return types.Slice
+        return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
+      }
+      parse.Constructor | parse.Fixed => {
+        if lex.same word "ref" || lex.same word "point" || lex.same word "opt" then id = n.a else {
+          if depth == 0 then return if n.kind == parse.Fixed then types.Fixed else types.constructor word
+          depth = depth - 1
+          if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+          id = if n.kind == parse.Fixed then n.b else n.a
+        }
+      }
+      parse.If | parse.IfLet | parse.Match | parse.Arm => id = n.b
+      parse.Block => {
+        id = n.b
+        while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
+      }
+      _ => return types.Invalid
+    }
+  }
+  types.Invalid
+}
+
+fn printer kind types.Kind -> str = match kind {
+  types.Int | types.I8 | types.I16 | types.I32 => "printint"
+  types.Byte | types.U16 | types.U32 | types.U64 => "printuint"
+  types.Float | types.F32 => "printfloat"
+  types.Bool => "printbool"
+  types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View => "printbytes"
+  _ => ""
+}
+
+-- Two projections can arrive through different helpers. Identify
+-- the selected value by the terminal syntax node and its type arguments.
+-- Scalars of a given kind always select the same printer.
+fn origin r ref Scope, kind types.Kind -> u64 = {
+  if kind != types.Invalid && byte kind <= byte types.Cell then return u64 (byte kind)
+  r.origin
+}
+
+-- Later literals take their context from the first binding of T.
+fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, call parse.Node = {
+  let member = declaration b s p input p.nodes[int call.a]
+  if member == 0 then return
+  let f = p.nodes[int s.definitions[int member - 1].node]
+  if f.kind != parse.Function then return
+  let first = u32 args.len
+  var param = f.a
+  var arg = call.b
+  var bound = arr 26 u32
+  var empty = buffer Cursor
+  var position = u32 1
+  while param != 0 && arg != 0 && position <= 32 {
+    let ty = p.nodes[int p.nodes[int param].a]
+    if ty.kind == parse.Missing || variable input ty then {
+      var value = arg
+      if ty.kind != parse.Missing then {
+        let index = int (parse.spelling input (int ty.token))[0] - 65
+        if bound[index] == 0 then bound[index] = arg
+        value = bound[index]
+      }
+      let _ = value_kind r b s p input value empty[0..0]
+      push args bind.Argument { member, position, value, r.parameter }
+    }
+    position = position + 1
+    param = p.nodes[int param].next
+    arg = p.nodes[int arg].next
+  }
+  push sites bind.Call { member - 1, u32 r.used, first, u32 args.len, 0 }
+}
+
+fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindings, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32 = {
+  var empty = buffer Cursor
+  var id = first
+  while id != 0 {
+    let n = p.nodes[int id]
+    if n.kind != parse.String then {
+      let target = declaration b s p input n
+      if n.kind != parse.Name || target == 0 then break
+      let decl = p.nodes[int s.definitions[int target - 1].node]
+      if decl.kind != parse.Constant || p.nodes[int decl.b].kind != parse.String then break
+    }
+    id = n.next
+  }
+  if first != 0 && id == 0 then return
+  id = first
+  while id != 0 {
+    let name = printer (value_kind r b s p input id empty[0..0])
+    if name.len != 0 then {
+      let target = (bind.lookup b s input name).owner
+      reach r s target Head
+      if target != 0 && r.operand == Visit then push sites bind.Call { target = target - 1, after = u32 r.used }
+    } else if r.operand == Visit && r.parameter != 0 then {
+      if r.used > 0 then push sites bind.Call { expression = id, target = r.parameter, after = u32 r.used }
+      push args bind.Argument { value = id, source = r.parameter }
+    }
+    id = p.nodes[int id].next
+  }
+  let flush = (bind.lookup b s input "printflush").owner
+  reach r s flush Head
+  if flush != 0 && r.operand == Visit then push sites bind.Call { target = flush - 1, after = u32 r.used }
+}
+
+-- These spellings have no declaration in a frozen closure. The
+-- checker decides whether they are legal in this particular position.
+fn intrinsic word str -> bool = {
+  if parse.primitive word || parse.constructor word then return true
+  if word.len == 1 && lex.upper word[0] then return true
+  if lex.same word "Some" || lex.same word "None" then return true
+  if bind.declarable word || lex.same word "drop" || lex.same word "load" then return true
+  if lex.same word "lend" || lex.same word "clone" || lex.same word "channel" || lex.same word "print" || lex.same word "push" || lex.same word "trim" then return true
+  if lex.same word "newobj" || lex.same word "openobj" || lex.same word "moveobj" || lex.same word "objref" || lex.same word "commit" || lex.same word "erasebytes" || lex.same word "decode" then return true
+  lex.same word "bedrock" || lex.same word "binary" || lex.same word "sourceof"
+}
+
+-- A new definition can take a previously bare builtin's name. The
+-- stored form would then have an @ and an edge. A lower-case constant
+-- is a unit, visible only after a number.
+fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str, field bool -> u32 = {
+  if word.len > 64 then return 0
+  let ns = s.spaces[s.definitions[int r.current - 1].ns]
+  var name = arr 584 byte
+  var end = ns.end - ns.start
+  let current = p.nodes[int s.definitions[int r.current - 1].node]
+  if current.kind == parse.Function && current.c == 0 then end = 0
+  for i in 0..end { name[i] = input.source[ns.start + i] }
+  loop {
+    for i in 0..word.len { name[end + i] = word[i] }
+    let sym = bind.lookup b s input name[0..end + word.len]
+    if sym.owner != 0 then {
+      let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
+      if decl.kind == parse.Function && decl.c == 0 && end == 0 then return 0
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" then return sym.token + 1
+    }
+    if field then {
+      for child in s.spaces {
+        if child.end - child.start == end + word.len + 1 && lex.same input.source[child.start..child.end - 1] name[0..end + word.len] then return 0xffffffff
+      }
+    }
+    if end == 0 then return 0
+    end = end - 1
+    while end > 0 && name[end - 1] != 46 { end = end - 1 }
+  }
+  0
+}
+
+-- Stored references are absolute. The parser represents the initial
+-- lower-case part of @a.b.value.field as a chain of field selections.
+-- Stop at the declaration so the remaining selectors stay fields.
+-- Keep the initializer at the use. Its scope slot can be reused
+-- as soon as the enclosing block has ended.
+fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
+  let qualifier = if n.kind == parse.Construct then n.b else n.a
+  var start = int n.token
+  if qualifier != 0 then start = int p.nodes[int qualifier].token
+  if start != 0 && input.tokens[start - 1].kind == lex.Full then {
+    var i = int n.token
+    let offset = int input.tokens[start].offset
+    loop {
+      let t = input.tokens[i]
+      let stop = int t.offset + int t.length
+      if stop - offset > 584 then return "source reference too long"
+      let sym = bind.lookup b s input input.source[offset..stop]
+      if sym.owner != 0 then {
+        let d = s.definitions[int sym.owner - 1]
+        let decl = p.nodes[int d.node]
+        if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then return "unresolved absolute reference"
+        reach r s sym.owner op
+        r.refs[i] = sym.token + 1
+        return ""
+      }
+      if qualifier != 0 || input.tokens[i + 1].kind != lex.Dot then return "unresolved absolute reference"
+      i = i + 2
+    }
+  }
+  let word = parse.spelling input (int n.token)
+  if qualifier != 0 then return "relative source qualification"
+  let target = if n.kind == parse.NamedType || !lex.upper word[0] then local r p input word else u32 0
+  r.refs[int n.token] = target
+  if target != 0 then {
+    r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
+    return ""
+  }
+  if !intrinsic word then return "unresolved source name"
+  if visible r b s p input word field != 0 then return "expected an absolute source reference"
+  if lex.same word "print" then {
+    implicit r b s input "printbytes"
+    implicit r b s input "printint"
+    implicit r b s input "printuint"
+    implicit r b s input "printfloat"
+    implicit r b s input "printbool"
+    implicit r b s input "printflush"
+  }
+  if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
+  ""
+}
+
+-- A sourceof operand may name an unchecked draft. A nonconstant
+-- count before a type is still a value, and the type still follows.
+fn miscount p ref parse.Parser, input ref parse.Input, n parse.Node -> bool = {
+  if n.kind != parse.Name || n.a != 0 || n.next == 0 || input.tokens[int n.token].kind != lex.Lower || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then return false
+  let word = parse.spelling input (int n.token)
+  if parse.primitive word || parse.constructor word then return false
+  let next = p.nodes[int n.next]
+  if next.kind != parse.Name then return false
+  if input.tokens[int next.token].kind == lex.Upper then return true
+  if next.a != 0 || next.token > 0 && input.tokens[int next.token - 1].kind == lex.Full then return false
+  let after = parse.spelling input (int next.token)
+  parse.primitive after || parse.constructor after
+}
+
+-- A type written as a call argument has no delimiter. Consume just
+-- its type words so "load int cap int" still reads the last two
+-- operands as values, even if both parameters have type-word names.
+fn type_run r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first u32, counted bool -> u32 = {
+  var id = first
+  var count = counted
+  while id != 0 {
+    let n = p.nodes[int id]
+    if count && (n.kind == parse.Integer || miscount p input n) then {
+      push_task r Visit id
+      count = false
+      id = n.next
+      continue
+    }
+    if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Name then {
+      push_task r TypeArg id
+      return n.next
+    }
+    if n.kind != parse.Name then return id
+    let word = parse.spelling input (int n.token)
+    let start = if n.a == 0 then int n.token else int p.nodes[int n.a].token
+    if start > 0 && input.tokens[start - 1].kind == lex.Full then {
+      push_task r Visit id
+      if !count then return n.next
+      let t = input.tokens[int n.token]
+      let sym = bind.lookup b s input input.source[int input.tokens[start].offset..int t.offset + int t.length]
+      if sym.owner == 0 || p.nodes[int s.definitions[int sym.owner - 1].node].kind != parse.Constant then return n.next
+      count = false
+      id = n.next
+      continue
+    }
+    if n.a != 0 || !parse.constructor word || visible r b s p input word false != 0 then {
+      push_task r TypeWord id
+      return n.next
+    }
+    push_task r TypeWord id
+    id = n.next
+    count = lex.same word "arr" || lex.same word "buffer"
+    if lex.same word "cap" && id != 0 then {
+      let k = p.nodes[int id]
+      if k.kind != parse.Name then return id
+      push_task r Kind id
+      if !lex.same (parse.spelling input (int k.token)) "prog" then return k.next
+      id = k.next
+    }
+  }
+  0
+}
+
+-- Full names in signatures can be read before visiting the callee.
+fn declaration b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, node parse.Node -> u32 = {
+  var base = node
+  while base.kind == parse.Field { base = p.nodes[int base.a] }
+  if base.kind != parse.Name && base.kind != parse.NamedType && base.kind != parse.Construct then return 0
+  let qualifier = if base.kind == parse.Construct then base.b else base.a
+  let start = if qualifier == 0 then base.token else p.nodes[int qualifier].token
+  if start == 0 || input.tokens[int start - 1].kind != lex.Full then return 0
+  let last = input.tokens[int node.token]
+  let name = input.source[int input.tokens[int start].offset..int last.offset + int last.length]
+  let sym = bind.lookup b s input name
+  sym.owner
+}
+
+-- A value construction in argument position always includes its
+-- nominal type in stored text. Empty braces or a single assignment
+-- parse as a block until the callee's parameter disambiguates them.
+fn missing_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> bool = {
+  var id = first
+  let owner = declaration b s p input head
+  if owner == 0 then return false
+  let callee = p.nodes[int s.definitions[int owner - 1].node]
+  if callee.kind != parse.Function then return false
+  var param = callee.a
+  while id != 0 && param != 0 {
+    let arg = p.nodes[int id]
+    var bare = arg.kind == parse.Construct && arg.flags != 0
+    if arg.kind == parse.Block && arg.a == 0 && arg.c == 0 then {
+      let stmt = p.nodes[int arg.b]
+      bare = arg.b == 0
+      if stmt.next == 0 && stmt.kind == parse.Assign then {
+        let lhs = p.nodes[int stmt.a]
+        bare = lhs.kind == parse.Name && lhs.a == 0 && input.tokens[int lhs.token].kind == lex.Lower && (lhs.token == 0 || input.tokens[int lhs.token - 1].kind != lex.Full)
+      }
+    }
+    if bare then {
+      var ty = p.nodes[int p.nodes[int param].a]
+      for i in 0..s.definitions.len {
+        if ty.kind != parse.NamedType then break
+        let type_id = declaration b s p input ty
+        if type_id == 0 then break
+        let target = p.nodes[int s.definitions[int type_id - 1].node]
+        if target.kind != parse.Type then break
+        ty = p.nodes[int target.a]
+        if ty.kind == parse.FunctionType then break
+        if ty.kind != parse.NamedType || i + 1 == s.definitions.len then return true
+      }
+    }
+    id = arg.next
+    param = p.nodes[int param].next
+  }
+  false
+}
+
+-- Type operands are scanned left to right. Restore that order on
+-- the work stack before checking the remaining value arguments.
+fn ordered r ref Scope, start int = {
+  var lo = start
+  var hi = r.top - 1
+  while lo < hi {
+    let tmp = r.work[lo]
+    r.work[lo] = r.work[hi]
+    r.work[hi] = tmp
+    lo = lo + 1
+    hi = hi - 1
+  }
+}
+
+fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
+  if first == 0 then return 0
+  let tok = int head.token
+  if head.kind == parse.Name && r.refs[tok] == 0 then {
+    let name = parse.spelling input tok
+    let count = lex.same name "arr" || lex.same name "buffer"
+    if count || lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && p.nodes[int first].next != 0 then return type_run r b s p input first count
+  }
+  if head.kind == parse.Field then {
+    let id = declaration b s p input head
+    if id == 0 then return first
+    let d = s.definitions[int id - 1]
+    let decl = p.nodes[int d.node]
+    if decl.kind != parse.Function || decl.c != 0 then return first
+    let name = input.source[d.name..d.end]
+    if lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load" then return type_run r b s p input first false
+  }
+  first
+}
+
+-- Use a work stack so prefix chains and long statement lists have
+-- no effect on the host or guest call stack. A restore task closes
+-- exactly the bindings introduced inside one lexical scope.
+-- A local in type position hides a declaration during reach. The
+-- type word clears that local binding without adding a global edge.
+fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  while r.top != 0 {
+    r.top = r.top - 1
+    let task = r.work[r.top]
+    let id = task.id
+    if task.op == RestoreOperand then {
+      r.operand = if id == 0 then Visit else ProgramOperand
+      continue
+    }
+    if task.op == Restore then {
+      r.count = int id
+      continue
+    }
+    let n = p.nodes[int id]
+    match task.op {
+      List | Arguments | Params | Locals | Blocks | Values => {
+        push_task r task.op n.next
+        if task.op == Blocks then {
+          if n.kind == parse.Block then push_task r Callback id
+          continue
+        }
+        if task.op == Arguments && n.kind == parse.Block then continue
+        if task.op == Values && n.kind == parse.Block then {
+          push_task r Callback id
+          continue
+        }
+        if task.op == Locals then push_task r Local id else {
+          if task.op == Params then {
+            let ty = p.nodes[int n.a]
+            var block = ty.kind == parse.FunctionType
+            if ty.kind == parse.NamedType then {
+              let owner = declaration b s p input ty
+              if owner != 0 then {
+                let def = p.nodes[int s.definitions[int owner - 1].node]
+                block = def.kind == parse.Type && p.nodes[int def.a].kind == parse.FunctionType
+              }
+            }
+            if n.a == 0 || block then s.definitions[int r.current - 1].deferred = true
+            push_task r Local id
+          }
+          push_task r Visit id
+        }
+        continue
+      }
+      Kind => {
+        if n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then return "qualified capability kind"
+        continue
+      }
+      TypeWord => {
+        let word = parse.spelling input (int n.token)
+        if n.kind == parse.Name && n.a == 0 && (n.token == 0 || input.tokens[int n.token - 1].kind != lex.Full) && input.tokens[int n.token].kind == lex.Lower && local r p input word != 0 then {
+          r.refs[int n.token] = visible r b s p input word false
+        } else push_task r Visit id
+        continue
+      }
+      TypeArgs => {
+        push_task r TypeArgs n.next
+        push_task r TypeArg id
+        continue
+      }
+      TypeArg => {
+        if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Name then {
+          let head = p.nodes[int n.a]
+          let start = r.top
+          push_task r TypeWord n.a
+          if head.kind == parse.Name && head.a == 0 && (head.token == 0 || input.tokens[int head.token - 1].kind != lex.Full) && input.tokens[int head.token].kind == lex.Lower && visible r b s p input (parse.spelling input (int head.token)) false == 0 then {
+            let word = parse.spelling input (int head.token)
+            if lex.same word "cap" && n.b != 0 && p.nodes[int n.b].kind == parse.Name then {
+              push_task r Kind n.b
+              let k = p.nodes[int n.b]
+              var rest = k.next
+              if lex.same (parse.spelling input (int k.token)) "prog" then rest = type_run r b s p input rest false
+              push_task r List rest
+            } else {
+              let rest = type_run r b s p input n.b (lex.same word "arr" || lex.same word "buffer")
+              push_task r List rest
+            }
+            ordered r start
+          } else push_task r TypeArgs n.b
+        } else push_task r TypeWord id
+        continue
+      }
+      Actuals => {
+        actuals r b args sites s p input n
+        continue
+      }
+      Print => {
+        select_printers r args b sites s p input n.b
+        continue
+      }
+      BindValue => {
+        var name = n.a
+        let value = p.nodes[int n.b]
+        var item = value.a
+        var index = 0
+        while name != 0 {
+          if r.count == r.locals.len then return "too many visible bindings"
+          r.locals[r.count] = name
+          r.values[r.count] = if index == 0 && p.nodes[int name].next == 0 then n.b else if value.kind == parse.Multi then item else if value.kind == parse.Call then result b s p input value index else 0
+          r.count = r.count + 1
+          index = index + 1
+          name = p.nodes[int name].next
+          if value.kind == parse.Multi then item = p.nodes[int item].next
+        }
+        continue
+      }
+      Local => {
+        if r.count == r.locals.len then return "too many visible bindings"
+        r.locals[r.count] = id
+        r.values[r.count] = if n.kind == parse.For || n.kind == parse.Parameter then id else if n.kind == parse.IfLet then n.a else 0
+        r.count = r.count + 1
+        continue
+      }
+      _ => { }
+    }
+    let mark = u32 r.count
+    match n.kind {
+      parse.Function => {
+        push_task r Visit n.c
+        push_task r List n.b
+        push_task r Params n.a
+      }
+      parse.Type => {
+        push_task r Visit n.a
+        push_task r Locals n.b
+      }
+      parse.Global | parse.Constant => {
+        push_task r Visit n.b
+        push_task r Visit n.a
+      }
+      parse.Name | parse.NamedType | parse.Construct => {
+        if n.kind != parse.Construct || n.flags == 0 then {
+          let issue = reference r b s p input n task.op false
+          if issue.len != 0 then return issue
+        }
+        if n.kind == parse.NamedType then {
+          if r.refs[int n.token] == 0 then s.definitions[int r.current - 1].deferred = true
+          push_task r List n.b
+        }
+        if n.kind == parse.Construct then push_task r List n.a
+      }
+      parse.Call => {
+        if n.flags == 1 then {
+          let owner = declaration b s p input p.nodes[int n.b]
+          let target = if owner == 0 then u32 0 else s.definitions[int owner - 1].node
+          let decl = p.nodes[int target]
+          let named = decl.kind == parse.Function && decl.c != 0
+          push_task r (if named then ProgramOperand else Visit) n.b
+        } else {
+          let head = p.nodes[int n.a]
+          if r.operand == Visit then push_task r Actuals id
+          if head.kind == parse.Name then {
+            let issue = reference r b s p input head Head false
+            if issue.len != 0 then return issue
+            if r.refs[int head.token] == 0 && lex.same (parse.spelling input (int head.token)) "print" then push_task r Print id
+            if r.refs[int head.token] == 0 && n.b != 0 then {
+              let word = parse.spelling input (int head.token)
+              let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
+              let operand = p.nodes[int n.b]
+              if op != Visit && operand.next == 0 && (operand.kind == parse.Name || operand.kind == parse.Field) then {
+                push_task r op n.b
+                continue
+              }
+              if (op == SourceOperand || op == ProgramOperand) && r.operand != SourceOperand then {
+                push_task r RestoreOperand (if r.operand == Visit then 0 else 1)
+                r.operand = op
+              }
+            }
+          }
+          if missing_type b s p input head n.b then return "expected an explicit construction type"
+          let start = r.top
+          let first = arguments r b s p input head n.b
+          let callee = declaration b s p input head
+          if callee != 0 && p.nodes[int s.definitions[int callee - 1].node].c != 0 then {
+            push_task r Arguments first
+            push_task r Blocks first
+          } else push_task r Values first
+          ordered r start
+          if head.kind != parse.Name then push_task r Head n.a
+        }
+      }
+      parse.Block => {
+        push_task r Restore mark
+        push_task r List n.b
+        if n.a == 0 && task.op == Callback then push_task r Local id else push_task r Locals n.a
+      }
+      parse.Let => {
+        push_task r BindValue id
+        push_task r Visit n.b
+      }
+      parse.If | parse.IfLet => {
+        push_task r Visit n.c
+        push_task r Restore mark
+        push_task r Visit n.b
+        if n.kind == parse.IfLet then push_task r Local id
+        push_task r Visit n.a
+      }
+      parse.Match => {
+        push_task r List n.b
+        push_task r Visit n.a
+      }
+      parse.Arm => {
+        push_task r Restore mark
+        push_task r Visit n.b
+        push_task r Locals n.a
+        push_task r List n.c
+      }
+      parse.Case => {
+        push_task r Restore mark
+        push_task r Visit n.c
+        push_task r Locals n.d
+        push_task r Visit n.b
+        push_task r Visit n.a
+      }
+      parse.Loop | parse.While | parse.For => {
+        push_task r Restore mark
+        push_task r Visit n.b
+        if n.kind == parse.For then push_task r Local id
+        push_task r Visit n.a
+      }
+      parse.Assembly => push_task r List n.b
+      parse.FunctionType => {
+        push_task r List n.b
+        push_task r List n.a
+      }
+      parse.Record | parse.Enumeration | parse.Variant | parse.Multi | parse.Await | parse.Select => push_task r List n.a
+      parse.Index | parse.Range | parse.Binary | parse.Assign | parse.At | parse.Fixed => {
+        push_task r Visit n.b
+        push_task r Visit n.a
+      }
+      parse.Constructor => {
+        if lex.same (parse.spelling input (int n.token)) "cap" && p.nodes[int n.a].kind == parse.NamedType then push_task r Kind n.a else push_task r Visit n.a
+      }
+      parse.Integer | parse.Decimal => {
+        if n.a != 0 then {
+          let unit = p.nodes[int n.a]
+          let start = if unit.a == 0 then unit.token else p.nodes[int unit.a].token
+          if start == 0 || input.tokens[int start - 1].kind != lex.Full then return "expected an absolute unit name"
+          push_task r Visit n.a
+        }
+      }
+      parse.Field => {
+        let base = p.nodes[int n.a]
+        if base.kind == parse.Name then {
+          let issue = reference r b s p input base task.op true
+          if issue.len != 0 then return issue
+        } else push_task r task.op n.a
+      }
+      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Return | parse.Assert | parse.Panic => push_task r Visit n.a
+      _ => { }
+    }
+  }
+  ""
+}
+
+fn check r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    r.count = 0
+    r.current = u32 (i + 1)
+    r.reached = 0
+    r.used = 0
+    s.definitions[i].first_call = u32 sites.len
+    s.definitions[i].first_arg = u32 args.len
+    push_task r Visit d.node
+    let issue = walk r b args sites s p input
+    if issue.len != 0 then return issue
+    s.definitions[i].end_call = u32 sites.len
+    s.definitions[i].end_arg = u32 args.len
+    if r.reached != d.count then return "wrong source edge count"
+    for j in 0..d.count {
+      let target = int b.edges[int d.edge + j].target
+      if s.definitions[target].mark != r.current then return "wrong source binding"
+      let position = if s.definitions[target].roles == 0 then r.used else int s.definitions[target].position
+      if s.definitions[target].roles == 0 then r.used = r.used + 1
+      b.edges[int d.edge + position].written = u16 j
+      b.edges[int d.edge + j].roles = s.definitions[target].roles
+    }
+  }
+  ""
+}

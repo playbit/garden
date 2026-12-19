@@ -400,7 +400,8 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.kind == Outline then {
     let ri = resourceof k r.resource
     if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
-    if r.rowfirst >= load u32 metadata[ri][0..8192] 0 - 1 then return BadSource
+    let first = load u32 metadata[ri][0..8192] 0
+    if r.rowfirst >= (if first == 0 then u32 1 else first - 1) then return BadSource
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
@@ -883,8 +884,8 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
       metadata[i][gid / 8] = metadata[i][gid / 8] | byte 1 << byte (gid % 8)
     }
   } else if r.kind == u32 OutlineResource then {
-    let bytes = int (load u32 o 0) * 4
-    blit metadata[i][0..bytes] o[0..bytes]
+    let first = outline.firstword o[0..int r.size]
+    if first == 0 then store metadata[i] 0 (u32 0) else blit metadata[i][0..first * 4] o[0..first * 4]
   }
   resources[i] = Res { used = true, r = r, face = face, serial = resourceserial }
   resources[i].sent[k] = true

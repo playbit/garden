@@ -188,17 +188,24 @@ fn prepare path ref Path, words view byte, first int -> opt Prepared = {
   Some Prepared { b, first, first + end }
 }
 
--- Absolute word offsets delimit independently addressed shapes. The first
--- offset is also the directory length. No unused words between shapes.
+-- A singleton starts with a band header (at least 19 << 9), with
+-- its first word implicitly at zero. Two or more drawings start with
+-- absolute offsets. The first offset is also the directory length.
+fn firstword data str -> int = {
+  let prefix = load u32 data 0
+  if prefix >> 9 >= 19 then 0 else int prefix
+}
+
 fn validcollection data str -> bool = {
   if data.len < WIDTH * 4 || data.len > COLLECTION_ROWS * WIDTH * 4 || data.len % (WIDTH * 4) != 0 then return false
   let words = data.len / 4
-  let directory = int (load u32 data 0)
-  if directory < 2 || directory > MAX_SHAPES + 1 || directory > words then return false
+  let directory = firstword data
+  if directory == 0 then return valid data
+  if directory < 3 || directory > MAX_SHAPES + 1 || directory > words then return false
   var first = directory
   for i in 1..directory {
     let end = int (load u32 data (i * 4))
-    if end <= first || end > words || !valid data[first * 4..end * 4] then return false
+    if end <= first || end > words || !bands data[first * 4..end * 4] false then return false
     first = end
   }
   if words - first >= WIDTH then return false
@@ -206,9 +213,12 @@ fn validcollection data str -> bool = {
   true
 }
 
--- Exactly the words of one prepared shape, without row padding.
-fn valid data str -> bool = {
-  if data.len < 19 * 4 || data.len > MAX_WORDS * 4 || data.len % 4 != 0 then return false
+-- An individual drawing occupies whole rows. Within an explicit
+-- directory each slice contains exactly the words prepare wrote.
+fn valid data str -> bool = data.len % (WIDTH * 4) == 0 && bands data true
+
+fn bands data str, padded bool -> bool = {
+  if data.len < 19 * 4 || data.len > MAX_ROWS_BYTES then return false
   let words = data.len / 4
   let curvesend = int (load u32 data 0 >> 9)
   if curvesend < 19 || curvesend > 16 + 3 * CURVES || (curvesend - 16) % 3 != 0 then return false
@@ -233,5 +243,5 @@ fn valid data str -> bool = {
     if curves > (curvesend - 16) / 3 then return false
     next = next + n
   }
-  next == words
+  if padded then (next + WIDTH - 1) / WIDTH * WIDTH == words else next == words
 }

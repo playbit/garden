@@ -5,7 +5,7 @@ fn main = {
   while pos < DATA.len {
     let p = prepare (ref pos) scratch
     let size = p.end * 4
-    assert std.outline.valid scratch[0..size]
+    assert std.outline.valid scratch[0..(size + 1023) / 1024 * 1024]
     var header = arr 20 byte
     store header 0 (u32 size)
     store header 4 p.bounds

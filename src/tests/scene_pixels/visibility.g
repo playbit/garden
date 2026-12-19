@@ -3,7 +3,7 @@ fn square peers ref std.scene.host.PeerCaps, k int, pair bool -> arr 32 byte = {
   use std.outline std.scene
   let mem = try memcreate 4096
   let bytes = try map mem
-  var first = 2
+  var first = 0
   if pair then {
     var triangle = outline.Path { }
     assert outline.move triangle outline.Point { 0, 0 }
@@ -12,9 +12,9 @@ fn square peers ref std.scene.host.PeerCaps, k int, pair bool -> arr 32 byte = {
     assert outline.close triangle
     let lead = try outline.prepare triangle bytes 3
     first = lead.end
+    store bytes 0 (u32 3)
+    store bytes 4 (u32 first)
   }
-  store bytes 0 (u32 (if pair then 3 else 2))
-  store bytes 4 (u32 first)
   var path = outline.Path { }
   assert outline.move path outline.Point { 0, 0 }
   assert outline.line path outline.Point { 4, 0 }
@@ -22,7 +22,7 @@ fn square peers ref std.scene.host.PeerCaps, k int, pair bool -> arr 32 byte = {
   assert outline.line path outline.Point { 0, 4 }
   assert outline.close path
   let made = try outline.prepare path bytes[0..1024] first
-  store bytes (if pair then 8 else 4) (u32 made.end)
+  if pair then store bytes 8 (u32 made.end)
   assert made.end <= outline.WIDTH
   let hash = sha256 bytes[0..1024]
   let resource = scene.store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = 1, format = scene.FORMAT_RGBA8, size = 1024, hash = hash }
@@ -118,6 +118,8 @@ fn lifetime g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.pain
   assert sdr.capture g target actual[0..BYTES]
   same 67
   n.resource = single
+  n.rowfirst = 1
+  assert store.put 0 n "" 0 scene.NoReason == scene.BadSource
   n.rowfirst = 0
   put n ""
   place 68 1

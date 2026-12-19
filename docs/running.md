@@ -1460,13 +1460,33 @@ Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
 Both builds of the reader check object hashes against the supplied root
 and locate the canonical texts, names and direct references. Parse each
 member as one definition with its own token boundary, comparing the
-result with the C parser. Checking each binding still needs resolution.
+result with the C parser. For N8.2 compare the text and source hashes
+of every member, including selectors for recursive groups. Check that
+the supplied edges name those exact revisions and each group is strongly
+connected. Resolve names independently in G and compare every global
+and local binding by member and byte offset with the C graph reader.
+Reject missing and extra edges, including a different set of the same
+size. Add `--programs` to check all Garden entry points from the native
+suite, freezing each closure once for both builds. For N8.3 also
+compare the structural boot hash, executable members, named programs,
+binary pins and sorted asset slots with the host for each program.
+A helper can name a child without incorporating its body or assets.
+Check both a direct call of the same child and a source-only reference.
+Include concrete generic records, channel and Program cycles up to
+256 hash nodes, explicit tags and nested Program capabilities.
+Exercise folded array and buffer counts, shared constant expressions,
+overflow, division by zero, invalid shifts and cycles in constants.
+Compare the schema digest of each executable persistent root with
+`lang/shape.c`. Cover recursive links, variant tags, shared types,
+field and type renames and the stored schema limits.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
 `lang/test` and `tests/compiler`. Skip `.binary.g` digest files. Follow
 tree edges and token positions and compare the first diagnostic and site
-on malformed text and at the nesting and file limits.
+on malformed text and at the nesting and file limits. Compare the canonical
+text byte for byte and reparse changed renderings. The frozen reader
+separately checks that each definition reproduces its stored bytes.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
@@ -1540,7 +1560,9 @@ It runs the private pen beside the open drawing, draws in the trial,
 discards it and compares the original pixels. In a second trial it draws
 on both pages and moves the branch again. It cancels one review, adopts
 the tested pen, then reopens through an alias and compares every pixel
-with the latest original. Use a normal boot with
+with the latest original. It sets the tested pen as the default, restarts,
+creates a drawing, reverts to Original and reopens the new drawing to
+verify its saved revision. Use a normal boot with
 the build port for trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
@@ -1575,6 +1597,16 @@ and trying an edit need local preparation, even when a cache hit avoids
 compilation. **Keep as Copy** saves the new drawing and its program
 choice. **Keep Offline** also needs access to all the program's assets,
 including the fonts.
+
+**Make the tested pen the default**
+
+From the private trial choose **Drawing → Programs and Defaults...**, or
+visit **Programs → Sketch** after closing the trial. Select **Pen width**
+and choose **Make Default for New Drawings...**. Check its hash and confirm.
+Create a drawing and check that the pen uses radius 5. The original still
+uses radius 3. Choose **Revert Default...** beside Original and create
+another drawing. It uses radius 3. Reopen the first new drawing and
+check that its pen is still radius 5.
 
 Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.

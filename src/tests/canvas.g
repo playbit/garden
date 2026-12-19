@@ -84,7 +84,7 @@ fn magnifier g ref std.wgpu.Gpu = {
   let prepared = try outline.prepare path bytes 0
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
-  assert outline.valid bytes[0..prepared.end * 4]
+  assert outline.valid bytes[0..size]
   let resource = paint.picture g (u32 outline.WIDTH) (u32 rows) wgpu.FORMAT_RGBA8UNORM bytes[0..size]
   var duplicate = path
   for c in path.curves { push duplicate.curves c }
@@ -330,8 +330,8 @@ fn bows g ref std.wgpu.Gpu, view std.wgpu.TextureView = {
       assert outline.close p
       var data = arr 1024 byte
       let prepared = try outline.prepare p data 0
-      assert prepared.bounds.w == 5 && outline.valid data[0..prepared.end * 4]
-      if row == 0 && col == 0 then markformat data[0..prepared.end * 4]
+      assert prepared.bounds.w == 5 && outline.valid data
+      if row == 0 && col == 0 then markformat data
       let i = 2 * row + col
       shapes[i] = paint.picture g 256 1 wgpu.FORMAT_RGBA8UNORM data
       paint.contour clip (f32 (5 * col)) (f32 (5 * row)) outline.Bounds { 0, 0, 5, 5 } 0x3C003C003C003C00 shapes[i].group 0 0

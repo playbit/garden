@@ -43,13 +43,13 @@ fn check data str, tx wchan arr byte = {
 
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
-fn packed_source input str, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler.snapshot
+fn packed_source input str, program bool, tx wchan arr byte = {
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.snapshot sys.compiler.reach
   var s = snapshot.create ()
   let data = input[32..input.len]
   var why = snapshot.read s data input[0..32]
   var header = arr 4 byte
-  var u = sys.compiler.lex.Unit { }
+  var u = compiler.lex.Unit { }
   var parser = parse.Parser { }
   if why.len == 0 then why = snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
@@ -58,15 +58,57 @@ fn packed_source input str, tx wchan arr byte = {
     sendbytes (clone tx) message[0..message.len]
     return
   }
-  store header 0 (u32 why.len)
-  try send tx (copy header[0..4])
   if why.len > 0 then {
-    try send tx (copy why)
+    sendbytes (clone tx) why
     return
   }
-  let spans = 12 + 36 * s.definitions.len
-  let base = spans + 12 * u.tokens.len
-  let size = base + 28 * parser.nodes.len
+  var count = s.definitions.len
+  for n in parser.nodes { if n.kind == parse.Variant then count = count + 1 }
+  if count > 65535 then {
+    sendbytes (clone tx) "too many definitions"
+    return
+  }
+  var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var bindings = bind.create count
+  var issue = bind.read bindings s source parser
+  var args = buffer bind.Argument
+  var sites = buffer bind.Call
+  var scope = compiler.resolve.create u.tokens.len
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings args sites s parser source
+  if issue.len != 0 then {
+    sendbytes (clone tx) issue
+    return
+  }
+  var boot = arr 32 byte
+  var manifest = reach.Manifest { }
+  var roots = buffer compiler.shape.Root
+  if program then {
+    let order = reach.mark s bindings parser scope source args[0..args.len]
+    var types = compiler.types.create s.definitions.len
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
+    let error = reach.read manifest tree
+    if error.len != 0 then {
+      sendbytes (clone tx) error
+      return
+    }
+    compiler.fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+    var fields = buffer u32
+    if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
+    if types.error.len == 0 then compiler.shape.collect types tree fields roots
+    if types.error.len != 0 then {
+      sendbytes (clone tx) types.error[0..types.error.len]
+      return
+    }
+  }
+  try send tx (copy header[0..4])
+  let links = 12 + 100 * s.definitions.len
+  let spans = links + 4 * bindings.edges.len
+  let base = spans + 16 * u.tokens.len
+  let roles = base + 28 * parser.nodes.len
+  let assets = roles + s.definitions.len
+  let pins = assets + manifest.assets.len * 32
+  let schemas = pins + manifest.pins.len * 32
+  let size = schemas + roots.len * 36 + 44
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
@@ -74,7 +116,8 @@ fn packed_source input str, tx wchan arr byte = {
   store out 8 (u32 s.definitions.len)
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
-    let p = 12 + i * 36
+    out[roles + i] = d.roles
+    let p = 12 + i * 100
     store out p (u32 s.objects[d.group].start)
     store out (p + 4) (u32 d.index)
     store out (p + 8) (u32 d.name)
@@ -84,15 +127,35 @@ fn packed_source input str, tx wchan arr byte = {
     store out (p + 24) (u32 d.first)
     store out (p + 28) (u32 d.count)
     store out (p + 32) d.node
+    let text = s.objects[d.text]
+    for j in 0..32 {
+      out[p + 36 + j] = text.hash[j]
+      out[p + 68 + j] = d.hash[j]
+    }
   }
+  for i in 0..bindings.edges.len { store out (links + 4 * i) bindings.edges[i].target }
   for i in 0..u.tokens.len {
     let t = u.tokens[i]
-    let j = spans + 12 * i
+    let j = spans + 16 * i
     store out j t.offset
     store out (j + 4) t.length
     store out (j + 8) (u32 (byte t.kind))
+    store out (j + 12) scope.refs[i]
   }
   nodes parser out base
+  for i in 0..manifest.assets.len {
+    for j in 0..32 { out[assets + i * 32 + j] = manifest.assets[i][j] }
+  }
+  for i in 0..manifest.pins.len { for j in 0..32 { out[pins + i * 32 + j] = manifest.pins[i][j] } }
+  for i in 0..roots.len {
+    let p = schemas + 36 * i
+    store out p roots[i].member
+    for j in 0..32 { out[p + 4 + j] = roots[i].digest[j] }
+  }
+  store out (size - 44) (u32 roots.len)
+  store out (size - 40) (u32 manifest.assets.len)
+  store out (size - 36) (u32 manifest.pins.len)
+  for i in 0..32 { out[size - 32 + i] = boot[i] }
   sendbytes tx out[0..size]
 }
 
@@ -111,7 +174,7 @@ fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
 }
 
 fn syntax data str, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler.lex
+  use sys.compiler.parse sys.compiler.render sys.compiler.lex
   var u = lex.Unit { }
   let why = lex.scan u data
   var header = arr 4 byte
@@ -129,13 +192,24 @@ fn syntax data str, tx wchan arr byte = {
     sendbytes (clone tx) message[0..message.len]
     return
   }
+  var src = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len] }
+  var out_text = render.Output { }
+  var stack = render.Stack { }
+  render.file out_text src stack p.first p.comments
+  if out_text.overflow then {
+    sendbytes (clone tx) "source rendering too large"
+    return
+  }
   try send tx (copy header[0..4])
-  let size = 8 + 28 * p.nodes.len
+  let base = 4 + out_text.size
+  let size = base + 8 + 28 * p.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
-  store out 0 p.first
-  store out 4 p.comments
-  nodes p out 8
+  store out 0 (u32 out_text.size)
+  for i in 0..out_text.size { out[4 + i] = out_text.bytes[i] }
+  store out base p.first
+  store out (base + 4) p.comments
+  nodes p out (base + 8)
   sendbytes tx out[0..size]
 }
 
@@ -157,7 +231,8 @@ fn main port cap Mailbox = {
     let frozen = clone mem
     drop mem
     let bytes = map slice byte frozen
-    if n >= 36 && load u32 bytes 0 == 0xffffffff then packed_source bytes[4..n] (clone tx) else if n >= 4 && load u32 bytes 0 == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    let op = if n >= 4 then load u32 bytes 0 else u32 0
+    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd) then packed_source bytes[4..n] (op == 0xfffffffd) (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }
