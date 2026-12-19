@@ -67,28 +67,44 @@ fn advance = {
   files.trialrequest files.StartTrial
 }
 
-fn button p ref revision.Page = {
-  if preparing () && data.same branch p.branch then {
-    std.ui.text (if starting then "Opening..." else if cancelled then "Cancelling..." else "Preparing...") look.GREY
-    if !starting && !cancelled && look.button 17 "Cancel" false then {
-      cancelled = true
-      if waiting then {
-        waiting = false
-        job = None
-        results = None
-        drawings.preparer.entry = None
-      }
-      std.ui.again ()
+-- A received opener gets a fresh private file. There is no local
+-- branch to look up, update or reopen when this trial ends.
+fn received entry arr 32 byte = {
+  trim branch
+  trim session
+  hash = entry
+  origin = files.Entry { }
+  trim title
+  data.addtext (ref title) "Untitled   ·   Try Once"
+  cancelled = false
+  starting = false
+  prepare ()
+}
+
+fn progress = {
+  std.ui.text (if starting then "Opening..." else if cancelled then "Cancelling..." else "Preparing...") look.GREY
+  if !starting && !cancelled && look.button 17 "Cancel" false then {
+    cancelled = true
+    if waiting then {
+      waiting = false
+      job = None
+      results = None
+      drawings.preparer.entry = None
     }
-  } else if file != 0 then {
+    std.ui.again ()
+  }
+}
+
+fn button p ref revision.Page = {
+  if preparing () && branch.len > 0 && data.same branch p.branch then progress () else if file != 0 then {
     if look.button 18 "Show Trial" false then {
       if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
     }
-  } else if !preparing () && files.ready () && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
+  } else if !sharing.receiving () && !preparing () && files.ready () && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
 }
 
 fn choose p ref revision.Page, entry arr 32 byte = {
-  if preparing () || !files.ready () || file != 0 || modal () then return revision.tell p "Finish the current operation before starting a trial."
+  if sharing.receiving () || preparing () || !files.ready () || file != 0 || modal () then return revision.tell p "Finish the current operation before starting a trial."
   branch = p.branch
   session = p.session
   hash = entry
@@ -153,7 +169,7 @@ fn finished action files.Action, status std.fs.Status = {
         return fail "The copy was saved in Drawings. Home could not remove the temporary drawing and will retry before the next trial."
       }
       if status != fs.Ok then return fail "The copy was saved. Reopen it from Drawings."
-      if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else if updated >= 0 then frame.open (frame.SHEET - updated) else revision.reopen branch
+      if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else if updated >= 0 then frame.open (frame.SHEET - updated) else if branch.len > 0 then revision.reopen branch
       return
     }
     if action == files.KeepTrial && status == fs.Invalid then return fail "The trial did not save a drawing with the tested program. The copy was not published."
@@ -313,12 +329,13 @@ fn dialog = {
           action = look.words "Keep as Copy"
         } else if phase == Discard then {
           files.heading "Discard private test strokes?"
-          ui.para "The trial will close and its private strokes will be lost. Your drawings and source branch stay unchanged." look.BLACK
+          ui.para (if branch.len == 0 then "Closing this temporary drawing discards your strokes. Keep a copy to save them in Drawings." else "The trial will close and its private strokes will be lost. Your drawings and source branch stay unchanged.") look.BLACK
           action = look.words "Discard"
         }
         if phase != Choose && message.len > 0 then ui.para message look.BLACK
         ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
-          if look.button 3 (if phase == Failed then "OK" else "Cancel") false then dismiss () else if phase != Failed && (look.button 4 action true || submit) then confirm ()
+          let once = phase == Discard && branch.len == 0 && owns slot && files.sheets[slot].scene != 0
+          if look.button 3 (if phase == Failed then "OK" else "Cancel") false then dismiss () else if once && look.button 5 "Keep as Copy..." true then keep () else if phase != Failed && (look.button 4 action (!once) || submit) then confirm ()
         }
       }
     }
@@ -335,8 +352,9 @@ fn compare = {
   let right = frame.SHEET - other
   let j = frame.index right
   let pair = other >= 0 && j >= 0
-  let width = ui.min 624 (ui.max 320 ((ui.winw - 72) / 2))
-  let height = ui.min (ui.winh - 56) (width + 260)
+  let once = branch.len == 0
+  let width = if once then ui.min 768 (ui.max 320 (ui.min (ui.winw - 32) (ui.winh - 120))) else ui.min 624 (ui.max 320 ((ui.winw - 72) / 2))
+  let height = ui.min (ui.winh - 56) (width + (if once then 64 else 260))
   let y = frame.BAR + (ui.winh - frame.BAR - height) / 2
   let x = ui.max 8 ((ui.winw - 2 * width - 128) / 2)
   if pair then {
@@ -351,7 +369,7 @@ fn compare = {
 }
 
 fn panel i int, w int, h int -> int = {
-  if file == 0 || !owns i && (origin.id == 0 || files.sheets[i].original != origin.id) || h < 350 || w < 245 then return 0
+  if branch.len == 0 || file == 0 || !owns i && (origin.id == 0 || files.sheets[i].original != origin.id) || h < 350 || w < 245 then return 0
   if h >= 800 && w >= 460 then 198 else 102
 }
 

@@ -102,9 +102,10 @@ persist tested Version
 fn original -> Version = Version { hash = files.source }
 fn custom -> bool = !std.ap.equal preferred.hash (arr 32 byte)
 fn current -> Version = if custom () then preferred else original ()
-fn title item Version -> buffer 64 byte = if item.branch.len == 0 then look.words "Original" else pretty item.branch
+fn title item Version -> buffer 64 byte = if item.branch.len > 0 then pretty item.branch else look.words (if std.ap.equal item.hash files.source then "Original" else "Shared Sketch")
 
 fn remember = {
+  if trial.branch.len == 0 && known trial.hash then return
   tested = Version { trial.hash, trial.branch }
   commit tested
 }
@@ -263,7 +264,7 @@ fn versions pane ref files.Browser, reviewing bool = {
 }
 
 fn sketch pane ref files.Browser = {
-  use std.ui
+  use std.ui std.ap
   load ()
   versions pane false
   files.rule ()
@@ -284,7 +285,7 @@ fn sketch pane ref files.Browser = {
           pictures.show row.id row.revision 64
           ui.box { w = ui.FILL, gap = 6 } {
             files.filename i look.BLACK
-            if row.conflict || std.ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else saved row.program
+            if row.conflict || ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else saved row.program
             var note = look.words (files.info row.id)
             if j >= 0 then {
               data.add (ref note) "   ·   "
@@ -292,13 +293,28 @@ fn sketch pane ref files.Browser = {
             }
             files.caption note look.GREY
           }
-          if j < 0 && !row.conflict && known row.program && !std.ap.equal row.program files.source && files.ready () && pane.editing == files.Browse then {
+          if j < 0 && !row.conflict && known row.program && !ap.equal row.program files.source && files.ready () && pane.editing == files.Browse then {
             if look.button (1300 + i) "Revert..." false then updates.begin pane (original ()) row.id
           } else ui.icon ui.icons.ChevronRight false
         }
         if p.clicked then files.reveal pane row.id
       }
     }
+  }
+  files.rule ()
+  ui.box { w = ui.FILL, pad = 16, gap = 10 } {
+    let item = selected pane
+    var caption = look.words "Share "
+    if item.branch.len == 0 && !ap.equal item.hash files.source then data.add (ref caption) "this version" else data.add (ref caption) (title item)
+    ui.box { w = ui.FILL, row = true, across = ui.Center, gap = 8 } {
+      ui.cuttitle caption look.BLACK ui.Start
+      ui.label "Program only" look.GREY 11 false
+    }
+    ui.box { w = ui.FILL, row = true, gap = 8, across = ui.Center } {
+      ui.cutat (std.base58.encode item.hash) look.BLACK ui.Start (ui.latin.medium ()) (11 * 64)
+      if !sharing.receiving () && look.button 955 "Share Program..." false then sharing.offer item
+    }
+    ui.para "Recipients get the code and its dependencies. No drawing, guest list, private grant or Agent conversation is included." look.GREY
   }
   files.rule ()
   ui.box { w = ui.FILL, pad = 16, gap = 10 } {

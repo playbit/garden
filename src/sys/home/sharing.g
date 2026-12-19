@@ -1,9 +1,9 @@
 -- The hash belongs to this dialog. Neither a branch notification nor an
 -- account reply resolves the selected name again. A generation also keeps
 -- a late preview or transfer status out of a subsequently opened dialog.
-type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
+type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12 | Uncopied#13
 
-type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4
+type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4 | Try#5
 
 global phase Phase = Closed
 global hasaccount bool
@@ -31,11 +31,17 @@ fn note s str = {
 }
 
 fn close = {
-  sign_in.pasting = false
+  if !receiving () then {
+    sign_in.pasting = false
+    std.ui.letgo ()
+  }
+  if phase == Copying then {
+    clip.copyhash = false
+    clip.copyid = 0
+  }
   generation = generation + 1
   phase = Closed
   polling = false
-  std.ui.letgo ()
   std.ui.again ()
 }
 
@@ -97,6 +103,17 @@ fn pin hash arr 32 byte = {
   submit ()
 }
 
+fn offer item programs.Version = {
+  start Share
+  data.add (ref root) (fs.shared.hex item.hash)
+  for b in programs.title item { push name b }
+  phase = Confirm
+}
+
+fn receiving -> bool = action == Try && (phase == Preparing || phase == Fetching || phase == Building)
+fn modal -> bool = phase != Closed && !receiving ()
+fn demand -> bool = action == Run || action == Try
+
 fn publish hash str, full str = {
   start Share
   data.add (ref root) hash
@@ -127,7 +144,7 @@ fn confirmed = {
     if !ask real.AskShare then return
   } else {
     phase = Preparing
-    if !ask (if action == Run then real.AskStatus else real.AskAdd) then return
+    if !ask (if demand () then real.AskStatus else real.AskAdd) then return
   }
   std.ui.again ()
 }
@@ -152,7 +169,7 @@ fn validate = {
     return
   }
   trim message
-  if action == Run then {
+  if demand () then {
     phase = Confirm
     std.ui.again ()
     return
@@ -181,11 +198,19 @@ fn build = {
     return
   }
   phase = Building
-  if !ask real.AskRun then return
+  if !ask (if action == Try then real.AskEntry else real.AskRun) then return
   std.ui.again ()
 }
 
 fn watching -> bool = phase == Fetching || phase == Connecting || phase == Shared
+
+fn copyhash = {
+  trim message
+  polling = false
+  phase = Copying
+  clip.copyhash = true
+  std.ui.again ()
+}
 
 fn advance = {
   if sign_in.needsupdate && watching () then fail sign_in.UPDATENOTICE
@@ -199,6 +224,9 @@ fn advance = {
   }
 }
 
+-- On-demand programs can have assets that are not local yet. Read the
+-- entry from the retained source, as Show Source does. Preparation
+-- separately checks the exact OpenFile type.
 fn answer a real.Ask, result int, text str, err str = {
   if a.cell != generation then return
   if a.kind == real.AskRun && a.name.len == 0 && phase == Building then {
@@ -213,10 +241,21 @@ fn answer a real.Ask, result int, text str, err str = {
   }
   if !data.same a.where root then return
   if a.kind == real.AskShare && phase == Publishing then {
-    if result == 0 then {
-      phase = Copying
-      clip.copyhash = true
-    } else fail (if err.len > 0 then err else "Could not publish this revision.")
+    if result == 0 then copyhash () else fail (if err.len > 0 then err else "Could not publish this revision.")
+  } else if a.kind == real.AskEntry && phase == Building && action == Try then {
+    if result != 0 then {
+      fail "Could not read this version of Sketch. Check that the author is online."
+    } else if !real.starts text "sketch.window.main\n" then {
+      phase = Entry
+      wantkeys = true
+      note "This is not a Sketch drawing program. Check the hash."
+    } else if trial.file != 0 || trial.preparing () || trial.modal () || files.opening then {
+      fail "Finish the current trial or wait for Personal, then try again."
+    } else {
+      let entry = look.unhex root
+      close ()
+      trial.received entry
+    }
   } else if a.kind == real.AskPreview && phase == Checking then {
     if result != 0 then {
       phase = Entry
@@ -226,7 +265,7 @@ fn answer a real.Ask, result int, text str, err str = {
       for b in text { if name.len < 592 then push name b }
       phase = Confirm
     }
-  } else if a.kind == real.AskStatus && phase == Preparing && action == Run then {
+  } else if a.kind == real.AskStatus && phase == Preparing && demand () then {
     if result != 0 then {
       fail (if err.len > 0 then err else "Could not check this revision.")
     } else if real.starts text "installed " then build () else {
@@ -234,8 +273,8 @@ fn answer a real.Ask, result int, text str, err str = {
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
     if result != 0 then {
-      if action == Pin then fail "Could not keep this program and its assets offline. The drawing is unchanged." else if action == Keep && real.starts err "source: assign peer=" then fail "No source publisher is connected. Connect and try again." else fail (if err.len > 0 then err else "Could not prepare this revision.")
-    } else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
+      if action == Pin then fail "Could not keep this program and its assets offline. The drawing is unchanged." else if (action == Keep || action == Try) && real.starts err "source: assign peer=" then fail "No source publisher is connected. Connect and try again." else fail (if err.len > 0 then err else "Could not prepare this revision.")
+    } else if real.starts text (if demand () then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
       if sign_in.needsupdate || hasaccount && sign_in.name.len == 0 then {
         account ()
         return
@@ -255,7 +294,7 @@ fn answer a real.Ask, result int, text str, err str = {
     } else fail "Hash copied. Unable to serve it. Check your connection and retry."
   } else if a.kind == real.AskStatus && phase == Fetching then {
     polling = false
-    if result == 0 && (real.starts text "installed " || action == Run && real.starts text "on-demand ") then {
+    if result == 0 && (real.starts text "installed " || demand () && real.starts text "on-demand ") then {
       note text[0..real.lineend text 0]
       build ()
     } else if result == 0 && real.starts text "fetching " then {
@@ -303,45 +342,51 @@ fn view = {
       return
     }
   }
-  ui.press 752 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
-    ui.box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
-      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else if action == Pin then "Keep Offline" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
-      if phase == Entry then {
-        if wantkeys then {
-          ui.grab ()
-          wantkeys = false
-        }
-        let submit = ui.latin.field 1 (ref field) hashtext { w = ui.FILL, pad = 8, color = look.LIGHTGREY, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
-          if what == ui.edit.PASTE then clip.requestpaste gesture
-          what != ui.edit.PASTE && clip.publish text
-        }
-        if submit then validate ()
-      } else {
-        if action == Keep then ui.cut files.choice.name look.BLACK ui.Start else if name.len > 0 then ui.para name look.BLACK
-        if root.len == 64 then ui.para (look.sourcehash root) look.GREY
+  ui.press 752 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
+    ui.box { w = look.min 526 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
+        ui.title (if action == Share then "Share Program" else if action == Try then "Try Sketch by Hash" else if action == Run then "Run by hash" else if action == Pin then "Keep Offline" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
       }
-      if phase == Checking then ui.text "Checking local source..." look.BLACK
-      if phase == Entry || phase == Confirm then ui.para (if action == Run then "Run this revision and fetch data as needed." else "Add installs this revision for offline use, then opens it.") look.BLACK
-      if phase == Publishing then ui.text "Publishing..." look.BLACK
-      if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
-      if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
-      if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.BLACK
-      if phase == Building then ui.text "Building and opening the program..." look.BLACK
-      if message.len > 0 then ui.para message look.BLACK
-      if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.GREY
-      ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
-        if action == Keep || phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
-          if look.button 753 "Cancel" false then cancel ()
-        } else if look.button 757 "Close" false then close ()
-        if phase == Entry && look.button 754 "Review" true then validate ()
-        if phase == Confirm && look.button 755 (if action == Run then "Run" else "Add") true then submit ()
-        if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
-          polling = false
-          generation = generation + 1
-          submit ()
+      ui.box { w = ui.FILL, pad = 24, gap = 16 } {
+        if phase == Entry then {
+          if wantkeys then {
+            ui.grab ()
+            wantkeys = false
+          }
+          let submit = ui.latin.field 1 (ref field) hashtext { w = ui.FILL, pad = 8, color = look.WHITE, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
+            if what == ui.edit.PASTE then clip.requestpaste gesture
+            what != ui.edit.PASTE && clip.publish text
+          }
+          if submit then validate ()
+        } else {
+          if action == Keep then ui.cut files.choice.name look.BLACK ui.Start else if action == Try && phase == Confirm then files.heading "Try a shared version of Sketch?" else if action == Share && name.len > 0 then ui.cuttitle name look.BLACK ui.Start else if name.len > 0 then ui.para name look.BLACK
+          if root.len == 64 then ui.para (look.sourcehash root) look.GREY
         }
+        if phase == Checking then ui.text "Checking local source..." look.BLACK
+        if phase == Entry || phase == Confirm then ui.para (if action == Share then "Anyone with this hash can get the code and its dependencies while you are online. This shares no drawings or invitations." else if action == Try then "Try this version in a blank, temporary drawing. Your saved drawings and default will stay the same." else if action == Run then "Run this revision and fetch data as needed." else "Add installs this revision for offline use, then opens it.") look.BLACK
+        if phase == Publishing then ui.text "Publishing..." look.BLACK
+        if phase == Uncopied then ui.para "Published. Could not copy the hash to the clipboard." look.BLACK
+        if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
+        if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
+        if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.BLACK
+        if phase == Building then ui.text "Building and opening the program..." look.BLACK
+        if message.len > 0 then ui.para message look.BLACK
+        if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.GREY
+        ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
+          if action == Keep || phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
+            if look.button 753 "Cancel" false then cancel ()
+          } else if look.button 757 "Close" false then close ()
+          if (phase == Uncopied || phase == Shared) && look.button 758 "Copy Hash" (phase == Uncopied) then copyhash ()
+          if phase == Entry && look.button 754 "Review" true then validate ()
+          if phase == Confirm && look.button 755 (if action == Share then "Share and Copy Hash" else if action == Try then "Try Once" else if action == Run then "Run" else "Add") true then submit ()
+          if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
+            polling = false
+            generation = generation + 1
+            submit ()
+          }
+        }
+        if phase == Entry then installed ()
       }
-      if phase == Entry then installed ()
     }
   }
 }

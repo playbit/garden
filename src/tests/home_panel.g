@@ -296,6 +296,7 @@ fn defaults = {
     if said text hash then original = original + 1
   }
   assert revert && installed == 1 && original == 1
+  share (ref pane)
   push files.rows files.Entry { id = 9, program = files.source }
   push files.rows files.Entry { id = 10, program = files.source }
   push files.rows files.Entry { id = 11, desktop = true, target = 9 }
@@ -553,4 +554,37 @@ fn pixels = {
 fn describeview = {
   std.ui.describe { sys.home.frame.window 0 }
   std.ui.changes { _ _ _ _ => }
+}
+
+-- The offer owns the selected version. A dismissed transfer cannot
+-- prepare a drawing, even when the next request names the same hash.
+fn share pane ref sys.home.files.Browser = {
+  use sys.home.sharing sys.home sys.home.programs sys.home.real sys.fs
+  sharing.offer (programs.selected pane)
+  pane.version = home.files.source
+  assert sharing.phase == sharing.Confirm
+  assert home.data.same sharing.root (fs.shared.hex programs.tested.hash)
+  assert home.data.same sharing.name "Fine"
+  assert std.ap.equal (programs.selected pane).hash home.files.source
+  sharing.phase = sharing.Publishing
+  sharing.answer { kind = real.AskShare, cell = sharing.generation, where = sharing.root } 0 "" ""
+  assert home.clip.copyhash
+  sharing.close ()
+  assert !home.clip.copyhash
+  sharing.enter sharing.Try
+  sharing.root = fs.shared.hex programs.tested.hash
+  sharing.phase = sharing.Building
+  var entry = real.Ask { kind = real.AskEntry, cell = sharing.generation, where = sharing.root }
+  assert sharing.receiving ()
+  sharing.cancel ()
+  sharing.enter sharing.Try
+  sharing.root = entry.where
+  sharing.phase = sharing.Building
+  sharing.answer entry 0 "sketch.window.main\n" ""
+  assert sharing.receiving () && !home.trial.preparing ()
+  entry.cell = sharing.generation
+  sharing.answer entry 0 "sketch.main\n" ""
+  assert sharing.phase == sharing.Entry && sharing.wantkeys && !home.trial.preparing ()
+  sharing.close ()
+  print "home_panel: Share holds the selected hash and Try rejects stale or incompatible entries\n"
 }
