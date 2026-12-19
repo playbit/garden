@@ -738,6 +738,62 @@ fn clock_type t ref types.Table, tree ref types.Source, b ref bind.Bindings, s r
   0
 }
 
+-- The resolver already separated the type words from the values.
+-- Keep generic letters in written order for the code hash.
+fn type_letters tree ref types.Source, ordinals slice u32, calls ref buffer u32, start u32, end u32 = {
+  if calls.len == 0 then return
+  var id = start
+  while id != 0 && id != end {
+    let item = tree.nodes[int id]
+    let name = types.spelling tree item
+    if item.kind == parse.Name && name.len == 1 && lex.upper name[0] then calls[int id] = ordinals[int name[0] - 65]
+    id = item.next
+  }
+}
+
+fn typed_signature t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, word str -> u32 = {
+  let head = tree.nodes[int n.a]
+  let rest = tree.refs[tree.input.tokens.len + int head.token]
+  frame.arg = rest
+  let first = tree.nodes[int n.b]
+  if n.b == 0 || n.b == rest || first.kind == parse.Call && tree.input.tokens[int tree.nodes[int first.a].token].kind != lex.Upper then {
+    types.fail t "expected a type"
+    return 0
+  }
+  let start = t.items.len
+  let ty = types.read_until t tree n.b 0 rest
+  types.normalize t tree start
+  if t.error.len != 0 then return 0
+  var args = buffer 2 u32
+  var results = buffer 2 u32
+  if lex.same word "channel" then {
+    if rest != 0 then {
+      let capacity = tree.nodes[int rest]
+      if !(capacity.kind == parse.Integer && capacity.a == 0 || capacity.kind == parse.Name && tree.input.tokens[int capacity.token].kind == lex.Upper) then {
+        types.fail t "channel capacity needs a literal or constant"
+        return 0
+      }
+      let count = fold.count t tree rest 0
+      if count > 65535 then types.fail t "channel capacity exceeds 65535"
+      frame.arg = tree.nodes[int rest].next
+    }
+    push results (types.intern t types.Send ty 0)
+    push results (types.intern t types.Receive ty 0)
+  } else if lex.same word "map" then {
+    push args (types.intern t types.Cap (types.capability "Memory") 0)
+    if (outer t ty).kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
+  } else {
+    push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
+    if lex.same word "load" then {
+      if !numeric (outer t ty).kind then types.fail t "load takes a number type"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.fail t "wrong number of arguments"
+      push args (types.intern t types.Int 0 0)
+      push results ty
+    } else push results (types.intern t types.Optional ty 0)
+  }
+  types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
+}
+
 -- Ordinary root builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
@@ -1622,18 +1678,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             value = 0
           } else if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
             value = empty t tree frame.node
-            if calls.len != 0 && fnc.arity != 0 then {
-              var arg = n.b
-              while arg != 0 {
-                let item = tree.nodes[int arg]
-                let name = types.spelling tree item
-                if item.kind == parse.Name && name.len == 1 && lex.upper name[0] then calls[int arg] = ordinals[int name[0] - 65]
-                arg = item.next
-              }
-            }
+            if fnc.arity != 0 then type_letters tree ordinals[0..26] calls n.b 0
           } else {
+            frame.arg = n.b
             if head.kind == parse.Name && token == 0 then {
-              frame.call.signature = system_signature t q.clock word
+              if resolve.typed word tree.nodes[int n.b].next then {
+                frame.call.signature = typed_signature t tree frame n word
+                if fnc.arity != 0 then type_letters tree ordinals[0..26] calls n.b frame.arg
+              } else frame.call.signature = system_signature t q.clock word
               if t.items[int frame.call.signature].variable then frame.call.arity = 1
             } else {
               if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
@@ -1651,7 +1703,6 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               frame.call.arity = t.variables.len
             }
             frame.expected = if t.items[int context].kind == types.IntOperand then t.items[int context].a else context
-            frame.arg = n.b
             frame.param = t.items[int frame.call.signature].a
             depth = save stack depth frame
             value = 0
@@ -2123,7 +2174,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           return
         }
         if frame.arg != 0 then {
-          if tree.nodes[int frame.arg].kind == parse.Block then {
+          let head = tree.nodes[int n.a]
+          let name = types.spelling tree head
+          let expression = head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
+          if tree.nodes[int frame.arg].kind == parse.Block && !expression then {
             types.fail t "block argument not supported"
             return
           }
