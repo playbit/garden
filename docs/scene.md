@@ -1012,8 +1012,10 @@ Each frame owns the glyph bytes it showed. Motion history is useful only
 while a transition runs. Keep the [state operations](m4.md#outline-and-state-changes)
 and capacity of each client independent of these storage choices.
 
-**First, leave unused pages alone.** Omit the explicit zero initializers
-on `nodes` and `styles`. Keep scene creation, deletion and reuse resets.
+**Leave unused pages alone.** The `nodes` buffer starts empty and
+`styles` starts with no fields set. Neither needs a startup clear.
+`make` appends valid Group records. Deletion and reuse still reset
+the node and its looks.
 In the [payload study](measurements/scene-payload.md) this alone saved
 23.30 MiB resident at Home's third frame with the same 106 MiB startup
 grant. At full text capacity it saved just 441 pages of 4 KiB each.
