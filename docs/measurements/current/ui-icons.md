@@ -37,3 +37,9 @@ The [Dec 18 scene implementation](../scene-collections.md) shared one
 after upload. The alternating list took 6.25 ms through readback with
 one collection and 7.10 ms with 41 singleton collections. Both took
 433 draws. The kit and Home still use the raster atlas.
+
+[Dec 18, single drawings at word zero](../outline-admission.md)
+preserved the original writer and prepared bytes. Sending the 41
+drawings individually used 68,608 bytes, one row less than the
+two-word control. The indexed set stayed at 50,176 bytes. The store
+now keeps a verified count and one start per drawing.

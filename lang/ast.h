@@ -270,7 +270,7 @@ struct unit {
      * number before a unit can change (lang/fmt.c). tok_local: per name token
      * that is a local's, the position of its binding among the bindings
      * in scope there, from 1; 0 for a name that is no local's. A namespace
-     * is below NS_MAX and a position at most SCOPE_MAX (lang/check.h), so
+     * is below NS_MAX and a position at most POSITIONS_MAX (lang/check.h), so
      * those two take 16 bits. */
     uint32_t* tok_def;
     uint16_t* ref_ns;

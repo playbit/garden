@@ -779,6 +779,20 @@ same "renamed: code of the type" "$(code_of hash_rename_a lib.Point)" "$(code_of
 differ "locals: text" "$(text_of hash_locals a.total)" "$(text_of hash_locals b.total)"
 same "locals: code" "$(code_of hash_locals a.total)" "$(code_of hash_locals b.total)"
 same "locals: a local named as a global" "$(code_of hash_locals a.total)" "$(code_of hash_locals c.total)"
+# The two argument blocks reserve positions for it, but neither
+# consumes a checked binding. The last local must still hash by position.
+mkdir -p "$OUT/local-positions"
+for name in a b; do
+  awk -v name="$name" 'BEGIN {
+    print "fn f -> opt opt int = {"
+    for (i = 0; i < 4094; i++) print "  let _ = 0"
+    print "  Some ({ Some ({ let " name " = 1; " name " }) })"
+    print "}"
+  }' > "$OUT/local-positions/$name.g"
+done
+same "locals: last binding in argument blocks" \
+  "$("$lang" hash "$OUT/local-positions" a.f | cut -d ' ' -f 2)" \
+  "$("$lang" hash "$OUT/local-positions" b.f | cut -d ' ' -f 2)"
 differ "locals: the function's own name" "$(code_of hash_locals a.total)" "$(code_of hash_locals a.other)"
 same "locals: a template has no code hash" - "$(code_of hash_locals fold)"
 

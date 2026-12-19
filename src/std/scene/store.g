@@ -400,8 +400,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.kind == Outline then {
     let ri = resourceof k r.resource
     if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
-    let first = load u32 metadata[ri][0..8192] 0
-    if r.rowfirst >= (if first == 0 then u32 1 else first - 1) then return BadSource
+    if r.rowfirst >= resources[ri].shapes then return BadSource
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
@@ -769,6 +768,7 @@ type Resource = rec
 -- know whose they are (sync).
 type Res = rec
   used bool,
+  shapes u32,
   r Resource,
   sent arr 7 bool,
   left arr 7 bool,
@@ -779,9 +779,8 @@ global resources arr 192 Res = arr 192 Res
 global resourcecount int = 0
 global resourceserial int = 0
 
--- Per entry, either a bit for each 16-bit base glyph ID or the verified
--- outline directory (at most MAX_SHAPES + 1 words). Only the directory
--- is needed on the CPU after uploading an outline.
+-- Per entry, either a bit for each 16-bit base glyph ID or one start
+-- word per drawing. The final offset is only needed during validation.
 global metadata arr RESOURCES arr 8192 byte
 
 -- How many resources the table has entered in all.
@@ -859,7 +858,11 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   if r.kind == u32 ColorFontResource && held < 0 then {
     if let parsed = color.open o[0..int r.size] then face = parsed else return Admit { BadFont, -1, ticks }
   }
-  if r.kind == u32 OutlineResource && held < 0 && !outline.validcollection o[0..int r.size] then return Admit { BadBands, -1, ticks }
+  var shapes = u32 0
+  if r.kind == u32 OutlineResource && held < 0 then {
+    shapes = outline.shapecount o[0..int r.size]
+    if shapes == 0 then return Admit { BadBands, -1, ticks }
+  }
   if r.format == FORMAT_RGBA16F then {
     for i in 0..int (r.size / 8) {
       let v = load u64 o (i * 8)
@@ -883,11 +886,11 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
       let gid = color.u d (face.bases + 4 + 6 * j) 2
       metadata[i][gid / 8] = metadata[i][gid / 8] | byte 1 << byte (gid % 8)
     }
-  } else if r.kind == u32 OutlineResource then {
-    let first = outline.firstword o[0..int r.size]
-    if first == 0 then store metadata[i] 0 (u32 0) else blit metadata[i][0..first * 4] o[0..first * 4]
+  } else if shapes == 1 then store metadata[i] 0 (u32 0) else if shapes > 1 then {
+    let bytes = int shapes * 4
+    blit metadata[i][0..bytes] o[0..bytes]
   }
-  resources[i] = Res { used = true, r = r, face = face, serial = resourceserial }
+  resources[i] = Res { used = true, shapes = shapes, r = r, face = face, serial = resourceserial }
   resources[i].sent[k] = true
   resourcesheld = resourcesheld + 1
   Admit { Entered, i, ticks }

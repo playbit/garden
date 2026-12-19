@@ -16,9 +16,15 @@ draws that overlap is one picture, which costs the compositor a pass, 0.14 to
 0.19 ms of its draw, and a group's rounded clip nothing that shows (the least
 composite of a boot, under another's load). The turn budget is 4 ms.
 
+The [scene connection control](../scene-compatibility.md#cost-of-admission)
+measured 4.748 → 4.447 ms for the original and collection hosts on
+the M5 Max. Under concurrent builds both medians exceeded 4 ms and
+the ranges overlap.
+
 The isolated ink experiment measured 2.253 → 2.179 ms including readback
 on a 1280 × 800 memory display. The ranges overlap.
 
+- [Dec 18, retained payloads and both frames](../scene-payload.md)
 - [Dec 18, state record control](../scene-ink.md#submission-and-frames)
 - [Dec 17, smooth corners on Mac](../mac-smooth-corners.md)
 - [Dec 17, direct P3](../mac-direct-p3.md)
