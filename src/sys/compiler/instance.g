@@ -2213,6 +2213,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Assign => {
         if frame.param == 0 then {
+          lend t 0 value access
           if !access.place then types.fail t "expected an assignment target"
           if access.deprecated then types.fail t "deprecated field"
           if access.made then types.fail t "field only set at construction"
