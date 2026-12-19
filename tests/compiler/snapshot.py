@@ -3852,6 +3852,10 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_generic_tuple", deep + invoke + "fn pair -> int, bool = 1, true\nfn take a T, f (fn -> T) = { }\nfn main x Queue = take (pair ()) { 1, invoke { loop { } } }"),
+                ("callback_cast_literal", deep + invoke + "fn main x Queue = { let _ = byte (if true then { 1 + 2 } else invoke { loop { } }) }"),
+                ("callback_received", deep + invoke + 'fn main x Queue = { let _, rx = channel cap prog bool; let p = try recv rx; let _ = spawn prog p "worker" (invoke { loop { } }) }'),
+                ("start_callback", deep + invoke + "fn work v bool = { }\nfn main x Queue = { let _ = spawn prog work (invoke { loop { } }) }"),
                 ("callback_builtin_len", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.len; loop { } }\nfn main x Queue = write (invoke { loop { } })"),
                 ("callback_qualified", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v; loop { } }\nfn main x Queue = { var buf = arr 8 byte; std.blit buf (invoke { loop { } }) }"),
                 ("callback_cell_name", deep + invoke + 'persist doc int\nfn work x bool = { let _ = doc }\nfn main x Queue = { let _ = spawn cell work "worker" (invoke { loop { } }) }'),
@@ -3978,9 +3982,9 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text("fn printbytes x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label in ("callback_builtin_len", "callback_cast_arm", "callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
                 prelude.write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-            elif label in ("callback_byte", "callback_match_byte", "callback_expect_cast"):
+            elif label in ("callback_byte", "callback_match_byte", "callback_expect_cast", "callback_cast_literal"):
                 prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-            elif label.startswith("callback_"):
+            elif label.startswith("callback_") or label == "start_callback":
                 # Only the selected printer warms N0 before Queue hits the depth limit.
                 prelude.write_text("fn printbool x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label == "print_forward_letter":
