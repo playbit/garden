@@ -2654,6 +2654,24 @@ def bad_bindings(peer):
         reject("disconnected source group", selector, pair, a, b)
 
 
+def compare_requirements(peer, label, data):
+    # Only the source pack crosses to the scanner. The ordered rows
+    # and code hash stay on the host as the independent C expectation.
+    count, = struct.unpack_from("<I", data)
+    end = 36
+    rows = []
+    for _ in range(count):
+        stop = data.index(b"\n", end + 33)
+        rows.append((data[end:end+1], data[end+1:end+33], data[end+33:stop]))
+        end = stop + 1
+    snapshot = unpack(data[end:])
+    root, pack, _, _ = snapshot
+    actual = test.exchange(peer, struct.pack("<I", 0xfffffffa) + root + pack, 1 << 20)
+    assert actual == data[4:end], (label, actual.hex(), data[4:end].hex())
+    print(label, count, "direct requirements")
+    return snapshot, actual[:32], rows
+
+
 def requirements(peer):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -2663,19 +2681,9 @@ def requirements(peer):
                 (tree / "probe.g").write_text(source + "\n")
             path, entry = ("src", "tests.hello.main") if label == "hello" else (tree, "probe.main")
             data = subprocess.check_output([test.BUILD / "snapshot", path, entry, "--requirements"])
-            count, = struct.unpack_from("<I", data)
-            end = 36
-            rows = []
-            for _ in range(count):
-                stop = data.index(b"\n", end + 33)
-                rows.append((data[end:end+1], data[end+1:end+33], data[end+33:stop]))
-                end = stop + 1
-            root, pack, _, _ = unpack(data[end:])
-            actual = test.exchange(peer, struct.pack("<I", 0xfffffffa) + root + pack, 1 << 20)
-            assert actual == data[4:end], (label, actual.hex(), data[4:end].hex())
+            _, code, rows = compare_requirements(peer, label, data)
             assert sorted(r[0] for r in rows) == sorted(k.encode() for k in kinds)
-            print(label, count, "direct requirements")
-            return actual[:32], rows
+            return code, rows
 
         compare_rows("hello", None, "")
         (tree / "std").mkdir()
@@ -4468,7 +4476,7 @@ def programs(directory):
         tree, name = case.args
         path = directory / name
         with path.open("wb") as out:
-            subprocess.run([test.BUILD / "snapshot", tree, name], stdout=out, check=True)
+            subprocess.run([test.BUILD / "snapshot", tree, name, "--requirements"], stdout=out, check=True)
         return path
 
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -4487,7 +4495,8 @@ if __name__ == "__main__":
         def run(peer):
             check(peer, cases)
             for path in paths:
-                root, data, expected, manifest = unpack(path.read_bytes())
+                snapshot, _, _ = compare_requirements(peer, path.name, path.read_bytes())
+                root, data, expected, manifest = snapshot
                 compare(peer, root, data, path.name, expected, manifest)
 
         lex.main(run)
