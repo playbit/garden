@@ -2101,6 +2101,50 @@ static bool child(struct writer* w, const struct node* e, uint32_t op, enum kind
         && record(w, e, BUILTIN, result, op == SB_NEWOBJ ? OBJ_NEW : OBJ_OPEN, root * 65536u + ty);
 }
 
+static uint32_t divergent_argument(struct checker* ck, const struct node* call) {
+    for (uint32_t a = call->b; a; a = ck->u->nodes[a].next)
+        if (ck->ntype[a] == TY_NEVER)
+            return a;
+    return 0;
+}
+
+/* Eager arguments run left to right. Stop before the call, preserving
+ * earlier effects. Refuse a temporary owner that would need cleanup.
+ * Only the checked stack needs a result. SSA has no live path here. */
+static bool interrupted(
+    struct writer*     w,
+    const struct node* e,
+    uint32_t           end,
+    enum kind          result,
+    uint32_t           signature,
+    uint32_t           g) {
+    struct checker* ck = w->ck;
+    uint32_t        list = ck->types[signature].a;
+    for (uint32_t a = e->b; a != end; a = ck->u->nodes[a].next) {
+        if (!list)
+            return false;
+        uint32_t formal = ck->types[list].a;
+        if (g)
+            formal = type_subst(ck, formal, ck->gnodes[g].bindings);
+        list = ck->types[list].b;
+        if ((!type_is_reference(ck, formal) && has_handle(w->st, ck->ntype[a]))
+            || !body(w, a, true))
+            return false;
+    }
+    if (!expression(w, end))
+        return false;
+    if (result == UNIT)
+        return true;
+    if (result == STR || result == VIEW || result == UNSUPPORTED)
+        return false;
+    if (result >= AGGREGATE) {
+        uint32_t t = w->types[result];
+        if (type_is_reference(ck, t) || is_varsize(w->st, t))
+            return false;
+    }
+    return record(w, e, result >= AGGREGATE ? ZERO : LITERAL, result, 0, 0);
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -2142,6 +2186,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     bool prepared = !strcmp(name, "std.instance.start_program");
     if (prepared || !strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end)
+            return interrupted(w, e, end, type, ck->sys_sig[b - 1], 0);
         bool     empty = !strcmp(name, "std.instance.start0");
         uint32_t t = empty ? TY_UNIT : start_arg(ck, e->b);
         uint32_t shape = 0;
@@ -2263,9 +2310,12 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return expression(w, e->b) && transfer(w, e->b)
             && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
     }
-    if (!strcmp(name, "std.clipboard.device.open"))
+    if (!strcmp(name, "std.clipboard.device.open")) {
+        if (ck->ntype[e->b] == TY_NEVER)
+            return interrupted(w, e, e->b, type, ck->sys_sig[b - 1], 0);
         return expression(w, e->b)
             && record(w, e, BUILTIN, type, CLIPBOARD_OPEN, wire_type(w, ck->ntype[e->b]));
+    }
     if (sys_at(b)->special == SB_SPLIT) {
         uint32_t port = e->b;
         while (nodes[port].next)
@@ -2870,6 +2920,11 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         }
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
         return false;
+    if (!cell) {
+        uint32_t end = divergent_argument(ck, &call);
+        if (end)
+            return interrupted(w, &call, end, CAP, ck->defs[ck->gnodes[g].def].type, g);
+    }
     const struct node* fn = &call;
     uint32_t           result = ck->types[ck->ntype[n]].a;
     bool               hidden =
@@ -3016,6 +3071,11 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         return false;
     if (g && ck->gnodes[g].nblocks)
         return inline_call(w, n, g, NULL);
+    if (w->program) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end)
+            return interrupted(w, e, end, type, ck->defs[d].type, g);
+    }
     return direct(w, e, d, g, type, CALL, 0);
 }
 
@@ -3277,15 +3337,33 @@ static bool loop(struct writer* w, const struct node* e) {
     const struct node* nodes = w->ck->u->nodes;
     uint32_t           mark = w->depth;
     uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
-    bool               counted = e->kind == N_FOR;
-    if (counted && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN) {
+    bool               receive =
+        e->kind == N_FOR && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN;
+    bool counted = e->kind == N_FOR && !receive;
+    /* Counted bounds are evaluated before FOR. A jump in a bound
+     * still targets the enclosing loop and uses its cleanup mark. */
+    if (counted) {
+        const struct node* range = &nodes[e->a];
+        if (range->kind != N_RANGE) {
+            if (!w->program || !iterate(w, e))
+                return false;
+        } else if (
+            !expression(w, range->a) || !expression(w, range->b) || !record_binding(w, e, FOR, INT))
+            return false;
+    }
+    /* A while condition may itself break or continue. Its cleanup
+     * starts at the loop, leaving enclosing owners and borrows live. */
+    uint32_t saved = w->loop_mark;
+    uint32_t prepared = w->loop_prepared;
+    w->loop_prepared = w->nprepared;
+    w->loop_mark = mark;
+    if (receive) {
         uint32_t  elem = w->ck->types[w->ck->ntype[e->a]].a;
         uint32_t  opt = type_new(w->ck, TY_OPT, elem, 0);
         enum kind t = wire_type(w, opt), item = wire_type(w, elem);
         if (w->ids + 2 > LOCALS)
             return false;
         uint32_t tmp = ++w->ids;
-        counted = false;
         if (!record(w, e, LOOP, UNIT, 0, 0) || !expression(w, e->a)
             || !(
                 elem == TY_INT ? record(w, e, BUILTIN, t, RECV_WORD, 1)
@@ -3303,25 +3381,14 @@ static bool loop(struct writer* w, const struct node* e) {
             || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, item, 2, t)
             || !record_binding(w, e, LET, item))
             return false;
-    } else if (counted) {
-        const struct node* range = &nodes[e->a];
-        if (range->kind != N_RANGE) {
-            if (!w->program || !iterate(w, e))
-                return false;
-        } else if (
-            !expression(w, range->a) || !expression(w, range->b) || !record_binding(w, e, FOR, INT))
-            return false;
     } else if (
-        !w->program || !record(w, e, LOOP, UNIT, 0, 0)
-        || !(e->kind == N_LOOP ? record(w, e, LITERAL, BOOL, 0, 1) : expression(w, e->a))
-        || !record(w, e, LOOP_COND, UNIT, 0, 0))
+        !counted
+        && (!w->program || !record(w, e, LOOP, UNIT, 0, 0)
+            || !(e->kind == N_LOOP ? record(w, e, LITERAL, BOOL, 0, 1) : expression(w, e->a))
+            || !record(w, e, LOOP_COND, UNIT, 0, 0)))
     {
         return false;
     }
-    uint32_t saved = w->loop_mark;
-    uint32_t prepared = w->loop_prepared;
-    w->loop_prepared = w->nprepared;
-    w->loop_mark = mark;
     uint32_t first = nodes[block].b;
     bool     pushed = first != 0;
     for (uint32_t s = first; pushed && s; s = nodes[s].next)
@@ -3333,7 +3400,7 @@ static bool loop(struct writer* w, const struct node* e) {
     } else if (!body(w, block, true)) {
         return false;
     }
-    if (e->kind == N_FOR && !counted && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
+    if (receive && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
         return false;
     w->depth = mark;
     w->loop_mark = saved;

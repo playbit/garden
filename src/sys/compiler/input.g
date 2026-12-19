@@ -468,11 +468,13 @@ fn pop s ref Check, ty int -> bool = {
 
 -- A typed scope can end with an unreachable value after an endless
 -- loop. Check its type if present and require a value on live paths.
+-- A typed join keeps its declared stack effect even if both arms
+-- exit. A following LET or DROP still consumes the result.
 fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { kind = op.op, ty = op.ty, height = s.height, last = s.last }
+    s.scopes[s.depth] = Scope { kind = op.op, ty = op.ty, height = s.height, last = s.last, endless = op.op == LOOP }
     return true
   }
   if op.op == TEST then {
@@ -511,7 +513,8 @@ fn boundary s ref Check, op Op -> bool = {
     s.depth = s.depth - 1
     if top.endless || top.kind == ELSE && top.leftstopped && top.stopped then {
       s.scopes[s.depth].stopped = true
-    } else if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
+    }
+    if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
       s.stack[s.height] = top.ty
       s.height = s.height + 1
     }
@@ -713,7 +716,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     for i in 0..s.depth {
       let scope = ref s.scopes[s.depth - i]
       if scope.kind == FOR then return true
-      if scope.kind == TEST then {
+      if scope.kind == LOOP || scope.kind == TEST then {
         if op == BREAK then scope.endless = false
         return true
       }
@@ -1168,7 +1171,7 @@ fn validate data str, p ref Program -> str = {
       if !boundary s x then return "bad control structure"
       if op == TEST then {
         let test = read data (i - 1)
-        s.scopes[s.depth].endless = test.op == LITERAL && test.ty == BOOL && test.imm == 1
+        s.scopes[s.depth].endless = s.scopes[s.depth].endless && test.op == LITERAL && test.ty == BOOL && test.imm == 1
       }
       if op == FOR then {
         if id <= s.last then return "bad induction id"
