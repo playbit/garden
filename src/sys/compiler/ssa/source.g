@@ -39,7 +39,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     let n = tree.nodes[int step.node]
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
-    let ty = scalar t.items[int inferred[int step.node]].kind
+    let ty = scalar (instance.outer t inferred[int step.node]).kind
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }
@@ -213,7 +213,7 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
     let params = types.intern t types.List first tail
     let results = if entry == 1 then types.intern t types.List integer 0 else u32 0
     let sig = types.declared t tree decl
-    if t.error.len != 0 || sig != types.intern t types.Function params results then return 0, "invalid runtime signature"
+    if t.error.len != 0 || t.variables.len != 0 || t.items[int sig].plain != types.intern t types.Function params results then return 0, "invalid runtime signature"
     let fnc = instance.Function { member = member, signature = sig }
     instance.body q t tree fnc b snapshot_data sites calls pins inferred[0..inferred.len]
     if t.error.len != 0 then return 0, "invalid runtime body"

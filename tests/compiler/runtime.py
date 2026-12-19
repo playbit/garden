@@ -161,6 +161,13 @@ def source_pages():
 
     cases = {"stock": request(test.STOCK), "edited": request(test.EDITED)}
     signed = request(test.STOCK.replace("-1 else", "-(-(-1)) else"))
+    # Check the nominal body with its declared types. The exported ABI
+    # uses the underlying slice and integer representations.
+    aliases = "type Bytes = slice byte\ntype Order = int\n" + test.STOCK.replace(
+        "x str, y str -> int", "x Bytes, y Bytes -> Order")
+    named = request(aliases)
+    with tempfile.TemporaryDirectory() as tmp:
+        assert test.export(Path(tmp), aliases)
     wrong = request(test.STOCK.replace(test.COPY, "fn memcpy = { }"))
     unsupported = request(test.STOCK.replace("src[i]", "src[i + 1]"))
     # A discarded expression must not replace a pending operand. Use
@@ -202,7 +209,8 @@ def source_pages():
         test.exchange(peer, wrong + target, 0, "invalid runtime signature")
         test.exchange(peer, unsupported + target, 0, "invalid runtime body")
         test.exchange(peer, cases["stock"] + bytes(34), 0, "invalid runtime target")
-        assert test.exchange(peer, signed + target, 4096 + 67) == (NATIVE / "stock/native.bin").read_bytes()
+        for equivalent in (signed, named):
+            assert test.exchange(peer, equivalent + target, 4096 + 67) == (NATIVE / "stock/native.bin").read_bytes()
         expected = test.exchange(peer, explicit + target, 4096 + 67)
         assert test.exchange(peer, reversed_order + target, 4096 + 67) != expected
         assert test.exchange(peer, index_first + target, 4096 + 67) == expected
