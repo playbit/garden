@@ -2574,7 +2574,7 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
   std.blit buf "abcdefgh"
   std.atomic.store buf 0 (u32 1)
   let old = std.atomic.add buf 0 (u32 2)
-  assert std.atomic.cas buf 0 old 5
+  assert std.atomic.cas buf 0 (old + 2) 5
   std.atomic.fence ()
   let _ = std.atomic.swap buf 0 old
   assert std.atomic.load u32 buf 0 == old
