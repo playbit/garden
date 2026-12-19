@@ -1232,6 +1232,14 @@ def bad_bindings(peer):
     entry = group(member(b"main", text, (b"Pos", digest(group_pos))))
     packet = lex.unit(entry, text, group_pos, position)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible operands")
+    # A range of a slice is a temporary. Its read-only element
+    # has no binding to hold a tested handle.
+    helper = b"\x01fn guard x slice opt cap Memory = { assert x[0..1][0] }\n"
+    guard = group(member(b"guard", helper))
+    source = b"\x01fn main x arr 1 opt cap Memory = @guard x\n"
+    entry = group(member(b"main", source, (b"guard", digest(guard))))
+    packet = lex.unit(entry, source, guard, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "discarded temporary handle")
     full = (b"\x01fn main x opt int = {\n" + b"  let _ = 0\n" * 4094
             + b"  if if x then 1 else x then return\n}\n")
     entry = group(member(b"main", full))
@@ -1242,6 +1250,13 @@ def bad_bindings(peer):
             (b'fn main x byte = { let _ = !x }', "expected a boolean operand"),
             (b'fn main x opt cap Memory = { if x then x }', "discarded result"),
             (b'fn main x opt cap Memory = { if if true then x else x then return }', "discarded temporary handle"),
+            (b'fn main = {\n  let x = arr 1 slice opt cap Memory\n  assert x[0..1][0][0]\n}', "discarded temporary handle"),
+            (b'fn main x byte = { assert x }', "expected a boolean condition"),
+            (b'fn main x int = { panic x }', "expected a panic message"),
+            (b'fn main x opt int = {\n  if true then { } else assert x\n  let _ = x + 1\n}', "incompatible operands"),
+            (b'fn main x opt int = {\n  if true then assert x\n  let _ = x + 1\n}', "incompatible operands"),
+            (b'fn main x opt int = {\n  var y = x\n  assert y\n  let _ = y + 1\n}', "incompatible operands"),
+            (b'fn main x opt cap Memory = { assert if true then x else x }', "discarded temporary handle"),
             (b'fn main x byte = { if x then return }', "expected a boolean condition"),
             (b'fn main x byte = { let _ = x == true }', "incompatible operands"),
             (b'fn main x byte = { let _ = x && x }', "expected boolean operands"),
@@ -1893,6 +1908,7 @@ fn main x Count = {
   if (if true then 1 else x) then return
 }"""),
                 ("rooted_option", "fn main x opt cap Memory = { if x then return }"),
+                ("writable_index", "fn main = { let x = arr 1 opt cap Memory; assert x[0..1][0] }"),
                 ("rooted_index", "fn main x arr 1 opt cap Memory = { if x[0] then return }"),
                 ("rooted_field", """type Item = rec value opt cap Memory
 fn main x Item = { if x.value then return }"""),
@@ -1907,6 +1923,24 @@ fn main x opt int = {
   if x then { take x; let _ = x == 1 }
   take x
 }"""),
+                ("guards", """fn main = {
+  if cpuHz () == 0 then panic "no counter"
+  for _ in 0..3 { assert nop () == 0 }
+}"""),
+                ("assert_nested", """fn take v T = { }
+fn main x opt opt int = {
+  assert x
+  if true then { assert x; take x; let _ = x + 1 }
+  take x
+}"""),
+                ("assert_store", """fn edit dst opt view byte = { assert dst; dst[0] = 1 }
+fn write_if dst opt view byte = { if dst then dst[0] = 2 }
+fn main = { var buf = arr 1 byte; edit buf; write_if buf }"""),
+                ("assert_field", """type Info = rec x opt int, y opt int
+fn take v T = { }
+fn main info Info = { assert info.x; take info.x; take info.y }"""),
+                ("panic_arm", """fn take v T = { }
+fn main x u32 = { let s = arr 3 byte; take (if x == 0 then panic s else x) }"""),
                 ("field_option", """type Info = rec x opt int, y opt int
 fn take v T = { }
 fn main info Info = { if info.x then { take info.x; take info.y }; take info.x }"""),
@@ -2308,8 +2342,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "second_letter", "store_cap", "store_opt_cap", "store_send", "store_receive",
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
-                                     "nested_option", "rooted_option", "rooted_index", "range_never",
-                                     "literal_arms", "narrow", "mutable_option", "logical_never", "sign", "not",
+                                     "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
+                                     "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
