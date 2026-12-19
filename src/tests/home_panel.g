@@ -558,14 +558,15 @@ fn describeview = {
 
 -- The offer owns the selected version. A dismissed transfer cannot
 -- prepare a drawing, even when the next request names the same hash.
+-- A missing view during Keep as Copy is not an interrupted trial.
 fn share pane ref sys.home.files.Browser = {
-  use sys.home.sharing sys.home sys.home.programs sys.home.real std.ui sys.fs
+  use sys.home.sharing sys.home sys.home.files std.ui sys.home.programs sys.home.real sys.fs
   sharing.offer (programs.selected pane)
-  pane.version = home.files.source
+  pane.version = files.source
   assert sharing.phase == sharing.Confirm
   assert home.data.same sharing.root (fs.shared.hex programs.tested.hash)
   assert home.data.same sharing.name "Fine"
-  assert std.ap.equal (programs.selected pane).hash home.files.source
+  assert std.ap.equal (programs.selected pane).hash files.source
   sharing.phase = sharing.Publishing
   sharing.answer { kind = real.AskShare, cell = sharing.generation, where = sharing.root } 0 "" ""
   assert home.clip.copyhash
@@ -596,5 +597,16 @@ fn share pane ref sys.home.files.Browser = {
   sharing.answer entry 0 "sketch.main\n" ""
   assert sharing.phase == sharing.Entry && sharing.wantkeys && !home.trial.preparing ()
   sharing.close ()
+  for saving in 0..2 {
+    files.busy = saving == 1
+    ui.describe { home.trial.show () }
+    var show = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Show Trial" then show = true
+    }
+    assert show == !files.busy
+  }
+  files.busy = false
   print "home_panel: Share holds the selected hash and Try rejects stale or incompatible entries\n"
 }

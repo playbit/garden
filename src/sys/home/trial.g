@@ -95,8 +95,9 @@ fn progress = {
   }
 }
 
+-- Keep as Copy retires the view before the save has finished.
 fn show = {
-  if look.button 18 "Show Trial" false then {
+  if files.ready () && look.button 18 "Show Trial" false then {
     if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
   }
 }
