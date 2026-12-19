@@ -418,8 +418,15 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             hash.put g 9
             token g word
           } else {
-            types.fail t "unsupported call in code hash"
-            return
+            let index = fold.declaration tree head
+            if index < 0 || tree.nodes[int tree.definitions[index].node].c != 0 then {
+              types.fail t "unsupported call in code hash"
+              return
+            }
+            let d = tree.definitions[index]
+            hash.put g 15
+            hash.put g 9
+            token g tree.input.source[d.name..d.end]
           }
         }
         hash.word g (list_length g t tree calls n.b)

@@ -427,7 +427,9 @@ fn relay xs arr 1 T = { let y, _ = first xs; print y }
 fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
+        (tree / "std/input.g").write_text("fn events -> rchan T\n")
         for label, printer, body in (
+                ("input", "bool", "let rx = std.input.events bool; for flag in rx { print flag }"),
                 ("optional", "bool", 'print (try try decode opt bool "x")'),
                 ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
@@ -1006,6 +1008,17 @@ def bad_bindings(peer):
     packet = lex.unit(root, main, binding, clock)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0,
                   "expected an integer point for MonoTime")
+
+    for decl, call, error in (
+            (b"fn events -> rchan int", b"bool", "wrong builtin signature"),
+            (b"fn events -> rchan T", b"bool 0", "wrong number of arguments"),
+            (b"fn events -> rchan T", b"()", "expected a type")):
+        device = b"\x01" + decl + b"\n"
+        binding = group(member(b"std.input.events", device))
+        main = b"\x01fn main = { let _ = @std.input.events " + call + b" }\n"
+        root = group(member(b"main", main, (b"std.input.events", digest(binding))))
+        packet = lex.unit(root, main, binding, device)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, error)
 
     # A constant can mention a record before any other demand for it.
     text = b"\x01type Doc = rec x int, x int\n"
@@ -2082,6 +2095,10 @@ def instances(peer):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         (tree / "sys").mkdir()
+        (tree / "std").mkdir()
+        for device in ("mailbox", "input", "display"):
+            path = Path("std", device + ".g")
+            (tree / path).write_bytes((Path("src") / path).read_bytes())
         runtime = """fn main data arr 31 byte = {
   var dst = data
   sys.runtime.memcpy dst "abcdefghijklmnopqrstuvwxyz12345"
@@ -2176,6 +2193,20 @@ fn main = { try unwrap (Some true); let _ = unwrap (Some 42) }"""),
   write bytes
 }"""),
                 ("try_recv", "fn main rx rchan bool = { try try recv rx }"),
+                ("device_split", """type Notice = rec value byte
+fn take x T = { }
+fn main m cap Mailbox = {
+  let tx, rx = std.mailbox.split Notice m
+  take tx
+  take rx
+}"""),
+                ("device_letter", """fn pair x T, m cap Mailbox -> wchan T, rchan T = std.mailbox.split T m
+fn main m cap Mailbox = { let _, _ = pair 1 m }"""),
+                ("device_info", """type Mode = rec width u32, height u32
+fn take x T = { }
+fn main d cap Display = take (std.display.info Mode d)"""),
+                ("device_events", """fn take x T = { }
+fn main = { take (std.input.events arr 4 byte); take (std.display.frames int) }"""),
                 ("ref_local", """fn set x ref T, value T = { x = value }
 fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
                 ("ref_retarget", "fn main = { var xs = arr 2 int; var r = ref xs[0]; r = ref xs[1]; assert copy r == 0 }"),
@@ -3025,6 +3056,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
+                                     "device_split", "device_letter", "device_info", "device_events",
                                      "ref_local", "ref_retarget", "ref_index", "print_ref_view", "ref_select",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_alias", "alias_plain", "alias_fixed", "alias_handles", "alias_callback",
