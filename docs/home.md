@@ -1355,8 +1355,11 @@ checks the retained entry name and prepares it for the exact `OpenFile`
 argument. Preparation and transfer leave the desktop available. Cancel
 prevents launch even if Source finishes fetching. A successful trial
 opens an empty temporary drawing. **Drawing → Keep as Copy** saves the
-recipient's picture locally. Keeping the software offline and choosing
-a default for new drawings are separate decisions.
+recipient's picture locally. **Show Trial** in Programs returns to the
+view or offers cleanup if it stopped. Even after discarding the picture,
+select the tested revision in **Programs → Sketch** and choose **Keep
+Offline** to retain its software. The default for new drawings stays
+unchanged until explicitly set.
 
 For a desktop program in the friend's Source browser, choose **Run by hash...** or **Add by hash...**
 and paste the full base58 source hash. Home shows the exact revision for

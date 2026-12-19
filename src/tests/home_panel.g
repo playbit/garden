@@ -559,7 +559,7 @@ fn describeview = {
 -- The offer owns the selected version. A dismissed transfer cannot
 -- prepare a drawing, even when the next request names the same hash.
 fn share pane ref sys.home.files.Browser = {
-  use sys.home.sharing sys.home sys.home.programs sys.home.real sys.fs
+  use sys.home.sharing sys.home sys.home.programs sys.home.real std.ui sys.fs
   sharing.offer (programs.selected pane)
   pane.version = home.files.source
   assert sharing.phase == sharing.Confirm
@@ -576,6 +576,16 @@ fn share pane ref sys.home.files.Browser = {
   sharing.phase = sharing.Building
   var entry = real.Ask { kind = real.AskEntry, cell = sharing.generation, where = sharing.root }
   assert sharing.receiving ()
+  ui.describe { sharing.hashbuttons () }
+  var cancel = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let label = ui.latin.lines[e.off].run.source
+    assert !said label "Run by hash..." && !said label "Add by hash..."
+    if said label "Cancel" then cancel = true
+  }
+  assert cancel
   sharing.cancel ()
   sharing.enter sharing.Try
   sharing.root = entry.where

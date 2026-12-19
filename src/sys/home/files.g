@@ -529,7 +529,7 @@ fn feedback pane ref Browser = {
           status = fs.Ok
           ui.again ()
         }
-        if button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry
+        if !sharing.receiving () && button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry
       }
     }
     return
@@ -1283,10 +1283,7 @@ fn detail pane ref Browser, w int = {
     ui.icon (symbol pane id) false
     if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else title id) look.BLACK ui.Start
     if (id == SKETCH || id == PROGRAMS) && pane.editing == Browse && pane.window == frame.FILES then {
-      if sharing.receiving () then {
-        ui.label (if sharing.phase == sharing.Fetching then "Fetching Sketch..." else "Checking Sketch...") look.GREY 11 false
-        if look.button 60 "Cancel" false then sharing.cancel ()
-      } else if trial.preparing () && trial.branch.len == 0 then trial.progress () else if ready () && !trial.preparing () && trial.file == 0 && look.button 61 "Try by Hash..." false then sharing.enter sharing.Try
+      if sharing.receiving () then sharing.progress () else if trial.preparing () && trial.branch.len == 0 then trial.progress () else if trial.file != 0 then trial.show () else if ready () && !trial.preparing () && look.button 61 "Try by Hash..." false then sharing.enter sharing.Try
     } else if pane.editing == Browse && ready () && pane.window != frame.FILES then {
       if button 48 (homecommand ()) ui.icons.ArrowNorthEast true then home id
     } else if pane.editing == Browse && ready () && (id == DEVICES || id == OFFLINE) then {

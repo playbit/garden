@@ -95,12 +95,14 @@ fn progress = {
   }
 }
 
+fn show = {
+  if look.button 18 "Show Trial" false then {
+    if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
+  }
+}
+
 fn button p ref revision.Page = {
-  if preparing () && branch.len > 0 && data.same branch p.branch then progress () else if file != 0 then {
-    if look.button 18 "Show Trial" false then {
-      if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
-    }
-  } else if !sharing.receiving () && !preparing () && files.ready () && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
+  if preparing () && branch.len > 0 && data.same branch p.branch then progress () else if file != 0 then show () else if !sharing.receiving () && !preparing () && files.ready () && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
 }
 
 fn choose p ref revision.Page, entry arr 32 byte = {

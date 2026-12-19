@@ -213,7 +213,7 @@ fn version pane ref files.Browser, key int, item Version = {
       ui.cuttitle (title item) look.BLACK ui.Start
       ui.cutat (std.base58.encode item.hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if local then ui.label "Installed" look.GREY 11 false
+    if local then ui.label "Installed" look.GREY 11 false else if chosen && !frozen && !requested && !sharing.receiving () && files.ready () && look.button (key + 40) "Keep Offline" false then sharing.pin item.hash
     if active then ui.icon ui.icons.Checkmark false
     if !frozen && (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
       pane.version = item.hash

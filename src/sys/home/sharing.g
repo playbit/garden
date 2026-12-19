@@ -82,9 +82,18 @@ fn enter choice Action = {
   if choice == Add && !real.queue real.AskInstalled generation "" "" "" then note "Installed programs could not be read."
 }
 
-fn hashbuttons = std.ui.box { row = true, gap = 6 } {
-  if look.button 99998 "Run by hash..." false then enter Run
-  if look.button 99999 "Add by hash..." false then enter Add
+-- The Source browser and Programs share a single pending transfer.
+-- Let the person cancel it explicitly before starting another.
+fn progress = {
+  std.ui.label (if phase == Fetching then "Fetching Sketch..." else "Checking Sketch...") look.GREY 11 false
+  if look.button 99997 "Cancel" false then cancel ()
+}
+
+fn hashbuttons = std.ui.box { row = true, gap = 6, across = std.ui.Center } {
+  if receiving () then progress () else {
+    if look.button 99998 "Run by hash..." false then enter Run
+    if look.button 99999 "Add by hash..." false then enter Add
+  }
 }
 
 fn keep hash arr 32 byte = {
