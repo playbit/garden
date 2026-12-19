@@ -165,6 +165,7 @@ struct def {
                             D_TYPE with parameters: the instance made of it last, a definition,
                             or 0 (lang/check.c type_instance) */
     union {
+        uint32_t program_index;     /* D_GLOBAL: position in checker.prog */
         uint32_t vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped
                                        parameter; D_TYPE with parameters: each one's token */
         /* D_TYPE without parameters: of is 0 for a type as it is written. An
@@ -222,7 +223,8 @@ struct gnode {
     uint32_t blocks[FN_BLOCKS_MAX]; /* block graph nodes filling the fn-typed parameters */
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
-    uint32_t init;                  /* the global whose initializer calls it, the first, or 0 */
+    uint32_t init_call;             /* first initializer to call it, including implicit calls */
+    uint8_t  init;                  /* called or started by any initializer */
     uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
