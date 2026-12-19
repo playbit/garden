@@ -14,26 +14,28 @@ fn token g ref hash.Graph, text str = {
   for c in text { hash.put g c }
 }
 
+-- A function result list starts with its count, even when empty.
+type Tail = rec head u32, counted bool
+
 -- Unlike the structural boot graph, code writes types inline and
 -- erases the argument of a program identity or capability.
 -- A generic argument may itself be the results of another call.
 fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
-  var stack = buffer u32
+  var stack = buffer Tail
   var depth = 0
-  var id = start
+  var id = t.items[int start].plain
   while t.error.len == 0 && !g.overflow {
     if id == 0 then {
       if depth == 0 then return
       depth = depth - 1
-      id = stack[depth]
+      let tail = stack[depth]
+      id = tail.head
+      if tail.counted then hash.word g (types.count t id)
+      if id == 0 then continue
     }
     let x = t.items[int id]
-    if x.kind == types.Alias then {
-      id = x.first
-      continue
-    }
     if x.kind == types.List then {
-      if x.b != 0 then depth = instance.save stack depth x.b
+      if x.b != 0 then depth = instance.save stack depth Tail { x.b, false }
       id = x.a
       continue
     }
@@ -51,7 +53,11 @@ fn put_type g ref hash.Graph, t ref types.Table, start u32 = {
         hash.edge g (NAMED + x.plain)
         id = 0
       }
-      types.Function | types.Variable | types.Invalid => types.fail t "unsupported type in code hash"
+      types.Function => {
+        hash.word g (types.count t x.a)
+        depth = instance.save stack depth Tail { x.b, true }
+      }
+      types.Variable | types.Invalid => types.fail t "unsupported type in code hash"
       _ => { }
     }
   }

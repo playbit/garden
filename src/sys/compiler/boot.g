@@ -24,7 +24,7 @@ fn members g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Typ
     while field != 0 && t.error.len == 0 && !g.overflow {
       let f = s.nodes[int field]
       let value = instance.field_type t s f ty.b
-      code.put_type g t t.items[int value].plain
+      code.put_type g t value
       field = f.next
     }
   }

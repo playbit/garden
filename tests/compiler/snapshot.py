@@ -2169,6 +2169,12 @@ fn main m cap Memory = { let data = map Bytes m; write data }"""),
 type Pair = rec one Box int, two Box bool
 fn save x T = { }
 fn main x Pair = save x"""),
+                ("named_packed", """type Mode = enum#byte Off#0 | On#3
+type Bit = packed Mode
+fn main x packed Bit = { }"""),
+                ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
+                ("named_callbacks", """type Message T = enum Idle | Work cb T
+fn main x Message (fn byte, int -> bool, u16) = { }"""),
                 ("named_global", """type Count = int
 type Slot = rec values arr 2 Count
 global slot Slot
@@ -2903,7 +2909,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "named_record", "named_rename", "named_change", "named_tag", "named_payload", "named_plain", "named_generic", "named_recursive",
-                                     "named_mutual", "named_global",
+                                     "named_mutual", "named_global", "named_packed", "named_callback", "named_callbacks",
                                      "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
@@ -2942,6 +2948,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["named_packed"] == hashes["named_tag"]
     assert hashes["named_record"] == hashes["named_rename"] != hashes["named_change"]
     assert hashes["global_name"] == hashes["global_named"]
     assert hashes["global_name"] != hashes["global_other"]
