@@ -959,13 +959,24 @@ fn ordered r ref Scope, start int = {
   }
 }
 
+-- Save the first value after the type words for checking. Only
+-- the two-argument form of map writes an explicit element type.
+fn typed name str, next u32 -> bool = {
+  lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && next != 0
+}
+
 fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, head parse.Node, first u32 -> u32 = {
   if first == 0 then return 0
   let tok = int head.token
   if head.kind == parse.Name && r.refs[tok] == 0 then {
     let name = parse.spelling input tok
     let count = lex.same name "arr" || lex.same name "buffer"
-    if count || lex.same name "channel" || lex.same name "decode" || lex.same name "load" || lex.same name "map" && p.nodes[int first].next != 0 then return type_run r b s p input first count
+    if count then return type_run r b s p input first true
+    if typed name p.nodes[int first].next then {
+      let rest = type_run r b s p input first false
+      r.refs[input.tokens.len + tok] = rest
+      return rest
+    }
   }
   if head.kind == parse.Field then {
     let id = declaration b s p input head

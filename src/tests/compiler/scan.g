@@ -199,7 +199,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       return
     }
     var types = compiler.types.create s.definitions.len
-    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..2 * u.tokens.len], order[0..order.len] }
     let error = reach.read manifest tree calls
     if error.len != 0 then {
       sendbytes (clone tx) error

@@ -1389,6 +1389,14 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = { let _ = load bool "x" 0 }', "load takes a number type"),
+            (b'fn main = { let _ = load u32 "x" }', "wrong number of arguments"),
+            (b'fn main = { let _ = decode int 1 }', "incompatible argument"),
+            (b'fn main m cap Memory = { let _ = map (arr 4 byte) m }', "expected a type"),
+            (b'fn main = { let _ = map u32 0 }', "incompatible argument"),
+            (b'fn main = { let _, _ = channel int (1 + 1) }', "channel capacity needs a literal or constant"),
+            (b'fn main = { let _, _ = channel int 0 }', "expected a positive count"),
+            (b'fn main = { let _, _ = channel int 65536 }', "channel capacity exceeds 65535"),
             (b'fn main = { let _ = encode (yield ()) }', "incompatible argument"),
             (b'fn main = { let _ = encode (loop { }) }', "unbound type variable"),
             (b'fn main = { let _ = int 1 2 }', "conversion takes one argument"),
@@ -2117,6 +2125,33 @@ fn main b Bag = { let _ = copy b.old[0..2] }"""),
 fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
                 ("copy_view", """fn bytes data view byte -> arr byte = copy data
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
+                ("typed_map", """fn main m cap Memory = {
+  if let words = map u32 m then words[0] = 1
+  let data = map slice byte m
+  write data
+}"""),
+                ("typed_load", """fn read bytes str, offset int -> u32 = load u32 bytes offset
+fn main = { let _ = read "abcd" 0; let _ = load f32 "abcd" 0 }"""),
+                ("typed_decode", """fn main = {
+  let _ = decode bool "x"
+  let _ = decode arr 2 byte "xx"
+}"""),
+                ("typed_channel", """fn main = {
+  let tx, rx = channel int 2
+  try send tx 1
+  let _ = try recv rx
+}"""),
+                ("typed_capacity", """const N int = 1 + 1
+fn main = {
+  let _, _ = channel byte N
+  let _, _ = channel u32
+}"""),
+                ("typed_generic", """fn read x T, bytes str -> T = load T bytes 0
+fn main = { let _ = read 1 "abcdefgh"; let _ = read (byte 1) "b" }"""),
+                ("typed_nested", """fn main m cap Memory = {
+  if let v = map arr 4 byte m then write v[0]
+  let _ = decode opt int "x"
+}"""),
                 ("sys_memory", """fn main m cap Memory = {
   var dst = arr 8 byte
   assert memsize m >= 8
@@ -2775,6 +2810,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
+                                     "typed_map", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
