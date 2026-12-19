@@ -504,6 +504,8 @@ fn main = relay (arr 1 bool)""")):
                 ("composite", "uint", 'if let v = decode arr 2 byte "xx" then print v[0]'),
                 ("nested", "uint", "if let m = memcreate 32 then { if let v = map arr 4 byte m then print v[0][0] }"),
                 ("letter", "uint", "show (byte 0)"),
+                ("relay_rx", "bool", "relay 1; relay true"),
+                ("relay_map", "uint", "relay 1; relay (byte 1)"),
                 ("optional", "bool", 'print (try try decode opt bool "x")'),
                 ("channel_pair", "bool", "let _, outer = channel rchan bool 1; for inner in outer { for v in inner { print v } }"),
                 ("local_recv", "bool", "let _, rx = channel bool 1; print (try recv rx)"),
@@ -521,6 +523,17 @@ fn main = relay (arr 1 bool)""")):
             if label == "letter":
                 with (tree / "probe.g").open("a") as out:
                     out.write('fn show x T = { let _ = x; print (load T "abcdefgh" 0) }\n')
+            if label.startswith("relay_"):
+                with (tree / "prelude.g").open("a") as out:
+                    out.write("fn printint x T = { }\n")
+            if label == "relay_rx":
+                with (tree / "probe.g").open("a") as out:
+                    out.write('fn show rx rchan T = { for v in rx { print v } }\n'
+                              'fn relay x T = { let _ = x; let _, rx = channel T 1; show rx }\n')
+            if label == "relay_map":
+                with (tree / "probe.g").open("a") as out:
+                    out.write('fn show xs view T = { print xs[0] }\n'
+                              'fn relay x T = { let _ = x; if let m = memcreate 32 then { if let v = map T m then show v } }\n')
             yield "typed_result_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printers, calls in (
                 ("fifo", "fn printbool x bool = { let _ = probe.N0 }\nfn printint x int = { let _ = probe.key }",

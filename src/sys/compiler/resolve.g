@@ -485,8 +485,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           depth = depth - 1
           let index = component r p input selectors[depth]
           if index < 0 || index > 1 then return types.Invalid
-          if depth == 0 then return if index == 0 then types.Send else types.Receive
-          depth = depth - 1
+          if depth == 0 then {
+            if !replay then return if index == 0 then types.Send else types.Receive
+            r.elements = r.elements + 1
+          } else depth = depth - 1
           id = n.b
           continue
         }
@@ -495,9 +497,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           continue
         }
         if lex.same name "map" && p.nodes[int n.b].next != 0 then {
-          if depth == 0 then return types.View
-          depth = depth - 1
-          if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+          if depth == 0 then {
+            if !replay then return types.View
+            r.elements = r.elements + 1
+          } else {
+            depth = depth - 1
+            if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
+          }
           id = mapped b s p input n.b
           if id == 0 then return types.Byte
           continue
