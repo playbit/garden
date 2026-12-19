@@ -106,7 +106,9 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
 }
 
 -- A relay can pass the same tuple expression at several concrete
--- types. Remember the components in the original caller context.
+-- types. Remember each input and its origin, including the connection
+-- from an outer component to a nested tuple. Swapping two nested
+-- tuples leaves their individual scalar inputs unchanged.
 fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
   var inputs = buffer resolve.Input
   var changed = false
@@ -115,10 +117,9 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
   var i = 0
   loop {
     let kind = resolve.value_kind r b s p input node args chain[0..depth]
-    if r.whole != 0 then resolve.expand r p inputs else {
-      let source = if i == 0 then u32 0 else node
-      if remember s p input seen paths arg r kind source then changed = true
-    }
+    let source = if i == 0 then u32 0 else node
+    if remember s p input seen paths arg r kind source then changed = true
+    if r.whole != 0 then resolve.expand r p inputs
     if i == inputs.len then return changed
     node = inputs[i].node
     depth = inputs[i].depth

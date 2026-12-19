@@ -389,6 +389,11 @@ fn main x Queue = forward 1 true
         body = (tree / "probe.g").read_text().replace("= forward 1 true", "= { forward true 1; forward 1 true }")
         (tree / "probe.g").write_text(body)
         yield "forwarded_result_swap", "probe.main", freeze(tree, "probe.main")
+        nested = body.replace("let _, y = p", "let _, z = p; let _, y = z").replace(
+            "forward true 1; forward 1 true",
+            "let a, _ = { { 1, true }, 0 }; let b, _ = { { 1, 2 }, 0 }; forward a b; forward b a")
+        (tree / "probe.g").write_text(nested)
+        yield "forwarded_nested_swap", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
