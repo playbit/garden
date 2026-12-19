@@ -417,6 +417,15 @@ fn main x Queue = relay (arr 1 byte) 1""")):
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("record", """type Item T = rec flag T
+fn pair x Item T -> Item T, int = x, 0
+fn show x T = print x.flag
+fn relay x Item T = { let y, _ = pair x; show y }
+fn main x Item bool = relay x"""),
+                ("constructed", """type Item T = rec flag T
+fn show x T = print x.flag
+fn relay x T = show (Item { flag = x })
+fn main = relay true"""),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))

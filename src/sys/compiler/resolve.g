@@ -362,6 +362,16 @@ fn actual_type b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser,
   0, depth
 }
 
+-- A later caller can still select a field or index an element.
+-- Keep the arguments that determine those types until then.
+fn delayed r ref Scope, p ref parse.Parser, remaining int = {
+  if r.levels == 0 then return
+  let site = p.nodes[int r.applications[0]]
+  if site.kind == parse.Call then r.whole = site.b
+  if site.kind == parse.Construct then r.whole = site.a
+  r.remaining = remaining
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
@@ -534,12 +544,15 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
       }
       parse.Record | parse.Enumeration => {
-        if depth == 0 then return types.Invalid
+        if depth == 0 then {
+          delayed r p remaining
+          return types.Invalid
+        }
         depth = depth - 1
         id = projection r p input n selectors[depth]
       }
       parse.Function => id = n.b
-      parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
+      parse.Named | parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Primitive => {
         if !lex.same word "str" then return types.scalar word
         if depth == 0 then return types.Slice
@@ -548,13 +561,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" || lex.same word "packed" then id = n.a else {
           if depth == 0 then {
-            if r.levels != 0 then {
-              let site = p.nodes[int r.applications[0]]
-              if site.kind == parse.Call then {
-                r.whole = site.b
-                r.remaining = remaining
-              }
-            }
+            delayed r p remaining
             return if n.kind == parse.Fixed then types.Fixed else types.constructor word
           }
           depth = depth - 1
