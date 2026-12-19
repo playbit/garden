@@ -186,7 +186,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], scope.refs[0..0] }
     var page = arr compiler.arm64.LIMIT byte
     let target = guest.descriptor input[input.len - 34..input.len]
-    let size, error = compiler.ssa.source.runtime target tree bindings s page
+    let size, error = compiler.ssa.source.runtime target tree types bindings s page
     if error.len != 0 then {
       sendbytes (clone tx) error
       return
