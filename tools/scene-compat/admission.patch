@@ -1,0 +1,206 @@
+--- a/src/std/scene.g
++++ b/src/std/scene.g
+@@ -7,7 +7,12 @@
+ -- A client sends and receives encoded scene messages on this channel.
+ type Msg = arr byte
+
+-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16
++type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16 | MsgOpened#17
++
++-- RING's cell word declares the writer's scene layout. COMMON promises
++-- neither OUTLINE nor state records. Zero is an unidentified old peer.
++const COMMON u32 = 1
++const WIRE u32 = 2
+
+ fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
+
+--- a/src/std/scene/host.g
++++ b/src/std/scene/host.g
+@@ -64,13 +64,14 @@
+ -- whole display, when there is none, and when there is a home, which is
+ -- then the one client with a tile.
+ fn tiles -> int = {
+-  let n = live ()
++  var n = 0
++  for i in 0..CLIENTS { if tiled i then n = n + 1 }
+   if n == 0 || home >= 0 then 1 else n
+ }
+
+ -- Whether client k has a tile its tree is drawn into: every live client,
+ -- or, with a home, the home alone.
+-fn tiled k int -> bool = clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
++fn tiled k int -> bool = !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
+
+ -- Client k's tile, by its place among the live clients, rank.
+ fn tileof k int -> paint.Clip = {
+@@ -82,7 +83,7 @@
+ fn rank k int -> int = {
+   if home >= 0 then return 0
+   var r = 0
+-  for i in 0..k { if clients[i].used && !clients[i].gone then r = r + 1 }
++  for i in 0..k { if tiled i then r = r + 1 }
+   r
+ }
+
+@@ -91,7 +92,7 @@
+ -- The live client of cell, not the home, -1 for none.
+ fn clientof cell u32 -> int = {
+   for k in 0..CLIENTS {
+-    if k != home && clients[k].used && !clients[k].gone && !clients[k].dropped && clients[k].cell == cell then return k
++    if k != home && !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].dropped && clients[k].cell == cell then return k
+   }
+   -1
+ }
+@@ -275,6 +276,9 @@
+   listed bool,
+   asked bool,
+   hasring bool,
++  exact bool,
++  pending bool,
++  wantshome bool,
+   leaving bool,
+   told opt Info,
+   goneno int,
+@@ -408,14 +412,14 @@
+     if m.flags & BOOT_CLIENT_HOME != 0 && home >= 0 then fail "a second home: init names one"
+     clients[k] = Client { used = true, cell = m.cell, incarnation = m.clientincarnation, gen = clients[k].gen + 1 }
+     store.stamps[k] = store.Stamp { m.cell, m.clientincarnation, clients[k].gen }
+-    if m.flags & BOOT_CLIENT_HOME != 0 then home = k
++    clients[k].pending = true
++    clients[k].wantshome = m.flags & BOOT_CLIENT_HOME != 0
+     let stx, srx = channel bool 1
+     c.stops[k] = Some stx
+     if let r = m.recv then c.fw[k] = Some (spawn coro forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle"
+     var n = 0
+     while n < 232 && m.path[n] != 0 { n = n + 1 }
+     print "compositor: client cell " m.cell ", " m.path[0..n] "\n"
+-    embeds c
+     return
+   }
+   if m.kind == u32 sys.BootGone then {
+@@ -543,6 +547,12 @@
+     return
+   }
+   let kind = w.m.kind
++  if !clients[k].hasring && (kind != u32 MsgRing || w.m.cell != WIRE && w.m.cell != COMMON) then {
++    print "compositor: incompatible scene protocol " w.m.cell " expected " WIRE "\n"
++    refuse c k RefusedRing 0 NoReason
++    clients[k].dropped = true
++    return
++  }
+   if kind == u32 MsgRing then {
+     if clients[k].hasring then {
+       refuse c k RefusedRing 0 NoReason
+@@ -553,6 +563,10 @@
+         if v.len >= RING_SIZE then {
+           c.rings[k] = Some paint.Mapped { mem = h, bytes = v }
+           clients[k].hasring = true
++          clients[k].exact = w.m.cell == WIRE
++          clients[k].pending = false
++          if clients[k].wantshome then home = k
++          embeds c
+           return
+         }
+       }
+@@ -577,7 +591,8 @@
+     return
+   }
+   if kind == u32 MsgInfo then {
+-    let i = info k
++    var i = info k
++    if clients[k].exact then if clients[k].told then { } else i.kind = MsgOpened
+     clients[k].told = i
+     tell c k (encode i) "the info reply"
+     return
+@@ -1053,7 +1068,7 @@
+       store.place snapshots[s].frame k { } TREE_NO_TILE
+       store.above snapshots[s].frame { }
+     }
+-    snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
++    snapshots[s].showing[k] = !clients[k].pending && clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
+     let answers = clients[k].presented || clients[k].asked
+     snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }
+     clients[k].presented = false
+--- a/src/std/ui.g
++++ b/src/std/ui.g
+@@ -3177,10 +3177,10 @@
+   let ring = try memcreate scene.RING_SIZE
+   let bytes = try map ring
+   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
+-  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some (clone ring))
++  try sendraw out (encode scene.Up { kind = scene.MsgRing, cell = scene.WIRE, tag = 1 }) (Some (clone ring))
+   try send out (encode scene.Up { kind = scene.MsgInfo })
+   let info = try decode scene.Info (try recv inbox)
+-  if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
++  if info.kind != scene.MsgOpened then panic "ui: incompatible scene protocol\n"
+   start info
+   Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
+ }
+--- a/src/std/open_file.g
++++ b/src/std/open_file.g
+@@ -2,6 +2,7 @@
+ -- that led to it. It answers ready after checking that revision. Only
+ -- the program knows how to present its work or finish publishing it.
+ type OpenFile = rec
++  format u32,
+   grant fs.Session,
+   selected session.Record,
+   ready wchan fs.Status,
+--- a/src/sketch/window.g
++++ b/src/sketch/window.g
+@@ -3,6 +3,11 @@
+ fn main request std.open_file.OpenFile = {
+   use std.fs
+   var q = request
++  if q.format != std.scene.WIRE then {
++    print "sketch: incompatible scene protocol\n"
++    try send q.ready fs.Unavailable
++    return
++  }
+   let ready, result = channel file.Ready
+   let _ = spawn coro open_file OpenFile { fs.Session { q.grant.tx, q.grant.rx, false }, q.selected, ready }
+   var started = try recv result
+--- a/src/sys/home/drawings.g
++++ b/src/sys/home/drawings.g
+@@ -401,7 +401,7 @@
+   let views, requests = channel open_file.View
+   let saves, checks = channel open_file.Save
+   let ready, answers = channel fs.Status
+-  let args = open_file.OpenFile { try access, selected, ready, requests, checks }
++  let args = open_file.OpenFile { std.scene.WIRE, try access, selected, ready, requests, checks }
+   let launched = if let entry = program then {
+     let child = spawn prog entry args
+     if testing then preparer.entry = Some entry
+--- a/src/sys/home/drawings/adoption.g
++++ b/src/sys/home/drawings/adoption.g
+@@ -10,7 +10,7 @@
+   let ready, answer = channel fs.Status
+   let views, requests = channel std.open_file.View
+   let saves, checks = channel std.open_file.Save
+-  let args = std.open_file.OpenFile { try grant, record, ready, requests, checks }
++  let args = std.open_file.OpenFile { std.scene.WIRE, try grant, record, ready, requests, checks }
+   if let entry = take (ref preparer) then {
+     let started = spawn prog entry args
+     preparer.entry = Some entry
+--- a/src/tests/compiler/open_file.g
++++ b/src/tests/compiler/open_file.g
+@@ -6,7 +6,7 @@
+   let views, requests = channel std.open_file.View
+   let saves, checks = channel std.open_file.Save
+   let ready, answers = channel std.fs.Status
+-  let args = std.open_file.OpenFile { try access, selected, ready, requests, checks }
++  let args = std.open_file.OpenFile { std.scene.WIRE, try access, selected, ready, requests, checks }
+   let child = try spawn prog opener args
+   let result = try recv answers
+   drop views
+--- a/src/tests/prepare.g
++++ b/src/tests/prepare.g
+@@ -63,7 +63,7 @@
+     var selected = std.session.Record { entry = id }
+     selected.target.file = 10 + n
+     selected.revision.serial = u64 (71 + n)
+-    let args = std.open_file.OpenFile { session, selected, ready, requests, checks }
++    let args = std.open_file.OpenFile { std.scene.WIRE, session, selected, ready, requests, checks }
+     let child = try spawn prog editor args
+     let read = try recv reads
+     assert read.offset == tag && read.count == 10 + n
