@@ -59,19 +59,23 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
   }
 }
 
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int = {
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot = {
   use sys.compiler
   var q = compiler.instance.Queue { }
   let start = t.items.len
-  compiler.instance.check q t tree root
+  compiler.instance.check q t tree root b s
   compiler.types.normalize t tree start
   if t.error.len != 0 then return
   for f in q.functions {
     let d = tree.definitions[int f.member]
     for c in tree.input.source[d.name..d.end] { push out c }
-    for ty in f.bindings {
-      if ty == 0 then break
+    for i in 0..f.arity {
+      let ty = f.bindings[i]
       push out 9
+      if ty == 0 then {
+        for c in "none" { push out c }
+        continue
+      }
       var text = compiler.describe.Text { }
       compiler.describe.write text t tree t.items[int ty].plain
       for c in text.bytes { push out c }
@@ -136,7 +140,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
     if types.error.len == 0 then compiler.shape.collect types tree fields roots
     if types.error.len == 0 then {
-      if op == 0xfffffffc then instances declared types tree s.root else signatures declared types tree
+      if op == 0xfffffffc then instances declared types tree s.root bindings s else signatures declared types tree
     }
     compiler.types.validate types tree
     if types.error.len != 0 then {

@@ -1,10 +1,14 @@
 -- Resolve a call against its declaration before erasing type names.
--- Variable numbers are local to a signature. Only a fully bound
--- signature can enter the queue of bodies to check.
+-- Variable numbers are local to a signature. A replacement prelude
+-- printer can receive no bindings and still use its signature letters.
 type Function = rec
   member u32,
+  arity int,
   bindings arr 8 u32,
   signature u32,
+  first int,
+  end int,
+  color byte,
   next u32
 
 type Queue = rec buckets arr 4096 u32, functions buffer Function
@@ -31,6 +35,52 @@ fn require q ref Queue, t ref types.Table, f Function -> u32 = {
   push q.functions entry
   q.buckets[slot] = u32 q.functions.len
   u32 q.functions.len
+}
+
+-- Each written call and each implicit printer call uses an edge,
+-- even if its target has already been checked. A body contributes
+-- one contiguous run of edges in the order it checks its calls.
+fn call q ref Queue, t ref types.Table, edges ref buffer u32, f Function = {
+  if edges.len == 262143 then {
+    types.fail t "too many calls"
+    return
+  }
+  let id = require q t f
+  if id != 0 then push edges (id - 1)
+}
+
+-- The checker visits the last call first and reserves half the
+-- instance worklist for the edge cursors (lang/check.c check_cycles).
+fn cycles q ref Queue, t ref types.Table, edges slice u32 = {
+  var stack = buffer u32
+  for root in 0..q.functions.len {
+    if q.functions[root].color != 0 then continue
+    var depth = save stack 0 (u32 root)
+    while depth != 0 {
+      let id = int stack[depth - 1]
+      q.functions[id].color = 1
+      let end = q.functions[id].end
+      if end == q.functions[id].first then {
+        q.functions[id].color = 2
+        depth = depth - 1
+        continue
+      }
+      q.functions[id].end = end - 1
+      let dest = edges[end - 1]
+      let color = q.functions[int dest].color
+      if color == 1 then {
+        types.fail t "recursive call"
+        return
+      }
+      if color == 0 then {
+        if depth == 32768 then {
+          types.fail t "the call graph is deeper than 32768"
+          return
+        }
+        depth = save stack depth dest
+      }
+    }
+  }
 }
 
 fn unnamed t ref types.Table, ty u32 -> u32 = {
@@ -63,6 +113,8 @@ type Pair = rec pattern u32, actual u32
 -- A value can be wrapped in an option. Under a type constructor
 -- the representation is fixed, including the nominal declaration of
 -- each element and the count of each fixed array or bounded buffer.
+-- An absent printer letter leaves the slot for a later argument.
+-- Under a supplied option tag the payload must already match.
 fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
@@ -72,13 +124,15 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   while top != 0 {
     top = top - 1
     let pair = work[top]
-    if pair.pattern == pair.actual then continue
+    if pair.pattern == pair.actual && !t.items[int pair.pattern].variable then continue
     if pair.pattern == 0 || pair.actual == 0 then return false
     let x = t.items[int pair.pattern]
     let y = if whole then outer t pair.actual else t.items[int pair.actual]
     if x.kind == types.Variable then {
       let old = f.bindings[int x.a]
-      if old == 0 then f.bindings[int x.a] = pair.actual else if old != pair.actual && (!whole || !across t pair.actual old true) then return false
+      if old == 0 then {
+        if y.kind != types.Unbound then f.bindings[int x.a] = pair.actual else if tags != 0 then return false
+      } else if old != pair.actual && (!whole || !across t pair.actual old true) then return false
       continue
     }
     if whole && x.kind == types.Optional then {
@@ -539,11 +593,49 @@ fn discard t ref types.Table, value u32 = {
   if k == types.Bool || k == types.Optional then types.fail t "discarded result"
 }
 
+-- A print expands after all its arguments have been checked. Its
+-- implicit calls have no written arguments, including when a user
+-- supplies a generic replacement for a prelude printer.
+fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer u32, name str = {
+  let owner = (bind.lookup b s tree.input name).owner
+  if owner == 0 then return
+  let decl = tree.nodes[int tree.definitions[int owner - 1].node]
+  if decl.kind != parse.Function then return
+  let sig = types.declared t tree decl
+  call q t edges { member = owner - 1, signature = sig, arity = t.variables.len }
+}
+
+fn printable t ref types.Table, value u32 -> types.Kind = {
+  let x = through t value
+  if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
+  x.kind
+}
+
+fn string_constant tree ref types.Source, n parse.Node -> bool = {
+  if n.kind != parse.Name then return false
+  let i = fold.declaration tree n
+  if i < 0 then return false
+  let decl = tree.nodes[int tree.definitions[i].node]
+  decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.String
+}
+
+fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> u32 = {
+  let start = t.items.len
+  let value = types.read t tree constant.a 0
+  types.normalize t tree start
+  let x = outer t value
+  if x.kind != types.Slice || t.items[int x.a].kind != types.Byte then types.fail t "expected a string constant"
+  value
+}
+
 -- An instance can use a type letter in a value such as buffer T.
--- Nested calls replace the signature reader's temporary token list.
+-- A printer letter in a type expression can stand for none even
+-- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
-fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
+fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer u32 = {
+  var targets = buffer types.Kind
+  var top = 0
   var locals = arr 4096 u32
   var mutable = arr 4096 bool
   var access = Access { }
@@ -557,11 +649,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   }
   let decl = tree.nodes[int tree.definitions[int fnc.member].node]
   for i in 0..t.letters.len { t.letters[i] = 0 }
-  if fnc.bindings[0] != 0 then {
+  if fnc.arity != 0 then {
     let _ = types.declared t tree decl
     for i in 0..t.variables.len {
       let name = parse.spelling tree.input (int t.variables[i])
-      if name.len == 1 && lex.upper name[0] then t.letters[int name[0] - 65] = fnc.bindings[i]
+      if name.len == 1 && lex.upper name[0] then {
+        let binding = fnc.bindings[i]
+        t.letters[int name[0] - 65] = if binding == 0 then types.intern t types.Unbound 0 0 else binding
+      }
     }
   }
   var id = decl.c
@@ -581,8 +676,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         parse.Name => {
           let slot = tree.refs[int n.token]
           if slot != 0 && slot < 0x80000000 then {
-            construct t tree frame n context
-            value = constructed t tree frame
+            if string_constant tree n then {
+              let index = types.member tree.definitions (slot - 1)
+              let constant = tree.nodes[int tree.definitions[index].node]
+              if !lex.upper (types.spelling tree constant)[0] then types.fail t "expected a string constant"
+              value = string_type t tree constant
+            } else {
+              construct t tree frame n context
+              value = constructed t tree frame
+            }
           } else if slot <= 0x80000000 || slot - 0x80000000 > u32 count then {
             types.fail t "expected a local"
             return
@@ -614,7 +716,20 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
-          if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
+          if head.kind == parse.Name && token == 0 && lex.same word "print" then {
+            if t.items[int context].kind != types.Unit then {
+              types.fail t "print is a statement"
+              return
+            }
+            if boot.count tree n.b > 32 then {
+              types.fail t "more than 32 print arguments"
+              return
+            }
+            frame.arg = n.b
+            frame.mark = top
+            depth = save stack depth frame
+            value = 0
+          } else if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
             value = empty t tree frame.node
           } else {
             if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
@@ -630,6 +745,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             frame.expected = context
             frame.call.member = u32 i
             frame.call.signature = types.declared t tree callee
+            frame.call.arity = t.variables.len
             frame.arg = n.b
             frame.param = t.items[int frame.call.signature].a
             depth = save stack depth frame
@@ -648,7 +764,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             frame.param = context
             depth = save stack depth frame
             id = n.b
-            if tree.nodes[int id].next != 0 then context = 0 else reading = frame.read
+            if tree.nodes[int id].next != 0 then context = types.intern t types.Unit 0 0 else reading = frame.read
             continue
           }
         }
@@ -736,7 +852,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           depth = save stack depth frame
           id = frame.arg
           let last = tree.nodes[int id].next == 0
-          context = if last then frame.param else 0
+          context = if last then frame.param else types.intern t types.Unit 0 0
           reading = last && frame.read
         }
       }
@@ -773,6 +889,29 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         }
       }
       parse.Call => {
+        if frame.call.signature == 0 then {
+          if value != 0 then {
+            let arg = tree.nodes[int frame.arg]
+            if arg.kind != parse.String && !string_constant tree arg then frame.param = 1
+            top = save targets top (printable t value)
+            frame.arg = arg.next
+          }
+          if frame.arg != 0 then {
+            id = frame.arg
+            context = 0
+            reading = true
+            depth = save stack depth frame
+          } else {
+            if frame.param != 0 || top == frame.mark then {
+              for i in frame.mark..top { implicit q t tree b s edges (resolve.printer targets[i]) }
+              implicit q t tree b s edges "printflush"
+            }
+            top = frame.mark
+            access = Access { }
+            value = types.intern t types.Unit 0 0
+          }
+          continue
+        }
         if value != 0 then {
           let item = t.items[int frame.param]
           if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
@@ -802,14 +941,20 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             if t.items[int known].variable then { let _ = unify t frame.call output frame.expected }
           }
           let sig = subst t frame.call frame.call.signature
-          if t.items[int sig].variable then {
+          value = result t sig
+          if t.items[int value].variable then {
             types.fail t "unbound type variable"
             return
           }
           frame.call.signature = sig
-          let _ = require q t frame.call
+          for i in 0..frame.call.arity {
+            if frame.call.bindings[i] == 0 then {
+              types.fail t "unbound type variable"
+              return
+            }
+          }
+          call q t edges frame.call
           access = Access { }
-          value = result t sig
         }
       }
       _ => types.fail t "invalid expression frame"
@@ -817,7 +962,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   }
 }
 
-fn check q ref Queue, t ref types.Table, tree ref types.Source, root int = {
+-- The source closure includes all prelude printers. A concrete
+-- body is checked even when a literal print needs no calls.
+fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref bind.Bindings, s ref snapshot.Snapshot = {
   let decl = tree.nodes[int tree.definitions[root].node]
   let signature = types.declared t tree decl
   if t.items[int signature].variable then {
@@ -825,10 +972,29 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, root int = {
     return
   }
   let _ = require q t { member = u32 root, signature = signature }
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if member == u32 root || !d.deferred && d.roles & resolve.LIVE == 0 then continue
+    let n = tree.nodes[int d.node]
+    if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
+      let _ = string_type t tree n
+      continue
+    }
+    if n.kind != parse.Function || n.c == 0 then continue
+    let sig = types.declared t tree n
+    if !d.deferred && d.roles & resolve.LIVE != 0 && !t.items[int sig].variable then {
+      let _ = require q t { member = member, signature = sig }
+    }
+  }
+  var edges = buffer u32
   var i = 0
   while i < q.functions.len && t.error.len == 0 {
     let f = q.functions[i]
-    body q t tree f
+    q.functions[i].first = edges.len
+    body q t tree f b s edges
+    q.functions[i].end = edges.len
     i = i + 1
   }
+  trim t.variables
+  if t.error.len == 0 then cycles q t edges[0..edges.len]
 }
