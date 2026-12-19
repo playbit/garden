@@ -47,12 +47,14 @@ struct agent_header {
  * (BUILD, LINK, optionally BUILD_PINNED) appended. The gateway links and starts in one turn.
  * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
  * on failure, then DONE with the cell's index or the negative start error. */
-#define AGENT_START    11
-#define AGENT_PIN      12 /* a struct agent_pin: DONE */
-#define AGENT_UNPIN    13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
-#define AGENT_BINARIES 14 /* no payload: a BINARY per entry, a PINNED per pin, then DONE with */
-                          /* the count of binaries */
-#define AGENT_COLLECT 15  /* no payload: DONE with the count of entries deleted */
+#define AGENT_START       11
+#define AGENT_START_WATCH 64 /* reserve one COMPLETED after STARTED and DONE */
+#define AGENT_FORGET      39 /* runner only: agent_target, relinquish a wait without stopping */
+#define AGENT_PIN         12 /* a struct agent_pin: DONE */
+#define AGENT_UNPIN       13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
+#define AGENT_BINARIES    14 /* no payload: a BINARY per entry, a PINNED per pin, then DONE with */
+                             /* the count of binaries */
+#define AGENT_COLLECT 15     /* no payload: DONE with the count of entries deleted */
 /* The boot space (docs/store.md, "The boot space"), each asked of init. */
 #define AGENT_STAGE 16    /* a struct agent_stage: a ROOT, the trial slot as staged, then */
                           /* DONE, 0, or INIT_E_NOBINARY, INIT_E_TOOBIG, SYS_E_INVALID */
@@ -159,7 +161,7 @@ struct agent_target {
 #define AGENT_CAP         103 /* a struct sys_inspect_cap */
 #define AGENT_TREE_HEADER 104 /* std.scene.host.TreeHeader */
 #define AGENT_NODE        105 /* std.scene.store.TreeNode */
-#define AGENT_EXITED      106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
+#define AGENT_COMPLETED   129 /* struct agent_completed, only to the watching connection */
 #define AGENT_DONE        107 /* a struct agent_done: a request is done */
 #define AGENT_ERROR       108 /* a struct agent_error: a request was not taken */
 #define AGENT_SPACE       109 /* a struct sys_inspect_space */
@@ -270,16 +272,11 @@ struct agent_root {
     struct sys_boot_slot header; /* as the slot holds it */
 };
 
-struct agent_exited {
-    uint32_t cell;
-    uint32_t flags; /* AGENT_EXITED_* */
-    int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
-    char     name[SYS_BOOT_PATH_MAX];
-    uint64_t incarnation; /* full for a cell init started, zero for a spawned cell */
+struct agent_completed {
+    struct agent_target target;
+    struct sys_ended    end;
 };
-_Static_assert(sizeof(struct agent_exited) == 256, "one agent exit record");
-#define AGENT_EXITED_FAULT 1 /* a fault record ended it; code is SYS_EXIT_FAULTED */
-#define AGENT_EXITED_START 2 /* it ended in its start, before it rang CELL_READY */
+_Static_assert(sizeof(struct agent_completed) == 32, "one watched launch result");
 
 struct agent_done {
     uint32_t type;     /* the request's */

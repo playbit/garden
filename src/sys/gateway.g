@@ -21,7 +21,6 @@ const FULL int = -5
 const AP_SETUP u32 = 33
 const AP_SELECT u32 = 34
 const BOOT_AP_SETUP u32 = 28
-const EXITED u32 = 106
 const PACKET_MAX int = 8 + RECORD_MAX
 
 global packet arr PACKET_MAX byte
@@ -176,13 +175,6 @@ type State = rec
   homeCell u32,
   sourceCell int
 
-type Exited = rec
-  cell u32,
-  flags u32,
-  code int,
-  path arr 232 byte,
-  incarnation u64
-
 fn closehome state ref State, port ref Output = {
   home.close port
   state.homeTx = None
@@ -219,7 +211,6 @@ fn event state ref State, b ref Boot, port ref Output = {
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
-    emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
     if b.fullinc != 0 && state.sourceCell == int b.cell then {
       state.service.sourceTx = None
@@ -253,6 +244,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
   var paused = Inputs { }
   state.inputs.agent = reader
   loop {
+    if state.service.notified then service.drain state port
     let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
     if left >= 8000 then if let rx = state.inputs.agent then {
       var stream = rx
@@ -285,6 +277,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         state.busy = false
         if !sent then closehome state port
       } else closehome state port
+      recv state.service.initRx msg => service.notify (ref state.service) (try msg)
       recv state.service.sourceRx reply => if let notice = reply then service.idle notice else {
         state.service.sourceRx = None
         state.service.sourceTx = None
