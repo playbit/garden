@@ -2149,8 +2149,6 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         emit_for_chan(em, n);
         return;
     }
-    em->loop_marks[em->loops] = mark;
-    em->loop_statement[em->loops] = em->statement;
     if (e->kind == N_FOR && at(em, e->a)->kind == N_RANGE) {
         char lo[CX_MAX];
         char hi[CX_MAX];
@@ -2233,6 +2231,10 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
             eclose(em);
         }
     }
+    /* A header can inline a block with its own loop at this depth.
+     * Publish the body's cleanup boundaries only after the header. */
+    em->loop_marks[em->loops] = mark;
+    em->loop_statement[em->loops] = em->statement;
     em->loops++;
     if (pushed) {
         for (uint32_t s = at(em, body)->b; s != 0; s = at(em, s)->next) {
