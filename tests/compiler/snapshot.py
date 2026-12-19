@@ -418,6 +418,10 @@ fn main x Queue = { let b = Bag { flag = None }; print (copy (try b.flag)) }""")
                 ("copy_link_record", "bool", """type Item = rec flag bool
 type Bag = rec value opt link Item
 fn main x Queue = { let b = Bag { value = None }; let v = copy (try b.value); print v.flag }"""),
+                ("push_slice", "bytes", 'fn main x Queue = { var xs = buffer slice byte; let v = push xs "yes"; print v }'),
+                ("push_str", "bytes", 'fn main x Queue = { var xs = buffer str; let v = push xs "yes"; print v }'),
+                ("push_fixed", "bytes", "fn main x Queue = { var xs = buffer arr 2 byte; let v = push xs (arr 2 byte); print v }"),
+                ("push_index", "uint", 'fn main x Queue = { var xs = buffer slice byte; let v = push xs "yes"; print v[0] }'),
                 ("some_unwrap", "bool", """fn show x opt T, y T = print y
 fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
                 ("some_retry", "bool", """fn pick x opt T, z int -> T = if let y = x then y else loop { }
@@ -559,6 +563,7 @@ fn main = relay true"""),
                 ("param_it", "fn show it T = print { it }\nfn main = show true"),
                 ("outer_it", "fn main = { var dst = arr 1 byte; let it = randombytes dst; print { it } }"),
                 ("random", "fn main = { var dst = arr 1 byte; print (randombytes dst) }"),
+                ("push", "fn main = { var xs = buffer bool; let v = push xs true; print v }"),
                 ("clone", "fn main rx rchan bool = { let reader = clone rx; for flag in reader { print flag } }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
@@ -596,6 +601,8 @@ fn main = relay (arr 1 bool)""")):
                 ("read", "bool", "if let m = memcreate 32 then { var dst = arr 1 byte; print (memread m 0 dst) }"),
                 ("write", "bool", 'if let m = memcreate 32 then { print (memwrite m 0 "x") }'),
                 ("map", "uint", "if let m = memcreate 32 then { if let data = map m then print data[0] }"),
+                ("push_slice", "bytes", 'var xs = buffer slice byte; let v = push xs "yes"; print v'),
+                ("push_str", "bytes", 'var xs = buffer str; let v = push xs "yes"; print v'),
                 ("hash", "bytes", 'print (sha256 "x")'),
                 ("index", "uint", 'let hash = sha256 "x"; print hash[0]'),
                 ("encode", "bytes", "let bytes = encode 1; print bytes"),
@@ -1687,6 +1694,14 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
+            (b'fn main = {\n  let xs = buffer int\n  push xs 1\n}', "buffer is not writable"),
+            (b'fn main = {\n  let xs = buffer int\n  trim xs\n}', "buffer is not writable"),
+            (b'fn main = {\n  var xs = arr 1 int\n  trim xs\n}', "expected a buffer"),
+            (b'fn main = {\n  var xs = buffer byte\n  push xs 256\n}', "integer literal out of range"),
+            (b'fn main = {\n  var xs = buffer int\n  push xs true\n}', "incompatible buffer element"),
+            (b'fn main = {\n  var xs = buffer int\n  push xs\n}', "wrong number of arguments"),
+            (b'fn main = {\n  var xs = buffer int\n  trim xs 1\n}', "wrong number of arguments"),
+            (b'fn main src slice arr 2 byte = {\n  var xs = buffer view byte\n  push xs src[0]\n}', "cannot write through a slice"),
             (b'fn main = drop 1', "drop needs a handle"),
             (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
             (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
@@ -1980,6 +1995,11 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     for op in (b"try", b"clone", b"lend", b"drop"):
         source = b"\x01fn main b @Bag = { " + op + b" b.old[0..2] }\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    for call in (b"trim b.old[0..2]", b"push b.old[0..2] 1"):
+        source = b"\x01fn main b @Bag = { " + call + b" }\n"
         entry = group(member(b"main", source, (b"Bag", digest(bag))))
         packet = lex.unit(entry, source, bag, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
@@ -2444,6 +2464,20 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("push_count", """type Count = int
+fn main n Count = { var xs = buffer int; push xs n }"""),
+                ("push_byte", """fn main = {
+  var xs = buffer byte
+  let x = push xs 255
+  x = 1
+}"""),
+                ("push_ref", """fn append xs ref buffer int = { push xs 1; trim xs }
+fn main = { var xs = buffer int; append xs }"""),
+                ("push_bound", """fn main = { var xs = buffer 8 bool; push xs true; trim xs }"""),
+                ("push_slice", """fn main = { var xs = buffer slice byte; let v = push xs "yes"; write v }"""),
+                ("push_block", """fn main = { var xs = buffer int; push xs ({ let n = 1; n }) }"""),
+                ("push_generic", """fn insert xs ref buffer T, x T = { push xs x }
+fn main = { var xs = buffer int; insert xs 3 }"""),
                 ("clone_memory", """fn main m cap Memory = {
   let twin = clone m
   drop twin
@@ -3161,6 +3195,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
+                                     "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
