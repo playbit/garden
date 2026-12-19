@@ -411,6 +411,16 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       let head = p.nodes[int n.a]
       if head.kind == parse.Name && r.refs[int head.token] == 0 then {
         let name = parse.spelling input (int head.token)
+        if lex.same name "channel" then {
+          if depth == 0 then return types.Invalid
+          depth = depth - 1
+          let index = component r p input selectors[depth]
+          if index < 0 || index > 1 then return types.Invalid
+          if depth == 0 then return if index == 0 then types.Send else types.Receive
+          depth = depth - 1
+          id = n.b
+          continue
+        }
         if lex.same name "load" || lex.same name "decode" then {
           id = n.b
           continue
@@ -432,6 +442,10 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
     let token = int n.token
     let op = input.tokens[token].kind
     let word = parse.spelling input token
+    if n.kind == parse.Name && r.refs[token] == 0 && lex.same word "opt" then {
+      id = n.next
+      continue
+    }
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
@@ -454,7 +468,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
+          if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
             if depth == 0 then return types.Array
             depth = depth - 1
             if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int

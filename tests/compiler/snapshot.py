@@ -397,6 +397,7 @@ fn main x Queue = forward 1 true
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("clone", "fn main rx rchan bool = { let reader = clone rx; for flag in reader { print flag } }"),
                 ("pair", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, z = p; let _, y = z; print y }
 fn forward x T = show (pair 1 (pair 2 x))
@@ -426,6 +427,8 @@ fn main = relay (arr 1 bool)""")):
             (tree / "probe.g").write_text(source + "\n")
             yield "forwarded_manifest_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, body in (
+                ("optional", "bool", 'print (try try decode opt bool "x")'),
+                ("channel", "bool", "let _, rx = channel bool 1; for v in rx { print v }"),
                 ("load", "uint", 'print (load u32 "abcd" 0)'),
                 ("local", "float", 'let v = load f32 "abcd" 0; print v'),
                 ("try", "bool", 'print (try decode bool "x")'),
@@ -1403,7 +1406,7 @@ def bad_bindings(peer):
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
             (b'fn main = drop 1', "drop needs a handle"),
             (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
-            (b'fn main m opt cap Memory = { if m then drop m }', "drop needs a local owner"),
+            (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
             (b'fn main m cap Memory = { let _ = clone m m }', "expected one handle argument"),
             (b'fn main d cap Display = { let _ = clone d }', "clone needs a channel or Memory"),
             (b'fn main tx wchan int = { let _ = lend tx }', "lend needs a Memory or Display binding"),
@@ -2152,6 +2155,8 @@ fn main m cap Memory = { let data = map Bytes m; write data }"""),
   drop twin
   drop m
 }"""),
+                ("drop_guard", "fn main m opt cap Memory = { if m then drop m }"),
+                ("drop_assert", "fn main m opt cap Memory = { assert m; drop m }"),
                 ("clone_channels", """fn main = {
   let tx, rx = channel int
   let other = clone tx
@@ -2856,7 +2861,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
-                                     "clone_memory", "clone_channels", "drop_nested", "drop_program", "lend_memory",
+                                     "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",

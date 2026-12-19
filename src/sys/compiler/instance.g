@@ -1107,9 +1107,9 @@ fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, wor
   }
   let node = tree.nodes[int arg]
   let slot = if node.kind == parse.Name then local_slot tree scope node else -1
-  let owns = slot >= 0 && scope[slot].ty == value && !reference t value
+  let owns = slot >= 0 && !reference t scope[slot].ty
   if lex.same word "lend" then {
-    if !owns || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.fail t "lend needs a Memory or Display binding"
+    if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.fail t "lend needs a Memory or Display binding"
     return value
   }
   if !contains t tree value false then types.fail t "drop needs a handle" else if !owns then types.fail t "drop needs a local owner"
