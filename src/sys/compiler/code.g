@@ -72,7 +72,36 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6
+-- A bare variant and a construction refer to the same concrete
+-- enum. Its variant position follows the type edge in both forms.
+fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n parse.Node, value u32 = {
+  let ty = t.items[int value]
+  if ty.kind != types.Named || ty.plain != value then {
+    types.fail t "unchecked constructor in code hash"
+    return
+  }
+  let body = tree.nodes[int tree.nodes[int ty.a].a]
+  if n.kind == parse.Construct then {
+    hash.put g 18
+    hash.put g (if body.kind == parse.Enumeration then 1 else 0)
+  } else hash.put g 7
+  hash.edge g (NAMED + value)
+  if body.kind == parse.Record then return
+  var id = body.a
+  var index = u32 0
+  while id != 0 {
+    let item = tree.nodes[int id]
+    if item.token + 1 == tree.refs[int n.token] then {
+      hash.word g index
+      return
+    }
+    id = item.next
+    index = index + 1
+  }
+  types.fail t "unknown variant in code hash"
+}
+
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2 | Arms#3 | Heads#4 | ArmValue#5 | Position#6 | Arguments#7
 type Step = rec id u32, visit Visit
 
 fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, body u32 = {
@@ -107,7 +136,21 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       continue
     }
     let n = types.operand tree step.id
-    if (step.visit == Siblings || step.visit == Heads) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if (step.visit == Siblings || step.visit == Heads || step.visit == Arguments) && n.next != 0 then top = instance.save work top Step { n.next, step.visit }
+    if step.visit == Arguments then {
+      if n.kind == parse.Named then {
+        let position = calls[int step.id]
+        if position == 0 then {
+          types.fail t "unchecked initializer in code hash"
+          return
+        }
+        hash.put g 1
+        hash.word g (position - 1)
+        top = instance.save work top Step { n.a, Single }
+        continue
+      }
+      hash.put g 0
+    }
     if step.visit == Heads then {
       if n.kind == parse.Name && tree.refs[int n.token] == 0 then {
         hash.put g 0
@@ -137,6 +180,10 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             return
           }
           let kind = tree.nodes[int tree.definitions[index].node].kind
+          if kind == parse.Type then {
+            constructor g t tree n calls[int step.id]
+            continue
+          }
           if kind != parse.Constant && kind != parse.Global then {
             types.fail t "unsupported declaration in code hash"
             return
@@ -216,6 +263,11 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         token g (types.spelling tree n)
         if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
+      }
+      parse.Construct => {
+        constructor g t tree n calls[int step.id]
+        hash.word g (boot.count tree n.a)
+        if n.a != 0 then top = instance.save work top Step { n.a, Arguments }
       }
       parse.Field => {
         let position = calls[int step.id]
@@ -394,9 +446,9 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, index int = 
 
 -- Install this instance's exceptions for one body and then restore
 -- the common decisions for the next instance, in any traversal order.
-fn swap_fields f instance.Function, slots view u32 = {
-  var i = int f.first_field
-  while i < int f.end_field {
+fn swap_slots f instance.Function, slots view u32 = {
+  var i = int f.first_slot
+  while i < int f.end_slot {
     let node = int slots[i]
     let saved = slots[node]
     slots[node] = slots[i + 1]
@@ -447,9 +499,9 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
         }
         slots[int edge.node] = target
       }
-      swap_fields f slots
+      swap_slots f slots
       write g t tree f slots printers[0..printers.len] globals fields
-      swap_fields f slots
+      swap_slots f slots
     }
     hash.finish g id
     let n = g.nodes[int id]
