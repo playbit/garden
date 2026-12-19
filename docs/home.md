@@ -77,11 +77,22 @@ Home rounds the inner layout up to whole units and clips the window
 at its exact bounds. The shadows and resize grip follow those edges.
 The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
 and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
-windows have an outline one device pixel wide. The hard shadow spreads two
+windows have an outline one device pixel wide. Active windows also have
+a one-device-pixel highlight inside the top edge. The hard shadow spreads two
 pixels and shifts one right and two down at every scale. Only the
-blurred shadow uses scene units.
+blurred shadow uses scene units. The title bar casts a translucent line
+one unit deep over the top of the content.
 
-Double-click the title or click its square to zoom and restore. The cross
+Double-click the title bar to [collapse a window](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=162-200754)
+or bring its contents back. Pressing the bar raises the window immediately.
+The collapsed bar keeps its width and can still move.
+An active collapsed window casts a shorter shadow with a three-unit spread.
+The inactive shadow stays the same.
+
+Click the square to zoom or restore the window. Hold Alt (Option on Mac)
+to change the square to a collapse button. On a collapsed window the
+square brings the contents back at their previous size and zoom. Both
+buttons work on a background window without raising it. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
 is a separate inspector action. A named drawing follows its program's
@@ -861,7 +872,8 @@ shows no source, do nothing.
 When the display changes size, Home fits the frames to it. A zoomed
 window fills the area under the menu bar. A press in a client gives it
 the keys. Home also requests the keys for the front client on launch
-and when switching windows. A dialog takes the keys while it is open.
+and when switching windows. Home keeps the keys while the front window
+is collapsed. A dialog takes the keys while it is open.
 
 **Text.** The kit defaults to an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,

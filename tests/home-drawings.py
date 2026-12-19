@@ -91,7 +91,7 @@ def separate_browser():
         wait(r'glyph-run at \d+,48 .*"' + label + '"')
 
     def selected(label):
-        return len(re.findall(r'glyph-run at \d+,81 .*"' + label + '"', garden("tree")))
+        return len(re.findall(r'glyph-run at \d+,80 .*"' + label + '"', garden("tree")))
 
     click("Open in New Window")
     title("Drawings")
@@ -594,10 +594,26 @@ def run(out, tree, origin):
     assert int(zoomed[1]) > 512
     tap(1268, 36)
     assert canvas() == live and capture("restored") == cove
+    # Alt-click while Sketch has the keys. Keep its scene, hide its input.
+    cell, x, y = live
+    hidden = rf'cell/{cell}/node/\d+ box at \S+ 512x512 not shown image'
+    garden("input", "key 56 down", f"move {x+516} {y-29}", "down left", "up left", "key 56 up")
+    assert "radius 7 blur 13.5" in wait(hidden).string
+    tap(x+516, y-29)
+    assert canvas() == live and capture("expanded") == cove
+    # The next pair at the same spot must restore without a timeout.
+    double = ("down left", "up left", "down left", "up left")
+    garden("input", f"move {x+80} {y-29}", *double)
+    wait(hidden)
+    garden("input", *double)
+    assert canvas() == live
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
-    tap(150, 56)  # Raise the browser over Sketch.
+    # The expanded browser comes forward on title-bar down, before release.
+    garden("input", "move 150 56", "down left")
+    wait(r'buttons 2,[\s\S]*"Go"')
+    garden("input", "up left")
     name("New Drawing", "Summer House")
     wait('"Summer House"')
     assert garden("src", "status", pin).startswith("on-demand ")

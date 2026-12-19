@@ -67,7 +67,9 @@ type Pointer = rec
   buttons u32,
   time u64
 
-type KeyAction = enum#u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
+-- KeyModifiers updates the local window manager without forwarding
+-- a client's key, text or gesture.
+type KeyAction = enum#u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2 | KeyModifiers#3
 
 -- A named logical key is KEY_NAMED plus its Linux input code; printable keys use a Unicode scalar.
 const KEY_NAMED u32 = 0x110000

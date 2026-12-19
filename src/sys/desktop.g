@@ -1209,6 +1209,7 @@ fn oninput c ref Caps, r InputRecord = {
 -- An unmodified selection owns the copy chord from its Meta down through
 -- release. Other chords still carry the physical modifier state on the key.
 -- Let the local shell follow presses inside embedded scenes.
+-- The local title bars follow Alt even while a client has the keys.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene std.scene.selection
   lastinput = r.time
@@ -1315,6 +1316,9 @@ fn input c ref Caps, r InputRecord = {
     let before = modifiers
     modifier r.code r.logical (r.value != 0)
     if treeheld && modifiers != before then host.dirty = true
+    if host.own >= 0 && (before ^ modifiers) & scene.MOD_ALT != 0 then {
+      tellinput c host.own (encode scene.Key { kind = scene.MsgKey, value = scene.KeyModifiers, modifiers = modifiers })
+    }
     if copymeta[int r.code] then {
       if r.value == 0 then copymeta[int r.code] = false
       return
