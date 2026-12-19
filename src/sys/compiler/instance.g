@@ -887,6 +887,9 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
+-- A direct reference assignment infers its RHS before
+-- deciding whether it retargets or writes through. Only
+-- a supplied slice context makes a range read-only.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -965,9 +968,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         parse.Assign => {
           let target = tree.nodes[int n.a]
-          let base = tree.nodes[int target.a]
-          if target.kind != parse.Index || tree.nodes[int target.b].kind == parse.Range || base.kind != parse.Name then {
-            types.fail t "expected an indexed local"
+          let direct = target.kind == parse.Name
+          let base = if direct then target else tree.nodes[int target.a]
+          if !direct && (target.kind != parse.Index || tree.nodes[int target.b].kind == parse.Range || base.kind != parse.Name) then {
+            types.fail t "expected a local or indexed local"
             return
           }
           let slot = tree.refs[int base.token]
@@ -976,6 +980,30 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             return
           }
           let at_slot = int (slot - 0x80000001)
+          if direct then {
+            frame.mark = at_slot + 1
+            frame.param = locals[at_slot].ty
+            if let result_types = inferred then result_types[int n.a] = frame.param
+            if narrowed != 0 then {
+              for i in 0..depth {
+                if stack[i].narrowed == frame.mark then {
+                  frame.param = stack[i].fields
+                  break
+                }
+              }
+            }
+            context = frame.param
+            if reference t frame.param then {
+              let ty = outer t frame.param
+              context = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
+            } else if !locals[at_slot].mutable then {
+              types.fail t "immutable binding"
+              return
+            }
+            depth = save stack depth frame
+            id = n.b
+            continue
+          }
           let kind = (outer t locals[at_slot].ty).kind
           if (through t locals[at_slot].ty).kind == types.Slice || !locals[at_slot].mutable && kind != types.View && kind != types.Ref then {
             types.fail t "element is read-only"
@@ -1421,7 +1449,23 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.b
           context = value
         } else {
-          lend t frame.param value access
+          var expected = frame.param
+          if frame.mark != 0 && reference t frame.param then {
+            expected = 0
+            let local = ref locals[frame.mark - 1]
+            if reference t value then {
+              if !local.mutable then types.fail t "immutable binding"
+            } else {
+              let ty = outer t frame.param
+              if ty.kind != types.Ref then {
+                types.fail t "incompatible assignment"
+                return
+              }
+              local.used = true
+              frame.param = ty.a
+            }
+          }
+          lend t expected value access
           access = Access { }
           if !fits t frame.param value true then types.fail t "incompatible assignment"
           value = types.intern t types.Unit 0 0

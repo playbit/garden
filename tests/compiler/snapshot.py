@@ -1252,6 +1252,9 @@ def bad_bindings(peer):
             (b'fn main = { for i in 0..2 { } }', "unused loop variable"),
             (b'fn main i int = { for i in 0..2 { let _ = i } }', "name already bound"),
             (b'fn main = {\n  let r = 0..2\n  for i in r { let _ = i }\n}', "a range is not a value"),
+            (b'fn main x int = { x = 1 }', "immutable binding"),
+            (b'fn main = {\n  let x = 1\n  x = 2\n}', "immutable binding"),
+            (b'fn main = {\n  var x = 1\n  x = 2\n}', "unused binding"),
             (b'fn main x str = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 int = { x[0] = 1 }', "element is read-only"),
             (b'fn main x arr 2 byte = {\n  var y = x\n  y[0] = true\n}', "incompatible assignment"),
@@ -1286,6 +1289,10 @@ def bad_bindings(peer):
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (!x)\n}", "incompatible argument"),
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true == x)\n}", "incompatible argument"),
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true && x)\n}", "incompatible argument"),
+            (b"x ref int = { x = x }", b" = {\n  var n = 0\n  @take n\n}", "immutable binding"),
+            (b"x ref int = { x = true }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
+            (b"x opt ref int = { if x then x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
+            (b"x view byte = { x = 1 }", b" = {\n  var n = arr 1 byte\n  @take n\n}", "incompatible assignment"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
             (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
@@ -1451,6 +1458,13 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"printbool", digest(target))))
     packet = lex.unit(entry, source, target, broken)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "return outside function")
+    record = b"\x01type Bag = rec old arr 4 byte deprecated, now str\n"
+    bag = group(member(b"Bag", record))
+    for rhs in (b"b.old[0..2]", b"{ b.old[0..2] }"):
+        source = b"\x01fn main b @Bag = {\n  var dst = b.now\n  dst = " + rhs + b"\n  let _ = dst.len\n}\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated, fresh arr 4 byte\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = { let _ = if true then b.old[0..2] else b.fresh[0..2] }\n"
@@ -1808,6 +1822,27 @@ fn main a Moment = {
 }"""),
                 ("loop_never", """fn forever -> int = loop { loop { break }; continue }
 fn main x bool = { let _ = if x then forever () else 42 }"""),
+                ("assign_local", """fn main x u32 = {
+  var n = x
+  n = 3
+  while n > 0 { n = n - 1 }
+}"""),
+                ("assign_ref", """fn edit a ref byte = {
+  a = 1
+  var dst = a
+  dst = a
+  dst = 255
+}
+fn main = { var x = arr 2 byte; edit x[0] }"""),
+                ("assign_named", """type Slot = ref byte
+fn edit a Slot = { a = 255 }
+fn main = { var x = arr 2 byte; edit x[0] }"""),
+                ("assign_view", """fn pick a view byte = {
+  var dst = a
+  dst = a
+  dst[0] = 1
+}
+fn main = { var x = arr 2 byte; pick x }"""),
                 ("loop_blank", "fn main = { for _ in 0..3 { } }"),
                 ("runtime", runtime),
                 ("runtime_edit", runtime),
@@ -2244,7 +2279,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "arithmetic", "quantities", "points",
-                                     "range_binding", "loop_exit", "loop_never", "loop_blank", "loop_scope", "positions",
+                                     "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])
