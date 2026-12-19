@@ -1942,7 +1942,10 @@ fn main a arr 4 u32 = { change a[1..3]; borrow a[1..3][0..1] }"""),
                 ("selected_index", """type Item = rec flags arr 2 bool
 fn save x T = { }
 fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
-                ("print_concrete", """fn main = print "literal" """),
+                ("print_concrete", 'fn main = print "literal"'),
+                ("print_edited", 'fn main = print "literal"'),
+                ("print_sparse", 'fn main = print "literal"'),
+                ("print_sparse_edit", 'fn main = print "literal"'),
                 ("print_text", """const NAME str = "abc"
 fn main = { print "a" "b"; print NAME "c" }"""),
                 ("print_values", """fn show x T = print "v=" x
@@ -2035,18 +2038,27 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                    "fn save x A, y A = { }\n")
             elif label == "print_empty_buffer":
                 prelude.write_text("fn printflush = { }\nfn printbool x T = { let xs = buffer T; let _ = xs[0] }\n")
+            elif label in ("print_sparse", "print_sparse_edit"):
+                body = "let _ = 1" if label == "print_sparse_edit" else ""
+                prelude.write_text(f"fn printbool x T = {{ {body} }}\nfn printint x int = {{ }}\n")
             elif label.startswith("print_"):
                 # A concrete printer gets an instance by declaration.
                 # Deferred printers expose which calls print actually adds.
                 params = (("bool", "bool"), ("int", "int"), ("uint", "u64"),
                           ("float", "float"), ("bytes", "str"))
-                prelude.write_text("fn printflush = { }\n" + "".join(
-                    f"fn print{name} x {ty if label == 'print_concrete' else 'T'} = {{ }}\n"
-                    for name, ty in params))
+                concrete = label in ("print_concrete", "print_edited")
+                text = "fn printflush = { }\n" + "".join(
+                    f"fn print{name} x {ty if concrete else 'T'} = {{ }}\n" for name, ty in params)
+                if label == "print_edited":
+                    text = text.replace("x bool = { }", "x bool = { let _ = 1 }")
+                prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
             compare_code = label in ("erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
+                                     "print_concrete", "print_edited", "print_sparse", "print_sparse_edit",
+                                     "print_values", "print_forward", "print_never",
+                                     "print_buffer", "print_implicit", "print_named", "print_empty_buffer",
                                      "assign_never", "branch_loan", "nested_storage", "generic_buffer",
                                      "second_letter", "store_cap", "store_opt_cap", "store_send", "store_receive",
                                      "array", "slice", "optional", "return_option", "discard_int",
@@ -2088,6 +2100,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["print_concrete"] != hashes["print_edited"]
+    assert hashes["print_sparse"] == hashes["print_sparse_edit"]
     assert hashes["source_a"] != hashes["source_b"]
     assert hashes["local_a"] == hashes["local_b"]
     before, after = runtime_rows["runtime"], runtime_rows["runtime_edit"]

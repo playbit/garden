@@ -334,6 +334,19 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   types.Invalid
 }
 
+-- Both the implicit source edges and the code hash visit the
+-- prelude in this order, independent of which arguments are printed.
+const PRINTERS int = 6
+
+fn printer_name index int -> str = match index {
+  0 => "printbytes"
+  1 => "printint"
+  2 => "printuint"
+  3 => "printfloat"
+  4 => "printbool"
+  _ => "printflush"
+}
+
 fn printer kind types.Kind -> str = match kind {
   types.Int | types.I8 | types.I16 | types.I32 => "printint"
   types.Byte | types.U16 | types.U32 | types.U64 => "printuint"
@@ -513,14 +526,7 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
   }
   if !intrinsic word then return "unresolved source name"
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
-  if lex.same word "print" then {
-    implicit r b s input "printbytes"
-    implicit r b s input "printint"
-    implicit r b s input "printuint"
-    implicit r b s input "printfloat"
-    implicit r b s input "printbool"
-    implicit r b s input "printflush"
-  }
+  if lex.same word "print" then { for i in 0..PRINTERS { implicit r b s input (printer_name i) } }
   if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
 }

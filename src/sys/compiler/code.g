@@ -55,21 +55,27 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-type Step = rec id u32, siblings bool
+type Visit = enum#byte Single#0 | Siblings#1 | Printers#2
+type Step = rec id u32, visit Visit
 
-fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, body u32 = {
+fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, body u32 = {
   var work = buffer Step
-  push work Step { body, false }
+  push work Step { body, Single }
   var top = 1
   while top != 0 && t.error.len == 0 && !g.overflow {
     top = top - 1
     let step = work[top]
+    if step.visit == Printers then {
+      hash.word g (u32 printers.len)
+      for target in printers { hash.edge g (FUNCTIONS + target) }
+      continue
+    }
     if step.id == 0 then {
       hash.put g 0
       continue
     }
     let n = tree.nodes[int step.id]
-    if step.siblings && n.next != 0 then top = instance.save work top Step { n.next, true }
+    if step.visit == Siblings && n.next != 0 then top = instance.save work top Step { n.next, Siblings }
     match n.kind {
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -107,20 +113,20 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
       }
       parse.If => {
         hash.put g 27
-        top = instance.save work top Step { n.c, false }
-        top = instance.save work top Step { n.b, false }
-        top = instance.save work top Step { n.a, false }
+        top = instance.save work top Step { n.c, Single }
+        top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
       }
       parse.Return => {
         hash.put g 38
-        top = instance.save work top Step { 0, false }
-        top = instance.save work top Step { n.a, false }
+        top = instance.save work top Step { 0, Single }
+        top = instance.save work top Step { n.a, Single }
       }
       parse.Unary | parse.Binary => {
         hash.put g (if n.kind == parse.Unary then 20 else 21)
         token g (types.spelling tree n)
-        if n.kind == parse.Binary then top = instance.save work top Step { n.b, false }
-        top = instance.save work top Step { n.a, false }
+        if n.kind == parse.Binary then top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
       }
       parse.Field => {
         if calls[int step.id] == 0 then {
@@ -128,12 +134,12 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           return
         }
         hash.put g 12
-        top = instance.save work top Step { n.a, false }
+        top = instance.save work top Step { n.a, Single }
       }
       parse.Index | parse.Range | parse.For | parse.Assign => {
         hash.put g (if n.kind == parse.Index then 13 else if n.kind == parse.Range then 14 else if n.kind == parse.For then 35 else 37)
-        top = instance.save work top Step { n.b, false }
-        top = instance.save work top Step { n.a, false }
+        top = instance.save work top Step { n.b, Single }
+        top = instance.save work top Step { n.a, Single }
       }
       parse.Call | parse.Block => {
         if n.kind == parse.Block then {
@@ -150,6 +156,9 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             }
             hash.put g 16
             hash.edge g (FUNCTIONS + calls[int step.id])
+          } else if lex.same word "print" then {
+            hash.put g 17
+            top = instance.save work top Step { 0, Printers }
           } else if lex.same word "sourceof" then {
             let index = fold.declaration tree tree.nodes[int n.b]
             hash.put g 49
@@ -174,20 +183,20 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           }
         }
         hash.word g (boot.count tree n.b)
-        if n.b != 0 then top = instance.save work top Step { n.b, true }
+        if n.b != 0 then top = instance.save work top Step { n.b, Siblings }
       }
       parse.Let => {
         hash.put g 36
         token g (types.spelling tree n)
         hash.word g (boot.count tree n.a)
-        top = instance.save work top Step { n.b, false }
+        top = instance.save work top Step { n.b, Single }
       }
       _ => types.fail t "unsupported expression in code hash"
     }
   }
 }
 
-fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, fields ref buffer u32 = {
+fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.Function, calls slice u32, printers slice u32, fields ref buffer u32 = {
   let decl = tree.nodes[int tree.definitions[int f.member].node]
   let sig = t.items[int f.signature]
   hash.put g 6
@@ -204,7 +213,7 @@ fn write g ref hash.Graph, t ref types.Table, tree ref types.Source, f instance.
       if t.error.len == 0 then hash.edge g fields[0]
     }
   }
-  expression g t tree calls decl.c
+  expression g t tree calls printers decl.c
 }
 
 -- Use the same declaration order as the parsed files, independent
@@ -267,7 +276,18 @@ fn structural q ref instance.Queue, t ref types.Table = {
 
 -- Queue only the selected targets. A nominal instance that an
 -- erased call bypasses consumes no hash bytes or graph edges.
-fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
+-- The hash covers every rooted concrete printer even when a
+-- literal-only print needs no calls. Generic replacements have
+-- instances only at their selected uses and are never rooted.
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
+  var printers = buffer resolve.PRINTERS u32
+  for index in 0..resolve.PRINTERS {
+    let owner = (bind.lookup b s tree.input (resolve.printer_name index)).owner
+    if owner == 0 then continue
+    let fnc = instance.Function { member = owner - 1 }
+    let id = instance.lookup q fnc (instance.bucket fnc)
+    if id != 0 && q.functions[int id - 1].arity == 0 then push printers id
+  }
   var work = buffer u32
   push work 1
   for d in s.definitions { if d.roles & resolve.PROGRAM != 0 then push work d.mark }
@@ -292,7 +312,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
       slots[int edge.node] = target
     }
     hash.begin g (FUNCTIONS + id)
-    write g t tree f slots fields
+    write g t tree f slots printers[0..printers.len] fields
     hash.finish g (FUNCTIONS + id)
     let n = g.nodes[int (FUNCTIONS + id)]
     for j in int n.first..int n.stop {
@@ -304,7 +324,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 
 -- One call-site table for the syntax tree. Every direct call
 -- overwrites its slot before the current body is written.
-fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
   var g = hash.create (int CONSTANTS + s.definitions.len) 524288
   for member in 0..s.definitions.len {
     let d = s.definitions[member]
@@ -319,7 +339,7 @@ fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref ins
     hash.finish g id
   }
   structural q t
-  bodies g q t tree s sites calls fields
+  bodies g q t tree b s sites calls fields
   if t.error.len != 0 then return arr 32 byte
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte

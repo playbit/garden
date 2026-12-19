@@ -76,7 +76,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
   if with_code then {
-    let digest = compiler.code.digest digests deps q t tree s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields
+    let digest = compiler.code.digest digests deps q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields
     for c in digest { push out c }
     if op == 0xfffffffa then {
       for row in deps {
