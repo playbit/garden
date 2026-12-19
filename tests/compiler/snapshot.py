@@ -1317,6 +1317,12 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"store", digest(callee))))
     packet = lex.unit(entry, source, callee, helper)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "cannot write through a slice")
+    helper = b"\x01fn store dst view view byte, src str = { dst[0] = src[0] }\n"
+    callee = group(member(b"store", helper))
+    source = b'\x01fn main = {\n  var dst = buffer view byte\n  @store dst "abc"\n}\n'
+    entry = group(member(b"main", source, (b"store", digest(callee))))
+    packet = lex.unit(entry, source, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible assignment")
     for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"),
                        (b"opt opt view T", b"b.old"), (b"T", b"b.old[0..2]")):
         helper = b"\x01fn fill v " + param + b" = { }\n"

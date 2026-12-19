@@ -257,7 +257,7 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
   while formal.kind == types.Optional && (outer t actual).kind != types.Optional {
     formal = outer t formal.a
   }
-  if formal.kind == types.View && (through t actual).kind != types.View then {
+  if formal.kind == types.View && (through t actual).kind != types.View && fits t target actual true then {
     if access.readonly then types.fail t "cannot write through a slice" else types.fail t "deprecated field"
   }
 }
