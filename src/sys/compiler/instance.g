@@ -2411,8 +2411,8 @@ fn constants q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.B
 }
 
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
-  q.clock = clock_type t tree b s
   let start = t.items.len
+  q.clock = clock_type t tree b s
   var i = 0
   var cursor = 0
   while t.error.len == 0 {
