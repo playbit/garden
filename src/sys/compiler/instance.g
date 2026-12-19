@@ -796,7 +796,7 @@ fn type_word q ref Queue, t ref types.Table, tree ref types.Source, ordinals sli
     ty = x.a
   }
   if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
-  selection q t tree calls id (TYPE_WORD + t.items[int ty].plain)
+  if t.error.len == 0 then selection q t tree calls id (TYPE_WORD | t.items[int ty].plain)
 }
 
 fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, word str, ordinals slice u32, calls ref buffer u32 -> u32 = {
