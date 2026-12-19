@@ -63,9 +63,15 @@ fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name s
   b.slots[i]
 }
 
+-- Nullary system calls with an integer representation. monotime
+-- additionally carries the prelude's point type when declared.
+fn integer_query word str -> bool = {
+  lex.same word "monotime" || lex.same word "walltime" || lex.same word "nop" || lex.same word "cpuTicks" || lex.same word "cpuHz"
+}
+
 -- A root system declaration is separate from ordinary name lookup.
 fn declarable word str -> bool = {
-  if lex.same word "write" || lex.same word "exit" || lex.same word "monotime" || lex.same word "walltime" || lex.same word "randombytes" || lex.same word "nop" || lex.same word "cpuTicks" || lex.same word "cpuHz" then return true
+  if lex.same word "write" || lex.same word "exit" || lex.same word "randombytes" || integer_query word then return true
   if lex.same word "memcreate" || lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" || lex.same word "sendraw" then return true
   if lex.same word "encode" || lex.same word "store" || lex.same word "yield" || lex.same word "sha256" then return true
   if lex.same word "recordmount" || lex.same word "recordstage" || lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" || lex.same word "recordwrite" || lex.same word "recordread" then return true

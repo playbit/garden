@@ -627,6 +627,40 @@ fn discard t ref types.Table, tree ref types.Source, value u32 = {
   if k == types.Bool || k == types.Optional || holds_handle t tree value then types.fail t "discarded result"
 }
 
+-- These calls have ordinary signatures but no function body or
+-- concrete instance. Without a prelude the clock reads plain ints.
+fn system_signature t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, word str -> u32 = {
+  let integer = types.intern t types.Int 0 0
+  var arg = u32 0
+  var output = u32 0
+  if lex.same word "write" then {
+    let elem = types.intern t types.Byte 0 0
+    arg = types.intern t types.Slice elem 0
+  } else if lex.same word "exit" then arg = integer else if lex.same word "monotime" then {
+    let owner = (bind.lookup b s tree.input "MonoTime").owner
+    output = integer
+    if owner != 0 then {
+      let node = tree.definitions[int owner - 1].node
+      let decl = tree.nodes[int node]
+      if decl.kind != parse.Type || decl.b != 0 || tree.nodes[int decl.a].kind != parse.Constructor then {
+        types.fail t "expected an integer point for MonoTime"
+        return 0
+      }
+      let start = t.items.len
+      fold.require t tree node 0
+      output = types.intern t types.Alias node 0
+      types.normalize t tree start
+      if span t output == 0 || (outer t output).kind != types.Int then types.fail t "expected an integer point for MonoTime"
+    }
+  } else if bind.integer_query word then output = integer else {
+    types.fail t "expected a direct function call"
+    return 0
+  }
+  if arg != 0 then arg = types.intern t types.List arg 0
+  if output != 0 then output = types.intern t types.List output 0
+  types.intern t types.Function arg output
+}
+
 -- A print expands after all its arguments have been checked. Its
 -- implicit calls have no written arguments, including when a user
 -- supplies a generic replacement for a prelude printer.
@@ -1154,20 +1188,24 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               }
             }
           } else {
-            if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-              types.fail t "expected a direct function call"
-              return
-            }
-            let i = types.member tree.definitions (token - 1)
-            let callee = tree.nodes[int tree.definitions[i].node]
-            if callee.kind != parse.Function || callee.c == 0 then {
-              types.fail t "expected a function body"
-              return
+            if head.kind == parse.Name && token == 0 then {
+              frame.call.signature = system_signature t tree b s word
+            } else {
+              if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
+                types.fail t "expected a direct function call"
+                return
+              }
+              let i = types.member tree.definitions (token - 1)
+              let callee = tree.nodes[int tree.definitions[i].node]
+              if callee.kind != parse.Function || callee.c == 0 then {
+                types.fail t "expected a function body"
+                return
+              }
+              frame.call.member = u32 i
+              frame.call.signature = types.declared t tree callee
+              frame.call.arity = t.variables.len
             }
             frame.expected = context
-            frame.call.member = u32 i
-            frame.call.signature = types.declared t tree callee
-            frame.call.arity = t.variables.len
             frame.arg = n.b
             frame.param = t.items[int frame.call.signature].a
             depth = save stack depth frame
@@ -1585,7 +1623,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               return
             }
           }
-          call q t edges frame.node frame.call
+          if tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
           access = Access { }
         }
       }

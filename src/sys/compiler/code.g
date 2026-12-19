@@ -176,7 +176,7 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
             hash.put g 49
             for c in tree.definitions[index].hash { hash.put g c }
             continue
-          } else if lex.same word "arr" || lex.same word "buffer" || lex.same word "binary" then {
+          } else if head.kind == parse.Name && tree.refs[int head.token] == 0 then {
             hash.put g 15
             hash.put g 9
             token g word
