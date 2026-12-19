@@ -3861,6 +3861,7 @@ fn main b Bag = {
                 ("callback_inner_param", deep + invoke + "fn ignore g (fn (fn bool)) = { }\nfn main x Queue = ignore { it (invoke { loop { } }) }"),
                 ("callback_until", deep + "fn invoke f (fn -> T) -> opt T = { let v = f (); print v; Some v }\nfn main x Queue = select { until (invoke { loop { } }) => { }; default => { } }"),
                 ("callback_nested_result", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, { 2, true } } else { 1, { 2, invoke { loop { } } } } }"),
+                ("callback_box_item", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item T = rec flag T\ntype Box T = rec a T, b T\nfn take b Box (Item U) = { }\nfn main x Queue = take Box { Item { true }, invoke { loop { } } }"),
                 ("callback_item_result", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item = rec flag bool\nfn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, Item { true } } else { 1, invoke { loop { } } } }"),
                 ("callback_item_element", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item = rec flag bool\nfn take f (fn -> T) = { }\nfn main x Queue = take { 1, if true then Item { true } else invoke { loop { } } }"),
                 ("callback_generic_tuple", deep + invoke + "fn pair -> int, bool = 1, true\nfn take a T, f (fn -> T) = { }\nfn main x Queue = take (pair ()) { 1, invoke { loop { } } }"),

@@ -1052,7 +1052,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         }
         while pending != 0 {
           let arm = alternatives[pending - 1]
-          if arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
+          if arm.next.node != 0 || arm.split - arm.start < depth || paths[arm.start + depth - 1] != selectors[depth - 1] then break
           pending = pending - 1
         }
         depth = depth - 1
