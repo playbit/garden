@@ -407,6 +407,13 @@ fn forward a A, b B = relay (pair a b)
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
+                ("some_whole_nested", "bytes", """fn show x opt T, z int = { if let y = x then { if let v = y then print v } }
+fn main x Queue = show (Some (Some (loop { }))) 0"""),
+                ("some_array", "bool", """fn show x opt arr 1 T, y T = { if let ys = x then print ys[0] }
+fn main x Queue = show (Some (loop { })) true"""),
+                ("some_relay", "bool", """fn show x opt T, y T = print y
+fn relay x A, y B = show x y
+fn main x Queue = { relay (Some (loop { })) 1; relay (Some (loop { })) true }"""),
                 ("some_whole", "bytes", """fn show x T = { if let y = x then print y }
 fn main x Queue = show (Some (loop { }))"""),
                 ("some_local", "bool", """fn show x opt T, y T = print y
