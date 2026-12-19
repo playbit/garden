@@ -447,15 +447,26 @@ fn alternative r ref Scope, paths ref buffer u32, selectors slice u32, remaining
   Alternative { node, next, remaining, r.elements, start, split, paths.len }
 }
 
+-- A field is selected by spelling. Index expressions select the
+-- same element type. Keep binders distinct by declaration.
+fn same_selector p ref parse.Parser, input ref parse.Input, left u32, right u32 -> bool = {
+  if left == right then return true
+  let a = p.nodes[int left]
+  let b = p.nodes[int right]
+  if a.kind != b.kind then return false
+  if a.kind == parse.Field then return lex.same (parse.spelling input (int a.token)) (parse.spelling input (int b.token))
+  a.kind == parse.Index || a.kind == parse.For || a.kind == parse.Case
+}
+
 -- Different arms can lead back to the same local initializer.
 -- A producing path returns immediately, so reaching the same
 -- projection again means its alternatives supplied no type.
-fn visited r ref Scope, seen ref buffer Alternative, paths ref buffer u32, selectors slice u32, remaining int, node u32 -> bool = {
+fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buffer Alternative, paths ref buffer u32, selectors slice u32, remaining int, node u32 -> bool = {
   for old in seen {
     if old.node != node || old.remaining != remaining || old.elements != r.elements then continue
     if old.split - old.start != selectors.len || old.end - old.split != r.levels then continue
     var i = 0
-    while i < selectors.len && paths[old.start + i] == selectors[i] { i = i + 1 }
+    while i < selectors.len && same_selector p input paths[old.start + i] selectors[i] { i = i + 1 }
     if i != selectors.len then continue
     i = 0
     while i < r.levels && paths[old.split + i] == r.applications[i] { i = i + 1 }
@@ -475,6 +486,8 @@ fn visited r ref Scope, seen ref buffer Alternative, paths ref buffer u32, selec
 -- A forwarded sequence is identified by its dimensions
 -- and projected element, independent of wrapper call sites.
 -- A closed field type has no free letters from its owner.
+-- Charge the step guard only for fresh work. A memo hit
+-- consumes an alternative without expanding another node.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -607,6 +620,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
+        } else if target >= 0x80000000 && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
+          steps = steps - 1
+          retry = true
         } else if target >= 0x80000000 || slot != 0 then {
           id = if slot == 0 then r.refs[input.tokens.len + token] else 0
           let origin = p.nodes[int id]
@@ -662,7 +678,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if slot <= 32 then r.parameters = r.parameters | u64 1 << u64 slot
             if pending == 0 then return types.Invalid
             retry = true
-          } else if pending != 0 && id != 0 then retry = visited r seen paths selectors[0..depth] remaining id
+          }
         } else if n.kind == parse.Name && target == 0 && lex.same word "None" then retry = true else {
           let member = declaration b s p input n
           if member == 0 then return types.scalar word
