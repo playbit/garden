@@ -1112,7 +1112,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           continue
         }
         parse.For | parse.Field | parse.Index => {
-          reading = n.kind == parse.Field
+          reading = n.kind == parse.Field || n.kind == parse.For
           depth = save stack depth frame
           id = n.a
           context = 0
@@ -1502,14 +1502,20 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.For => {
         if frame.param == 0 then {
-          if t.items[int value].kind != types.Range || n.flags != 0 then {
-            types.fail t "expected an integer range"
+          let source = outer t value
+          let base = through t value
+          let mutable = n.flags != 0
+          var ty = u32 0
+          if source.kind == types.Receive then ty = source.a else if mutable then {
+            types.fail t "for var needs a receive channel"
+            return
+          } else if source.kind == types.Range then ty = types.intern t types.Int 0 0 else if sized base.kind then ty = read_type t base.a else {
+            types.fail t "expected a range, collection or receive channel"
             return
           }
           frame.mark = count
           frame.param = value
-          let ty = types.intern t types.Int 0 0
-          locals[count] = declare t tree locals[0..count] n.token ty false
+          locals[count] = declare t tree locals[0..count] n.token ty mutable
           count = count + 1
           depth = save stack depth frame
           id = n.b
