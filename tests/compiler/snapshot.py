@@ -1401,6 +1401,10 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
     for call, worker, reason in (
+            (b"prog @worker 1", b"= { }", "this program takes no arguments"),
+            (b"prog @worker ()", b"x byte = { }", "a program spawn takes one argument"),
+            (b"prog @worker true", b"x byte = { }", "incompatible program argument"),
+            (b'prog @worker "bad name"', b"= { }", "invalid cell name"),
             (b"cell @worker", b"-> int = 1", "spawn cell starts a function with no result"),
             (b'cell @worker "bad name"', b"= { }", "invalid cell name"),
             (b'cell @worker ""', b"= { }", "invalid cell name"),
@@ -2559,6 +2563,31 @@ fn next = { let _ = prog later }
 fn child x Queue = { let _ = prog next }
 fn middle = { let _ = prog child }
 fn main = { let _ = prog middle }""", "P")
+        compare_rows("spawn_unit", """fn child = { }
+fn main = { let _ = spawn prog child }""", "P")
+        compare_rows("spawn_received", """fn main p cap prog byte = { let _ = spawn prog p "worker" 1 }""", "")
+        compare_rows("spawn_borrow", """fn main p prog byte = { let _ = spawn prog p 1 }""", "")
+        compare_rows("spawn_record", """type Job = rec count byte
+persist state byte in shared
+fn child x Job = { state = x.count }
+fn main = { let _ = spawn prog child (Job { count = 1 }) in shared }""", "P")
+        compare_rows("spawn_local", """fn child x byte = { }
+fn main = { let p = prog child; let _ = spawn prog p 1; let _ = spawn prog child 2 }""", "P")
+        compare_rows("spawn_global", """fn child = { }
+global p prog0 = prog child
+fn main = { let _ = spawn prog p "loop" }""", "P")
+        compare_rows("spawn_generic", """fn a x bool = { }
+fn b x byte = { }
+fn run p prog T, x T = { let _ = spawn prog p x }
+fn main = { run (prog a) true; run (prog b) (byte 1) }""", "PP")
+        compare_rows("spawn_alias", """type Count = int
+fn child x Count = { }
+fn main = { let _ = spawn prog child 1 }""", "P")
+        compare_rows("spawn_field", """type Job = rec p prog0
+fn main x Job = { let _ = spawn prog x.p }""", "")
+        compare_rows("spawn_pin", """const PIN str = "1111111111111111111111111111111111111111111111111111111111111111"
+fn child = { }
+fn main = { let _ = binary PIN; let _ = spawn prog child }""", "BP")
         compare_rows("prog_received", "fn main x cap prog byte = { }", "")
         compare_rows("prog_helper", """fn child x byte = { }
 fn helper x T = { let _ = prog child }
