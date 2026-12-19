@@ -13,6 +13,8 @@
 -- run: ui_assets: on screen
 
 -- Exercise an outline's complete lifetime through the kit and compositor.
+-- A first icon after four frames, with the same description repeated.
+-- Both inks and all passes share the image, even after it leaves the tree.
 fn main startup std.start.Grants = {
   use std.ui
   var grants = startup
@@ -32,6 +34,21 @@ fn main startup std.start.Grants = {
     if stage == 1 then assert ui.records == 0
     if stage == 2 then assert ui.puts == 1 && ui.deletes == 0
     if stage == 3 then assert ui.puts == 0 && ui.deletes == 1
+  }
+  assert ui.iconimage.w == 0 && ui.assets.len == 0
+  for stage in 0..3 {
+    var passes = 0
+    ui.frame (ref w) {
+      passes = passes + 1
+      if stage != 1 then {
+        ui.icon ui.icons.File false
+        ui.icon ui.icons.File true
+      }
+      if passes < 4 then ui.again ()
+    }
+    assert passes == 4 && ui.assets.len == (if stage == 0 then 1 else 0)
+    while ui.inflight { ui.handle (try recv w.inbox) }
+    assert ui.assets.len == 0
   }
   print "ui_assets: clipped outline, unchanged frame, replaced resource and omitted child passed\n"
   ui.again ()

@@ -83,4 +83,8 @@ jobs:
           gmake _build/lang
           ./tools/format.sh --dry-run
       - name: Run host tests
-        run: gmake -j"$(getconf _NPROCESSORS_ONLN)" test-host test-lang-docs
+        # pbmini2 shares 14 cores between two runners and a four-vCPU Garden VM.
+        # lang/test.sh also fans out independently of make.
+        env:
+          GARDEN_TEST_JOBS: ${{ runner.environment == 'self-hosted' && inputs.pool != 'secondary' && '5' || '' }}
+        run: gmake -j"${GARDEN_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" test-host test-lang-docs

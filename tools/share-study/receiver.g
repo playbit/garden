@@ -19,7 +19,7 @@ fn run events rchan std.instance.Boot, check bool = {
   assert load u32 header 8 == 4 && load u32 header 12 == 1
   let count = int (load u32 header 136)
   assert count > 0 && count <= 16
-  let accepted = bootstrap.install authority header[0..header.len] (bootstrap.Catalog { })
+  let accepted = bootstrap.install authority header[0..header.len]
   var root = if let entry = accepted then entry else panic "receiver: refused"
   print "receiver: admitted " count "\n"
   if check then return

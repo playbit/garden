@@ -76,34 +76,24 @@ func level(_ x: Int, _ y: Int) -> Int {
     return Int((a * 15).rounded())
 }
 
-// Each run starts with the alpha level a..p. A decimal count follows
-// when the run covers more than one pixel, including across rows.
+// One byte per run. Runs may cross a row, never a cell.
 var strays = [String]()
-var cells = [String]()
+var runs = Data()
 for ic in icons {
     let x0 = ic.x * SCALE
     let y0 = ic.y * SCALE
     if x0 < 0 || y0 < 0 || x0 + PX > pw || y0 + PX > ph { fail("\(ic.name) is outside the picture") }
-    var s = ""
-    var run = 0
-    var last = -1
-    func flush() {
-        if run > 0 {
-            s += String(UnicodeScalar(UInt8(97 + last)))
-            if run > 1 { s += String(run) }
-        }
-        run = 0
-    }
+    let first = runs.count
     for y in 0..<PX {
         for x in 0..<PX {
-            let l = level(x0 + x, y0 + y)
-            if l != last { flush() }
-            last = l
-            run += 1
+            let alpha = UInt8(level(x0 + x, y0 + y)) << 4
+            if runs.count > first, let last = runs.last, last & 0xf0 == alpha, last & 15 < 15 {
+                runs[runs.count - 1] += 1
+            } else {
+                runs.append(alpha)
+            }
         }
     }
-    flush()
-    cells.append(s)
     // Ink in the 8 units around the cell is a part of the icon left out.
     var stray = false
     let m = 8 * SCALE
@@ -121,6 +111,20 @@ func variantName(_ n: String) -> String {
     if n == "•••" { return "More" }
     return n.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }.joined()
 }
+
+let file = outDir + "/ui/icons.bin"
+try FileManager.default.createDirectory(atPath: outDir + "/ui", withIntermediateDirectories: true)
+try runs.write(to: URL(fileURLWithPath: file), options: .atomic)
+let id = Process()
+let pipe = Pipe()
+id.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+id.arguments = ["python3", "tools/blobid.py", file]
+id.standardOutput = pipe
+try id.run()
+id.waitUntilExit()
+guard id.terminationStatus == 0 else { fail("computing the Blob ID of \(file)") }
+let blob = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    .trimmingCharacters(in: .newlines)
 
 let ROWS = (icons.count + COLS - 1) / COLS
 var icons_g = """
@@ -174,44 +178,25 @@ fn asset -> Asset = {
   Asset { r, obj }
 }
 
--- The icons in the order of their indices, \(COLS) to a function so that no
--- definition is long: each icon its pixels as runs, row by row from the
--- top. Each letter a..p gives one of the 16 alpha levels. A decimal
--- count after the letter repeats that pixel across the cell.
-fn atlas px view byte = {
+-- High nibble is alpha, low nibble is length minus one.
+const RUNS str = blob "\(blob)"
 
-"""
-let groups = (icons.count + COLS - 1) / COLS
-for g in 0..<groups { icons_g += "  atlas\(g) px\n" }
-icons_g += "}\n\n"
-for g in 0..<groups {
-    icons_g += "fn atlas\(g) px view byte = {\n"
-    for i in g * COLS..<min((g + 1) * COLS, icons.count) { icons_g += "  icon px \(i) \"\(cells[i])\"\n" }
-    icons_g += "}\n\n"
-}
-icons_g += """
-fn icon px view byte, i int, s str = {
-  let x0 = srcx i
-  let black = srcy i false
-  let white = srcy i true
+fn atlas px view byte = {
   var k = 0
-  var c = 0
-  while c < s.len {
-    let a = int s[c] - 97
-    c = c + 1
-    var n = 0
-    while c < s.len && s[c] <= 57 {
-      n = n * 10 + int s[c] - 48
-      c = c + 1
-    }
-    if n == 0 then n = 1
+  for run in RUNS {
+    let i = k / (PX * PX)
+    let a = int run / 16
+    let n = int run % 16 + 1
     if a != 0 then {
+      let x0 = srcx i
+      let black = srcy i false
+      let white = srcy i true
       let v = byte (a * 17)
       for j in k..k + n {
         let x = x0 + j % PX
-        let b = ((black + j / PX) * W + x) * 4
+        let b = ((black + j / PX % PX) * W + x) * 4
         px[b + 3] = v
-        let w = ((white + j / PX) * W + x) * 4
+        let w = ((white + j / PX % PX) * W + x) * 4
         px[w] = 255
         px[w + 1] = 255
         px[w + 2] = 255
@@ -224,9 +209,5 @@ fn icon px view byte, i int, s str = {
 
 """
 
-do {
-    try FileManager.default.createDirectory(atPath: outDir + "/ui", withIntermediateDirectories: true)
-    try icons_g.write(toFile: outDir + "/ui/icons.g", atomically: true, encoding: .utf8)
-} catch { fail("writing into \(outDir): \(error)") }
-print("gen: \(icons.count) icons of \(ICON) x \(ICON) units, \(PX) x \(PX) pixels, \(cells.reduce(0) { $0 + $1.count }) characters of runs")
-print("gen: wrote \(outDir)/ui/icons.g")
+try icons_g.write(toFile: outDir + "/ui/icons.g", atomically: true, encoding: .utf8)
+print("gen: \(icons.count) icons of \(ICON) x \(ICON) units, \(PX) x \(PX) pixels, \(runs.count) bytes of runs")

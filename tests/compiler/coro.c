@@ -81,7 +81,6 @@ struct channel {
     uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    uint32_t       prefix, full_kind;
     bool           strict, malformed, sole, foreign, replica;
     uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
@@ -110,7 +109,7 @@ static uint32_t       current = 1;
 static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
-static uint64_t       rooms;
+static uint64_t       readiness;
 static const char*    child_name;
 
 static void write_text(const char* s) {
@@ -326,6 +325,7 @@ static void notices(void) {
             if (e->kind == SYS_EVENT_ENDED) {
                 cell_assert(e->size == sizeof end);
                 memcpy(&end, e->payload, sizeof end);
+                ++readiness;
                 cell_end(e->endpoint, true);
             }
             for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
@@ -1065,7 +1065,8 @@ static void deliver(int64_t h, const struct sys_event* e) {
         saved[i] = cell_pool_run(1);
     cell_assert(saved[i] && !channels[i].stored);
     memcpy(saved[i], e, sizeof *e);
-    channels[i].stored = true;
+    ch->stored = true;
+    ++readiness;
 }
 
 /* Device channels exist from startup, before any initializer
@@ -1310,7 +1311,7 @@ static void channel_event(const struct sys_event* e) {
         fail("send: unexpected completion\n");
     }
     if (e->kind == SYS_EVENT_ROOM) {
-        ++rooms;
+        ++readiness;
         for (uint32_t id = waiting.first, next; id; id = next) {
             struct task* t = &tasks[id];
             next = t->next;
@@ -1345,6 +1346,7 @@ static void channel_event(const struct sys_event* e) {
         if (e->kind == SYS_EVENT_CLOSED) {
             ch->batch = 0;
             ch->closed = true;
+            ++readiness;
             while (match(h, NULL)) {}
         } else if (ch->record) {
             deliver(h, e);
@@ -1354,6 +1356,7 @@ static void channel_event(const struct sys_event* e) {
             cell_assert(!ch->stored);
             ch->saved = word;
             ch->stored = true;
+            ++readiness;
         }
         return;
     }
@@ -1750,7 +1753,7 @@ static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
     do {
-        uint64_t before = rooms;
+        uint64_t before = readiness;
         me->deadline = 0;
         for (uint32_t j = 0; j < me->count; ++j) {
             struct offer a = me->offers[j];
@@ -1790,8 +1793,11 @@ static int64_t choose(void) {
         }
         if (me->fallback)
             return 0;
-        if (rooms != before)
-            continue; /* A later receive poll drained an earlier ROOM. */
+        /* A later arm can dispatch ROOM, a saved message or a close
+         * for an earlier arm before we join the waiters. Check again
+         * in source order while the evaluated offers are still live. */
+        if (readiness != before)
+            continue;
         if (me->deadline)
             ++sleepers;
         me->state = SELECT;
@@ -2927,18 +2933,6 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
     return app_send_packed(h, src, size, lo, hi, NULL, 0);
 }
 
-/* A counted receiver chooses either its complete record or exactly
- * the fixed prefix, before the first message has been processed. */
-int64_t app_mail_padded(int64_t h, int64_t prefix, uint32_t kind, uint64_t size) {
-    struct channel* ch = channel_of(h, RX);
-    if (!ch || !ch->rx || ch->closed || prefix < 4 || (uint64_t)prefix >= size || size > SYS_MSG_MAX
-        || (ch->prefix && (ch->prefix != prefix || ch->full_kind != kind)))
-        return 0;
-    ch->prefix = (uint32_t)prefix;
-    ch->full_kind = kind;
-    return 1;
-}
-
 int64_t app_mail_valid(int64_t h) {
     struct channel* ch = channel_of(h, RX);
     cell_assert(ch != NULL);
@@ -3075,20 +3069,6 @@ static int64_t recv_wire(
     while (receive(h, &e)) {
         if (ch->replica)
             replica_message(&e, size);
-        if (!ch->prefix)
-            ch->prefix = UINT32_MAX;
-        if (ch->prefix != UINT32_MAX) {
-            uint32_t kind = 0;
-            if (e.size >= sizeof kind)
-                memcpy(&kind, e.payload, sizeof kind);
-            if (kind != ch->full_kind) {
-                if (e.size == ch->prefix && e.size < size) {
-                    memset(e.payload + e.size, 0, size - e.size);
-                    e.size = size;
-                } else
-                    e.size = 0;
-            }
-        }
         bool valid = table ? e.size >= size : e.size == size;
         int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)

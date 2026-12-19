@@ -267,6 +267,8 @@ def fixture(*, measured=False):
 
 def main():
     with fixture() as (runtime, build):
+        with tempfile.TemporaryDirectory() as tmp:
+            dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
         # for the same cache key to authenticate all four boots.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:

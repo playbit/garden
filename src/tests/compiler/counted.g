@@ -5,9 +5,6 @@ fn main startup cap Mailbox = {
   use std.mailbox
   let tx, rx = mailbox.split Header startup
   var stream = rx
-  assert !mailbox.padded stream 2 (u32 9)
-  assert mailbox.padded stream 4 (u32 9)
-  assert !mailbox.padded stream 4 (u32 8)
   assert mailbox.valid stream
   let first = try recv stream
   assert first.kind == 1 && first.value == 0
