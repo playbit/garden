@@ -925,7 +925,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
-fn mailbox name str -> bool = name.len > 12 && lex.same name[0..12] "std.mailbox."
+fn belongs name str, namespace str -> bool = name.len > namespace.len && lex.same name[0..namespace.len] namespace
 
 -- Packet is the declaration in std.mailbox, even if another record
 -- has exactly the same fields. Check the name before using its type.
@@ -1098,8 +1098,6 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   types.intern t types.Function (types.list_of t args[0..args.len]) output
 }
 
-fn atomic name str -> bool = name.len > 11 && lex.same name[0..11] "std.atomic."
-
 -- The parser wraps every program target in prog. Only a named
 -- entry keeps the wrapper. Other operands already supply the value.
 fn program_head tree ref types.Source, target parse.Node -> u32 = {
@@ -1160,8 +1158,9 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.signature = types.declared t tree callee
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
+      if !supported_device name then types.fail t "expected a direct function call"
       frame.device = true
-      frame.atomic = atomic name
+      frame.atomic = belongs name "std.atomic."
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
@@ -3246,6 +3245,13 @@ fn selections q ref Queue, calls ref buffer u32, decl int, index int, start int 
   calls[decl] = u32 (index + 1)
 }
 
+-- A generic printer may refer to a declaration before this checker
+-- supports calling it. Validate the families we can call.
+fn supported_device name str -> bool = {
+  if lex.same name "std.blit" || lex.same name "std.clipboard.device.open" then return true
+  belongs name "std.atomic." || belongs name "std.mailbox." || belongs name "std.display." || belongs name "std.input." || belongs name "std.crypto."
+}
+
 -- Device declarations belong to the source closure even when their
 -- only caller is a generic printer that needs no instance.
 fn device_signature t ref types.Table, word str -> u32 = {
@@ -3310,12 +3316,13 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let decl = tree.nodes[int d.node]
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
+    if !supported_device name then continue
     let sig = types.declared t tree decl
     if t.error.len != 0 then return
     let explicit = resolve.typed_device name
-    let expected = if !explicit && mailbox name then {
+    let expected = if !explicit && belongs name "std.mailbox." then {
       mailbox_signature t tree name[12..name.len] sig
-    } else if !explicit && atomic name || lex.same name "std.blit" then {
+    } else if !explicit && belongs name "std.atomic." || lex.same name "std.blit" then {
       system_signature t q.clock name
     } else device_signature t name
     if sig != expected then {

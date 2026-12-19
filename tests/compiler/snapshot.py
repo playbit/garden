@@ -1381,6 +1381,15 @@ def bad_bindings(peer):
         packet = lex.unit(root, main, target, printer, binding, device)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024, error)
 
+    device = b"\x01fn identity -> arr 16 byte\n"
+    binding = group(member(b"std.instance.identity", device))
+    printer = b"\x01fn printbool x T = { let _ = @std.instance.identity () }\n"
+    target = group(member(b"printbool", printer, (b"std.instance.identity", digest(binding))))
+    main = b'\x01fn main = print "literal"\n'
+    root = group(member(b"main", main, (b"printbool", digest(target))))
+    packet = lex.unit(root, main, target, printer, binding, device)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 1024)
+
     for name, decl, call, reason in (
             (b"std.display.present", b"fn present d cap Display, k int -> bool",
              b'let _ = @std.display.present 0 0', "wrong builtin signature"),
