@@ -28,10 +28,12 @@ fn row a slice arr 4 byte -> str = {
 
 -- A second copy in the callee would exceed the cell stack.
 fn large a view arr 524288 byte, m cap Memory -> arr 524288 byte = {
-  let local = try memcreate 4096
-  assert memsize local == 4096
-  assert memsize m == 4096
-  if a.len > 0 then a[0] else a[1]
+  let local = Pair { memcreate 4096, try memcreate 4096 }
+  assert memsize local.b == memsize m
+  if a.len > 0 then {
+    let _ = memcreate 4096
+    a[0]
+  } else a[1]
 }
 
 -- The implicit Some is formed after the body yields its array.
