@@ -9,6 +9,7 @@ type Function = rec
   first int,
   end int,
   color byte,
+  live bool,
   next u32
 
 const BUCKETS int = 4096
@@ -142,7 +143,9 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   while a != 0 && b != 0 {
     let x = t.items[int a]
     let y = t.items[int b]
-    if !unify_one t f x.a y.a then return false
+    if t.items[int x.a].variable then {
+      if !unify_one t f x.a y.a then return false
+    } else if !fits t x.a y.a true then return false
     a = x.b
     b = y.b
   }
@@ -269,7 +272,7 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
         if left != right then return false
       } else {
         var f = Function { }
-        if !unify t f b a then return false
+        if !unify_one t f b a then return false
       }
       break
     }
@@ -1995,6 +1998,9 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
       } else {
         var initial = buffer Call
         body q t tree { member = member } b s initial calls pins None
+        if d.roles & resolve.LIVE != 0 then {
+          for edge in initial { q.functions[int edge.target - 1].live = true }
+        }
       }
       continue
     }
@@ -2009,6 +2015,46 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     }
   }
   index < q.functions.len && t.error.len == 0
+}
+
+-- Only an instance in this executable selects a binary pin. A
+-- child can use the same generic helper with a different printer.
+-- Start with concrete roots and calls from live global initializers,
+-- then follow the checked calls, including implicit printer calls.
+fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites slice Call = {
+  var work = buffer int
+  for i in 0..q.functions.len {
+    let f = q.functions[i]
+    let d = s.definitions[int f.member]
+    if f.live || !d.deferred && d.roles & resolve.LIVE != 0 then {
+      q.functions[i].live = true
+      push work i
+    }
+  }
+  var next = 0
+  while next < work.len {
+    let f = q.functions[work[next]]
+    next = next + 1
+    s.definitions[int f.member].roles = s.definitions[int f.member].roles | resolve.CALLED
+    for i in f.first..f.end {
+      let target = int sites[i].target - 1
+      if q.functions[target].live then continue
+      q.functions[target].live = true
+      push work target
+    }
+  }
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.CALLED)
+  }
+  for d in s.definitions {
+    if d.roles & resolve.CALLED == 0 && (d.deferred || d.roles & resolve.LIVE == 0) then continue
+    for i in 0..d.count {
+      let e = b.edges[int d.edge + i]
+      if e.roles & resolve.BINARY == 0 then continue
+      let target = int e.target
+      s.definitions[target].roles = s.definitions[target].roles | resolve.BINARY
+    }
+  }
 }
 
 -- Arithmetic folding establishes the magnitude, not whether the
@@ -2043,5 +2089,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   constants q t tree b s sites calls pins
   trim t.variables
   if t.error.len == 0 then cycles q t sites[0..sites.len]
+  if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
   types.normalize t tree start
 }

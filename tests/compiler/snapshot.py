@@ -1765,6 +1765,19 @@ fn main = { let xs = arr 1 bool; let y, _ = first xs; print y }""", "B")
         (tree / "lib/data.g").write_text("fn pair xs arr 1 T -> arr 1 T, int = xs, 0\n")
         compare_rows("print_array_pair",
                      "fn main = { let xs = arr 1 bool; let ys, _ = lib.data.pair xs; print ys[0] }", "B")
+        compare_rows("print_forward_second", """fn pair x T -> int, T = 0, x
+fn show p T = { let _, y = p; print y }
+fn forward x T = show (pair x)
+fn main = forward true""", "B")
+        compare_rows("print_array_relay", """fn first xs slice T -> T, int = xs[0], 0
+fn relay xs arr 1 T = { let y, _ = first xs; print y }
+fn main = relay (arr 1 bool)""", "B")
+        for parent, child_arg, kinds in (("true", "1", "PB"), ("1", "true", "P")):
+            compare_rows("print_forward_split_" + parent, f"""fn pair x T -> int, T = 0, x
+fn show p T = {{ let _, y = p; print y }}
+fn forward x T = show (pair x)
+fn child = forward {child_arg}
+fn main = {{ let _ = prog child; forward {parent} }}""", kinds)
         compare_rows("print_other", "fn main = { let x, _ = { 1, true }; print x }", "")
         child = 'fn child = print "hi"\nfn main = { let _ = prog child }'
         prelude.write_text("fn printint x int = { }\n")
@@ -2037,6 +2050,10 @@ fn main x byte = { let a, b = swap x true; take a; take b }"""),
   0, 2
 }
 fn main = { let a, b = parts true; assert a == 255; assert b }"""),
+                ("many_concrete", """type Flag = bool
+fn fail -> Flag, T = { panic "stop" }
+fn pair -> bool, int = fail ()
+fn main = { let _, _ = pair () }"""),
                 ("many_context", """fn fail -> T, bool = { panic "stop" }
 fn pair -> byte, bool = fail ()
 fn main = { let a, b = pair (); assert b; let _ = a }"""),
@@ -2521,7 +2538,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "array", "slice", "optional", "return_option", "discard_int",
                                      "float_hint", "subranges", "named_index", "point_index", "named_hint",
                                      "nested_option", "rooted_option", "writable_index", "rooted_index", "range_never",
-                                     "many_names", "many_argument", "many_nested", "many_join", "many_generic", "many_return", "many_context", "many_branch", "many_unused",
+                                     "many_names", "many_argument", "many_nested", "many_join", "many_generic", "many_return", "many_concrete", "many_context", "many_branch", "many_unused",
                                      "hello", "convert_digits", "convert_arms", "convert_result", "convert_optional",
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "global_write", "global_name", "global_other", "global_named", "global_ref",
