@@ -2,6 +2,13 @@
 -- A first cell gets a separate reader and writer for the same Input.
 type Assets = rec memory opt cap Memory
 
+fn worker gate rchan bool, code int = {
+  assert try recv gate
+  exit code
+}
+
+-- Both workers are live before either can finish. Leave this
+-- reader alone through their releases and the next pair of starts.
 fn main events rchan std.instance.Boot = {
   use std.instance
   var packet = arr 240 byte
@@ -32,7 +39,7 @@ fn main events rchan std.instance.Boot = {
       let index = load u32 page 0
       assert instance.inspect authority instance.CELLS (u64 index) 0 page == 1
       assert load u32 page 0 == index && load u64 page 32 != 0
-      assert instance.inspect authority instance.CELLS 0 1 page == -1
+      assert instance.inspect authority instance.CELLS 0 3 page == -1
       assert instance.stop authority (int index) 0 == -1
       assert instance.stop authority (-1) 1 == -1
       let invalid, absent, other = instance.spaces authority ""
@@ -53,6 +60,22 @@ fn main events rchan std.instance.Boot = {
       assert size < 0
       if cached then panic "unexpected cache hit"
       assert std.binary_cache.assets memory 4096 assets.memory 0 == -1
+      let changes = instance.changes ()
+      assert instance.inspect authority instance.CELLS 0 instance.ARM_CELLS page == 1
+      for i in 0..4 {
+        let release, gate = channel bool 2
+        let first = try spawn cell worker (clone gate) i
+        let second = try spawn cell worker gate (i + 1)
+        try send release true
+        try send release true
+        assert try await first == i
+        assert try await second == i + 1
+      }
+      assert try recv changes
+      select {
+        recv changes _ => panic "more than one wake for one scan"
+        default => { }
+      }
       assert reads && writes
       print "device: inspected cell and input rights\n"
       return

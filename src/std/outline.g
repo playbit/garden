@@ -60,9 +60,16 @@ const WIDTH int = 256
 
 -- Sixteen headers, three points and at most sixteen list entries per
 -- curve, and one horizontal list entry per interior crossing point.
-const MAX_ROWS int = (16 + 19 * CURVES + EVENTS + WIDTH - 1) / WIDTH
+const MAX_WORDS int = 16 + 19 * CURVES + EVENTS
 
+const MAX_ROWS int = (MAX_WORDS + WIDTH - 1) / WIDTH
 const MAX_ROWS_BYTES int = MAX_ROWS * WIDTH * 4
+
+-- One directory word per shape and a final exclusive end. Only the
+-- collection as a whole rounds up to a texture row.
+const MAX_SHAPES int = 256
+
+const COLLECTION_ROWS int = (MAX_SHAPES + 1 + MAX_SHAPES * MAX_WORDS + WIDTH - 1) / WIDTH
 
 fn low a f32, b f32 -> f32 = if a < b then a else b
 fn high a f32, b f32 -> f32 = if a > b then a else b
@@ -181,10 +188,37 @@ fn prepare path ref Path, words view byte, first int -> opt Prepared = {
   Some Prepared { b, first, first + end }
 }
 
--- A single-outline scene resource starts at word zero. Validate the band
--- directory and every curve address once, before uploading its private copy.
-fn valid data str -> bool = {
-  if data.len < WIDTH * 4 || data.len > MAX_ROWS * WIDTH * 4 || data.len % (WIDTH * 4) != 0 then return false
+-- A singleton starts with a band header (at least 19 << 9), with
+-- its first word implicitly at zero. Two or more drawings start with
+-- absolute offsets. The first offset is also the directory length.
+fn firstword data str -> int = {
+  let prefix = load u32 data 0
+  if prefix >> 9 >= 19 then 0 else int prefix
+}
+
+fn validcollection data str -> bool = {
+  if data.len < WIDTH * 4 || data.len > COLLECTION_ROWS * WIDTH * 4 || data.len % (WIDTH * 4) != 0 then return false
+  let words = data.len / 4
+  let directory = firstword data
+  if directory == 0 then return valid data
+  if directory < 3 || directory > MAX_SHAPES + 1 || directory > words then return false
+  var first = directory
+  for i in 1..directory {
+    let end = int (load u32 data (i * 4))
+    if end <= first || end > words || !bands data[first * 4..end * 4] false then return false
+    first = end
+  }
+  if words - first >= WIDTH then return false
+  for i in first..words { if load u32 data (i * 4) != 0 then return false }
+  true
+}
+
+-- An individual drawing occupies whole rows. Within an explicit
+-- directory each slice contains exactly the words prepare wrote.
+fn valid data str -> bool = data.len % (WIDTH * 4) == 0 && bands data true
+
+fn bands data str, padded bool -> bool = {
+  if data.len < 19 * 4 || data.len > MAX_ROWS_BYTES then return false
   let words = data.len / 4
   let curvesend = int (load u32 data 0 >> 9)
   if curvesend < 19 || curvesend > 16 + 3 * CURVES || (curvesend - 16) % 3 != 0 then return false
@@ -209,5 +243,5 @@ fn valid data str -> bool = {
     if curves > (curvesend - 16) / 3 then return false
     next = next + n
   }
-  (next + WIDTH - 1) / WIDTH * WIDTH == words
+  if padded then (next + WIDTH - 1) / WIDTH * WIDTH == words else next == words
 }

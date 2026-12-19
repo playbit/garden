@@ -73,7 +73,7 @@ def build(private):
             target=/garden/_build/tests/ui_demo.g.bin
             if [ "$mode" = 3 ]; then target=/garden/$1/home.bin; fi
             $APP_CC -DCONTENTION=$mode -DCONTENDED=\\"$target\\" -c tests/desktop/contention.c -o "$1/contention.o"
-            $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS _build/obj/apps/replicator.g.o "$1/contention.o" -o "$1/replicator.elf"
+            $APP_LD -Wl,--wrap=cell_event_next,--wrap=cell_event_remove $APP_OBJS _build/obj/apps/replicator.g.o "$1/contention.o" -o "$1/replicator.elf"
             $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator$mode.bin"
         done
         $APP_CC -c tests/desktop/witness.c -o "$1/witness.o"

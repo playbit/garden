@@ -50,10 +50,12 @@ def build(directory, name):
 
 
 def run(directory, args):
-    for name in ("init", "worker", "owned", "tree", "recovered", "orphan", "admission"):
+    for name in ("init", "completion", "watched", "worker", "owned", "tree", "recovered", "orphan", "admission"):
         build(directory, name)
     disk = directory / "test.img"
     fresh(disk)
+
+    boot(directory, disk, "first=1 -- /tests/wait.bin /garden/watched.bin", "completion: stalled reader passed")
 
     def self_edge(name):
         return "select0=p1:" + hashlib.sha256((directory / name).read_bytes()).hexdigest()
@@ -62,6 +64,7 @@ def run(directory, args):
         return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
                     "bedrock: cell 11: exit 0:", *markers)
 
+    starter("/garden/completion.bin", "successor collected first, failed wiring collected")
     starter("/garden/worker.bin", "four grants moved on retry", "full argument alongside sync",
             "a root ended at the drop of its Cell handle")
     starter("/tests/text.g.bin", "asset table excluded from argument")

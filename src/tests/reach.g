@@ -57,7 +57,7 @@ fn reach g ref std.gateway.Gateway = {
 -- and their incarnations into incarnations.
 fn cells g ref std.gateway.Gateway, live ref buffer u32, incarnations ref buffer u64 = {
   use std.gateway
-  try gateway.cells g
+  try gateway.cells g true
   var more = true
   while more {
     let m = try recv g.inbox

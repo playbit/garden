@@ -11,6 +11,8 @@ const ROOTS u32 = 19
 const RETIRE u32 = 32
 const STAGE_SOURCE u32 = 35
 const CHOOSE u32 = 37
+const FORGET u32 = 39
+const WATCH u32 = 64
 const INIT_STAGE_IF u32 = 1
 const ROOT u32 = 112
 const INSTALLATION u32 = 128
@@ -83,6 +85,12 @@ fn request kind u32, b str -> Request = {
     let n = length b[40..272]
     if n == 232 then return Request { }
     std.blit q.name[0..n] b[40..40 + n]
+  } else if kind == FORGET then {
+    let target = try decode Target b
+    if target.reserved != 0 || target.incarnation == 0 then return Request { }
+    q.kind = INIT_FORGET
+    q.cell = u64 target.cell
+    q.incarnation = target.incarnation
   } else if kind == PIN then {
     q.kind = INIT_PIN
     std.blit q.hash b[0..32]
@@ -153,6 +161,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     RETIRE => size > 0 && size < 232
     STAGE_SOURCE => size == 32 || size == 64
     CHOOSE => size == 64
+    FORGET => size == 16 && out.homeGeneration == 0
     _ => return false
   }
   if !ok then {
@@ -160,7 +169,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = if propose then Request { kind = INIT_ROOTS } else request kind b[0..size]
-  if q.kind == 0 || propose && empty b || start && q.flags & INIT_START_PREVIEW != 0 then {
+  if q.kind == 0 || propose && empty b || start && (q.flags & INIT_START_PREVIEW != 0 || out.homeGeneration != 0 && q.flags & WATCH != 0) then {
     done out kind INVALID
     return true
   }
@@ -186,7 +195,6 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
     emit out (u32 gateway.MsgStarted) (encode Target { cell = u32 result, incarnation = r.incarnation })
-    home.cells ()
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
   if kind == ROOTS && result == 3 then {
     var info = arr 48 byte

@@ -926,6 +926,9 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
 -- Only the innermost loop can acquire an exit.
+-- A direct reference assignment infers its RHS before
+-- deciding whether it retargets or writes through. Only
+-- a supplied slice context makes a range read-only.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -1489,7 +1492,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = n.b
           context = value
         } else {
+          var expected = frame.param
           if frame.mark != 0 && reference t frame.param then {
+            expected = 0
             let local = ref locals[frame.mark - 1]
             if reference t value then {
               if !local.mutable then types.fail t "immutable binding"
@@ -1503,7 +1508,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               frame.param = ty.a
             }
           }
-          lend t frame.param value access
+          lend t expected value access
           access = Access { }
           if !fits t frame.param value true then types.fail t "incompatible assignment"
           value = types.intern t types.Unit 0 0

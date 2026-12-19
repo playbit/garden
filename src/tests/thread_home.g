@@ -70,7 +70,7 @@ fn serve g ref std.gateway.Gateway = {
   while true {
     let m = try recv g.inbox
     if let a = gateway.asked m then {
-      try gateway.cells g
+      try gateway.cells g true
       asked = asked + 1
       match a {
         gateway.Threads => list g threads[0..threads.len] messages[0..messages.len]

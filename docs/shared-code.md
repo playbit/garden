@@ -40,7 +40,7 @@ do not measure resident memory.
 |---|---|---|
 | [Native instructions](measurements/flat-text.md) | Six private branches produced 12 matching pages between Home and Sketch, 13 with padding. Separate private allocations could increase this pair's reservation by 64 KiB. Padded glyph traversal was about 4% slower in two noisy runs. | Keep ordinary calls and flat placement. Defer split mappings, branch stubs and cross-program page matching. |
 | [Immutable data](measurements/linked-data.md) | Generated blobs removed 489,775 bytes from the mixed desktop's files including the catalog. The model predicts 488 KiB less backing versus about 315 KiB for sorted suffixes. | Use [generated blobs](measurements/generated-ui-data.md). Keep ordinary strings inline. |
-| [Generated instructions](measurements/native-returns.md) | Sharing restores within larger frames removed 63,664 bytes from Home and 26,432 from QUIC. Sketch timing varied with the observer. | [Qualify the emitter change](native_compiler_plan.md#smaller-native-functions) against direct guest events. Address repeated generic code in G first. |
+| [Generated instructions](measurements/native-epilogues.md) | Sharing restores in larger frames saved 65,104 bytes in Home and 26,432 in QUIC. Direct guest canvas timing met the 10% median budget. | [Share restores](native_compiler_plan.md#smaller-native-functions) above 16 bytes. Keep flat placement. |
 
 ### Generated data
 
@@ -68,6 +68,8 @@ its matching G names, design box and per-shape padded bounds. Write a
 single shape at word zero. Include the offset directory only for a set
 of two or more. Check that a regenerated singleton matches the existing
 vector sender for the same path and padding.
+The [standalone generator and placement example](../tools/ui-assets/README.md#outline-collections)
+produce this pair for review before the kit switches.
 
 [The same 36 drawings](measurements/icon-art.md) cost more stored bytes
 prepared than as compact paths, but saved first-use work and client code.

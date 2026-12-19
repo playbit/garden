@@ -21,6 +21,7 @@ type State = rec
   transfer opt Mapped,
   listing ReplyMemory,
   answers ReplyMemory,
+  notified bool,
   sentInit bool,
   sentSource bool
 
@@ -57,6 +58,9 @@ const INIT_RESUME u32 = 14
 const INIT_RETIRE u32 = 15
 const INIT_STAGE_SOURCE u32 = 16
 const INIT_CHOOSE u32 = 17
+const INIT_COMPLETIONS u32 = 18
+const INIT_FORGET u32 = 19
+const COMPLETED u32 = 129
 const HALT u32 = 8
 const STATUS_CHANGED u32 = 102
 const TRANSFER_SIZE int = 0x100000
@@ -107,9 +111,8 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
 
 fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) else None
 
--- Init can report a cell exit while either service is still working.
--- Drain these notices in the same coroutine that writes complete port
--- records, including when the request being served came from Home.
+-- A new Home grant may arrive while either service is working. Init's
+-- completion notices also share the reply Channel with ordinary answers.
 -- AGENT_WAITING tells the host when a port request may be queued behind
 -- this Home turn. Keep its timeout for the time it actually gets to run.
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
@@ -120,15 +123,32 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
       recv state.boots message => {
         var b = try message
         event state b port
-        if source && state.sourceCell < 0 then return None
       }
-      recv rx reply => return reply
+      recv rx reply => {
+        if let packet = reply then {
+          if source || packet.size != 4 then return Some packet else notify (ref state.service) packet
+        } else return None
+      }
       until notice => {
         emit port 200 ""
         notice = Some (monotime () + 500ms)
       }
     }
   }
+}
+
+fn notify state ref State, message std.mailbox.Packet = {
+  var packet = message
+  if state.notified || packet.size != 4 || load u32 packet.bytes 0 != INIT_COMPLETIONS then panic "gateway: invalid completion notice"
+  if let _ = packet.gift then panic "gateway: attached completion notice"
+  state.notified = true
+}
+
+-- Only between turns. Even a child that died during START follows its DONE.
+fn drain state ref gateway.State, port ref Output = {
+  state.service.notified = false
+  let r = ask state port { kind = INIT_COMPLETIONS } ""
+  if r.result != 0 then panic "gateway: completion drain failed"
 }
 
 fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply = {
@@ -142,6 +162,12 @@ fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply
       let reply = waitreply state out input false
       if let answer = reply then {
         var packet = answer
+        if q.kind == INIT_COMPLETIONS then {
+          if packet.size == 0 || packet.size > 1024 || packet.size % 32 != 0 then panic "gateway: invalid completion batch"
+          if let _ = packet.gift then panic "gateway: attached completion batch"
+          for i in 0..packet.size / 32 { emit out COMPLETED packet.bytes[i * 32..i * 32 + 32] }
+          return InitReply { }
+        }
         if packet.size < 56 || packet.size > 568 then panic "gateway: invalid init reply"
         let r = try decode InitReply packet.bytes[0..56]
         if r.kind != q.kind || packet.size != 56 && (r.kind != INIT_START || r.result >= 0) then panic "gateway: unexpected init reply"
@@ -188,7 +214,6 @@ fn handle state ref gateway.State, out ref Output, kind u32, payload str -> bool
     }
     let op = if kind == u32 gateway.MsgStop then INIT_STOP else if kind == u32 gateway.MsgPause then INIT_PAUSE else INIT_RESUME
     let r = ask state out { kind = op, cell = u64 cell, incarnation = generation } ""
-    if kind != u32 gateway.MsgStop && r.result == 0 then home.cells ()
     done out kind r.result
     return true
   }

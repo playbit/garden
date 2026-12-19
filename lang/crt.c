@@ -94,7 +94,7 @@ static void rt_tables(struct emitter* em) {
         "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
         "#define G_CONTROL_TAG %u\n"
-        "#define G_REPLICA_CHANGES %u\n"
+        "#define G_INSTANCE_CHANGES %u\n"
         "#define G_PACKET_TAG %u\n"
         "#define G_PACKET_SEND_TAG %u\n"
         "#define G_WAIT_MAX %u\n"

@@ -7,26 +7,23 @@ def check(caller, full, refunds, releases, broken=None):
     # Each action is serialized by Bedrock. A full CQ holds an older item.
     # There is one outstanding disk denial, with no other cause of progress.
     epoch = observed = 1
-    ticket = observed if caller == "direct" else None
     armed = pending = delivered = asleep = False
     for step, count in zip(("cleanup", "result", "arm", "sleep", "drain"), releases):
         epoch += count
-        if armed and ticket != epoch:
+        if armed and observed != epoch:
             pending, armed = True, False
         if step == "cleanup" and caller == "direct":
-            before = epoch
-            # Advance the shared observation for other waiters. Only
-            # the caller can discount its own serialized cleanup.
-            epoch += refunds
-            if broken == "sample late" or (broken != "count refund" and observed == before):
-                ticket = epoch
-        elif step == "result" and caller == "owner":
-            # The owner hands off the observation in ACK, even if delivered late.
-            ticket = epoch if broken == "resample ACK" else observed
+            # The sole raw reader cannot help itself by abandoning its
+            # temporary writer. Independent refunds still count.
+            if broken == "count refund":
+                epoch += refunds
+            if broken == "sample late":
+                observed = epoch
+        elif step == "result" and caller == "owner" and broken == "resample ACK":
+            observed = epoch  # Bedrock must keep the original through ACK
         elif step == "arm":
-            assert ticket is not None
-            if ticket != epoch:
-                pending = True
+            if observed != epoch:
+                delivered = True  # immediate return, even with a full CQ
             else:
                 armed = True
         elif step == "sleep":

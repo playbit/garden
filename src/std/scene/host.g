@@ -241,8 +241,8 @@ type TreeHeader = rec
 
 -- The handles of the clients and of what they sent, by slot: the end
 -- that sends to each, the task that forwards its messages, its ring; the
--- object of each resource each client sent, at resource * CLIENTS +
--- slot; the Input, held so that its records come; the tree object; the
+-- objects pending or held for resources (store.Objects); the Input,
+-- held so that its records come; the tree object; the
 -- Display; what the events come on, init's messages, the frames shown
 -- and the Input's records; and the channel the forwarders put the
 -- clients' messages into, with the end a new forwarder gets a clone of.
@@ -500,12 +500,13 @@ fn gone c ref PeerCaps, k int = {
   }
 }
 
--- The client's own object of a resource goes with the client; with no
--- sender left the resource is no more.
+-- A pending outline upload survives the departure of its first sender
+-- until the last hold goes. Other resources have one object per sender.
 fn unsent c ref PeerCaps, i int, k int = {
-  c.res[i * CLIENTS + k] = None
+  let shared = store.resources[i].r.kind == u32 OutlineResource
   resourcecaps = resourcecaps - 1
   store.unsend i k
+  if !shared then c.res[i * CLIENTS + k] = None else if !store.resources[i].used then c.res[i * CLIENTS] = None
 }
 
 global revoked arr 7 bool
@@ -800,9 +801,9 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
 }
 
 -- A resource's object o, mapped, into the store's table
--- (store.admit), each sender's object held, for as long as one of them
--- is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes in
--- all, at most: one more is refused as no room.
+-- (store.admit), charged per sender until unsent. A client's resources
+-- hold at most RESOURCE_SIZE_MAX bytes in all.
+-- One pending upload per immutable outline, one charge per sender.
 fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
   let a = store.admit k r o.bytes (resourcecaps != store.RESOURCES && clients[k].held + r.size <= store.RESOURCE_SIZE_MAX)
@@ -842,7 +843,7 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
     return
   }
   if a.how == store.Shared then print ": already held\n"
-  c.res[a.i * CLIENTS + k] = Some o
+  if r.kind != u32 OutlineResource then c.res[a.i * CLIENTS + k] = Some o else if a.how == store.Entered then c.res[a.i * CLIENTS] = Some o
   resourcecaps = resourcecaps + 1
   clients[k].held = clients[k].held + r.size
   if a.how == store.Shared then return

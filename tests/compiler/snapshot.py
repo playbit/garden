@@ -487,8 +487,25 @@ fn tag_jump x Switch bool = loop { print (match x { Disabled => break; Enabled y
 type Packet = rec field packed Switch bool
 fn tag_packed = packed_value (Packet { Enabled { true } })
 fn packed_value x Packet = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
-type Flagged T = enum Empty | Flags bits arr 1 T
-fn tag_array = { let x = Flags { arr 1 bool }; loop { print (match x { Empty => break; Flags ys => ys[0] }); break } }
+type Envelope A = rec field Switch A
+fn envelope x Envelope bool = loop { print (match x.field { Disabled => break; Enabled y => y }); break }
+type Item T = rec v T
+type Pair T = rec a Item bool, b Item int, marker T
+fn display x T = print x.v
+fn both p T = { display p.a; display p.b }
+fn distinct p Pair int = both p
+type Event T = enum Off | On b Item T | Rows b Item (arr 1 T) | Nested b Item (Item T) | Items b arr 1 (Item T)
+fn rows = { let x = Rows { Item { arr 1 bool } }; loop { print (match x { Rows y => y.v[0]; _ => break }); break } }
+fn nested_items = { let x = Nested { Item { Item { true } } }; loop { print (match x { Nested y => y.v.v; _ => break }); break } }
+fn items = { let x = Items { arr 1 (Item bool) }; loop { print (match x { Items y => y[0].v; _ => break }); break } }
+fn event x Event bool = loop { print (match x { On y => y.v; _ => break }); break }
+fn local_event = { let x = On { Item { true } }; loop { print (match x { On y => y.v; _ => break }); break } }
+type Flagged T = enum Empty | Flags bits arr 1 T | Other values arr 1 T
+fn other_tag c bool = {
+  let x = if c then Other { arr 1 bool } else Flags { arr 1 bool }
+  loop { print (match x { Flags ys => ys[0]; _ => break }); break }
+}
+fn tag_array = { let x = Flags { arr 1 bool }; loop { print (match x { Flags ys => ys[0]; _ => break }); break } }
 fn tag_local = { let x = Enabled { true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn tag_named = { let x = Enabled { on = true }; loop { print (match x { Disabled => break; Enabled y => y }); break } }
 fn matched_jump x int = loop { print (match x { 1 => break; _ => true }); break }
@@ -555,6 +572,8 @@ fn tick = helper (monotime ())
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "neither",
                       "stop", "skip", "spin", "jumps", "some_jump", "send_jump", "tag_jump",
                       "tag_local", "tag_named", "tag_packed", "tag_array",
+                      "envelope", "event", "local_event", "other_tag", "distinct",
+                      "rows", "nested_items", "items",
                       "via_jump", "hint_jump", "literal_jump", "matched_jump", "selected_jump", "match_arg",
                       "fallthrough", "hint", "option",
                       "split", "result", "generic", "repeat", "first_jump", "second_jump", "result_jump",
@@ -575,6 +594,30 @@ fn tick = helper (monotime ())
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
+        # Distinct syntax sites forward the same application on both sides.
+        # Concrete fields replace the enclosing argument in either branch.
+        for label, left, right, value in (
+                ("applications", "T", "T", "x.v"),
+                ("wrapped", "(arr 1 T)", "(arr 1 T)", "x.v" + "[0]" * 18),
+                ("concrete", "bool", "byte", "x.v")):
+            forwarders = "".join(f"type R{i} T = rec a R{i+1} {left}, b R{i+1} {right}\n"
+                                 f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
+            (tree / "probe.g").write_text(forwarders + f"type R18 T = rec v T\nfn f18 x T = print {value}\n"
+                                         "fn main x R0 bool = f0 x\n")
+            yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"type R{i} T = rec a R{i+1} (Trio T T T), b R{i+1} (Trio T T T)\n"
+                             f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
+        (tree / "probe.g").write_text("type Trio A B C = rec value bool\n" + forwarders
+                                     + "type R18 T = rec v bool\nfn f18 x T = print x.v\nfn main x R0 bool = f0 x\n")
+        yield "shared_repeat", "probe.main", freeze(tree, "probe.main")
+        # Only two argument lists survive each layer, even when
+        # one letter stays live or the two trade places.
+        for label, left, right in (("mixed", "T bool", "T byte"), ("swap", "T U", "U T")):
+            forwarders = "".join(f"type R{i} T U = rec a R{i+1} {left}, b R{i+1} {right}\n"
+                                 f"fn f{i} x T = {{ f{i+1} x.a; f{i+1} x.b }}\n" for i in range(18))
+            (tree / "probe.g").write_text(forwarders + "type R18 T U = rec v U\nfn f18 x T = print x.v\n"
+                                         "fn main x R0 bool byte = f0 x\n")
+            yield "shared_" + label, "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"type R{i} = rec v R{i+1}\n" for i in range(34)) + "type R34 = rec v bool\n"
         forwarders += "".join(f"fn f{i} x T = {{ a{i} x.v; b{i} x.v }}\nfn a{i} x T = f{i+1} x\n"
                          f"fn b{i} x T = f{i+1} x\n" for i in range(35))
@@ -1431,6 +1474,13 @@ def bad_bindings(peer):
     entry = group(member(b"main", source, (b"printbool", digest(target))))
     packet = lex.unit(entry, source, target, broken)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "return outside function")
+    record = b"\x01type Bag = rec old arr 4 byte deprecated, now str\n"
+    bag = group(member(b"Bag", record))
+    for rhs in (b"b.old[0..2]", b"{ b.old[0..2] }"):
+        source = b"\x01fn main b @Bag = {\n  var dst = b.now\n  dst = " + rhs + b"\n  let _ = dst.len\n}\n"
+        entry = group(member(b"main", source, (b"Bag", digest(bag))))
+        packet = lex.unit(entry, source, bag, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     record = b"\x01type Bag = rec old arr 4 byte deprecated, fresh arr 4 byte\n"
     bag = group(member(b"Bag", record))
     source = b"\x01fn main b @Bag = { let _ = if true then b.old[0..2] else b.fresh[0..2] }\n"

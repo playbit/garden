@@ -1,4 +1,4 @@
-"""Place slot reuse and unrelated EXITED records precisely around a Mac STOP."""
+"""Place slot reuse precisely around a Mac STOP."""
 import json
 from pathlib import Path
 import socket
@@ -9,7 +9,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
-PING, STOP, CELLS, PONG, CELL, EXITED, DONE = 1, 4, 5, 101, 102, 106, 107
+PING, STOP, CELLS, PONG, CELL, DONE = 1, 4, 5, 101, 102, 107
 OLD = (1 << 64) - 1
 NEW = (1 << 32) - 1  # Same low bits.
 
@@ -56,10 +56,7 @@ def check(listener, name, tool, explicit, outcome):
                 if outcome == "stale":
                     conn.sendall(done(STOP, -1))
                 else:
-                    # The target exits before DONE, then the next occupant
-                    # faults. Neither record answers an observer's STOP.
-                    conn.sendall(record(EXITED, struct.pack("<IIq232sQ", 4, 0, 7, b"same", OLD))
-                                 + done(STOP, 0))
+                    conn.sendall(done(STOP, 0))
                     receive(stream, CELLS)
                     if outcome == "stall":
                         # Neither WAITING nor a partial body restarts the
@@ -73,8 +70,7 @@ def check(listener, name, tool, explicit, outcome):
                     else:
                         conn.sendall(listing(3, OLD))  # DONE still occupies the slot.
                         receive(stream, CELLS)
-                        conn.sendall(record(EXITED, struct.pack("<IIq232sQ", 4, 3, -2, b"same", 1))
-                                     + listing(1, NEW))
+                        conn.sendall(listing(1, NEW))
                 output, error = p.communicate(timeout=5)
                 assert not stream.read(1), "unexpected retry"
             if tool:
@@ -118,6 +114,6 @@ if __name__ == "__main__":
             check(listener, name, False, False, "stale")
             check(listener, name, True, True, "incomplete")
             check(listener, name, True, True, "stall")
-            print("exact STOP, stale target, early exit, reuse and incomplete inspection passed")
+            print("exact STOP, stale target, reuse and incomplete inspection passed")
         finally:
             path.unlink()

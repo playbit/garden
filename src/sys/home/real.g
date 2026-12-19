@@ -130,10 +130,22 @@ fn queuecell kind RequestKind, cell int, inc u64 -> bool = {
   true
 }
 
+-- One scan at a time. A wake during a scan belongs to the next scan.
+-- While a frame is outstanding let further churn fold into its successor.
+fn refreshcells = {
+  if !data.cellsowed && data.cellsstate != data.Unasked || std.ui.inflight then return
+  for i in 0..nasks { if asks[i].kind == AskCells then return }
+  if ask AskCells 0 "" then {
+    data.cellsowed = false
+    if data.cellsstate == data.Unasked then data.cellsstate = data.Asked
+  }
+}
+
 -- The requests that wait, sent while fewer than OUT are out.
 -- A namespace can span more messages than the inbox holds. Drain
 -- earlier replies before sending its text, and finish its reply first.
 fn pump g ref std.gateway.Gateway = {
+  refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
   while nsent < nasks && nsent < OUT {
     if nsent > 0 && (asks[nsent].kind == AskEditor || asks[0].kind == AskEditor || asks[nsent].kind == AskCode || asks[0].kind == AskCode) then return
@@ -157,7 +169,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskBranches then return gateway.source g gateway.SourceSessions 0 "" "" "" "" ""
   if kind == AskRevision then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" "main" "" "" ""
   if kind == AskPropose then return gateway.propose g (look.unhex where)
-  if kind == AskCells then return gateway.cells g
+  if kind == AskCells then return gateway.cells g (data.showingcells || data.acting >= 0)
   if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)
   if kind == AskLog then return gateway.celllog g (u32 asks[i].cell) asks[i].inc
   if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
@@ -189,6 +201,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
 global fresh arr 64 data.Cell = arr 64 data.Cell
 
 global nfresh int = 0
+global stillrunning bool
 global freshcaps arr 64 data.Capability = arr 64 data.Capability
 global nfreshcaps int = 0
 global text buffer 65536 byte = buffer 65536 byte
@@ -277,7 +290,12 @@ fn finish result int = {
   let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
   if a.kind == AskCells then cells result
   if a.kind == AskCaps then caps a.cell result
-  if a.kind == AskStop then stopped a.cell result
+  if a.kind == AskStop || a.kind == AskPause || a.kind == AskResume then {
+    if result < 0 then {
+      let i = data.cellindex a.cell
+      if i >= 0 && data.cells[i].incarnation == a.inc then data.refused i (result == std.gateway.ROLE) else if data.acting == a.cell && data.actinginc == a.inc then data.acting = -1
+    } else if data.acting == a.cell && data.actinginc == a.inc then data.acted a.cell
+  }
   if a.kind == AskList && here then listed name result
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
@@ -322,7 +340,6 @@ fn finish result int = {
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   if a.kind == AskEditor then editor.answer result text err
   sharing.answer a outcome text err
-  if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
@@ -333,6 +350,7 @@ fn finish result int = {
   nsent = nsent - 1
   if a.kind == AskCode then revision.answer a.cell result text err
   nfresh = 0
+  stillrunning = false
   nfreshcaps = 0
   incarnation = 0
   text = buffer 65536 byte
@@ -353,12 +371,21 @@ fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && 
 -- A local display owner can be spawned by a parent that has no
 -- inspector and cannot supply the slot in INFO. Learn it from CELLS.
 -- Stateless program children can have the same entry and printed name.
+-- A closed list will not wake when workers exit. Keep display clients
+-- in slot order even when ordinary workers filled the table first.
 fn cell c std.gateway.Cell = {
   use std.scene.host std.gateway std.ui
   if c.state == gateway.Free || c.state == gateway.Exited then return
-  if nfresh == 64 then {
-    print "home: more than 64 cells: the rest are not shown\n"
-    return
+  if int c.index == data.acting && c.incarnation == data.actinginc then stillrunning = true
+  if nfresh == fresh.len then {
+    if c.flags & (CLIENT | HOLDS_DISPLAY) == 0 then return
+    var i = nfresh - 1
+    while i >= 0 && (fresh[i].client || fresh[i].home || fresh[i].screen == data.HoldsScreen) {
+      i = i - 1
+    }
+    if i < 0 then return
+    nfresh = nfresh - 1
+    for j in i..nfresh { fresh[j] = fresh[j + 1] }
   }
   let whole = gateway.cellname c
   var s = whole.len
@@ -369,7 +396,7 @@ fn cell c std.gateway.Cell = {
   var row = data.Cell { id = int c.index, incarnation = c.incarnation, share = int c.share, held = int c.held, limit = int c.limit, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
-  row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
+  row.role = c.flags & ROLEFLAGS != 0 || rootrole whole
   if starts whole "#system#" then {
     data.add (ref row.label) whole
     data.add (ref row.label) (look.num " (" row.id)
@@ -497,24 +524,46 @@ fn cells result int = {
   arrived (data.cellsstate != data.Filled)
   for i in 0..nfresh { data.cells[i] = fresh[i] }
   data.ncells = nfresh
+  data.truncated = result > nfresh
   data.cellsstate = data.Filled
-  if data.acting >= 0 && !data.actout then data.acting = -1
+  if data.acting >= 0 && !data.actout then {
+    if data.action == data.Ending then {
+      if stillrunning then return
+      data.ended = data.acting
+      data.endedinc = data.actinginc
+    }
+    data.acting = -1
+    if !data.showingcells then data.cellsagain ()
+  }
 }
 
 -- Carry the presentation decision across snapshots, including a
 -- deliberate close. One reply may contain several newly arrived clients.
 -- Only one of these selects the inspector. An explicit Run wins.
+-- A refusal belongs to the occupant, even when its slot is reused
+-- before the next scan. Keep learned roles only while the row survives.
 fn arrived first bool = {
+  var noted = -1
+  var old = 0
   for i in 0..nfresh {
+    while old < data.ncells && data.cells[old].id < fresh[i].id { old = old + 1 }
+    let same = old < data.ncells && data.cells[old].id == fresh[i].id && data.cells[old].incarnation == fresh[i].incarnation
+    if same then {
+      if data.noted == fresh[i].id then noted = data.noted
+      if data.cells[old].refusedrole then {
+        fresh[i].refusedrole = true
+        fresh[i].role = true
+      }
+    }
     if !fresh[i].client || fresh[i].home then continue
-    let old = data.cellindex fresh[i].id
-    if old >= 0 && data.cells[old].incarnation == fresh[i].incarnation && data.cells[old].client then {
+    if same && data.cells[old].client then {
       fresh[i].presented = data.cells[old].presented
     } else if !first then {
       data.showcell = fresh[i].id
       data.showinc = fresh[i].incarnation
     }
   }
+  data.noted = noted
   if data.runcell >= 0 then {
     data.showcell = data.runcell
     data.showinc = data.runinc
@@ -570,16 +619,6 @@ fn caps id int, result int = {
   for i in 0..nfreshcaps { data.caps[i] = freshcaps[i] }
   data.ncaps = nfreshcaps
 }
-
--- A stop's answer: refused, a line under the toolbar, std.gateway.ROLE
--- init's answer to a role of the root and anything else Bedrock's to a cell
--- not running. Done, the cells asked again, whose answer takes its row
--- away.
-fn stopped id int, result int = if result < 0 then data.refused id (result == std.gateway.ROLE) else data.acted id
-
--- A pause's or a resume's answer: refused, the same; done, or so already,
--- the cells asked again, whose answer says the cell's state.
-fn paused id int, result int = if result < 0 then data.refused id (result == std.gateway.ROLE) else data.acted id
 
 -- ---- The texts ----
 --

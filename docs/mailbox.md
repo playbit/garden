@@ -1186,8 +1186,7 @@ for [explicit demand](measurements/mailbox-demand.md).
    with a clone of the SEND end each, and prints the two identical lines
    they send back, in either order; then spawns an entry 2 that only
    waits, drops its Cell handle, and the console shows Bedrock stopping it
-   and the parent's line after. With `gateway=`, `EXITED` names
-   `spawn.bin#2`.
+   and the parent's line after.
 5. **`tests/wait`** still reports its deadlock, alone and beside
    `tests/hello`.
 6. **Everything else unchanged:** the compositor with its clients, the
