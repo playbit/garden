@@ -406,6 +406,17 @@ fn forward a A, b B = relay (pair a b)
 fn show ys T = print ys[0]
 fn relay xs arr 1 T = { let ys, _ = pair xs; show ys }
 fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("range", "bool", """fn pair xs arr 1 T -> arr 1 T, int = xs, 0
+fn show ys T = print ys[0]
+fn relay xs arr 1 T = { let ys, _ = pair xs; show ys[0..1] }
+fn main x Queue = { relay (arr 1 int); relay (arr 1 bool) }"""),
+                ("bound_element", "bool", """fn pair x T -> int, T = 0, x
+fn show ys T = print ys[0]
+fn relay x T = { let _, ys = pair (arr 1 T); show ys }
+fn main x Queue = relay true"""),
+                ("nested_array", "uint", """fn pair x T -> int, T = 0, x
+fn relay xs arr 1 arr 1 T, x T = { let _, y = pair x; print y }
+fn main x Queue = relay (arr 1 arr 1 byte) 1"""),
                 ("earlier_array", "uint", """fn pair x T -> int, T = 0, x
 fn relay xs arr 1 T, x T = { let _, y = pair x; print y }
 fn main x Queue = relay (arr 1 byte) 1""")):
@@ -672,6 +683,10 @@ fn tick = helper (monotime ())
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x; f{i+1} x }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main = f0 true\n")
         yield "shared_forward", "probe.main", freeze(tree, "probe.main")
+        forwarders = "".join(f"fn f{i} x T = {{ f{i+1} (left x); f{i+1} (right x) }}\n" for i in range(24))
+        (tree / "probe.g").write_text("fn left xs arr 1 T -> arr 1 T = xs\nfn right xs arr 1 T -> arr 1 T = xs\n"
+                                      + forwarders + "fn f24 x T = print x[0]\nfn main = f0 (arr 1 bool)\n")
+        yield "shared_elements", "probe.main", freeze(tree, "probe.main")
         forwarders = "".join(f"fn f{i} x T = {{ f{i+1} x[0]; f{i+1} x[0] }}\n" for i in range(35))
         (tree / "probe.g").write_text(forwarders + "fn f35 x T = print x\nfn main xs " + "arr 1 " * 35 + "bool = f0 xs\n")
         yield "shared_projection", "probe.main", freeze(tree, "probe.main")
@@ -1008,6 +1023,15 @@ def bad_bindings(peer):
 
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    keep = b"\x01fn keep xs arr 1 T -> arr 1 T = xs\n"
+    wrapper = group(member(b"keep", keep))
+    again = b"\x01fn again x T = @again (@keep x)\n"
+    cycle = group(member(b"again", again, (b"again", bytes(32)), (b"keep", digest(wrapper))))
+    main = b"\x01fn main = @again (arr 1 bool)\n"
+    root = group(member(b"main", main, (b"again", digest(cycle))))
+    packet = lex.unit(root, main, cycle, again, wrapper, keep)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "recursive call")
 
     # All builtin signatures are checked before checking calls.
     clock = b"\x01type MonoTime = int\n"

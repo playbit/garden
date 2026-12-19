@@ -439,6 +439,8 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- each intermediate projection for the printer selection.
 -- Replay a call only when at least one parameter has a new
 -- origin. Independent parameters never need a product of origins.
+-- The instance checker diagnoses cycles. Do not grow a
+-- new provenance path around the same recursive edge.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -478,6 +480,11 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             }
           }
           if state == VISITED && replay then {
+            var ancestor = job.parent
+            while ancestor != 0 && bodies[int ancestor - 1].member != job.member {
+              ancestor = bodies[int ancestor - 1].parent
+            }
+            if ancestor != 0 then continue
             job.action = Again
             push bodies job
             continue
@@ -535,7 +542,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           var target = call.target
           if call.expression != 0 then {
             trace path bodies[0..bodies.len] sites caller
-            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len])
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false)
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
             if sym.owner == 0 then continue

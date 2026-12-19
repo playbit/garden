@@ -4,6 +4,7 @@ type Seen = rec
   prefix u32,
   first u32,
   origin u32,
+  elements u32,
   start u32,
   count u32,
   previous u32
@@ -98,11 +99,11 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
     let id = old
     let entry = seen[int id - 1]
     old = entry.previous
-    if entry.parameter != arg.parameter || entry.prefix != prefix || entry.first != first || entry.origin != key then continue
+    if entry.parameter != arg.parameter || entry.prefix != prefix || entry.first != first || entry.origin != key || entry.elements != r.elements then continue
     let start = int entry.start
     if same_type p input r paths[start..start + int entry.count] r.applications[0..count] then return id
   }
-  push seen Seen { arg.callee, arg.parameter, prefix, first, key, u32 paths.len, u32 count, head }
+  push seen Seen { arg.callee, arg.parameter, prefix, first, key, r.elements, u32 paths.len, u32 count, head }
   for j in 0..count { push paths r.applications[j] }
   s.definitions[i].mark = u32 seen.len
   u32 seen.len
@@ -118,7 +119,7 @@ fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r r
   var depth = chain.len
   var i = 0
   loop {
-    let kind = resolve.value_kind r b s p input node args chain[0..depth]
+    let kind = resolve.value_kind r b s p input node args chain[0..depth] true
     let first = if r.whole == 0 then u32 0 else resolve.expand r p inputs
     prefix = remember s p input seen paths arg r kind prefix first
     if i == inputs.len then return prefix > before
@@ -162,7 +163,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       depth = depth + 1
       continue
     }
-    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth])
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg args chain[0..depth] false)
     if name.len == 0 then continue
     let member = (bind.lookup b s input name).owner
     if member == 0 then continue
