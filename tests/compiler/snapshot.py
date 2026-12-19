@@ -439,6 +439,16 @@ fn main x Queue = { let v = Item { a = Some (loop { }), b = true }; print v.b }"
 fn main x Queue = relay (Some (loop { })) (Some true)"""),
                 ("some_shared", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { let z0 = Some (loop { }); "
                  + "".join(f"let z{i+1} = if true then {{ z{i} }} else {{ z{i} }}; " for i in range(16)) + "show z16 true }"),
+                ("some_diamond", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { "
+                 "let z0 = Some (loop { }); let z1 = Some (loop { }); "
+                 + "".join(f"let z{i} = if true then z{i-1} else z{i-2}; " for i in range(2, 25)) + "show z24 true }"),
+                ("some_match_shared", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { let z0 = Some (loop { }); "
+                 + "".join(f"let z{i+1} = match 1 {{ 0 => z{i}; _ => z{i} }}; " for i in range(16)) + "show z16 true }"),
+                ("some_split_shared", "bool", "fn show x opt T, y T = print y\nfn main x Queue = { let z0 = Some (loop { }); "
+                 + "".join(f"let z{i+1}, _ = if true then {{ z{i}, 0 }} else {{ z{i}, 0 }}; " for i in range(16)) + "show z16 true }"),
+                ("some_shared_field", "bool", "type Item T = rec value T\nfn show x opt T, y T = print y\nfn main x Queue = { let z0 = "
+                 + "Item { value = " * 12 + "Some (loop { })" + " }" * 12 + "; "
+                 + "".join(f"let z{i+1} = if true then z{i}.value else z{i}.value; " for i in range(12)) + "show z12 true }"),
                 ("some_whole_nested", "bytes", """fn show x opt T, z int = { if let y = x then { if let v = y then print v } }
 fn main x Queue = show (Some (Some (loop { }))) 0"""),
                 ("some_array", "bool", """fn show x opt arr 1 T, y T = { if let ys = x then print ys[0] }

@@ -447,23 +447,33 @@ fn alternative r ref Scope, paths ref buffer u32, selectors slice u32, remaining
   Alternative { node, next, remaining, r.elements, start, split, paths.len }
 }
 
--- A branch may hand on the same local through nested value blocks.
--- Follow only already resolved initializers. A destructuring name
--- or a parameter still identifies its own distinct projection.
-fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u32 = {
-  var id = start
-  while id != 0 {
-    let n = p.nodes[int id]
-    if n.kind == parse.Block then {
-      id = n.b
-      while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
-    } else if n.kind == parse.Name && r.refs[int n.token] > 0x80000000 then {
-      let value = r.refs[input.tokens.len + int n.token]
-      if value == 0 then break
-      id = value
-    } else break
+-- A field is selected by spelling. Index expressions select the
+-- same element type. Keep binders distinct by declaration.
+fn same_selector p ref parse.Parser, input ref parse.Input, left u32, right u32 -> bool = {
+  if left == right then return true
+  let a = p.nodes[int left]
+  let b = p.nodes[int right]
+  if a.kind != b.kind then return false
+  if a.kind == parse.Field then return lex.same (parse.spelling input (int a.token)) (parse.spelling input (int b.token))
+  a.kind == parse.Index || a.kind == parse.For || a.kind == parse.Case
+}
+
+-- Different arms can lead back to the same local initializer.
+-- A producing path returns immediately, so reaching the same
+-- projection again means its alternatives supplied no type.
+fn visited r ref Scope, p ref parse.Parser, input ref parse.Input, seen ref buffer Alternative, paths ref buffer u32, selectors slice u32, remaining int, node u32 -> bool = {
+  for old in seen {
+    if old.node != node || old.remaining != remaining || old.elements != r.elements then continue
+    if old.split - old.start != selectors.len || old.end - old.split != r.levels then continue
+    var i = 0
+    while i < selectors.len && same_selector p input paths[old.start + i] selectors[i] { i = i + 1 }
+    if i != selectors.len then continue
+    i = 0
+    while i < r.levels && paths[old.split + i] == r.applications[i] { i = i + 1 }
+    if i == r.levels then return true
   }
-  id
+  push seen (alternative r paths selectors remaining node 0)
+  false
 }
 
 -- A zero selector defers indexing a typed map until its operand
@@ -479,6 +489,8 @@ fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u
 -- A forwarded sequence is identified by its dimensions
 -- and projected element, independent of wrapper call sites.
 -- A closed field type has no free letters from its owner.
+-- Charge the step guard only for fresh work. A memo hit
+-- consumes an alternative without expanding another node.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start bind.Argument, args slice bind.Argument, chain slice Cursor, replay bool, levels int -> types.Kind = {
   r.parameters = 0
   r.nominal = 0
@@ -486,6 +498,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.whole = 0
   var selectors = arr 64 u32
   var alternatives = buffer Alternative
+  var seen = buffer Alternative
   var paths = buffer u32
   var resume_at = u32 0
   var pending = 0
@@ -659,6 +672,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if next != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
+        } else if target >= 0x80000000 && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
+          steps = steps - 1
+          retry = true
         } else if target >= 0x80000000 || slot != 0 then {
           id = if slot == 0 then r.refs[input.tokens.len + token] else 0
           let origin = p.nodes[int id]
@@ -766,7 +782,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
         id = if reverse then n.c else n.b
-        if origin r p input id != origin r p input other then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
+        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
