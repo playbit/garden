@@ -1784,6 +1784,9 @@ fn main x bool = { let _ = if x then forever () else 42 }"""),
   dst = 255
 }
 fn main = { var x = arr 2 byte; edit x[0] }"""),
+                ("assign_named", """type Slot = ref byte
+fn edit a Slot = { a = 255 }
+fn main = { var x = arr 2 byte; edit x[0] }"""),
                 ("assign_view", """fn pick a view byte = {
   var dst = a
   dst = a
@@ -2226,7 +2229,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
                                      "arithmetic", "quantities", "points",
-                                     "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_view", "loop_blank", "loop_scope", "positions",
+                                     "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
             flag = "--hashes" if compare_code else "--instances"
             output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", flag])

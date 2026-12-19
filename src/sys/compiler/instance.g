@@ -991,7 +991,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             }
             context = frame.param
             if reference t frame.param then {
-              let ty = t.items[int frame.param]
+              let ty = outer t frame.param
               context = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
             } else if !locals[at_slot].mutable then {
               types.fail t "immutable binding"
@@ -1451,7 +1451,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             if reference t value then {
               if !local.mutable then types.fail t "immutable binding"
             } else {
-              let ty = t.items[int frame.param]
+              let ty = outer t frame.param
               if ty.kind != types.Ref then {
                 types.fail t "incompatible assignment"
                 return
