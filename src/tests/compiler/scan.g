@@ -240,7 +240,8 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       compiler.types.validate types tree
     }
     if types.error.len != 0 then {
-      sendbytes (clone tx) types.error[0..types.error.len]
+      let message = compiler.types.diagnostic types tree
+      sendbytes (clone tx) message[0..message.len]
       return
     }
   }
