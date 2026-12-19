@@ -59,6 +59,8 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
   }
 }
 
+-- Resolution names programs even in uninstantiated printers.
+-- A pin needs a checked binary expression.
 fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot = {
   use sys.compiler
   var q = compiler.instance.Queue { }
@@ -66,6 +68,19 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   compiler.instance.check q t tree root b s
   compiler.types.normalize t tree start
   if t.error.len != 0 then return
+  for d in s.definitions {
+    let named = d.roles & compiler.resolve.PROGRAM != 0
+    if !named && d.mark == 0 then continue
+    for c in if named then "P " else "B " { push out c }
+    for c in tree.input.source[d.name..d.end] { push out c }
+    if d.mark == u32 compiler.resolve.BINARY then {
+      let expr = tree.nodes[int tree.nodes[int d.node].b]
+      let text = compiler.types.spelling tree expr
+      push out 32
+      for c in text[1..65] { push out c }
+    }
+    push out 10
+  }
   for f in q.functions {
     let d = tree.definitions[int f.member]
     for c in tree.input.source[d.name..d.end] { push out c }
@@ -127,10 +142,15 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var roots = buffer compiler.shape.Root
   var declared = buffer byte
   if op != 0xffffffff then {
-    let order = reach.mark s bindings parser scope source args[0..args.len]
+    var order = buffer u32
+    issue = reach.mark s bindings parser scope source args[0..args.len] order
+    if issue.len != 0 then {
+      sendbytes (clone tx) issue
+      return
+    }
     var types = compiler.types.create s.definitions.len
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len], order[0..order.len] }
-    let error = reach.read manifest tree
+    let error = reach.read manifest tree (op == 0xfffffffc)
     if error.len != 0 then {
       sendbytes (clone tx) error
       return

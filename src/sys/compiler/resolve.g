@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22
 
 type Task = rec op Op, id u32
 
@@ -59,6 +59,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   var role = match op {
     SourceOperand => byte 0
     ProgramOperand => PROGRAM
+    Selected => CONDITIONAL
     BinaryOperand => BINARY | LIVE
     Head => CALLED | LIVE
     _ => LIVE
@@ -443,6 +444,8 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- Stop at the declaration so the remaining selectors stay fields.
 -- Keep the initializer at the use. Its scope slot can be reused
 -- as soon as the enclosing block has ended.
+-- A qualified name may end before the last selector. In
+-- prog @draft.foo the base is live but does not name a child.
 fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op, field bool -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
@@ -459,7 +462,12 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
         let d = s.definitions[int sym.owner - 1]
         let decl = p.nodes[int d.node]
         if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then return "unresolved absolute reference"
-        reach r s sym.owner op
+        let selected = field && input.tokens[i + 1].kind == lex.Dot
+        reach r s sym.owner (if selected && op == ProgramOperand then Selected else op)
+        if op == SourceOperand && !selected && sym.token == decl.token && (decl.kind == parse.Type || decl.kind == parse.Function && decl.c != 0) then {
+          let caller = int r.current - 1
+          s.definitions[caller].sources = s.definitions[caller].sources + 1
+        }
         r.refs[i] = sym.token + 1
         return ""
       }

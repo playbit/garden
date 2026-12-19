@@ -628,6 +628,50 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
   value
 }
 
+-- These operands name declarations. No call or argument evaluation
+-- enters the named body. A direct call can still check it separately.
+fn operand s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+  let arg = tree.nodes[int args]
+  let index = fold.declaration tree arg
+  if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field || index < 0 then {
+    types.fail t "expected one declaration name"
+    return 0
+  }
+  let node = tree.definitions[index].node
+  let decl = tree.nodes[int node]
+  if tree.refs[int arg.token] != decl.token + 1 then {
+    types.fail t "expected a declaration, not a variant"
+    return 0
+  }
+  if lex.same word "prog" then {
+    let start = t.items.len
+    let boot = types.argument t tree node
+    types.normalize t tree start
+    if t.error.len != 0 then return 0
+    match (outer t boot).kind {
+      types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => {
+        types.fail t "invalid program argument"
+        return 0
+      }
+      _ => { }
+    }
+    return types.intern t types.Prog boot 0
+  }
+  if lex.same word "binary" then {
+    if !string_constant tree arg || !lex.upper (types.spelling tree decl)[0] then {
+      types.fail t "binary needs a named string constant"
+      return 0
+    }
+    let _ = string_type t tree decl
+    if let _ = reach.pin (types.spelling tree tree.nodes[int decl.b]) then s.definitions[index].mark = u32 resolve.BINARY else types.fail t "invalid binary digest"
+  } else if decl.kind != parse.Type && (decl.kind != parse.Function || decl.c == 0) then {
+    types.fail t "sourceof needs a function or type"
+    return 0
+  }
+  let elem = types.intern t types.Byte 0 0
+  types.intern t types.Fixed elem 32
+}
+
 -- An instance can use a type letter in a value such as buffer T.
 -- A printer letter in a type expression can stand for none even
 -- though its parameter stays symbolic. Reserve zero for missing names.
@@ -659,12 +703,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
     }
   }
-  var id = decl.c
+  let global_init = decl.kind == parse.Global
+  var id = if global_init then decl.b else decl.c
+  let expected = if global_init then field_type t tree decl 0 else result t fnc.signature
   var stack = buffer Frame
   var depth = 0
   var value = u32 0
   var reading = false
-  var context = result t fnc.signature
+  var context = expected
   while t.error.len == 0 {
     if id != 0 then {
       access = Access { }
@@ -716,7 +762,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
-          if head.kind == parse.Name && token == 0 && lex.same word "print" then {
+          if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "binary" || lex.same word "sourceof") then {
+            value = operand s t tree word n.b
+          } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
               return
@@ -780,7 +828,6 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     }
     if t.error.len != 0 then return
     if depth == 0 then {
-      let expected = result t fnc.signature
       lend t expected value access
       if t.items[int expected].kind == types.Unit then discard t value else if !fits t expected value true then types.fail t "wrong function result"
       return
@@ -964,7 +1011,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
 
 -- The source closure includes all prelude printers. A concrete
 -- body is checked even when a literal print needs no calls.
+-- Initializers have no caller instance. Check their expressions
+-- for dependencies without attaching calls to the next body.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref bind.Bindings, s ref snapshot.Snapshot = {
+  for i in 0..s.definitions.len { s.definitions[i].mark = 0 }
   let decl = tree.nodes[int tree.definitions[root].node]
   let signature = types.declared t tree decl
   if t.items[int signature].variable then {
@@ -972,10 +1022,16 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref 
     return
   }
   let _ = require q t { member = u32 root, signature = signature }
+  var edges = buffer u32
   for member in tree.program {
     let d = tree.definitions[int member]
     if member == u32 root || !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
+    if n.kind == parse.Global && n.b != 0 then {
+      body q t tree { member = member } b s edges
+      trim edges
+      continue
+    }
     if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
       let _ = string_type t tree n
       continue
@@ -986,7 +1042,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, root int, b ref 
       let _ = require q t { member = member, signature = sig }
     }
   }
-  var edges = buffer u32
   var i = 0
   while i < q.functions.len && t.error.len == 0 {
     let f = q.functions[i]
