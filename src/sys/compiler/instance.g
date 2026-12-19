@@ -1279,9 +1279,9 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
 fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
-  let arg = tree.nodes[int args]
+  let arg = types.operand tree args
   let index = fold.declaration tree arg
-  if args == 0 || arg.next != 0 || arg.kind != parse.Name && arg.kind != parse.Field then {
+  if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
     if lex.same word "binary" then types.reject t 8 "binary needs a named string constant" else types.fail t "expected one declaration name"
     return 0
   }
