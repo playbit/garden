@@ -1,0 +1,71 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -58,6 +58,14 @@
+   began arr 18 f32,
+   vel arr 18 f32,
+-  tracks arr 5 Track,
+-  text arr 256 byte
++  tracks arr 5 Track
++
++-- One cold slot per id. A glyph put replaces all bytes. A box
++-- can only read the 16 bytes written for an explicitly tagged crop.
++global payloads arr 28672 arr 256 byte
++
++fn crop st int -> arr 4 f32 = {
++  let off = 16 * (st % 2)
++  try decode arr 4 f32 payloads[st / 2][off..off + 16]
++}
+
+ -- The nodes of every scene, NODES a scene at k * NODES, there once the
+@@ -490,5 +498,5 @@
+   nodes[i].n = r
+   nodes[i].resource = u16 resource
+-  if r.textsize != 0 then nodes[i].text = payload
++  if r.textsize != 0 then payloads[i] = payload
+   nodes[i].used = true
+   link k r.id
+@@ -1082,5 +1090,5 @@
+     if n.kind == Group then n.flags = n.flags | NODE_OPACITY
+   } else if st >= 0 && fields st & STATE_COLOR != 0 && colored n then n.color = inks[st]
+-  if st >= 0 && fields st & STATE_SOURCE != 0 && n.kind == Box && n.paint == ImagePaint && sourcefits (int nodes[i].resource - 1) crops[st] then n.source = crops[st]
++  if st >= 0 && fields st & STATE_SOURCE != 0 && n.kind == Box && n.paint == ImagePaint && sourcefits (int nodes[i].resource - 1) (crop st) then n.source = (crop st)
+   if n.w < 0 then n.w = 0
+   if n.h < 0 then n.h = 0
+@@ -1295,5 +1303,4 @@
+ -- field may be read. Keep dormant looks across changes of paint.
+ global inks arr 57344 u64
+-global crops arr 57344 arr 4 f32
+
+ fn fields st int -> u32 = (u32 nodes[st / 2].styles >> u32 (2 * (st % 2))) & 3
+@@ -1405,5 +1412,5 @@
+   let st = 2 * i + int r.state - 1
+   if r.fields & STATE_COLOR != 0 then inks[st] = clampalpha r.color
+-  if r.fields & STATE_SOURCE != 0 then crops[st] = r.source
++  if r.fields & STATE_SOURCE != 0 then store payloads[i] (16 * (st % 2)) r.source
+   let shift = 2 * (r.state - 1)
+   nodes[i].styles = u16 ((u32 nodes[i].styles & (0xFFFFFFFF ^ (3 << shift))) | (r.fields << shift))
+@@ -1893,5 +1900,5 @@
+   let x = e.ox + float nodes[first].cur[0]
+   let y = e.oy + float nodes[first].cur[1]
+-  glyphshift x y nodes[first].text[0..PLACEMENT] scale
++  glyphshift x y payloads[first][0..PLACEMENT] scale
+ }
+
+@@ -2301,5 +2308,5 @@
+       tr.vish = vis.y1 - vis.y0
+     }
+-    for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
++    for t in 0..int nodes[i].n.textsize { tr.text[t] = payloads[i][t] }
+     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
+     let scroll = tr.node.flags & NODE_SCROLL != 0
+--- a/tests/latin_field.g
++++ b/tests/latin_field.g
+@@ -123,6 +123,6 @@
+   n.saidsize = says
+   assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
+-  let stored = ref scene.store.nodes[scene.store.node 0 n.id]
+-  for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
++  let stored = ref scene.store.payloads[scene.store.node 0 n.id]
++  for j in 0..bytes.len { assert stored[j] == bytes[j] }
+   n.weight = u32 (2 * std.text.variation.ONE + 1)
+   assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadSource

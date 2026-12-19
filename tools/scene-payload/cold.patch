@@ -1,0 +1,9 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -63,5 +63,5 @@
+ -- The nodes of every scene, NODES a scene at k * NODES, there once the
+ -- scene is made (make).
+-global nodes buffer 28672 Node = buffer 28672 Node
++global nodes buffer 28672 Node
+
+ -- The first of each scene's roots, 0 for none.

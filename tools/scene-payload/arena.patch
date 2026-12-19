@@ -1,0 +1,115 @@
+--- a/std/scene/store.g
++++ b/std/scene/store.g
+@@ -58,6 +58,5 @@
+   began arr 18 f32,
+   vel arr 18 f32,
+-  tracks arr 5 Track,
+-  text arr 256 byte
++  tracks arr 5 Track
+
+ -- The nodes of every scene, NODES a scene at k * NODES, there once the
+@@ -488,7 +487,15 @@
+   }
+   let scrolled = nodes[i].used && nodes[i].n.flags & NODE_SCROLL != 0
++  if r.textsize != 0 then {
++    let size = int r.textsize
++    if !same || r.textsize > nodes[i].n.textsize then {
++      if lists[k].end + size > lists[k].bytes.len then pack k
++      nodes[i].listat = lists[k].end
++      lists[k].end = lists[k].end + size
++    }
++    for t in 0..size { lists[k].bytes[nodes[i].listat + t] = payload[t] }
++  }
+   nodes[i].n = r
+   nodes[i].resource = u16 resource
+-  if r.textsize != 0 then nodes[i].text = payload
+   nodes[i].used = true
+   link k r.id
+@@ -579,16 +586,7 @@
+ const LISTS int = 1048576
+
+--- The lists of a scene's canvases, one after another in bytes up to
+--- end, each where its node says, and how many of those bytes are a
+--- canvas's still, live: a list that was replaced, or whose canvas
+--- went, stays where it was until the room is wanted (pack). The room
+--- is what the lists may be and one list's more (LISTS + LIST_MAX): a
+--- pack leaves a list's room or more, so the list after it fits, and
+--- more than a list's longest is put for every two packs. The megabyte
+--- is copied at most once for 128 KiB of lists put, whatever their
+--- sizes, and no client makes each of its records cost that copy. The
+--- room is static data, a cell's RAM from its start for every scene
+--- whether it has a canvas or not, so it is no more than this.
+-type Lists = rec bytes arr 1310720 byte, end int, live int
++-- Space for LISTS plus all glyph packets and a LIST_MAX append.
++-- Only lists count toward live. Pack both using the existing offsets.
++type Lists = rec bytes arr 2359296 byte, end int, live int
+
+ global lists arr 7 Lists
+@@ -599,5 +597,5 @@
+ global incoming arr 262144 byte
+
+-global packing arr 1048576 byte
++global packing arr 2097152 byte
+
+ -- Node i has no list any more.
+@@ -614,8 +612,9 @@
+   var end = 0
+   for i in k * NODES..(k + 1) * NODES {
+-    if nodes[i].listlen != 0 then {
+-      for t in 0..nodes[i].listlen { packing[end + t] = lists[k].bytes[nodes[i].listat + t] }
++    let size = if nodes[i].used then nodes[i].listlen + int nodes[i].n.textsize else 0
++    if size != 0 then {
++      for t in 0..size { packing[end + t] = lists[k].bytes[nodes[i].listat + t] }
+       nodes[i].listat = end
+-      end = end + nodes[i].listlen
++      end = end + size
+     }
+   }
+@@ -1893,5 +1892,6 @@
+   let x = e.ox + float nodes[first].cur[0]
+   let y = e.oy + float nodes[first].cur[1]
+-  glyphshift x y nodes[first].text[0..PLACEMENT] scale
++  let start = nodes[first].listat
++  glyphshift x y lists[e.slot].bytes[start..start + PLACEMENT] scale
+ }
+
+@@ -2301,5 +2301,5 @@
+       tr.vish = vis.y1 - vis.y0
+     }
+-    for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
++    for t in 0..int nodes[i].n.textsize { tr.text[t] = lists[e.slot].bytes[nodes[i].listat + t] }
+     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
+     let scroll = tr.node.flags & NODE_SCROLL != 0
+--- a/tests/latin_field.g
++++ b/tests/latin_field.g
+@@ -124,5 +124,5 @@
+   assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
+   let stored = ref scene.store.nodes[scene.store.node 0 n.id]
+-  for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
++  for j in 0..bytes.len { assert scene.store.lists[0].bytes[stored.listat + j] == bytes[j] }
+   n.weight = u32 (2 * std.text.variation.ONE + 1)
+   assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadSource
+--- a/tests/scene_list.g
++++ b/tests/scene_list.g
+@@ -211,4 +211,11 @@
+   dots 1 9
+   assert give 14 == scene.NoReason && store.lists[0].end == 4 * LONGEST + 1584 + 192
++  -- Mix live packets with the lists through every pack.
++  var packet = arr 256 byte
++  packet[255] = 90
++  for j in 0..4082 {
++    let n = scene.Node { id = u32 (4096 - j), kind = scene.GlyphRun, resource = std.text.fontname, em = 12, textsize = 256, saidsize = 244 }
++    assert store.put 0 n packet 0 scene.NoReason == scene.NoReason
++  }
+   var packs = 0
+   var last = store.lists[0].end
+@@ -221,4 +228,9 @@
+     print "scene_list: 12000 lists of one draw beside four of the longest packed the scene's lists " packs " times\n"
+     panic "scene_list: FAILED: a scene's lists were not packed once for a list's bytes put\n"
++  }
++  for j in 15..4097 {
++    let i = store.node 0 (u32 j)
++    assert store.lists[0].bytes[store.nodes[i].listat + 255] == 90
++    assert store.delete 0 (u32 j)
+   }
+   assert store.lists[0].live == 4 * LONGEST + 192

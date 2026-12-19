@@ -24,6 +24,7 @@ the ranges overlap.
 The isolated ink experiment measured 2.253 → 2.179 ms including readback
 on a 1280 × 800 memory display. The ranges overlap.
 
+- [Dec 18, retained payloads and both frames](../scene-payload.md)
 - [Dec 18, state record control](../scene-ink.md#submission-and-frames)
 - [Dec 17, smooth corners on Mac](../mac-smooth-corners.md)
 - [Dec 17, direct P3](../mac-direct-p3.md)

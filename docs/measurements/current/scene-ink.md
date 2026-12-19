@@ -11,5 +11,6 @@ versus 38.4 and 172.1 µs today. Snapshot composition took 70.6 versus
 73.1 µs. Timing ranges overlap. The same 80 MiB grant backed 448 fewer
 resident pages of 4 KiB each.
 
+- [Dec 18, retained payloads and both frames](../scene-payload.md)
 - [Dec 18, optional ink](../scene-ink.md)
 - [Dec 7, initial states](../ui-states.md)
