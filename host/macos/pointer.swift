@@ -16,7 +16,10 @@ final class PointerInput {
     private var focusedSince: UInt64 = 0
     private let left: UInt16 = 0x110, right: UInt16 = 0x111, middle: UInt16 = 0x112
     private var held: UInt16 = 0
-    private var lastDrag = [UInt64](repeating: 0, count: 3)
+    private var tappedButton: UInt64 = 0
+    private var dispatchedButton: UInt64 = 0
+    private var pending: [(after: UInt64, event: CGEvent)] = []
+    private var failed = false
     private var x: Int32 = 0, y: Int32 = 0
     private var tap: CFMachPort?
 
@@ -32,7 +35,9 @@ final class PointerInput {
     func start() {
         let types: [CGEventType] = [
             .mouseMoved, .scrollWheel,
-            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged
+            .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+            .otherMouseDown, .otherMouseUp, .otherMouseDragged
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreateForPid(
@@ -74,6 +79,9 @@ final class PointerInput {
                 if focusedSince == 0 { focusedSince = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
             } else {
                 focusedSince = 0
+                pending.removeAll()
+                tappedButton = 0
+                dispatchedButton = 0
                 // A release after deactivation may go to another process.
                 for index: UInt16 in 0..<3 where held & (1 << index) != 0 {
                     send(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), button: left + index)
@@ -83,9 +91,16 @@ final class PointerInput {
         }
     }
 
+    // A standalone alert can resign the key window and reenter update.
+    private func overflow() {
+        if failed { return }
+        failed = true
+        DispatchQueue.main.async { fail("input port backlog full") }
+    }
+
     // Enqueue whole reports under the lock. Only the serial queue writes.
     private func enqueue(_ bytes: [UInt8]) {
-        guard slots.wait(timeout: .now()) == .success else { fail("input port backlog full") }
+        guard !failed, slots.wait(timeout: .now()) == .success else { return overflow() }
         output.async { [writer, slots] in
             if !PortBridge.writeAll(writer, bytes, bytes.count) { fail("the input port's pipe is closed") }
             slots.signal()
@@ -106,21 +121,61 @@ final class PointerInput {
         }
     }
 
-    // Only the view admits button transitions, in order with keys and IME.
-    // A drag may reach the tap before the view has admitted its press.
-    // Accept that drag at view dispatch if the tap hasn't sent it already.
-    func buttonEvent(_ event: NSEvent) {
-        guard let sample = event.cgEvent else { return }
-        receive(sample.type, sample)
+    // Button transitions must stay in AppKit order with keys, paste and
+    // composition. The tap sees the same edges. Hold subsequent samples
+    // until the view has handled their edge, including moves after an up.
+    private func receive(_ type: CGEventType, _ event: CGEvent) {
+        lock.lock()
+        defer { lock.unlock() }
+        let ns = event.timestamp
+        guard focusedSince != 0, ns >= focusedSince, ns >= dispatchedButton else { return }
+        switch type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            tappedButton = ns
+        default:
+            if tappedButton > dispatchedButton {
+                guard pending.count < 8192, let copy = event.copy() else { return overflow() }
+                pending.append((tappedButton, copy))
+            } else {
+                deliver(event)
+            }
+        }
     }
 
-    private func receive(_ type: CGEventType, _ event: CGEvent) {
+    func buttonEvent(_ event: NSEvent) {
+        guard let sample = event.cgEvent else { return }
+        lock.withLock {
+            guard focusedSince != 0, sample.timestamp >= focusedSince else { return }
+            deliver(sample)
+            advance(through: sample.timestamp)
+        }
+    }
+
+    // A native control or tracking loop can consume a button without
+    // sending it to the view. Do not strand later motion behind that edge.
+    func dispatched(_ event: NSEvent) {
+        lock.withLock {
+            guard tappedButton > dispatchedButton, let sample = event.cgEvent else { return }
+            advance(through: min(sample.timestamp, tappedButton))
+        }
+    }
+
+    private func advance(through ns: UInt64) {
+        if ns <= dispatchedButton { return }
+        dispatchedButton = ns
+        var n = 0
+        while n < pending.count && pending[n].after <= ns {
+            deliver(pending[n].event)
+            n += 1
+        }
+        pending.removeFirst(n)
+    }
+
+    private func deliver(_ event: CGEvent) {
+        let type = event.type
         let ns = event.timestamp
         let point = event.location
         guard point.x.isFinite, point.y.isFinite else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        guard focusedSince != 0, ns >= focusedSince else { return }
         var button: UInt16 = 0
         switch type {
         case .mouseMoved, .scrollWheel: break
@@ -137,17 +192,13 @@ final class PointerInput {
         }
         if button != 0 {
             let bit = UInt16(1) << (button - left)
-            let index = Int(button - left)
             if down {
                 held |= bit
-                lastDrag[index] = ns
             } else {
                 // Only a press inside the view can drag or release outside.
                 guard held & bit != 0 else { return }
                 if drag {
-                    guard ns > lastDrag[index] else { return }
-                    lastDrag[index] = ns
-                    button = 0
+                        button = 0
                 } else {
                     held &= ~bit
                 }

@@ -107,9 +107,9 @@ or for USB.
   focus releases held buttons. The runner disables AppKit mouse coalescing
   after launch. AppKit handles native cursor visibility and text input.
   The view delivers Quartz button transitions in order with keys, paste
-  and composition. It also catches drags that reached the tap before
-  their press. Each button tracks the last drag timestamp to prevent
-  duplicate delivery. A serial writer forwards reports independently of
+  and composition. The tap holds up to 8,192 samples following a button
+  change until AppKit dispatches it, so a move cannot overtake a release.
+  Losing focus clears those pending samples. A serial writer forwards reports independently of
   display ticks. It can queue 65,536 reports before failing if the guest
   stops reading. Scroll uses point deltas, including momentum,
   scaled by the window's pixels per point. Positive is away from the hand.

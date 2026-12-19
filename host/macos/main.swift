@@ -312,6 +312,14 @@ bootLoader.commandLine = commandLine
 // window, as a press goes.
 final class Application: NSApplication {
     override func sendEvent(_ event: NSEvent) {
+        defer {
+            switch event.type {
+            case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                 .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel:
+                eventView?.pointer.dispatched(event)
+            default: break
+            }
+        }
         if event.type == .keyUp && event.modifierFlags.contains(.command) {
             event.window?.sendEvent(event)
         } else {
@@ -1062,9 +1070,6 @@ final class EventView: NSView, NSTextInputClient {
     override func mouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
     override func rightMouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
     override func otherMouseUp(with event: NSEvent) { pointer.buttonEvent(event) }
-    override func mouseDragged(with event: NSEvent) { pointer.buttonEvent(event) }
-    override func rightMouseDragged(with event: NSEvent) { pointer.buttonEvent(event) }
-    override func otherMouseDragged(with event: NSEvent) { pointer.buttonEvent(event) }
 
     func recordKey(_ key: GuestKey, ticket: UInt32 = 0) {
         record(PORT_KEY, key.code, key.value)
