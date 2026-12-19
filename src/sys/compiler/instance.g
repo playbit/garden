@@ -2219,7 +2219,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               }
               value = types.intern t types.Unit 0 0
             } else {
-              if !fits t frame.param value false then types.fail t "incompatible buffer element"
+              lend t frame.param value access
+              if !fits t frame.param value true then types.fail t "incompatible buffer element"
               value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
             }
             access = Access { }

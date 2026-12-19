@@ -1412,6 +1412,7 @@ def bad_bindings(peer):
             (b'fn main = {\n  var xs = buffer int\n  push xs true\n}', "incompatible buffer element"),
             (b'fn main = {\n  var xs = buffer int\n  push xs\n}', "wrong number of arguments"),
             (b'fn main = {\n  var xs = buffer int\n  trim xs 1\n}', "wrong number of arguments"),
+            (b'fn main src slice arr 2 byte = {\n  var xs = buffer view byte\n  push xs src[0]\n}', "cannot write through a slice"),
             (b'fn main = drop 1', "drop needs a handle"),
             (b'fn main m cap Memory = drop (clone m)', "drop needs a local owner"),
             (b'fn main m opt cap Memory = { if m then { let _ = lend m } }', "lend needs a Memory or Display binding"),
@@ -2158,6 +2159,8 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_alias", """type Bytes = slice byte
 fn main m cap Memory = { let data = map Bytes m; write data }"""),
+                ("push_count", """type Count = int
+fn main n Count = { var xs = buffer int; push xs n }"""),
                 ("push_byte", """fn main = {
   var xs = buffer byte
   let x = push xs 255
@@ -2881,7 +2884,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "try_value", "try_memory", "try_recv", "copy_ref", "copy_owned", "copy_view",
                                      "typed_map", "typed_blocks", "typed_load", "typed_decode", "typed_channel", "typed_capacity", "typed_generic", "typed_nested",
-                                     "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
+                                     "push_count", "push_byte", "push_ref", "push_bound", "push_slice", "push_block", "push_generic",
                                      "clone_memory", "clone_channels", "drop_guard", "drop_assert", "drop_nested", "drop_program", "lend_memory",
                                      "sys_memory", "sys_bytes", "sys_create", "sys_encode", "sys_send", "sys_recv",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
