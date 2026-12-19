@@ -327,10 +327,10 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
 
 -- Only a writable place can supply an implicit reference. Its type
 -- must match the referent exactly, even for a generic parameter.
+-- Check the range in the context supplied before unification.
+-- An incompatible argument can still write through a deprecated field.
 fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
   if t.items[int actual].kind == types.Never then return true
-  -- Check the range in the context supplied before unification.
-  -- An incompatible argument can still write through a deprecated field.
   if access.deprecated && access.range && (outer t (subst t f pattern)).kind != types.Slice then {
     types.fail t "deprecated field"
     return false
