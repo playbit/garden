@@ -3,7 +3,13 @@
 -- that reference must retire the old capability every time.
 fn check m ref cap Memory = { let _ = m }
 fn set m ref cap Memory, size int = { m = try memcreate size }
+-- A later return interrupts the call while m is only borrowed.
+fn interrupted stop bool = {
+  var m = try memcreate 4096
+  set m (if stop then return else return)
+}
 fn main = {
+  for i in 0..512 { interrupted (i == 0) }
   var m = try memcreate 4096
   check m
   assert memsize m == 4096

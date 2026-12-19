@@ -2111,10 +2111,23 @@ static uint32_t divergent_argument(struct checker* ck, const struct node* call) 
 /* Eager arguments run left to right. Stop before the call, preserving
  * earlier effects. Refuse a temporary owner that would need cleanup.
  * Only the checked stack needs a result. SSA has no live path here. */
-static bool interrupted(struct writer* w, const struct node* e, uint32_t end, enum kind result) {
+static bool interrupted(
+    struct writer*     w,
+    const struct node* e,
+    uint32_t           end,
+    enum kind          result,
+    uint32_t           signature,
+    uint32_t           g) {
     struct checker* ck = w->ck;
+    uint32_t        list = ck->types[signature].a;
     for (uint32_t a = e->b; a != end; a = ck->u->nodes[a].next) {
-        if ((!type_is_reference(ck, ck->ntype[a]) && has_handle(w->st, ck->ntype[a]))
+        if (!list)
+            return false;
+        uint32_t formal = ck->types[list].a;
+        if (g)
+            formal = type_subst(ck, formal, ck->gnodes[g].bindings);
+        list = ck->types[list].b;
+        if ((!type_is_reference(ck, formal) && has_handle(w->st, ck->ntype[a]))
             || !body(w, a, true))
             return false;
     }
@@ -2175,7 +2188,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     if (prepared || !strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
         uint32_t end = divergent_argument(ck, e);
         if (end)
-            return interrupted(w, e, end, type);
+            return interrupted(w, e, end, type, ck->sys_sig[b - 1], 0);
         bool     empty = !strcmp(name, "std.instance.start0");
         uint32_t t = empty ? TY_UNIT : start_arg(ck, e->b);
         uint32_t shape = 0;
@@ -2299,7 +2312,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (!strcmp(name, "std.clipboard.device.open")) {
         if (ck->ntype[e->b] == TY_NEVER)
-            return interrupted(w, e, e->b, type);
+            return interrupted(w, e, e->b, type, ck->sys_sig[b - 1], 0);
         return expression(w, e->b)
             && record(w, e, BUILTIN, type, CLIPBOARD_OPEN, wire_type(w, ck->ntype[e->b]));
     }
@@ -2910,7 +2923,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     if (!cell) {
         uint32_t end = divergent_argument(ck, &call);
         if (end)
-            return interrupted(w, &call, end, CAP);
+            return interrupted(w, &call, end, CAP, ck->defs[ck->gnodes[g].def].type, g);
     }
     const struct node* fn = &call;
     uint32_t           result = ck->types[ck->ntype[n]].a;
@@ -3061,7 +3074,7 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
     if (w->program) {
         uint32_t end = divergent_argument(ck, e);
         if (end)
-            return interrupted(w, e, end, type);
+            return interrupted(w, e, end, type, ck->defs[d].type, g);
     }
     return direct(w, e, d, g, type, CALL, 0);
 }
