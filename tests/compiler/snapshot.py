@@ -3852,6 +3852,13 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_builtin_len", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.len; loop { } }\nfn main x Queue = write (invoke { loop { } })"),
+                ("callback_qualified", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v; loop { } }\nfn main x Queue = { var buf = arr 8 byte; std.blit buf (invoke { loop { } }) }"),
+                ("callback_cell_name", deep + invoke + 'persist doc int\nfn work x bool = { let _ = doc }\nfn main x Queue = { let _ = spawn cell work "worker" (invoke { loop { } }) }'),
+                ("callback_cast_arm", deep + invoke + "fn main x Queue = { let _ = byte (if true then int 1 else invoke { loop { } }) }"),
+                ("callback_nested_tuple", deep + invoke + "fn main x Queue = { let _, _ = if true then { 1, { 2, true } } else { 1, { 2, invoke { loop { } } } } }"),
+                ("callback_local_input", deep + invoke + "type Use = (fn int, bool)\nfn run f Use = f 1 (invoke { loop { } })\nfn main x Queue = run { _ b => let _ = b }"),
+                ("callback_local_generic", deep + invoke + "fn run v T, f (fn T) = { let _ = v; f (invoke { loop { } }) }\nfn main x Queue = run true { let _ = it }"),
                 ("callback_expect_pushed", deep + invoke + "fn main x Queue = { var xs = buffer bool; let _ = push xs (invoke { loop { } }) }"),
                 ("callback_expect_send", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; try send tx (invoke { loop { } }) }"),
                 ("callback_expect_select", deep + invoke + "fn main x Queue = { let tx, _ = channel bool; select { send tx (invoke { loop { } }) ok => { let _ = ok }; default => { } } }"),
@@ -3967,7 +3974,9 @@ fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
-            elif label in ("callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
+            elif label == "callback_qualified":
+                prelude.write_text("fn printbytes x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+            elif label in ("callback_builtin_len", "callback_cast_arm", "callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
                 prelude.write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label in ("callback_byte", "callback_match_byte", "callback_expect_cast"):
                 prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
