@@ -162,8 +162,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
           top = instance.save work top Step { n.c, Heads }
         }
       }
-      parse.If => {
-        hash.put g 27
+      parse.If | parse.IfLet => {
+        hash.put g (if n.kind == parse.If then 27 else 28)
         top = instance.save work top Step { n.c, Single }
         top = instance.save work top Step { n.b, Single }
         top = instance.save work top Step { n.a, Single }
