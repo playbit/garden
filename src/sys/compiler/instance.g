@@ -298,6 +298,7 @@ type Access = rec
   writable bool,
   deprecated bool,
   made bool,
+  length bool,
   readonly bool,
   range bool
 
@@ -642,7 +643,7 @@ const LENGTH u32 = 0xffffffff
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
-    access = Access { }
+    access = Access { length = true }
     return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
@@ -2154,6 +2155,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       }
       parse.Assign => {
         if frame.param == 0 then {
+          if access.length then types.fail t "expected an assignment target"
           if access.deprecated then types.fail t "deprecated field"
           if access.made then types.fail t "field only set at construction"
           if !access.writable then types.fail t "element is read-only"

@@ -1329,7 +1329,7 @@ def bad_bindings(peer):
             (b"n byte", b"var dst = b; dst.n = 256", "integer literal out of range"),
             (b"old int deprecated", b"b.old = 1", "deprecated field"),
             (b"old arr 2 byte deprecated", b"var x = b; x.old[0] = 1", "deprecated field"),
-            (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "element is read-only"),
+            (b"xs arr 2 byte", b"var x = b; x.xs.len = 1", "expected an assignment target"),
             (b"memory cap Memory, cells view byte in memory", b"b.cells = b.cells", "field only set at construction")):
         record = b"\x01type Bag = rec " + fields + b"\n"
         bag = group(member(b"Bag", record))
@@ -2512,8 +2512,8 @@ global data arr PAGE byte
 global used int
 fn append c byte = { data[used] = c; used = used + 1 }
 fn main = { for c in "hi" { append c }; write data[0..used] }"""),
-                ("write_field", """type Item = rec n byte, items arr 2 int
-fn set x ref Item = { x.n = 255; x.items[1] = 2 }
+                ("write_field", """type Item = rec n byte, items arr 2 int, len int
+fn set x ref Item = { x.n = 255; x.items[1] = 2; x.len = x.items.len }
 fn main x Item = { var y = x; set y; y.n = 0 }"""),
                 ("write_view", """type Item = rec count int
 fn set xs view Item = { xs[0].count = 1 }
