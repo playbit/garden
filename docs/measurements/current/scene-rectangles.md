@@ -28,6 +28,10 @@ On the M5 Max memory Display, seven of nine boot means missed 4 ms
 under heavy load. The repeat medians for implicit zero, direct and
 dense were 1.844, 1.950 and 2.127 ms. The ranking reversed.
 
+In the scene and kit startup comparison the mean composite was
+1.938 → 2.119 ms over 20 frames each on the memory Display.
+
+- [Dec 19, scene and kit initialization](../scene-startup.md#capacity-and-frame-cost)
 - [Dec 19, retained payloads by live count](../scene-dense.md)
 - [Dec 18, retained payloads and both frames](../scene-payload.md)
 - [Dec 18, state record control](../scene-ink.md#submission-and-frames)

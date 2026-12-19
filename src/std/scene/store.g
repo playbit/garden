@@ -62,7 +62,7 @@ type Node = rec
 
 -- The nodes of every scene, NODES a scene at k * NODES, there once the
 -- scene is made (make).
-global nodes buffer 28672 Node = buffer 28672 Node
+global nodes buffer 28672 Node
 
 -- The first of each scene's roots, 0 for none.
 global roots arr 7 u16 = arr 7 u16
@@ -1300,7 +1300,7 @@ fn move i int, was arr 18 f32, to arr 18 f32, curve Curve, duration u32, bounce 
 -- and pressed.
 type Style = rec fields u32, color u64, source arr 4 f32
 
-global styles arr 57344 Style = arr 57344 Style
+global styles arr 57344 Style
 
 -- The node of a scene the pointer is on, and the one a button holds,
 -- as a host last said (point): its id and its lifetime, id 0 for none.
