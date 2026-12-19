@@ -101,8 +101,7 @@ static uint32_t param_block(struct co* co, uint32_t tok) {
     uint32_t            l = sig != TY_ERR ? ty(co, sig)->a : 0;
     uint32_t            k = 0;
     for (uint32_t p = fn->a; p != 0 && l != 0; p = at(co, p)->next, l = ty(co, l)->b) {
-        uint32_t t = type_subst(ck, ty(co, l)->a, gn->bindings);
-        if (ty(co, t)->kind != TY_FN) {
+        if (ty(co, ty(co, l)->a)->kind != TY_FN) {
             continue;
         }
         if (tok_eq(ck, at(co, p)->tok, tok)) {

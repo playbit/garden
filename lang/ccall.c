@@ -135,7 +135,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
          p = at(em, p)->next, a = at(em, a)->next, k++, l = ty(em, l)->b)
     {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
-        if (ty(em, t)->kind == TY_FN) {
+        if (ty(em, ty(em, l)->a)->kind == TY_FN) {
             struct ebind* b = bind_block(em, at(em, p)->tok, t, gn->blocks[blocks++]);
             b->lexical = em->frame_count - 2;
             b->bdef = saved_def;
