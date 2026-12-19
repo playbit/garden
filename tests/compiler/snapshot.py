@@ -1348,7 +1348,8 @@ def bad_bindings(peer):
     # code, definition and outer statement on identical source.
     def compare_site(source, helper=b"", reason=None):
         name = helper.split()[1] if helper else b""
-        plain = source.replace(b"@" + name, name) if helper else source
+        # A variant names its owner in the edge, itself in the text.
+        plain = source.replace(b"@", b"") if helper else source
         control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
                                  input=helper + plain + b"\n", capture_output=True)
         assert control.returncode == 1 and control.stderr.startswith(b"E"), (source, control.stderr)
@@ -1424,6 +1425,9 @@ def bad_bindings(peer):
     for name in (b"memsize", b"print", b"drop", b"byte", b"arr", b"prog", b"bool", b"Some"):
         compare_site(b"fn main = { let _ = binary " + name + b" }")
         compare_site(b"fn main = { let _ = " + name + b" }")
+    compare_site(b"fn main = { let _ = binary @On }", b"type Mode = enum Off | On v int\n")
+    compare_site(b"fn main = { let _ = binary @Off }", b"type Mode T = enum Off | On v T\n")
+    compare_site(b"fn main = { let _ = binary @Off }", b"type Mode = enum Off | On v int\n")
     compare_site(b"fn main = { let _ = binary @helper }", b"fn helper = { }\n")
     compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
     compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")

@@ -608,7 +608,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     return
   }
   if n.kind == parse.Name && (body.kind != parse.Enumeration || fields != 0) then {
-    types.fail t "expected a variant without fields"
+    types.reject t 8 "expected a variant without fields"
     return
   }
   let count = boot.count tree fields
@@ -683,7 +683,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let ty = subst t frame.call frame.call.signature
   if t.items[int ty].variable then {
-    types.fail t "unbound type variable"
+    types.reject t 11 "unbound type variable"
     return 0
   }
   var field = frame.fields
