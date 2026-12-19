@@ -162,15 +162,15 @@ and [offline churn](measurements/g4-worker-churn.md) already work.
 Keep [queue and transfer tests](../bedrock/test/ring_test.c) and
 [writer exclusion after release](../tests/start/admission.c).
 Today [managed boots](m6.md#5-cells-at-run-time) still retain slots when
-the boot queue fills. Move four consumers independently, then delete
-the stream. Keep the reporting code for each remaining caller.
+the boot queue fills. [Raw replication](kvr.md#progress-without-cell-exits)
+and the gateway run independently. Init drains the reports without
+forwarding them. The remaining boot fixtures still use the stream.
 
 | Work | What replaces the report | What goes away |
 |---|---|---|
 | [G4 supervision](source_plan.md#supervise-each-launch-once) | Implemented. Init consumes ENDED by handle. The G root supervises Home. | Slot-based start chains and duplicate display supervision |
-| [Watched launches](m6.md#targeted-completion-and-live-inspection) | Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
-| [Live inspection](m6.md#observing-the-live-cell-list) | Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
-| [Raw replication](kvr.md#progress-without-cell-exits) | Observe the collection, owner and allocator. | Exit-triggered rounds and init's name test |
+| [Watched launches](m6.md#targeted-completion-and-live-inspection) | Implemented. Return one result to the requester of an accepted START. | Broadcast, fan-out and early-exit caches |
+| [Live inspection](m6.md#observing-the-live-cell-list) | Implemented. Refresh a visible list on coalesced change. Retire Home and Source links on closure or replacement. | Gateway dependence on every exit to refresh Home and disconnect peers |
 
 **Final deletion.** Convert boot fixtures including [slot reuse](../tests/incarnation.c),
 [start failure](../tests/start/init.c) and [display contention](../tests/desktop/contention.c).
@@ -391,8 +391,7 @@ flowchart LR
   C --> A["Targeted launch results"]
   A --> B["Remove gateway exit forwarding"]
   I["Live inspection and link closure"] --> B
-  S["Allocator relief on an idle link"] --> R["Remove replication forwarding"]
-  R --> D["Delete global exit reporting"]
+  D["Delete global exit reporting"]
   G --> D
   B --> D
 ```

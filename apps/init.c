@@ -10,7 +10,7 @@
  * the GPU's cell's one client (docs/m7.md 7), and under a replicator
  * every cell is an owner; the home, home=, gets a Channel to the gateway, the one cell beside it
  * that does (start_home). It collects the launches it owns and tells the compositor, the
- * gateway, the replicator and the GPU's cell, and serves the gateway's requests
+ * gateway and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the binary cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The binary cache"), with
  * its pushes, starts by hash, pins, listing and collection, and the boot
@@ -6055,14 +6055,61 @@ static void tell_or_say(
                           : tell(endpoint, kind, cell, 0, NULL, 0, 0);
     if (r < 0) {
         SAY("init: a message to the ");
-        put_str(
-            endpoint == to_display   ? "compositor"
-            : endpoint == to_gateway ? "gateway"
-            : endpoint == to_gpu
-                ? "GPU's cell"
-                : "replicator");
+        put_str(endpoint == to_display ? "compositor" : "GPU's cell");
         SAY(" dropped\n");
     }
+}
+
+/* One ordinary reply and at most one notice can be queued to the gateway.
+ * The results stay here until the gateway asks for the batch. A watch
+ * owns no Cell and survives reuse of its slot. */
+#define WATCH_MAX 32
+static struct agent_completed watches[WATCH_MAX];
+static bool                   notified;
+#define WATCH_PENDING UINT64_MAX
+_Static_assert(sizeof watches <= SYS_MSG_MAX, "all watched results fit one message");
+
+static struct agent_completed* watch_for(uint64_t cell, uint64_t incarnation) {
+    for (unsigned i = 0; i < WATCH_MAX; i++) {
+        struct agent_target t = watches[i].target;
+        if (t.cell == cell && t.incarnation == incarnation)
+            return &watches[i];
+    }
+    return NULL;
+}
+
+static void complete_launch(uint32_t cell, uint64_t incarnation, struct sys_ended end) {
+    struct agent_completed* w = watch_for(cell, incarnation);
+    if (!w)
+        return;
+    cell_assert(w->end.flags == WATCH_PENDING);
+    w->end = end;
+    if (!notified) {
+        uint32_t kind = INIT_COMPLETIONS;
+        int64_t  sent = cell_msg_send(requests, &kind, sizeof kind, NULL, 0, SYS_MSG_NOW);
+        if (sent == SYS_E_CLOSED)
+            return; /* role_ended releases this gateway's waits */
+        if (sent < 0)
+            fail("gateway completion notice");
+        notified = true;
+    }
+}
+
+static void drain_completions(void) {
+    struct agent_completed batch[WATCH_MAX];
+    unsigned               n = 0;
+    for (unsigned i = 0; i < WATCH_MAX; i++) {
+        struct agent_completed* w = &watches[i];
+        if (w->target.incarnation && w->end.flags != WATCH_PENDING) {
+            batch[n++] = *w;
+            *w = (struct agent_completed){ 0 };
+        }
+    }
+    cell_assert(n && notified);
+    notified = false;
+    int64_t sent = cell_msg_send(requests, batch, n * sizeof *batch, NULL, 0, SYS_MSG_NOW);
+    if (sent < 0 && sent != SYS_E_CLOSED)
+        fail("gateway completion batch");
 }
 
 /* A role cell ended, or a root's home: badly, and the run ends; else its
@@ -6102,6 +6149,8 @@ static void role_ended(const struct cell* c, int64_t code) {
     } else if (role == ROLE_GATEWAY) {
         drop(to_gateway);
         drop(requests);
+        memset(watches, 0, sizeof watches);
+        notified = false;
         to_gateway = requests = 0;
         gateway = NONE;
     } else if (role == ROLE_GPU) {
@@ -6180,23 +6229,6 @@ static int64_t finish_start(
         return r;
     }
     return c->index;
-}
-
-/* Whether an EXITED is of a cell spawned with a word (docs/mailbox.md 6),
- * which init did not start: its name, its spawner's and a word, holds no
- * "#", where an unnamed spawn's has its entry after one and a label may
- * not have one (start_prepare). The replicator hears its end, since the
- * table the cell kept may be one no scan of its has found, and a pull may
- * have waited for the cell (docs/kvr.md 3); an unnamed cell has none, and
- * its end, which a pool of workers makes often, would be a scan for
- * nothing. */
-static int spawned_named(const struct sys_boot_message* m) {
-    for (uint32_t i = 0; i < SYS_BOOT_PATH_MAX && m->path[i] != 0; i++) { /* Bound: the path */
-        if (m->path[i] == '#') {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 static bool attempt_live(bool require_display);
@@ -6535,20 +6567,12 @@ static void restore_desktop(void) {
     desktop_count = desktop_next = 0;
 }
 
-static void forward_exit(const struct sys_boot_message* m) {
-    if (to_gateway && (!m->exited.incarnation || m->cell != gateway)
-        && (!system_root.ready || system_root.managed)
-        && cell_msg_send(to_gateway, m, sizeof *m, NULL, 0, 0) < 0)
-        SAY("init: a message to the gateway dropped\n");
-    if (to_replicator && (m->exited.incarnation ? m->cell != replicator : spawned_named(m)))
-        tell_or_say(to_replicator, 0, m->cell, m);
-}
-
 static bool holds_role(const struct cell* c) {
     return c && c->launch.role != ROLE_PLAIN && c->launch.role != ROLE_FS;
 }
 
 static void completed(struct cell* c, struct sys_ended end) {
+    complete_launch(c->index, c->incarnation, end);
     int64_t k = c->index;
     uint8_t role = c->launch.role;
     bool    is_display = role == ROLE_COMPOSITOR;
@@ -6702,9 +6726,9 @@ static int64_t retire_data(const char* name) {
 /* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
  * with one is an unnamed spawned cell's alone, its parent's, '#' and the
- * entry (spawned_named tells the named ones by it). A label equal to a
- * named spawned cell's name, its spawner's, '.' and a word, is not
- * refused: the two print one name and reach no space of each other, since
+ * entry. A label equal to a named spawned cell's name, its spawner's,
+ * '.' and a word, is not refused: the two print one name and reach no
+ * space of each other, since
  * a named cell's table is chained from its start's name and its words
  * (bedrock/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
@@ -6764,6 +6788,17 @@ static int64_t start_prepare(const struct init_request* q) {
  * cell, the source cell, the home or another system cell. */
 /* START replies as soon as this launch is wired. */
 static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
+    /* START is serialized. Reserve before start_prepare can replace an app,
+     * and commit the row only if this launch is accepted. */
+    struct agent_completed* watch = NULL;
+    if (q->flags & AGENT_START_WATCH) {
+        if (q->incarnation || (q->flags & INIT_START_PREVIEW))
+            return SYS_E_INVALID;
+        q->flags &= ~(uint32_t)AGENT_START_WATCH;
+        watch = watch_for(0, 0);
+        if (!watch)
+            return SYS_E_FULL;
+    }
     /* Reserve the display record before the first CLIENT. */
     if (desktop_count || (system_root.replies && !to_display))
         return SYS_E_BUSY;
@@ -6828,7 +6863,12 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
     *incarnation = made.incarnation;
-    return finish_start(c, q->flags, &made, e0, q->name, q->hash, (uint32_t)o, q->size);
+    r = finish_start(c, q->flags, &made, e0, q->name, q->hash, (uint32_t)o, q->size);
+    if (watch && r >= 0) {
+        watch->target = (struct agent_target){ .cell = c->index, .incarnation = c->incarnation };
+        watch->end.flags = WATCH_PENDING;
+    }
+    return r;
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -6846,7 +6886,8 @@ static int request_fields(const struct init_request* q) {
             || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
             || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
-            || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
+            || ((k == INIT_START || k == INIT_FORGET) && q->incarnation)
+            || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
         && (conditional || k == INIT_STAGE || k == INIT_CHOOSE
@@ -6891,6 +6932,18 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
             kind = 0;
     } else if (kind == INIT_CHOOSE || (kind == INIT_STAGE_SOURCE && q.flags))
         kind = 0;
+    if (kind == INIT_COMPLETIONS && notified) {
+        drain_completions();
+        return 1;
+    }
+    if (kind == INIT_FORGET && q.incarnation) {
+        struct agent_completed* w = watch_for(q.cell, q.incarnation);
+        /* A queued result already belongs to the next batch. */
+        if (w && w->end.flags == WATCH_PENDING)
+            *w = (struct agent_completed){ 0 };
+        reply(kind, 0, NULL, 0);
+        return 1;
+    }
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {
             reply(q.kind, SYS_E_INVALID, NULL, 0);
@@ -7322,7 +7375,7 @@ static void lifecycle(const struct sys_event* e) {
         if (m.kind != SYS_BOOT_EXITED) {
             fail("a boot message after boot that is not EXITED");
         }
-        forward_exit(&m);
+        /* Drain the legacy boot queue. Launches complete on their owning Cells. */
     } else if (
         e->kind == SYS_EVENT_MESSAGE && source_asset_updates
         && e->endpoint == (uint64_t)source_asset_updates)

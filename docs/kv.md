@@ -415,8 +415,10 @@ flowchart LR
   by the spawner's store and charged to the spawner's share. The
   table id hashes its word and its parent's key, the supplied key for
   a direct start or the parent's table id for a named parent. These
-  ids allow the replicator to pair tables across Gardens. Init requests
-  a scan when a named cell ends. [Spawn and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object)
+  ids allow the replicator to pair tables across Gardens. The
+  [raw reader](kvr.md#progress-without-cell-exits) discovers the table
+  on publication and observes grant release for a blocked direct pull.
+  [Spawn and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object)
 - **One writer.** A binary can declare `SYS_BINARY_ONE_WRITER` or WRITE
   on main's default namespace. Its unnamed workers receive the store
   with READ alone. On a direct start the supplied store object counts

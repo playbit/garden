@@ -41,9 +41,7 @@ flowchart LR
   port, one connection at a time, a thread each way, and holds the
   guest's bytes until a connection comes: what a cell sends its peer must reach it. `garden link <a>
   <b>` connects to both instances' peer sockets and copies bytes between
-  them until a cell of each has exited, which their gateways report on
-  the agent sockets the link holds meanwhile, or its time is up (`-w`,
-  60 s without it). Two Gardens on one Mac
+  them for the specified duration (`-w`, 60 s by default). Two Gardens on one Mac
   are two `vzrun`s and one link; two Macs are a link whose far end is a
   TCP connection, later; a Pi is a port its host's TCP feeds, in its
   milestone. The cells and Bedrock are the same in every case.

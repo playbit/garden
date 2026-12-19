@@ -10,6 +10,7 @@ const CAPS u32 = 2
 const SPACES u32 = 3
 const DISPLAY u32 = 4
 const LOG u32 = 5
+const ADMISSION u32 = 6
 
 -- Arm page zero of CELLS for all live cells or just display clients.
 const ARM_CELLS u64 = 1

@@ -103,7 +103,7 @@ fn launches = {
 
 -- An operator query and a Source answer both belong to the old link.
 -- Replace a trusted Home before its reader closes. A late reply, the old
--- writer closing and an exit in the same slot must leave the new link alone.
+-- writer closing and Source EOF must leave the new link alone.
 fn replacement = {
   use sys.gateway.home sys.gateway sys.gateway.service sys.home.data
   let grants, boots = channel gateway.Boot
@@ -125,8 +125,6 @@ fn replacement = {
   let input, inbox = channel arr byte 1
   gateway.attach state port next inbox false
   assert !home.relaying () && !home.management && !state.busy
-  var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1, fullinc = 2 }
-  gateway.event state msg port
   gateway.done request (u32 std.gateway.MsgSource) 42
   assert home.ready ()
   drop answers

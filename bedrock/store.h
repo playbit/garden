@@ -53,6 +53,7 @@ struct store_edit {
 struct store_space_state {
     struct space_pin*  pins;
     uint64_t           incarnation;
+    uint64_t           refusal; /* outstanding physical refusal, volatile */
     uint32_t           units, dirty, discarded;
     uint32_t           object; /* pending bitmap row while dirty or discarded is nonzero */
     struct store_edit* edits;
@@ -133,9 +134,12 @@ int store_space_listed(uint32_t space);
 int64_t store_space_born(uint32_t space);
 /* A refused direct map waits through reacquisition until the raw reader
  * observes zero holds, maps successfully or loses its role. */
-void store_wait_write(uint32_t space, bool busy);
-void store_space_unheld(uint32_t space);
-void store_replicator_end(void);
+void    store_wait_write(uint32_t space, bool busy);
+void    store_space_unheld(uint32_t space);
+void    store_replicator_end(void);
+void    store_refused(uint32_t space);
+int64_t store_arm_disk(const uint64_t id[2]);
+void    store_refund(void);
 /* Finish publication or capability cleanup before delivering SPACES. */
 void store_notify(void);
 /* Room for every metadata change in one COMMIT, including a blockless one. */

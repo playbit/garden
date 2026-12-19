@@ -2164,8 +2164,8 @@ static void init_ended(int64_t code) {
  * A slot is free in the hold of the lock that put its cell's EXITED in
  * init's queue: by the thread that ran the cell's last turn when the queue
  * had room (bedrock/cell.c, cell_ended), by bedrock_queue_left otherwise. A
- * start any earlier would overwrite the report still owed to the gateway
- * or replicator. A start may find fewer free slots while exits are owed,
+ * start any earlier would overwrite the report still owed to init.
+ * A start may find fewer free slots while exits are owed,
  * SYS_E_FULL as from any full table.
  *
  * Nothing is owed to an init that cannot hear: once its boot endpoint is
@@ -2269,8 +2269,7 @@ static int exit_tell(const struct cell* c) {
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
             | (c->ready ? 0 : SYS_BOOT_EXITED_START);
     m.incarnation = (uint32_t)c->incarnation;
-    /* The gateway still needs the launch identity after the starter
-     * collected its Cell. Descendants have no external launch. */
+    /* Only independent launches carry a full incarnation on the boot reader. */
     if (!c->named && !c->unnamed)
         m.exited.incarnation = c->incarnation;
     uint64_t n = 0;

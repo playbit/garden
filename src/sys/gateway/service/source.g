@@ -122,7 +122,7 @@ fn call state ref gateway.State, out ref Output, payload str -> SourceReply = {
 fn replies state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, op u32, payload str -> opt SourceReply = {
   var good = true
   loop {
-    var packet = if let msg = waitreply state out (clone rx) then msg else return None
+    var packet = if let msg = waitreply state out (clone rx) true then msg else return None
     if packet.size == 4 then idle packet else {
       let r = try decode SourceReply packet.bytes[0..packet.size]
       if r.kind != PART && r.kind != DONE then panic "gateway: unexpected Source reply"

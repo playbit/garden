@@ -968,8 +968,8 @@ static void cells_changed(bool client) {
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
- * 2), the Display and the Input with them; init hears EXITED and tells the
- * compositor, the gateway and the replicator; the thread that ran the
+ * 2), the Display and the Input with them. Init hears EXITED and tells
+ * the gateway on a managed boot. The thread that ran the
  * cell's turn makes the slot free (cell_ended), unless init's queue has no
  * room for the EXITED, which is then owed and the slot kept until it is in
  * the queue (bedrock/main.c, "The exits owed to init"). Done first, so that from
@@ -1679,7 +1679,11 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    cell_cap_close(c, k);
+    if (c == bedrock_replicator_cell && (k->rights & SYS_RIGHT_WRITE)
+        && object_at(k->object)->kind == SYS_OBJ_SPACE)
+        space_close_direct(c, k);
+    else
+        cell_cap_close(c, k);
     mailbox_discard();
     return 0;
 }
@@ -2578,7 +2582,8 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
             && c == bedrock_replicator_cell;
     bool cells = s->d == SYS_INSPECT_CELLS && !s->e
               && (s->f == SYS_INSPECT_ARM_CELLS || s->f == SYS_INSPECT_ARM_CLIENTS);
-    if (s->f && !arm && !cells && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
+    bool disk = s->d == SYS_INSPECT_ADMISSION && c == bedrock_replicator_cell;
+    if (s->f && !arm && !cells && !disk && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
         return SYS_E_INVALID;
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
@@ -2590,6 +2595,8 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     if (s->c == 0 || !cell_ram_writable(c, s->b, s->c)) {
         return SYS_E_BOUNDS;
     }
+    if (disk)
+        return store_arm_disk((uint64_t[2]){ s->e, s->f });
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
         case SYS_INSPECT_LOG:   return inspect_log(s->e, s->f, dst, s->c);

@@ -170,7 +170,10 @@ STOP replies, slot reuse and incomplete inspection.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 Run `python3 tests/start/early.py` to feed the MCP client both fault
-phases before STARTED on a reused slot over a local socket.
+phases after DONE and during first-frame inspection over a local socket.
+For exact routing across guest replacement, run
+`swiftc host/macos/agentport.swift tests/macos/agent-completion.swift -o _build/agent-completion && _build/agent-completion`.
+The starter tests below also hold back the reader for 32 completions.
 
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
