@@ -1908,7 +1908,8 @@ def bad_bindings(peer):
         source = b"\x01fn main = print @" + name + b"\n"
         entry = group(member(b"main", source, (name, digest(target))))
         packet = lex.unit(entry, source, target, broken)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "expected a string constant")
+        for op in ((0xfffffffc, 0xfffffffd) if ty != b"str" else (0xfffffffc,)):
+            test.exchange(peer, struct.pack("<I", op) + digest(entry) + packet, 0, "expected a string constant")
     for main, reason in (
             (b"fn main xs arr 4 int = print xs", "cannot print this type"),
             (b"fn main = print" + b" 1" * 33, "more than 32 print arguments"),

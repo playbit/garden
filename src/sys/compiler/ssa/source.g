@@ -197,7 +197,6 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
   var page = arm64.Buffer { bytes = dst }
   if !arm64.begin page target then return 0, "invalid runtime target"
   var t = types.create tree.definitions.len
-  push t.items types.Type { }
   let octet = types.intern t types.Byte 0 0
   let readable = types.intern t types.Slice octet 0
   let writable = types.intern t types.View octet 0

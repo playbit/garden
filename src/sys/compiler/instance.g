@@ -2776,10 +2776,6 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
       }
       continue
     }
-    if byte_constant tree n then {
-      let _ = string_type t tree n
-      continue
-    }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
     if !d.deferred && !t.items[int sig].variable then {

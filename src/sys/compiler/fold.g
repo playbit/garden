@@ -501,7 +501,12 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             continue
           }
           parse.Constant => {
-            if s.nodes[int n.b].kind != parse.Blob then { let _ = count t s d.node job.depth }
+            if instance.byte_constant s n then {
+              require t s n.a depth
+              let _ = instance.string_type t s n
+            } else {
+              let _ = count t s d.node job.depth
+            }
             if t.values[index].state == FOLDED then continue
             t.values[index].state = VISITED
           }
