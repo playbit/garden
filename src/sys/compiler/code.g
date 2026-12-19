@@ -471,8 +471,8 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         hash.word g (list_length g t tree calls n.b)
         if n.b != 0 then top = instance.save work top Step { n.b, Siblings }
       }
-      parse.Multi => {
-        hash.put g 10
+      parse.Multi | parse.Await => {
+        hash.put g (if n.kind == parse.Multi then 10 else 24)
         hash.word g (boot.count tree n.a)
         top = instance.save work top Step { n.a, Siblings }
       }
