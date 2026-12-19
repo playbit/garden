@@ -2048,6 +2048,7 @@ def bad_bindings(peer):
             (b"f (fn -> int) = { let _ = f () }", b" = @take 1", "expected a block argument"),
             (b"f (fn -> int) = { let _ = f () }", b" = @take { true }", "wrong block result"),
             (b"f (fn) = { let _ = f }", b" = @take { }", "a function is not a value"),
+            (b"f (fn -> view T) = { }", b" a slice arr 2 int = @take { a[0] }", "cannot write through a slice"),
             (b"x T, f (fn -> T) = { }", b" = @take (Some true) { return true }", "wrong return type"),
             (b"f (fn -> ref T) = { }", b" = {\n  var x = 1\n  @take { return x }\n}", "wrong return type"),
             (b"f (fn int) = f 1", b" = @take { a b => }", "wrong number of block parameters"),

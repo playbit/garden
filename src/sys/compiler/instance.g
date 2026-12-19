@@ -30,6 +30,7 @@ type Queue = rec
   current u32,
   active u32,
   count int,
+  edge_count int,
   used int,
   cursor int,
   buckets arr BUCKETS u32,
@@ -90,9 +91,12 @@ type Call = rec
 -- block that is never invoked. Cycle checking follows the linked
 -- edges from the actual caller, in reverse order.
 fn connect q ref Queue, t ref types.Table, edges ref buffer Call, node u32, target u32, destination u32 = {
-  if edges.len == 262143 then {
-    types.fail t "too many calls"
-    return
+  if q.active != 0 then {
+    if q.edge_count == 262143 then {
+      types.fail t "too many calls"
+      return
+    }
+    q.edge_count = q.edge_count + 1
   }
   push edges Call { node, target, u16 destination, u16 q.active }
 }
@@ -2012,7 +2016,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   let item = t.items[int frame.param]
   if frame.callbacks then {
     let output = result t (unnamed t item.a)
-    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value { } then types.fail t "wrong block result"
+    var returned = access
+    returned.writable = false
+    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value returned then types.fail t "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
     if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
@@ -2084,6 +2090,39 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
     frame.arg = tree.nodes[int frame.arg].next
     frame.param = item.b
   }
+}
+
+fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
+  if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
+    let output = result t frame.call.signature
+    let known = subst t frame.call output
+    if t.items[int known].variable then { let _ = unify t frame.call output frame.expected }
+  }
+  let sig = subst t frame.call frame.call.signature
+  var value = result t sig
+  if t.items[int value].variable then {
+    types.fail t "unbound type variable"
+    return 0
+  }
+  frame.call.signature = sig
+  for i in 0..frame.call.arity {
+    if frame.call.bindings[i] == 0 then {
+      types.fail t "unbound type variable"
+      return 0
+    }
+  }
+  if frame.atomic && frame.subject != 0 && fold.maximum (outer t frame.subject).kind == 0 then {
+    types.fail t "atomic operation takes an integer"
+    return 0
+  }
+  if frame.local_call then connect q t edges 0 0 frame.call.vertex else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+  if start then {
+    if n.flags == 1 then value = types.intern t types.Task value 0 else {
+      if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
+      value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
+    }
+  }
+  value
 }
 
 fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, params u32 -> int = {
@@ -2853,7 +2892,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
-          access = Access { }
+          if depth == 0 || !stack[depth - 1].callbacks then access = Access { }
         } else {
           lend t 0 value access
           discard t tree value
@@ -3010,35 +3049,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           id = frame.arg
           depth = save stack depth frame
         } else {
-          if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
-            let output = result t frame.call.signature
-            let known = subst t frame.call output
-            if t.items[int known].variable then { let _ = unify t frame.call output frame.expected }
-          }
-          let sig = subst t frame.call frame.call.signature
-          value = result t sig
-          if t.items[int value].variable then {
-            types.fail t "unbound type variable"
-            return
-          }
-          frame.call.signature = sig
-          for i in 0..frame.call.arity {
-            if frame.call.bindings[i] == 0 then {
-              types.fail t "unbound type variable"
-              return
-            }
-          }
-          if frame.atomic && frame.subject != 0 && fold.maximum (outer t frame.subject).kind == 0 then {
-            types.fail t "atomic operation takes an integer"
-            return
-          }
-          if frame.local_call then connect q t edges 0 0 frame.call.vertex else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
-          if start then {
-            if n.flags == 1 then value = types.intern t types.Task value 0 else {
-              if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
-              value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
-            }
-          }
+          value = finish_call q t tree frame n start edges
           access = Access { }
         }
       }
