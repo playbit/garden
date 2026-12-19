@@ -1614,7 +1614,11 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     selection q t tree calls id subject.plain
     var field = tree.nodes[int variant].a
     var name = arm.a
-    while field != 0 && name != 0 && t.error.len == 0 {
+    if boot.count tree field != boot.count tree name then {
+      types.fail t "wrong number of pattern bindings"
+      return end
+    }
+    while name != 0 && t.error.len == 0 {
       let f = tree.nodes[int field]
       let ty = read_type t (field_type t tree f subject.b)
       let binding = tree.nodes[int name]
@@ -1623,7 +1627,6 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       field = f.next
       name = binding.next
     }
-    if field != 0 || name != 0 then types.fail t "wrong number of pattern bindings"
     id = head.next
   }
   end

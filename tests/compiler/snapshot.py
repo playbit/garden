@@ -1484,6 +1484,7 @@ def bad_bindings(peer):
             (b"@A => return", "incomplete enum match"),
             (b"@A | @A => return", "duplicate pattern"),
             (b"@B _ => return", "wrong number of pattern bindings"),
+            (b"@B x => return", "wrong number of pattern bindings"),
             (b"@B _ unused => return", "unused binding"),
             (b"1 => return", "expected a variant of the matched enum"),
             (b"@A => return\n    @B _ _ => return\n    _ => return", "duplicate pattern")):
