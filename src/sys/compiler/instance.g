@@ -398,6 +398,7 @@ type Frame = rec
   read bool,
   broke bool,
   device bool,
+  atomic bool,
   order ArmOrder,
   blank bool,
   subject u32,
@@ -820,7 +821,12 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   var results = buffer 2 u32
   if head.kind == parse.Field then {
     let letter = types.intern t types.Variable 0 0
-    if lex.same word "std.mailbox.split" then {
+    if lex.same word "std.atomic.load" then {
+      if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
+      push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
+      push args (types.intern t types.Int 0 0)
+      push results letter
+    } else if lex.same word "std.mailbox.split" then {
       push args (types.intern t types.Cap (types.capability "Mailbox") 0)
       push results (types.intern t types.Send letter 0)
       push results (types.intern t types.Receive letter 0)
@@ -857,14 +863,14 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
--- Ordinary root builtins use the same argument and result checker
+-- Ordinary builtins use the same argument and result checker
 -- as a G function. A generic builtin has exactly one signature letter
 -- and never enters the queue of function bodies.
 fn system_signature t ref types.Table, clock u32, word str -> u32 = {
   let integer = types.intern t types.Int 0 0
-  var args = buffer 3 u32
+  var args = buffer 4 u32
   var output = u32 0
-  if lex.same word "yield" then return types.intern t types.Function 0 0
+  if lex.same word "yield" || lex.same word "std.atomic.fence" then return types.intern t types.Function 0 0
   if lex.same word "exit" then push args integer else if lex.same word "monotime" then output = clock else if bind.integer_query word then output = integer else {
     let elem = types.intern t types.Byte 0 0
     let bytes = types.intern t types.Slice elem 0
@@ -873,6 +879,9 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
     if lex.same word "write" then push args bytes else if lex.same word "sha256" then {
       push args bytes
       output = types.intern t types.Fixed elem 32
+    } else if lex.same word "std.blit" then {
+      push args dst
+      push args bytes
     } else if lex.same word "randombytes" || lex.same word "erasebytes" then {
       push args dst
       if lex.same word "randombytes" then output = boolean
@@ -898,10 +907,14 @@ fn system_signature t ref types.Table, clock u32, word str -> u32 = {
       } else if lex.same word "encode" then {
         push args ty
         output = types.intern t types.Array elem 0
-      } else if lex.same word "store" then {
+      } else if lex.same word "store" || lex.same word "std.atomic.store" || lex.same word "std.atomic.add" || lex.same word "std.atomic.swap" || lex.same word "std.atomic.cas" then {
         push args dst
         push args integer
         push args ty
+        if lex.same word "std.atomic.cas" then {
+          push args ty
+          output = boolean
+        } else if lex.same word "std.atomic.add" || lex.same word "std.atomic.swap" then output = ty
       } else {
         types.fail t "expected a direct function call"
         return 0
@@ -931,7 +944,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     let d = tree.definitions[i]
     let callee = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
-    if callee.kind != parse.Function || callee.c == 0 && !resolve.typed_device name then {
+    if callee.kind != parse.Function then {
       types.fail t "expected a function body"
       return
     }
@@ -940,7 +953,8 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
       frame.device = true
-      let expected = typed_signature q t tree frame n name ordinals calls
+      frame.atomic = name.len > 11 && lex.same name[0..11] "std.atomic."
+      let expected = if resolve.typed_device name then typed_signature q t tree frame n name ordinals calls else system_signature t q.clock name
       if frame.call.signature != expected then types.fail t "wrong builtin signature"
     }
   }
@@ -2338,6 +2352,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         }
         if value != 0 then {
           let item = t.items[int frame.param]
+          if frame.atomic && t.items[int item.a].kind == types.Variable && frame.call.bindings[0] == 0 && fold.maximum (outer t value).kind == 0 then {
+            types.fail t "atomic operation takes an integer"
+            return
+          }
           if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
             types.fail t "incompatible argument"
             return
@@ -2350,12 +2368,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           return
         }
         if frame.arg != 0 then {
-          let head = tree.nodes[int n.a]
-          let name = types.spelling tree head
-          let expression = frame.device || head.kind == parse.Name && tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
-          if tree.nodes[int frame.arg].kind == parse.Block && !expression then {
-            types.fail t "block argument not supported"
-            return
+          if tree.nodes[int frame.arg].kind == parse.Block then {
+            let head = tree.nodes[int n.a]
+            let name = types.spelling tree head
+            let d = tree.definitions[int frame.call.member]
+            let expression = if frame.device then resolve.typed_device tree.input.source[d.name..d.end] else tree.refs[int head.token] == 0 && (lex.same name "load" || lex.same name "decode")
+            if !expression then {
+              types.fail t "block argument not supported"
+              return
+            }
           }
           let wanted = subst t frame.call t.items[int frame.param].a
           reading = (outer t wanted).kind == types.Slice
