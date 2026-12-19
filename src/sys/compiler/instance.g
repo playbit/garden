@@ -1255,6 +1255,11 @@ type Local = rec
   mutable bool,
   used bool
 
+-- The opening brace is the binding site for an implicit parameter.
+fn local_name tree ref types.Source, token u32 -> str = {
+  if tree.input.tokens[int token].kind == lex.Lbrace then "it" else parse.spelling tree.input (int token)
+}
+
 -- Resolution reserves a position for an implicit callback parameter
 -- in every argument block. The code hash keeps that position, but
 -- an ordinary value block has no such binding in the checked scope.
@@ -1266,7 +1271,7 @@ fn local_slot tree ref types.Source, scope slice Local, name parse.Node -> int =
   let word = types.spelling tree name
   while i != 0 {
     i = i - 1
-    if lex.same word (parse.spelling tree.input (int scope[i].token)) then return i
+    if lex.same word (local_name tree scope[i].token) then return i
   }
   -1
 }
@@ -1278,16 +1283,16 @@ fn local_slot tree ref types.Source, scope slice Local, name parse.Node -> int =
 fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed int, token u32, ty u32, mutable bool -> Local = {
   let blank = tree.input.tokens[int token].kind == lex.Blank
   if !blank then {
-    let name = parse.spelling tree.input (int token)
+    let name = local_name tree token
     for local in scope {
-      if lex.same name (parse.spelling tree.input (int local.token)) then {
+      if lex.same name (local_name tree local.token) then {
         types.fail t "name already bound"
         break
       }
     }
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
-  Local { ty, token, mutable, blank }
+  Local { ty, token, mutable, blank || tree.input.tokens[int token].kind == lex.Lbrace }
 }
 
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
@@ -2008,7 +2013,8 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.fail t "more than 4 block parameters"
       frame.heads = frame.heads + 1
-      if arg.a != 0 || t.items[int wanted].a != 0 then types.fail t "block parameters not supported"
+      frame.fields = t.items[int wanted].a
+      if t.items[int frame.fields].variable then types.fail t "unknown block parameter type"
       frame.subject = result t wanted
       return frame.subject
     }
@@ -2029,6 +2035,26 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
     frame.arg = tree.nodes[int frame.arg].next
     frame.param = item.b
   }
+}
+
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, params u32 -> int = {
+  let implicit = n.a == 0 && params != 0 && t.items[int params].b == 0
+  if !implicit && boot.count tree n.a != types.count t params then {
+    types.fail t "wrong number of block parameters"
+    return count
+  }
+  var name = n.a
+  var list = params
+  var end = count
+  while list != 0 && t.error.len == 0 {
+    let item = t.items[int list]
+    let token = if implicit then n.token else tree.nodes[int name].token
+    scope[end] = declare t tree scope[0..end] narrowed token item.a false
+    end = end + 1
+    if !implicit then name = tree.nodes[int name].next
+    list = item.b
+  }
+  end
 }
 
 -- Bounds are separate expressions. Restore the place of
@@ -2402,13 +2428,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           }
         }
         parse.Block => {
-          if n.a != 0 then {
+          frame.mark = count
+          if depth != 0 && stack[depth - 1].callbacks then {
+            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1].fields
+          } else if n.a != 0 then {
             types.fail t "parameterized block outside call"
             return
           }
           value = types.intern t types.Unit 0 0
-          if n.b != 0 then {
-            frame.mark = count
+          if n.b == 0 then {
+            for i in frame.mark..count { if !locals[i].used then types.fail t "unused binding" }
+            count = frame.mark
+          } else {
             frame.arg = n.b
             frame.param = context
             depth = save stack depth frame
