@@ -57,7 +57,7 @@ between them.
 
 ## Crossed binaries
 
-Each row ran via `garden load … client` after boot on each of four
+Each row ran via `garden load … client` after boot on each of three
 hosts, with slot reuse. The zero-only control has the new opening
 code and the old operations. Level 1 includes the revised collection
 reader. Level 2 is an unsupported request. All three hosts keep

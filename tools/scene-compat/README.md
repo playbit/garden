@@ -76,8 +76,9 @@ without presenting.
 Only the rejected comparison patch changes the OpenFile declaration
 in a disposable tree. To add the incompatible directory rows, also
 pass `--exact-collections /path/to/checkout` at preparation with
-the original PR #526 revision `2212d0128` checked out there. This
-revision predates the singleton correction and may require fetching
+the original PR #526 revision
+`2212d012832b252a0ddcf4dbfa8e6537a708c098` checked out there.
+This revision predates the singleton correction and may require fetching
 the original commit separately.
 
 ```sh
@@ -89,6 +90,32 @@ gmake -f Makefile -f "$study/study.mk" \
   _build/compat/{split,ink}/tests.scene_states.bin _build/compat/split/tests.transparent.bin
 ./run.sh incognito=1 _build/compat/split/tests.transparent.bin
 ./run.sh incognito=1 _build/compat/ink/tests.admission.bin
+```
+
+If prepared with `--exact-collections`, build the two extra hosts
+and writers too. The six singleton controls used the older directory
+of two words, one drawing starting at offset 2, and index zero.
+Generate that writer in each disposable tree while keeping the
+original two-drawing probe.
+
+```sh
+for writer in dir both; do
+  tests=_build/compat/$writer/src/tests
+  sed -e 's/prepare path art 3/prepare path art 2/' \
+      -e '/let second =/d' -e 's/assert second.end/assert first.end/' \
+      -e 's/store art 0 (u32 3)/store art 0 (u32 2)/' \
+      -e '/store art 8 /d' -e 's/rowfirst = 1/rowfirst = 0/' \
+      "$tests/probe.g" > "$tests/single.g"
+done
+gmake -f Makefile -f "$study/study.mk" \
+  _build/compat/{dir,both}/{sys.compositor,tests.probe,tests.single}.bin
+for writer in dir both; do
+  for host in old "$writer" ink; do
+    ./run.sh incognito=1 compositor=0 gpu=2 \
+      _build/compat/$host/sys.compositor.bin \
+      _build/compat/$writer/tests.single.bin _build/apps/gpu.g.bin
+  done
+done
 ```
 
 | Directory | Format in RING | State | Outline |
