@@ -10,6 +10,8 @@ type Task = rec op Op, id u32
 -- a projection reaches a specific formal parameter.
 type Cursor = rec first u32, end u32, next u32
 
+type Input = rec node u32, depth int
+
 const LOCALS int = 4096
 
 type Scope = rec
@@ -27,6 +29,7 @@ type Scope = rec
   parameter u32,
   origin u32,
   whole u32,
+  remaining int,
   applications arr 64 u32,
   levels int,
   work buffer Task
@@ -186,7 +189,7 @@ fn result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse
     }
   }
   if depth == 0 && p.nodes[int out].next != 0 then {
-    r.whole = site
+    r.whole = call.b
     return 0, top
   }
   if out != 0 && mentions p input out "" false then {
@@ -417,13 +420,18 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             id = if first.next != 0 && (first.kind == parse.Integer || named) then first.next else n.b
           } else if bind.integer_query name then return types.Int else return types.scalar name
         } else {
+          r.remaining = remaining
           let value, top = result r b s p input id selectors depth
           depth = top
           id = value
         }
       }
       parse.Multi => {
-        if depth == 0 then return types.Invalid
+        if depth == 0 then {
+          r.whole = n.a
+          r.remaining = remaining
+          return types.Invalid
+        }
         depth = depth - 1
         let index = component r p input selectors[depth]
         if index < 0 then return types.Invalid
@@ -601,9 +609,41 @@ fn printer kind types.Kind -> str = match kind {
   _ => ""
 }
 
--- A forwarded tuple has no selector yet. Follow each supplying
--- argument for replay, but keep the whole value for the eventual
--- consumer. Its destructuring name chooses the result and letter.
+-- A whole tuple has no selector yet. Trace its inputs in the
+-- caller that supplied it. A repeated local can lead to the same
+-- tuple twice. Visit each input once at a given caller depth.
+fn expand r ref Scope, p ref parse.Parser, inputs ref buffer Input = {
+  var node = r.whole
+  while node != 0 {
+    var known = false
+    for item in inputs {
+      if item.node == node && item.depth == r.remaining then {
+        known = true
+        break
+      }
+    }
+    if known then break
+    push inputs Input { node, r.remaining }
+    node = p.nodes[int node].next
+  }
+}
+
+fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, value u32 -> u64 = {
+  var args = buffer bind.Argument
+  var empty = buffer Cursor
+  var inputs = buffer Input
+  var mask = u64 0
+  var i = 0
+  var node = value
+  loop {
+    let _ = value_kind r b s p input node args[0..0] empty[0..0]
+    if r.whole != 0 then expand r p inputs else mask = mask | u64 1 << u64 r.parameter
+    if i == inputs.len then return mask
+    node = inputs[i].node
+    i = i + 1
+  }
+}
+
 -- Later literals take their context from the first binding of T.
 -- Only the whole-program check queues a named child's body. The
 -- signature is required at first use, the body at this exact site.
@@ -635,7 +675,6 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
   }
   param = f.a
   arg = call.b
-  var empty = buffer Cursor
   var position = u32 1
   while param != 0 && arg != 0 && position <= 32 {
     let ty = p.nodes[int p.nodes[int param].a]
@@ -645,16 +684,8 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
         let index = int (parse.spelling input (int ty.token))[0] - 65
         if bound[index] != 0 then value = bound[index]
       }
-      let _ = value_kind r b s p input value args[0..0] empty[0..0]
-      var source = p.nodes[int r.whole].b
-      if source == 0 then push args bind.Argument { member, position, value, value, r.parameter }
-      var supplied = 0
-      while source != 0 && supplied < 32 {
-        supplied = supplied + 1
-        let _ = value_kind r b s p input source args[0..0] empty[0..0]
-        push args bind.Argument { member, position, value, source, r.parameter }
-        source = p.nodes[int source].next
-      }
+      let mask = sources r b s p input value
+      push args bind.Argument { member, position, value, mask }
     }
     position = position + 1
     param = p.nodes[int param].next
@@ -686,7 +717,7 @@ fn select_printers r ref Scope, args ref buffer bind.Argument, b ref bind.Bindin
       if target != 0 && r.operand == Visit then push sites bind.Call { target = target - 1, after = u32 r.used }
     } else if r.operand == Visit && r.parameter != 0 then {
       if r.used > 0 then push sites bind.Call { expression = id, target = r.parameter, after = u32 r.used }
-      push args bind.Argument { value = id, source = r.parameter }
+      push args bind.Argument { value = id, sources = u64 1 << u64 r.parameter }
     }
     id = p.nodes[int id].next
   }
@@ -1031,7 +1062,6 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       }
       Actuals => {
         actuals r b args sites s p input n
-        if args.len > lex.MAX then return "too many deferred arguments"
         continue
       }
       Print => {

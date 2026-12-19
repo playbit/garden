@@ -379,7 +379,8 @@ fn main x Queue = {{ {body} }}
 type Queue = wchan Job
 fn pair x A, y B -> A, B = x, y
 fn show p T = {{ let _, y = p; print y }}
-fn forward a A, b B = show (pair a b)
+fn relay p T = show p
+fn forward a A, b B = relay (pair a b)
 fn main x Queue = forward 1 true
 """)
         yield "forwarded_result_order", "probe.main", freeze(tree, "probe.main")
@@ -391,6 +392,13 @@ fn main x Queue = forward 1 true
         (tree / "prelude.g").write_text('const PIN str = "' + '1' * 64 + '"\n'
                                         'fn printbool x T = { let _ = binary PIN }\nfn printflush = { }\n')
         for label, source in (
+                ("pair", """fn pair x A, y B -> A, B = x, y
+fn show p T = { let _, z = p; let _, y = z; print y }
+fn forward x T = show (pair 1 (pair 2 x))
+fn main = forward true"""),
+                ("literal", """fn show p T = { let _, y = p; print y }
+fn forward x T = { let p, _ = { { 1, x }, 0 }; show p }
+fn main = forward true"""),
                 ("two", """fn pair x A, y B -> A, B = x, y
 fn show p T = { let _, y = p; print y }
 fn forward a A, b B = show (pair a b)

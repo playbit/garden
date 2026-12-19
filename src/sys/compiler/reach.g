@@ -82,8 +82,7 @@ fn same_type p ref parse.Parser, input ref parse.Input, r ref resolve.Scope, lef
 -- Scalars of a given kind always select the same printer.
 -- Keep the inputs of a tuple separate. Swapping int and bool
 -- changes each selected result but leaves the set of kinds intact.
-fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind -> bool = {
-  let source = if arg.value == arg.origin then u32 0 else arg.origin
+fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, seen ref buffer Seen, paths ref buffer u32, arg bind.Argument, r ref resolve.Scope, kind types.Kind, source u32 -> bool = {
   var key = r.origin
   var count = r.levels
   if kind != types.Invalid && byte kind <= byte types.Cell then {
@@ -106,6 +105,27 @@ fn remember s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, 
   true
 }
 
+-- A relay can pass the same tuple expression at several concrete
+-- types. Remember the components in the original caller context.
+fn observe s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, arg bind.Argument, chain slice resolve.Cursor, seen ref buffer Seen, paths ref buffer u32 -> bool = {
+  var inputs = buffer resolve.Input
+  var changed = false
+  var node = arg.value
+  var depth = chain.len
+  var i = 0
+  loop {
+    let kind = resolve.value_kind r b s p input node args chain[0..depth]
+    if r.whole != 0 then resolve.expand r p inputs else {
+      let source = if i == 0 then u32 0 else node
+      if remember s p input seen paths arg r kind source then changed = true
+    }
+    if i == inputs.len then return changed
+    node = inputs[i].node
+    depth = inputs[i].depth
+    i = i + 1
+  }
+}
+
 -- Follow a concrete argument through forwarded calls only when
 -- its caller is active. Keep intermediate projections on the path.
 -- A recursive call to the same parameter closes that path.
@@ -124,7 +144,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
     }
     chain[depth - 1].next = frame.next + 1
     let use_arg = args[int frame.next]
-    if use_arg.source != current.parameter then continue
+    if use_arg.sources & u64 1 << u64 current.parameter == 0 then continue
     if use_arg.callee != 0 then {
       var cycle = false
       for j in 0..depth {
@@ -133,8 +153,7 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       }
       if cycle then continue
       let i = int use_arg.callee - 1
-      let kind = resolve.value_kind r b s p input use_arg.origin args chain[0..depth]
-      if !remember s p input seen paths use_arg r kind then continue
+      if !observe s b p r input args use_arg chain[0..depth] seen paths then continue
       let next = s.definitions[i].first_arg
       let more = resolve.Cursor { frame.next, frame.next + 1, next }
       if depth == chain.len then push chain more else chain[depth] = more
@@ -181,7 +200,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     if active then {
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
-        if arg.source != 0 then continue
+        if arg.sources & 1 == 0 then continue
         printers s b p r input args i seen paths chain queue
       }
     }
