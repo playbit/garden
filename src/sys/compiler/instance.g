@@ -580,7 +580,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
-fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 = {
+fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let ty = subst t frame.call frame.call.signature
   if t.items[int ty].variable then {
     types.fail t "unbound type variable"
@@ -596,6 +596,10 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
     }
     i = i + 1
     field = f.next
+  }
+  if calls.len != 0 && ty != 0 && t.error.len == 0 then {
+    if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+    selection q t tree calls frame.node t.items[int ty].plain
   }
   ty
 }
@@ -1553,8 +1557,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               value = string_type t tree data
             } else {
               construct t tree frame n context
-              value = constructed t tree frame
-              selection q t tree calls frame.node value
+              value = constructed q t tree frame calls
             }
           } else {
             let at_slot = local_slot tree locals[0..count] n
@@ -2220,8 +2223,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           depth = save stack depth frame
         } else {
           access = Access { }
-          value = constructed t tree frame
-          selection q t tree calls frame.node value
+          value = constructed q t tree frame calls
         }
       }
       parse.Call => {

@@ -76,7 +76,7 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
 -- enum. Its variant position follows the type edge in both forms.
 fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n parse.Node, value u32 = {
   let ty = t.items[int value]
-  if ty.kind != types.Named || ty.plain == 0 then {
+  if ty.kind != types.Named || ty.plain != value then {
     types.fail t "unchecked constructor in code hash"
     return
   }
@@ -85,7 +85,7 @@ fn constructor g ref hash.Graph, t ref types.Table, tree ref types.Source, n par
     hash.put g 18
     hash.put g (if body.kind == parse.Enumeration then 1 else 0)
   } else hash.put g 7
-  hash.edge g (NAMED + ty.plain)
+  hash.edge g (NAMED + value)
   if body.kind == parse.Record then return
   var id = body.a
   var index = u32 0
