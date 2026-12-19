@@ -400,11 +400,13 @@ fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access A
   }
   let formal = outer t target
   if formal.kind == types.Ref && value.kind != types.Ref then {
+    if !access.place then return false
+    let borrowed = types.intern t types.Ref actual 0
+    if !unify t f (unnamed t target) borrowed then return false
+    if !access.writable then types.fail t (if access.readonly then "element is read-only" else "immutable binding")
     if access.deprecated then types.fail t "deprecated field"
     if access.made then types.fail t "field only set at construction"
-    if !access.writable then return false
-    let borrowed = types.intern t types.Ref actual 0
-    return unify t f (unnamed t target) borrowed
+    return true
   }
   let ok = if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
   if ok && (access.deprecated || access.readonly) then lend t (subst t f pattern) actual access
@@ -2087,7 +2089,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   if frame.callbacks then {
     let output = result t (unnamed t item.a)
     var returned = access
-    returned.writable = false
+    returned.place = false
     if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.fail t "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -2264,7 +2266,7 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     let target = ref stack[frame.mark - 1]
     let pattern = result t (unnamed t t.items[int target.param].a)
     var returned = access
-    returned.writable = false
+    returned.place = false
     if !argument t target.call pattern value returned then types.fail t "wrong return type"
     target.subject = subst t target.call pattern
   } else {
@@ -2999,7 +3001,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Construct => {
         if value != 0 then {
-          access.writable = false
+          access.place = false
           if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
             types.fail t "incompatible field"
             return

@@ -2112,9 +2112,9 @@ def bad_bindings(peer):
             (b"x opt ref int = { if x then x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
             (b"x view byte = { x = 1 }", b" = {\n  var n = arr 1 byte\n  @take n\n}", "incompatible assignment"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
-            (b"x ref int = { }", b" x int = @take x", "incompatible argument"),
-            (b"x opt ref T = { }", b" x int = @take x", "incompatible argument"),
-            (b"x opt opt ref T = { }", b" x int = @take x", "incompatible argument"),
+            (b"x ref int = { }", b" x int = @take x", "immutable binding"),
+            (b"x opt ref T = { }", b" x int = @take x", "immutable binding"),
+            (b"x opt opt ref T = { }", b" x int = @take x", "immutable binding"),
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         helper = b"\x01fn take " + signature + b"\n"
@@ -2469,6 +2469,21 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Box", digest(group_box))))
         packet = lex.unit(entry, source, group_box, record)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    # A failed type match never borrows the field. A matched borrow
+    # checks writability before the field's deprecation.
+    for name, declaration, cap, tail, result in (
+            (b"std.input.write", b"fn write d ref cap Input, bytes str -> int", b"Input", b' "event"', b"_"),
+            (b"std.clipboard.device.open", b"fn open d ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte",
+             b"Clipboard", b"", b"_, _")):
+        device = b"\x01" + declaration + b"\n"
+        binding = group(member(name, device))
+        for ty, reason in ((b"int", "incompatible argument"), (b"cap " + cap, "immutable binding")):
+            record = b"\x01type Bag = rec old " + ty + b" deprecated\n"
+            bag = group(member(b"Bag", record))
+            source = b"\x01fn main b @Bag = { let " + result + b" = @" + name + b" b.old" + tail + b" }\n"
+            entry = group(member(b"main", source, (b"Bag", digest(bag)), (name, digest(binding))))
+            packet = lex.unit(entry, source, bag, record, binding, device)
+            test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     user = b"\x01type User = rec age int deprecated\n"
     person = group(member(b"User", user))
     for param in (b"ref int", b"ref T", b"opt ref T"):
