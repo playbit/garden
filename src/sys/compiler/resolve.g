@@ -624,7 +624,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let head = p.nodes[int n.a]
         if head.kind == parse.Name && r.refs[int head.token] == 0 then {
           let name = parse.spelling input (int head.token)
-          if lex.same name "Some" then id = n.b else if lex.same name "recv" then {
+          if lex.same name "Some" || lex.same name "clone" then id = n.b else if lex.same name "recv" then {
             depth = instance.save selectors depth id
             id = n.b
           } else if lex.same name "sha256" || lex.same name "sourceof" || lex.same name "binary" || lex.same name "encode" || lex.same name "map" && p.nodes[int n.b].next == 0 then {
