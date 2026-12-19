@@ -623,13 +623,17 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
       } else None
       let checked = saved active retry
       files.sheets[i].unsaved = checked != fs.Ok
-      if checked != fs.Ok || action == files.Retry then return checked
+      if checked != fs.Ok then return checked
       revision = active.revision
+      if action == files.Close || action == files.Retry then {
+        for j in 0..files.catalog.len {
+          let item = ref files.catalog[j]
+          if item.id == target.file && !item.conflict then item.revision = revision
+        }
+        if action == files.Close then stop active i
+        return fs.Ok
+      }
       if action == files.Update && !fs.same revision trial.reviewed.revision then return fs.Conflict
-    }
-    if action == files.Close then {
-      stop active i
-      return fs.Ok
     }
   }
   var row = files.choice

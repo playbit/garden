@@ -47,40 +47,44 @@ fn collect s ref std.fs.Session -> bool = {
   if files.busy then return false
   let height = (files.split () + 7) / 8 * SIDE
   if height == 0 then return false
-  let memory = try memcreate (WIDTH * height * 4)
-  let pixels = try map memory
-  if let old = files.take (ref sheet) then {
-    if let previous = map old then {
-      let n = std.ui.min pixels.len previous.len
-      std.blit pixels[0..n] previous[0..n]
+  let memory = if let m = memcreate (WIDTH * height * 4) then m else return false
+  if let pixels = map memory then {
+    if let old = files.take (ref sheet) then {
+      if let previous = map old then {
+        let n = std.ui.min pixels.len previous.len
+        std.blit pixels[0..n] previous[0..n]
+      } else {
+        sheet.memory = Some old
+        return false
+      }
     }
-  }
-  var next = tiles
-  for i in 0..files.LIMIT {
-    if i >= files.split () then {
+    var next = tiles
+    for i in 0..files.LIMIT {
+      if i >= files.split () then {
+        wanted[i] = false
+        next[i] = Tile { }
+        continue
+      }
+      if !wanted[i] then continue
       wanted[i] = false
-      next[i] = Tile { }
-      continue
-    }
-    if !wanted[i] then continue
-    wanted[i] = false
-    if files.busy then break
-    let row = files.rows[i]
-    if row.conflict || !programs.known row.program then continue
-    let valid = render s row
-    if files.busy then break
-    next[i] = Tile { row.id, row.revision, valid }
-    if valid then {
-      for y in 0..SIDE {
-        for x in 0..SIDE {
-          let offset = ((i / 8 * SIDE + y) * WIDTH + i % 8 * SIDE + x) * 4
-          store pixels offset (sample (y * 4 * sketch.drawing.SIDE + x * 4))
+      if files.busy then break
+      let row = files.rows[i]
+      if row.conflict || !programs.known row.program then continue
+      let valid = render s row
+      if files.busy then break
+      next[i] = Tile { row.id, row.revision, valid }
+      if valid then {
+        for y in 0..SIDE {
+          for x in 0..SIDE {
+            let offset = ((i / 8 * SIDE + y) * WIDTH + i % 8 * SIDE + x) * 4
+            store pixels offset (sample (y * 4 * sketch.drawing.SIDE + x * 4))
+          }
         }
       }
     }
-  }
-  staged = next
-  sheet.memory = Some (clone memory)
+    staged = next
+  } else return false
+  sheet.memory = Some memory
   true
 }
 

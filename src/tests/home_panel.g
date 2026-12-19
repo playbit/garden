@@ -313,6 +313,10 @@ fn defaults = {
   files.rows[1].revision.serial = 1
   assert (updates.reason plan (ref plan.items[0])).len > 0
   assert (updates.reason plan (ref plan.items[1])).len == 0
+  home.pictures.pending = true
+  ui.changed = false
+  files.answer (Some files.Answer { thumbnails = true, loaded = false })
+  assert !home.pictures.pending && !files.replaceimage && !ui.changed
   print "home_panel: drawing review tracks identities and skips aliases and changed saves\n"
   trial.hash = files.source
   programs.remember ()

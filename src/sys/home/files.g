@@ -292,10 +292,9 @@ fn answer result opt Answer = {
   let reply = if let r = result then r else return done None
   if reply.thumbnails then {
     pictures.pending = false
-    if reply.loaded then {
-      pictures.sending = true
-      replaceimage = true
-    }
+    if !reply.loaded then return
+    pictures.sending = true
+    replaceimage = true
     return std.ui.again ()
   }
   if reply.interrupted == 0 then return done (Some reply.status)
@@ -1355,7 +1354,6 @@ fn publish = {
   let tiles = pictures.sending
   let source = if tiles then take (ref pictures.sheet) else take (ref preview)
   if let memory = source then {
-    if tiles then pictures.sheet.memory = Some (clone memory)
     if let pixels = map memory then {
       let hash = sha256 pixels
       let width = if tiles then pictures.WIDTH else 512
@@ -1364,6 +1362,7 @@ fn publish = {
       next = image.Image { hash, width, height }
       select { send images std.ui.Asset { desc, clone memory } ok => assert ok }
     }
+    if tiles then pictures.sheet.memory = Some memory
   }
   pictures.sending = false
   if tiles then {
