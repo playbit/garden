@@ -339,17 +339,12 @@ fn callback b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, in
 
 -- The origin of a block parameter includes the particular application
 -- that bound any letters in its type. Only earlier blocks can supply it.
-fn callback_input r ref Scope, p ref parse.Parser, input ref parse.Input, block Origin, binding_id u32 -> u32 = {
+fn callback_input p ref parse.Parser, block Origin, binding_id u32 -> u32 = {
   var name = p.nodes[int block.literal].a
   var ty = block.inputs
   while name != 0 && name != binding_id {
     name = p.nodes[int name].next
     ty = p.nodes[int ty].next
-  }
-  if mentions p input ty "" false then {
-    if r.levels == r.applications.len then return 0
-    r.applications[r.levels] = block.literal
-    r.levels = r.levels + 1
   }
   ty
 }
@@ -549,6 +544,21 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
     if context.prior != 0 then {
       let source, top = infer b s p input context.output word context.prior selectors depth
       return source, top, Retry { }
+    }
+  }
+  if site.kind == parse.Construct then {
+    let want = r.refs[input.tokens.len + int site.token]
+    if want != 0 then {
+      let param = named p.nodes[0..p.nodes.len] input decl.b word
+      if param != 0 then {
+        let top = instance.save selectors depth param
+        if want < 0x80000000 then return want, top, Retry { }
+        let context = r.origins[int (want & 0x7fffffff)]
+        if context.site == 0 || context.selector != 0 then return want, top, Retry { }
+        r.applications[r.levels] = want
+        r.levels = r.levels + 1
+        return context.output, top, Retry { }
+      }
     }
   }
   if expected != 0 then {
@@ -962,7 +972,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if origin.kind == parse.Block || origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
             let source = r.refs[input.tokens.len + int origin.token]
             if source >= 0x80000000 then {
-              id = callback_input r p input r.origins[int (source & 0x7fffffff)] id
+              let block = r.origins[int (source & 0x7fffffff)]
+              id = callback_input p block id
+              if mentions p input id "" false then {
+                if r.levels == r.applications.len then return types.Invalid
+                r.applications[r.levels] = block.literal
+                r.levels = r.levels + 1
+              }
               continue
             }
           }
@@ -1653,9 +1669,9 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
         top = instance.save contexts top current
         part = p.nodes[int part].next
       }
-    } else if n.kind == parse.Call then {
-      let head = p.nodes[int n.a]
-      if head.kind == parse.Name || head.kind == parse.Field then {
+    } else if n.kind == parse.Call || n.kind == parse.Construct then {
+      let head = if n.kind == parse.Call then p.nodes[int n.a] else n
+      if head.kind == parse.Name || head.kind == parse.Field || head.kind == parse.Construct then {
         let slot = input.tokens.len + int head.token
         let previous = r.refs[slot]
         let hint = previous >= 0x80000000 && r.origins[int (previous & 0x7fffffff)].kind == types.IntOperand
@@ -1665,11 +1681,21 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
             push r.origins Origin { output = ty, site = current.site, literal = current.stop, kind = current.kind, selector = current.selector }
           } else r.refs[slot] = ty
         } else if r.refs[slot] >= 0x80000000 && current.site == 0 then {
-          let earlier = int (r.refs[slot] & 0x7fffffff)
+          var earlier = int (previous & 0x7fffffff)
+          var selector = current.selector
+          while selector != 0 && r.origins[earlier].selector == selector {
+            selector = 0
+            let outer = r.origins[earlier].output
+            if outer < 0x80000000 || ty < 0x80000000 then break
+            earlier = int (outer & 0x7fffffff)
+            let parent = r.origins[int (ty & 0x7fffffff)]
+            selector = parent.selector
+            ty = parent.output
+          }
           if r.origins[earlier].site != 0 && r.origins[earlier].prior == 0 then {
-            if current.selector == 0 then r.origins[earlier].prior = ty else {
+            if selector == 0 then r.origins[earlier].prior = ty else {
               r.origins[earlier].prior = u32 r.origins.len | 0x80000000
-              push r.origins Origin { output = ty, selector = current.selector }
+              push r.origins Origin { output = ty, selector = selector }
             }
           }
         }
@@ -1990,15 +2016,26 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           if head.kind == parse.Name then {
             let target = r.refs[int head.token]
             if target == 0 then expect_builtin r p input t id (parse.spelling input (int head.token)) first else if target > 0x80000000 then {
-              let local_decl = p.nodes[int r.locals[int (target & 0x7fffffff) - 1]]
-              if local_decl.kind == parse.Parameter then {
-                var param = (callback b s p input local_decl.a).a
-                var arg = first
-                while arg != 0 && param != 0 {
-                  expect r p input arg { ty = param }
-                  arg = p.nodes[int arg].next
-                  param = p.nodes[int param].next
+              let binding_id = r.values[int (target & 0x7fffffff) - 1]
+              let local_decl = p.nodes[int binding_id]
+              var ty = if local_decl.kind == parse.Parameter then local_decl.a else u32 0
+              var context = Expected { }
+              if local_decl.kind == parse.Block || local_decl.kind == parse.Name then {
+                let tag = r.refs[input.tokens.len + int local_decl.token]
+                if tag >= 0x80000000 then {
+                  let block = r.origins[int (tag & 0x7fffffff)]
+                  ty = callback_input p block binding_id
+                  context.site = block.site
+                  context.stop = block.literal
                 }
+              }
+              var param = (callback b s p input ty).a
+              var arg = first
+              while arg != 0 && param != 0 {
+                context.ty = param
+                expect r p input arg context
+                arg = p.nodes[int arg].next
+                param = p.nodes[int param].next
               }
             }
           }
@@ -2084,6 +2121,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         push_task w List n.c
       }
       parse.Case => {
+        if n.d == 0 && n.a != 0 then expect r p input n.a { ty = id, kind = types.Int }
         if n.b != 0 then expect r p input n.b { ty = n.a, selector = id }
         if n.d != 0 then r.refs[input.tokens.len + int p.nodes[int n.d].token] = id
         push_task w Restore mark

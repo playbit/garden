@@ -3852,6 +3852,12 @@ fn main b Bag = {
   take (if true then b.old[0..2] else b.old[0..2])
 }"""),
                 ("print_never", "fn main x bool = print (if x then return else return)"),
+                ("callback_box", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take Box { invoke { loop { } } }"),
+                ("callback_box_named", deep + invoke + "type Box T = rec v T\nfn take b Box bool = { }\nfn main x Queue = take (Box { v = invoke { loop { } } })"),
+                ("callback_inner_param", deep + invoke + "fn ignore g (fn (fn bool)) = { }\nfn main x Queue = ignore { it (invoke { loop { } }) }"),
+                ("callback_until", deep + "fn invoke f (fn -> T) -> opt T = { let v = f (); print v; Some v }\nfn main x Queue = select { until (invoke { loop { } }) => { }; default => { } }"),
+                ("callback_nested_result", deep + invoke + "fn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, { 2, true } } else { 1, { 2, invoke { loop { } } } } }"),
+                ("callback_item_result", deep + "fn invoke f (fn -> T) -> T = { let v = f (); print v.flag; v }\ntype Item = rec flag bool\nfn take f (fn -> T) = { }\nfn main x Queue = take { if true then { 1, Item { true } } else { 1, invoke { loop { } } } }"),
                 ("callback_generic_tuple", deep + invoke + "fn pair -> int, bool = 1, true\nfn take a T, f (fn -> T) = { }\nfn main x Queue = take (pair ()) { 1, invoke { loop { } } }"),
                 ("callback_cast_literal", deep + invoke + "fn main x Queue = { let _ = byte (if true then { if true then 1 + 2 else 3 } else invoke { loop { } }) }"),
                 ("callback_received", deep + invoke + 'fn main x Queue = { let _, rx = channel cap prog bool; let p = try recv rx; let _ = spawn prog p "worker" (invoke { loop { } }) }'),
@@ -3980,7 +3986,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
 """)
             elif label == "callback_qualified":
                 prelude.write_text("fn printbytes x T = { let _ = probe.N0 }\nfn printflush = { }\n")
-            elif label in ("callback_builtin_len", "callback_cast_arm", "callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
+            elif label in ("callback_until", "callback_builtin_len", "callback_cast_arm", "callback_match_int", "callback_expect_index", "callback_expect_range", "callback_expect_call"):
                 prelude.write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
             elif label in ("callback_byte", "callback_match_byte", "callback_expect_cast", "callback_cast_literal"):
                 prelude.write_text("fn printuint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
