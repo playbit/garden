@@ -761,6 +761,17 @@ fn sources r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
   }
 }
 
+-- Resolve and check a direct start as a call at the spawn site.
+-- Keep the name on the original syntax for the code hash.
+fn invocation nodes slice parse.Node, n parse.Node -> parse.Node = {
+  if n.kind != parse.Prefix || n.flags != 1 && n.flags != 2 then return n
+  var call = nodes[int n.a]
+  if call.kind != parse.Call then call = parse.Node { kind = parse.Call, a = n.a }
+  if n.flags == 2 && nodes[int call.b].kind == parse.String then call.b = nodes[int call.b].next
+  call.next = n.next
+  call
+}
+
 -- Later literals take their context from the first binding of T.
 -- Only the whole-program check queues a named child's body. The
 -- signature is required at first use, the body at this exact site.
@@ -1127,7 +1138,7 @@ fn walk r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites r
       r.count = int id
       continue
     }
-    let n = p.nodes[int id]
+    let n = invocation p.nodes[0..p.nodes.len] p.nodes[int id]
     match task.op {
       List | Arguments | Params | Locals | Blocks | Values => {
         push_task r task.op n.next
