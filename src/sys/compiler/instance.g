@@ -1954,13 +1954,13 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
 -- The caller keeps the written block and its captures.
 fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local = {
   let index = local_slot tree scope tree.nodes[int n.a]
-  if index < 0 || t.items[int scope[index].ty].kind != types.Function then {
+  if index < 0 || (outer t scope[index].ty).kind != types.Function then {
     types.fail t "expected a function parameter"
     return
   }
   scope[index].used = true
   frame.local_call = true
-  frame.call.signature = scope[index].ty
+  frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
   if types.count t frame.param != boot.count tree frame.arg then types.fail t "wrong number of arguments"
@@ -1969,8 +1969,8 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
-    let output = result t item.a
-    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value access then types.fail t "wrong block result"
+    let output = result t (unnamed t item.a)
+    if t.items[int output].kind == types.Unit then discard t tree value else if !argument t frame.call output value { } then types.fail t "wrong block result"
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
     if t.items[int value].kind == types.Unit || !argument t frame.call item.a value access then {
@@ -2001,7 +2001,7 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
       frame.arg = n.b
     }
     let item = t.items[int frame.param]
-    let block = t.items[int item.a].kind == types.Function
+    let block = (outer t item.a).kind == types.Function
     if block == frame.callbacks then {
       let arg = tree.nodes[int frame.arg]
       let wanted = subst t frame.call item.a
@@ -2013,9 +2013,9 @@ fn next_argument q ref Queue, t ref types.Table, tree ref types.Source, frame re
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.fail t "more than 4 block parameters"
       frame.heads = frame.heads + 1
-      frame.fields = t.items[int wanted].a
+      frame.fields = (outer t wanted).a
       if t.items[int frame.fields].variable then types.fail t "unknown block parameter type"
-      frame.subject = result t wanted
+      frame.subject = result t (unnamed t wanted)
       return frame.subject
     }
     if block && frame.call.site == 0 then {
@@ -2073,10 +2073,12 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 }
 
 fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
-  if frame.mark != 0 && t.items[int frame.param].variable then {
+  if frame.mark != 0 then {
     let target = ref stack[frame.mark - 1]
-    let pattern = result t t.items[int target.param].a
-    if !argument t target.call pattern value access then types.fail t "wrong return type"
+    let pattern = result t (unnamed t t.items[int target.param].a)
+    var returned = access
+    returned.writable = false
+    if !argument t target.call pattern value returned then types.fail t "wrong return type"
     target.subject = subst t target.call pattern
   } else {
     lend t frame.param value access
@@ -2161,7 +2163,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
               return
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
-            if t.items[int value].kind == types.Function then types.fail t "a function is not a value"
+            if (outer t value).kind == types.Function then types.fail t "a function is not a value"
             locals[at_slot].used = true
             access.place = true
             access.writable = locals[at_slot].mutable || reference t value

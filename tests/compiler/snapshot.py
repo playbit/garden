@@ -2048,6 +2048,8 @@ def bad_bindings(peer):
             (b"f (fn -> int) = { let _ = f () }", b" = @take 1", "expected a block argument"),
             (b"f (fn -> int) = { let _ = f () }", b" = @take { true }", "wrong block result"),
             (b"f (fn) = { let _ = f }", b" = @take { }", "a function is not a value"),
+            (b"x T, f (fn -> T) = { }", b" = @take (Some true) { return true }", "wrong return type"),
+            (b"f (fn -> ref T) = { }", b" = {\n  var x = 1\n  @take { return x }\n}", "wrong return type"),
             (b"f (fn int) = f 1", b" = @take { a b => }", "wrong number of block parameters"),
             (b"f (fn int) = f 1", b" = @take { a => }", "unused binding"),
             (b"f (fn int) = f 1", b" it int = @take { }", "name already bound"),
@@ -2726,6 +2728,14 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("named_block", """type Unary = (fn int -> int)
+fn invoke f Unary -> int = f 3
+fn main = { let _ = invoke { it } }"""),
+                ("block_alias", """type Count = int
+fn save x T = { }
+fn wrap x Count, f (fn) = { save x; f () }
+fn helper = save 1
+fn main x Count = { wrap x { }; helper () }"""),
                 ("mixed_alias", """type Count = int
 fn save x T = { }
 fn wrap x T = save x
@@ -3859,7 +3869,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label in ("block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
+            compare_code = label in ("named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
                                      "source_a", "source_b", "local_a", "local_b", "context", "forward",
@@ -3940,7 +3950,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashes[label] = value
                 rows = expected.splitlines()
                 reached = [row for row in rows if not row.endswith(b"\t" + b"0" * 64)]
-                if label in ("mixed_alias", "forward_alias", "direct_alias"):
+                if label in ("block_alias", "mixed_alias", "forward_alias", "direct_alias"):
                     saves = [row for row in reached if row.startswith(b"probe.save\tint\t")]
                     assert len(saves) == (2 if label == "direct_alias" else 1)
                 if label in ("runtime", "runtime_edit"):
