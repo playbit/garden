@@ -1537,6 +1537,21 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"Bag", digest(bag)), (b"fill", digest(callee))))
         packet = lex.unit(entry, source, bag, record, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
+    unit = b"\x01const pair byte = 2\n"
+    binding = group(member(b"pair", unit))
+    init = b"\x01const bad int = 1@pair\n"
+    bad = group(member(b"bad", init, (b"pair", digest(binding))))
+    source = b"\x01fn main = { let _ = 1@bad }\n"
+    entry = group(member(b"main", source, (b"bad", digest(bad))))
+    packet = lex.unit(entry, source, bad, init, binding, unit)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0, "incompatible constant initializer")
+    for literal, reason in ((b"0.1", "unit literal is not whole"), (b"128", "integer constant overflow")):
+        unit = b"\x01const pair byte = 2\n"
+        binding = group(member(b"pair", unit))
+        source = b"\x01fn main = { let _ = " + literal + b"@pair }\n"
+        entry = group(member(b"main", source, (b"pair", digest(binding))))
+        packet = lex.unit(entry, source, binding, unit)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     unit = b"\x01const pair int = 2\n"
     binding = group(member(b"pair", unit))
     for expr in (b"arr @pair byte", b"buffer @pair byte", b"arr 2 arr @pair byte"):
@@ -1884,6 +1899,25 @@ fn main = { var x = arr 2 byte; pick x }"""),
   let _ = walltime () - monotime ()
   exit 0
 }"""),
+                ("time_unit", """type Duration = int
+const us Duration = 1000
+const ms Duration = 1000us
+fn main = { let t = 5ms; let _ = t / 1ms }"""),
+                ("time_fraction", """type Duration = int
+const us Duration = 1000
+const sec Duration = 1000000000
+fn main = { let t = 0.005sec; let _ = t / 1000us }"""),
+                ("unit_int", "const pair int = 2\nfn main = { let _ = 3pair }"),
+                ("unit_plain", "fn main = { let _ = 6 }"),
+                ("unit_unsigned", "const pair u32 = 2\nfn main = { let _ = 3pair }"),
+                ("unit_dependency", """const ONE int = 1
+const step int = ONE + 1
+const DELTA int = -3step
+fn main = { let _ = DELTA + 1step }"""),
+                ("unit_negative", """const minus i8 = -2
+const low int = -9223372036854775808
+fn take v T = { }
+fn main = { take 64minus; take 1low; take (-1low) }"""),
                 ("clock", """fn elapsed t MonoTime -> Duration = monotime () - t
 fn main = { let _ = elapsed (monotime ()) }"""),
                 ("clock_only", "fn main = { let _ = monotime () - monotime () }"),
@@ -2346,6 +2380,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "literal_arms", "guards", "assert_nested", "assert_store", "panic_arm", "narrow", "mutable_option", "logical_never", "sign", "not",
                                      "runtime", "runtime_edit", "branches", "branch_scope",
                                      "branch_else", "branch_never", "branch_option", "branch_bool", "branch_float",
+                                     "time_unit", "time_fraction", "unit_dependency", "unit_int", "unit_plain", "unit_unsigned", "unit_negative",
                                      "arithmetic", "quantities", "points", "clock", "clock_only", "system", "system_shadow", "print_tick",
                                      "range_binding", "loop_exit", "loop_never", "assign_local", "assign_ref", "assign_named", "assign_view", "loop_blank", "loop_scope", "positions",
                                      "option_hint", "bytes", "source_only", "received_cap", "received", "shadow")
@@ -2380,6 +2415,8 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 hashed_instances += len(reached)
             assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
             print(label, count, "function instances", "references", len(expected.splitlines()) - count)
+    assert hashes["time_unit"] == hashes["time_fraction"]
+    assert hashes["unit_int"] == hashes["unit_plain"] != hashes["unit_unsigned"]
     assert hashes["count_named"] == hashes["count_unsigned"] != hashes["count_literal"]
     assert hashes["count_literal"] == hashes["count_unit"] == hashes["count_folded"] != hashes["count_changed"]
     assert hashes["print_concrete"] != hashes["print_edited"]

@@ -103,11 +103,20 @@ fn expression g ref hash.Graph, t ref types.Table, tree ref types.Source, calls 
         hash.put g 1
         hash.word g (slot - 0x80000000)
       }
-      parse.Integer => {
-        let v, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
-        if !ok || n.a != 0 then types.fail t "invalid integer in code hash"
-        hash.put g 2
-        hash.wide g v
+      parse.Integer | parse.Decimal => {
+        if n.a != 0 then {
+          let ty, v = instance.quantity t tree n
+          if (instance.outer t ty).kind == types.Int && v.negative == 0 then hash.put g 2 else {
+            hash.put g 47
+            put_type g t ty
+          }
+          hash.wide g (if v.negative == 0 then v.magnitude else 0xffffffffffffffff - v.magnitude + 1)
+        } else {
+          let v, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
+          if !ok || n.kind != parse.Integer then types.fail t "invalid integer in code hash"
+          hash.put g 2
+          hash.wide g v
+        }
       }
       parse.String => {
         hash.put g 4
@@ -293,9 +302,9 @@ fn constant g ref hash.Graph, t ref types.Table, tree ref types.Source, id u32 =
     hash.put g (byte types.Slice)
     hash.put g (byte types.Byte)
     token g (types.spelling tree tree.nodes[int decl.b])
-  } else if value.state == fold.FOLDED && value.negative == 0 then {
+  } else if value.state == fold.FOLDED then {
     hash.put g (byte (fold.scalar t tree decl.a 0 false))
-    hash.wide g value.magnitude
+    hash.wide g (if value.negative == 0 then value.magnitude else 0xffffffffffffffff - value.magnitude + 1)
   } else types.fail t "unsupported constant in code hash"
   hash.finish g id
 }

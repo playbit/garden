@@ -160,6 +160,8 @@ def source_pages():
         return struct.pack("<I", 0xfffffff9) + root + data
 
     cases = {"stock": request(test.STOCK), "edited": request(test.EDITED)}
+    scaled = request("const pair int = 2\n" + test.STOCK.replace("else 1 }", "else 0.5pair }"))
+    bad_unit = request("const pair byte = 2\nconst bad int = 1pair\n" + test.STOCK.replace("else 1 }", "else 1bad }"))
     signed = request(test.STOCK.replace("-1 else", "-(-(-1)) else"))
     # Check the nominal body with its declared types. The exported ABI
     # uses the underlying slice and integer representations.
@@ -209,6 +211,8 @@ def source_pages():
 
     def check(peer):
         target = targets["native"]
+        assert test.exchange(peer, scaled + target, 4096 + 67) == test.exchange(peer, cases["stock"] + target, 4096 + 67)
+        test.exchange(peer, bad_unit + target, 0, "invalid runtime constant")
         test.exchange(peer, wrong + target, 0, "invalid runtime signature")
         test.exchange(peer, unsupported + target, 0, "unsupported runtime arithmetic")
         test.exchange(peer, negate + target, 0, "unsupported runtime negation")

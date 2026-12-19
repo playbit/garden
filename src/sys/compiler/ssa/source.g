@@ -62,7 +62,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "runtime needs a local"
         put s s.path.slots[int (slot - 0x80000000)]
       }
-      parse.Integer | parse.Unary => {
+      parse.Integer | parse.Decimal | parse.Unary => {
         if token.kind == lex.Bang then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
@@ -75,10 +75,18 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           continue
         }
         let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
-        if atom.kind != parse.Integer then return "unsupported runtime negation"
-        let bits, ok = parse.unsigned (types.spelling tree atom) 0x8000000000000000
-        if !ok || ty != INT && ty != BYTE then return "invalid runtime literal"
-        let value = if negative && bits != 0 then -1 - int (bits - 1) else int bits
+        if ty != INT && ty != BYTE then return "invalid runtime literal"
+        var value = 0
+        if n.kind != parse.Unary && atom.a != 0 then {
+          let _, v = instance.quantity t tree atom
+          if t.error.len != 0 then return "invalid runtime unit"
+          value = if v.negative != 0 then -1 - int (v.magnitude - 1) else int v.magnitude
+        } else {
+          if atom.kind != parse.Integer || atom.a != 0 then return "unsupported runtime negation"
+          let bits, ok = parse.unsigned (types.spelling tree atom) 0x8000000000000000
+          if !ok then return "invalid runtime literal"
+          value = if negative && bits != 0 then -1 - int (bits - 1) else int bits
+        }
         put s (emit f s { op = CONST, ty = ty, imm = value })
       }
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
@@ -225,6 +233,8 @@ fn runtime target input.Target, tree ref types.Source, b ref bind.Bindings, snap
     if err.len != 0 then return 0, err
     if !arm64.emit page f true then return 0, "runtime encoding failed"
   }
+  instance.constants q t tree b snapshot_data sites calls pins
+  if t.error.len != 0 then return 0, "invalid runtime constant"
   if !linker.runtime target dst[0..page.size] then return 0, "invalid standalone runtime"
   return page.size, ""
 }

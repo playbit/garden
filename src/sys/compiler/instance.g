@@ -590,11 +590,30 @@ fn result t ref types.Table, signature u32 -> u32 = {
   first.a
 }
 
-fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32, negative bool -> u32 = {
-  if n.a != 0 then {
-    types.fail t "unit literal not supported"
-    return 0
+-- A unit supplies both the scale and the nominal type. The runtime
+-- leaf path can reach its declaration before the ordinary constant walk.
+fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.Integer = {
+  let index = fold.declaration tree tree.nodes[int n.a]
+  if index >= 0 then {
+    let node = tree.definitions[index].node
+    let decl = tree.nodes[int node]
+    if decl.kind == parse.Constant then {
+      if t.values[index].state == fold.NEW then { let _ = fold.count t tree node 0 }
+      let unit = t.values[index]
+      if unit.state == fold.FOLDED then {
+        let ty = field_type t tree decl 0
+        if span t ty != 0 then types.fail t "a point is not a unit"
+        let value = fold.scale t (types.spelling tree n) fold.Integer { unit.magnitude, unit.negative }
+        if !fold.valid value (outer t ty).kind then types.fail t "integer constant overflow"
+        return ty, value
+      }
+    }
   }
+  types.fail t "expected an integer unit"
+  return 0, fold.Integer { }
+}
+
+fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32, negative bool -> u32 = {
   var target = expected
   let hint = outer t target
   if hint.kind == types.Optional then target = hint.a
@@ -979,7 +998,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
   var facts = buffer Narrowing
   var narrowed = 0
   var place = Temporary
-  let global_init = decl.kind == parse.Global
+  let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
   var completed = id
@@ -1002,9 +1021,12 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
         parse.Name => {
           let slot = tree.refs[int n.token]
           if slot != 0 && slot < 0x80000000 then {
-            if string_constant tree n then {
-              let index = types.member tree.definitions (slot - 1)
-              let constant = tree.nodes[int tree.definitions[index].node]
+            let index = types.member tree.definitions (slot - 1)
+            let constant = tree.nodes[int tree.definitions[index].node]
+            if constant.kind == parse.Constant && t.values[index].state == fold.FOLDED then {
+              if !lex.upper (types.spelling tree constant)[0] then types.fail t "a unit must follow a number"
+              value = field_type t tree constant 0
+            } else if string_constant tree n then {
               if !lex.upper (types.spelling tree constant)[0] then types.fail t "expected a string constant"
               value = string_type t tree constant
             } else {
@@ -1101,9 +1123,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
           value = types.intern t types.Slice elem 0
         }
         parse.Boolean => value = types.intern t types.Bool 0 0
-        parse.Integer => {
-          value = literal t tree n context false
-          all_literal = true
+        parse.Integer | parse.Decimal => {
+          if n.a != 0 then {
+            let ty, _ = quantity t tree n
+            value = ty
+          } else if n.kind == parse.Integer then {
+            value = literal t tree n context false
+            all_literal = true
+          } else types.fail t "unsupported decimal literal"
         }
         parse.Unary => {
           if tree.input.tokens[int n.token].kind == lex.Bang then {
@@ -1113,7 +1140,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             continue
           }
           let inner, negative = resolve.signed_atom tree.nodes tree.input frame.node
-          if inner.kind != parse.Integer then {
+          if inner.kind != parse.Integer || inner.a != 0 then {
             depth = save stack depth frame
             context = hint t context
             id = n.a
@@ -1273,7 +1300,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       let expected = body_result
       lend t expected value access
       if t.items[int value].kind == types.Never then return
-      if t.items[int expected].kind == types.Unit then discard t tree value else if !fits t expected value true then types.fail t "wrong function result"
+      if t.items[int expected].kind == types.Unit then discard t tree value else if !fits t expected value true then {
+        if decl.kind == parse.Constant then types.fail t "incompatible constant initializer" else types.fail t "wrong function result"
+      }
       return
     }
     depth = depth - 1
@@ -1693,6 +1722,16 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
   index < q.functions.len && t.error.len == 0
 }
 
+-- Arithmetic folding establishes the magnitude, not whether the
+-- initializer has the declared type. Check each folded declaration
+-- once, including dependencies already cached by an array bound.
+fn constants q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+  for i in 0..tree.definitions.len {
+    if t.error.len != 0 then return
+    if t.values[i].state == fold.FOLDED then body q t tree { member = u32 i } b s sites calls pins None
+  }
+}
+
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   q.clock = clock_type t tree b s
   let start = t.items.len
@@ -1712,6 +1751,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     q.functions[i].end = sites.len
     i = i + 1
   }
+  constants q t tree b s sites calls pins
   trim t.variables
   if t.error.len == 0 then cycles q t sites[0..sites.len]
   types.normalize t tree start
