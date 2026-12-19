@@ -583,6 +583,8 @@ fn swap_slots f instance.Function, slots view u32 = {
 -- The hash covers every rooted concrete printer even when a
 -- literal-only print needs no calls. Generic replacements have
 -- instances only at their selected uses and are never rooted.
+-- A generic printer can bring a root into the executable without
+-- contributing a concrete call. Check its schema without a hash edge.
 fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
   var printers = buffer resolve.PRINTERS u32
   for index in 0..resolve.PRINTERS {
@@ -629,6 +631,15 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
     for j in int n.first..int n.stop {
       let target = g.edges[j].target
       if target > NAMED && g.nodes[int target].end == 0 then push work target
+    }
+  }
+  for member in tree.program {
+    if t.error.len != 0 || g.overflow then return
+    let d = tree.definitions[int member]
+    if d.roles & resolve.LIVE == 0 || g.nodes[int (globals + member)].end != 0 then continue
+    let n = tree.nodes[int d.node]
+    if n.kind == parse.Persist then {
+      let _ = shape.digest t tree (instance.field_type t tree n 0) true
     }
   }
 }

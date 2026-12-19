@@ -2464,7 +2464,8 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     if member == q.functions[0].member || calls.len == 0 && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
-      if d.roles & resolve.LIVE != 0 && !has_zero t tree (field_type t tree n 0) false then types.fail t "persistent root has no zero value"
+      let ty = field_type t tree n 0
+      if d.roles & resolve.LIVE != 0 && !has_zero t tree ty false then types.fail t "persistent root has no zero value"
       continue
     }
     if n.kind == parse.Global then {
