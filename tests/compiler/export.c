@@ -4073,8 +4073,11 @@ static bool conditional(struct writer* w, uint32_t n, uint32_t dest) {
         || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : ck->ntype[n])))
         return false;
     w->depth = mark;
-    if (!record(w, e, ELSE, UNIT, 0, 0)
-        || (e->c && !(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, ck->ntype[n]))))
+    if (!record(w, e, ELSE, UNIT, 0, 0))
+        return false;
+    if (e->c
+        && (!(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, ck->ntype[n]))
+            || (ck->ntype[e->c] != TY_NEVER && !release(w, e, mark, dest ? 0 : ck->ntype[n]))))
         return false;
     w->depth = mark;
     return record(w, e, END_IF, UNIT, 0, 0);

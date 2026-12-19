@@ -17,8 +17,10 @@ fn bounds = {
     for _ in 0..(upper (if i == 0 then continue else continue)) { }
   }
 }
+-- An unbraced branch owns its local only until the join.
 fn main = {
   bounds ()
+  for i in 0..65536 { if i == 0 then { } else let _ = try memcreate 4096 }
   for i in 0..512 { interrupted (i == 0) }
   var m = try memcreate 4096
   while ready (if true then break else continue) { }
