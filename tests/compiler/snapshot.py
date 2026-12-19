@@ -406,6 +406,12 @@ fn forward a A, b B = relay (pair a b)
         (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
                                       "type Queue = wchan Job\nfn show x T = print x\nfn main x Queue = show 1\n")
         yield "printer_reentry", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printint x T = { let _ = probe.N0 }\nfn printflush = { }\n")
+        for label, arms in (("first", "None => 1; Some y => y"), ("last", "Some y => y; None => 1")):
+            (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}type Job = rec data arr N63 byte\n"
+                                          "type Queue = wchan Job\nfn main x Queue = { let q = Some (loop { }); "
+                                          "print (match q { " + arms + " }) }\n")
+            yield "match_literal_" + label, "probe.main", freeze(tree, "probe.main")
         for label, printer, functions in (
                 ("some_unwrap", "bool", """fn show x opt T, y T = print y
 fn main x Queue = { if let z = Some (Some (loop { })) then show z true }"""),
