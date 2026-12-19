@@ -21,7 +21,7 @@ fn failed -> bool = same nope "y"
 fn take x ref T = { }
 fn diverging = take (loop { })
 fn boot i ref cap Instance -> int = std.instance.open_boot i "" (loop { })
-fn consume x T = { }
-fn argument = consume (yield ())
+fn id x T -> T = x
+fn argument = { let _ = id (yield ()) }
 fn encoded = { let _ = encode (yield ()) }
 fn stored = { var bytes = arr 8 byte; store bytes 0 (yield ()) }

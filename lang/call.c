@@ -232,7 +232,11 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     ck->conflict = 0;
     /* A call without a result cannot supply a value for T. A jump
      * still fits without binding T, which a later argument may supply. */
-    if (t == TY_UNIT || !type_unify(ck, pat, t, bindings, pl.is_place)) {
+    if (t == TY_UNIT) {
+        type_error(ck, ps, t);
+        t = TY_ERR; /* bind failed letters so the result does not report them again */
+    }
+    if (!type_unify(ck, pat, t, bindings, pl.is_place)) {
         unify_error(ck, pat, t, bindings);
         return;
     }
