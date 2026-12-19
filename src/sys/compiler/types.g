@@ -144,6 +144,16 @@ type Frame = rec
   kind Kind,
   size u32
 
+fn count t ref Table, head u32 -> u32 = {
+  var list = head
+  var n = u32 0
+  while list != 0 {
+    n = n + 1
+    list = t.items[int list].b
+  }
+  n
+}
+
 fn list_of t ref Table, args slice u32 -> u32 = {
   var n = args.len
   var list = u32 0

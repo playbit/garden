@@ -26,12 +26,14 @@ type Call = rec
 type Symbol = rec owner u32, token u32
 
 -- Generic arguments can forward a parameter through a projection.
--- A zero callee denotes a print, a zero source a concrete value.
+-- A zero callee denotes a print. Bit zero marks a concrete input,
+-- bits 1 through 32 the caller parameters supplying this value.
 type Argument = rec
   callee u32,
   parameter u32,
   value u32,
-  source u32
+  application u32,
+  sources u64
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 
