@@ -447,23 +447,22 @@ fn alternative r ref Scope, paths ref buffer u32, selectors slice u32, remaining
   Alternative { node, next, remaining, r.elements, start, split, paths.len }
 }
 
--- A branch may hand on the same local through nested value blocks.
--- Follow only already resolved initializers. A destructuring name
--- or a parameter still identifies its own distinct projection.
-fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u32 = {
-  var id = start
-  while id != 0 {
-    let n = p.nodes[int id]
-    if n.kind == parse.Block then {
-      id = n.b
-      while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
-    } else if n.kind == parse.Name && r.refs[int n.token] > 0x80000000 then {
-      let value = r.refs[input.tokens.len + int n.token]
-      if value == 0 then break
-      id = value
-    } else break
+-- Different arms can lead back to the same local initializer.
+-- A producing path returns immediately, so reaching the same
+-- projection again means its alternatives supplied no type.
+fn visited r ref Scope, seen ref buffer Alternative, paths ref buffer u32, selectors slice u32, remaining int, node u32 -> bool = {
+  for old in seen {
+    if old.node != node || old.remaining != remaining || old.elements != r.elements then continue
+    if old.split - old.start != selectors.len || old.end - old.split != r.levels then continue
+    var i = 0
+    while i < selectors.len && paths[old.start + i] == selectors[i] { i = i + 1 }
+    if i != selectors.len then continue
+    i = 0
+    while i < r.levels && paths[old.split + i] == r.applications[i] { i = i + 1 }
+    if i == r.levels then return true
   }
-  id
+  push seen (alternative r paths selectors remaining node 0)
+  false
 }
 
 -- Follow the value back to its declaration, then project the selected
@@ -483,6 +482,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
   r.whole = 0
   var selectors = arr 64 u32
   var alternatives = buffer Alternative
+  var seen = buffer Alternative
   var paths = buffer u32
   var resume_at = u32 0
   var pending = 0
@@ -662,7 +662,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if slot <= 32 then r.parameters = r.parameters | u64 1 << u64 slot
             if pending == 0 then return types.Invalid
             retry = true
-          }
+          } else if pending != 0 && id != 0 then retry = visited r seen paths selectors[0..depth] remaining id
         } else if n.kind == parse.Name && target == 0 && lex.same word "None" then retry = true else {
           let member = declaration b s p input n
           if member == 0 then return types.scalar word
@@ -714,7 +714,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         let reverse = literal p.nodes[0..p.nodes.len] input n.b && !literal p.nodes[0..p.nodes.len] input n.c
         let other = if reverse then n.b else n.c
         id = if reverse then n.c else n.b
-        if origin r p input id != origin r p input other then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
+        pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining other 0)
       }
       parse.Return | parse.Break | parse.Continue | parse.Loop | parse.Panic => retry = true
       parse.Match => {
