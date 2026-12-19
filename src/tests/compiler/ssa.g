@@ -12,9 +12,8 @@ fn capacity = {
   use sys.compiler.ssa
   var f = ssa.Func { }
   push f.values ssa.Value { }
-  var frames = buffer ssa.Frame
-  for _ in 0..32 { push frames ssa.Frame { } }
-  var s = ssa.Builder { frames = frames[0..frames.len] }
+  var s = ssa.Builder { }
+  for _ in 0..32 { push s.frames ssa.Frame { } }
   for i in 0..ssa.BLOCKS { assert ssa.reserve f s 0 0 == i + 1 }
   assert s.failed == 0 && ssa.reserve f s 0 0 == 0 && s.failed != 0 && f.nb == ssa.BLOCKS
   s.failed = 0

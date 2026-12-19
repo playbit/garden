@@ -821,7 +821,7 @@ fn numeric kind types.Kind -> bool = fold.maximum kind != 0 || kind == types.Flo
 -- though its parameter stays symbolic. Reserve zero for missing names.
 -- Bounds are separate expressions. Restore the place of
 -- the collection after checking both indices.
-fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -855,6 +855,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
   let global_init = decl.kind == parse.Global
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
+  var completed = id
   var stack = buffer Frame
   var depth = 0
   var value = u32 0
@@ -865,6 +866,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       access = Access { }
       all_literal = false
       place = Temporary
+      completed = id
       let n = tree.nodes[int id]
       var frame = Frame { node = id, read = reading }
       reading = false
@@ -945,12 +947,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
             id = n.a
             continue
           }
-          var inner = n
-          var negative = false
-          while inner.kind == parse.Unary && tree.input.tokens[int inner.token].kind == lex.Minus {
-            negative = !negative
-            inner = tree.nodes[int inner.a]
-          }
+          let inner, negative = resolve.signed_atom tree.nodes tree.input frame.node
           if inner.kind != parse.Integer then {
             types.fail t "expected a negative integer literal"
             return
@@ -1084,6 +1081,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
       types.fail t "too many visible bindings"
       return
     }
+    if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
       let expected = body_result
       lend t expected value access
@@ -1093,6 +1091,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function, b r
     }
     depth = depth - 1
     var frame = stack[depth]
+    completed = frame.node
     let n = tree.nodes[int frame.node]
     if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.Block then all_literal = false
@@ -1477,7 +1476,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bin
     let n = tree.nodes[int d.node]
     if n.kind == parse.Global && n.b != 0 then {
       var initial = buffer Call
-      body q t tree { member = member } b s initial calls pins
+      body q t tree { member = member } b s initial calls pins None
       continue
     }
     if n.kind == parse.Constant && tree.nodes[int n.b].kind == parse.String then {
@@ -1507,7 +1506,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     let f = q.functions[i]
     q.functions[i].first = sites.len
-    body q t tree f b s sites calls pins
+    body q t tree f b s sites calls pins None
     q.functions[i].end = sites.len
     i = i + 1
   }
