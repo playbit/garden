@@ -3419,6 +3419,10 @@ def bad_bindings(peer):
     compare_order(b"fn relay x view T -> " + b"opt " * 63 + b"T, bool = {\n  if true then return {\n"
                   b"    let _, _ = channel str 1\n    None\n  }, true\n  None, false\n}",
                   b"fn main = {\n  var a = arr 1 arr 2 byte\n  let _, _ = @relay a\n}")
+    for scalar in (b"byte", b"int"):
+        compare_order(b"fn relay x view T -> " + scalar + b", " + b"opt " * 63 + b"T = {\n  if true then return 1, {\n"
+                      b"    let _, _ = channel str 1\n    None\n  }\n  2, None\n}",
+                      b"fn main = {\n  var x = arr 1 arr 1 arr 2 byte\n  let _, _ = @relay x\n}")
     for part in (b"arr 1 byte", b'"x"'):
         compare_order(b"fn relay -> opt str, int = {\n  if true then return {\n    let _, _ = channel str 1\n    "
                       + part + b"\n  }, 1\n  None, 2\n}", b"fn main = { let _, _ = @relay () }")

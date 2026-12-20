@@ -3291,10 +3291,11 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
 fn reserve_items t ref types.Table, sig u32, first int = {
   if !t.recording_body then return
   var cursor = first
+  let tuple = t.items[int sig].kind == types.Tuple
   var list = t.items[int sig].a
   while list != 0 {
     let item = t.items[int list]
-    cursor = reserve_value t item.a cursor
+    cursor = if tuple then layout_use t item.a cursor else reserve_value t item.a cursor
     list = item.b
   }
 }
