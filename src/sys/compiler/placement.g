@@ -283,7 +283,15 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
 -- argument can itself be an instance even if no field uses it.
 type Instance = rec id u32, member u32
 
--- Read a generic pattern once, before its first specialization.
+-- Type IDs are below 65536. On the stack the high bit requests
+-- the site after the arguments and declaration have been visited.
+const FINISH u32 = 0x80000000
+
+const VIA_ALIAS byte = 1
+const DIRECT byte = 2
+const QUEUED byte = 4
+
+-- Read each declaration once, retaining aliases until site selection.
 -- Inner str in Outer T is concrete at Outer. Inner T becomes
 -- concrete at the use of Outer str. The pending link is free
 -- after nominal validation.
@@ -296,37 +304,49 @@ fn pattern t ref types.Table, tree ref types.Source, node u32, stack ref buffer 
   let bindings = types.parameters t tree decl
   let body = tree.nodes[int decl.a]
   var fields = buffer u32
-  types.nominal_fields t tree fields 524288 body bindings
+  if body.kind == parse.Record || body.kind == parse.Enumeration then {
+    types.nominal_fields t tree fields 524288 body bindings
+  } else push fields (types.read t tree decl.a bindings)
   types.normalize t tree start
   var top = depth
   var i = fields.len
   while i != 0 {
     i = i - 1
-    top = instance.save stack top Instance { t.items[int fields[i]].plain, u32 member }
+    top = instance.save stack top Instance { fields[i], u32 member }
   }
   top
 }
 
+-- An alias needs the identity of a record, but defers its body.
+-- A later direct use of the same type can still demand that body.
 fn instances t ref types.Table, tree ref types.Source, id u32, queued ref buffer byte, pending ref buffer Instance = {
   var stack = buffer Instance
   var depth = instance.save stack 0 Instance { id, t.member }
   while depth != 0 && t.error.len == 0 {
     depth = depth - 1
     let current = stack[depth]
+    if current.id & FINISH != 0 then {
+      let plain = t.items[int (current.id - FINISH)].plain
+      push pending Instance { plain, current.member }
+      continue
+    }
     let i = int current.id
     let ty = t.items[i]
     while queued.len <= i { push queued 0 }
-    if queued[i] == 2 then continue
-    if ty.kind == types.Named && ty.b != 0 && queued[i] == 0 then {
-      queued[i] = 1
-      depth = depth + 1
-      depth = pattern t tree ty.a stack depth
-      depth = instance.save stack depth Instance { ty.b, current.member }
-      continue
-    }
-    queued[i] = 2
-    if ty.kind == types.Named then {
-      if ty.b != 0 && !ty.variable then push pending current
+    let decl = tree.nodes[int tree.definitions[int current.member].node]
+    let k = tree.nodes[int decl.a].kind
+    let alias = decl.kind == parse.Type && k != parse.Record && k != parse.Enumeration
+    let mask = if alias then VIA_ALIAS else DIRECT
+    if queued[i] & mask != 0 then continue
+    queued[i] = queued[i] | mask
+    if ty.kind == types.Named || ty.kind == types.Alias then {
+      if ty.kind == types.Named && ty.b != 0 && !ty.variable && queued[i] & QUEUED == 0 then {
+        queued[i] = queued[i] | QUEUED
+        stack[depth].id = current.id | FINISH
+        depth = depth + 1
+      }
+      if !alias || ty.kind == types.Alias then depth = pattern t tree ty.a stack depth
+      if ty.b != 0 then depth = instance.save stack depth Instance { ty.b, current.member }
     } else if ty.kind != types.Cap && ty.kind != types.Variable then {
       if (ty.kind == types.List || ty.kind == types.Function) && ty.b != 0 then depth = instance.save stack depth Instance { ty.b, current.member }
       if ty.a != 0 then depth = instance.save stack depth Instance { ty.a, current.member }
@@ -338,7 +358,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
   let aggregate_type = t.items[int id]
   for j in 0..int aggregate_type.count {
     let field = fields[int aggregate_type.first + j]
-    instances t tree field queued pending
+    if aggregate_type.b != 0 then instances t tree field queued pending
     channel t tree fields values seen field
     if t.error.len != 0 then return
   }
@@ -364,6 +384,7 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     let k = tree.nodes[int n.a].kind
     let ty = if k == parse.Record || k == parse.Enumeration then types.intern t types.Named d.node 0 else types.read t tree n.a 0
     types.normalize t tree start
+    instances t tree ty queued pending
     layout t tree fields values ty
     if t.error.len != 0 then return
     if n.kind == parse.Persist then {
@@ -379,7 +400,6 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
-      instances t tree id queued pending
       if n.kind == parse.Global then channel t tree fields values seen id
     }
     if t.error.len != 0 then return
