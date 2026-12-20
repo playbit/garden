@@ -1589,10 +1589,10 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   }
   if lex.same word "prog" then {
     let start = t.items.len
-    let first = t.concrete.len
+    t.in_declaration = true
     let boot = types.argument t tree node
     types.normalize t tree start
-    types.declared_at t first index
+    types.declared_at t boot index
     if t.error.len != 0 then return 0
     if !compiler.boot.transferable (outer t boot).kind then {
       types.fail t "invalid program argument"
@@ -2774,12 +2774,9 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     access.place = true
     access.persistent = data.kind == parse.Persist
     access.writable = true
-    let first = t.concrete.len
+    t.in_declaration = true
     let ty = field_type t tree data 0
-    if t.recording_body && t.values[index].mark == 0 then {
-      types.declared_at t first index
-      push t.concrete placement.Concrete { u16 ty, u16 index, 0, t.read_cursor }
-    }
+    if t.values[index].mark == 0 then types.declared_at t ty index else t.in_declaration = false
     if data.kind == parse.Global && data.b == 0 then global_zero t tree (u32 index) ty
     return ty
   }

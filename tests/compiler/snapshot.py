@@ -1711,6 +1711,12 @@ def bad_bindings(peer):
                   b"fn child = @right ()", b'fn helper = {\n  @left ()\n  @right ()\n}',
                   b'fn main = {\n  let _ = prog @child\n  @helper ()\n}')
     other = b"fn other x @Inner str = { }"
+    compare_order(generic, create, take, b"type Box = rec v @Inner (arr 17 cap Memory)",
+                  b"fn other x opt @Box = { }", b'fn main x str = {\n  @other None\n  @take (@create x)\n}')
+    alias = b"type BoxRef = ref @Inner str"
+    compare_order(generic, alias, b"fn other x opt @BoxRef = { }", b"fn main = @other None")
+    compare_order(generic, alias, b"global g opt @BoxRef", b"fn main = { let _ = @g }")
+    compare_order(generic, alias, b"fn child x opt @BoxRef = { }", b"fn main = { let _ = prog @child }")
     compare_order(generic, create, other, b"fn main x str = {\n  let a = @create x\n  @other a\n}")
     compare_order(generic, create, other, b"fn main x str = @other (@create x)")
     compare_order(generic, b"fn child x @Inner str = { }", b"fn main = { let _ = prog @child }")
