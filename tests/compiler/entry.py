@@ -314,6 +314,9 @@ def main():
         (b"  drop p\n  drop p", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
         (b"  for _ in 0..2 { drop p }", 1),
+        (b"  for _ in 0..({\n    drop p\n    2\n  }) { }", 1),
+        (b"  return\n  let tx, _ = channel int\n  select {\n    default => drop p\n"
+         b"    send tx {\n      drop p\n      1\n    } _ => { }\n  }", 3),
     ]:
         body = b"{\n" + main + b"\n}" if b"\n" in main else b"{ " + main.strip() + b" }"
         text = b"\x01fn main p wchan int = " + body + b"\n"

@@ -44,6 +44,7 @@ type Queue = rec
   emit_code byte,
   emit_member u32,
   emit_statement u32,
+  peer_error u32,
   count int,
   edge_count int,
   used int,
@@ -721,6 +722,8 @@ type Frame = rec
   broke bool,
   dropped_before bool,
   dropped_arm bool,
+  reads_before int,
+  reads_arm bool,
   device bool,
   explicit bool,
   atomic bool,
@@ -2272,19 +2275,30 @@ fn loop_depth tree ref types.Source, stack slice Frame -> int = {
   0
 }
 
-fn drops_peer t ref types.Table, tree ref types.Source, stack slice Frame, word str, arg u32 -> bool = {
+fn drops_peer q ref Queue, t ref types.Table, tree ref types.Source, stack slice Frame, word str, arg u32 -> bool = {
   if !lex.same word "drop" || tree.refs[int tree.nodes[int arg].token] != 0x80000001 then return false
-  var depth = stack.len
-  while depth != 0 {
-    let i = loop_depth tree stack[0..depth]
-    if i == 0 then break
-    if i < 0 || tree.nodes[int stack[i - 1].node].kind != parse.For || stack[i - 1].param != 0 then {
-      types.reject t 27 "entry handle dropped in a repeated body"
-      break
-    }
-    depth = i - 1
-  }
+  if q.peer_error == 0 && loop_depth tree stack != 0 then q.peer_error = t.statement
   true
+}
+
+-- Every send operand runs before the chosen body. A later
+-- operand can therefore invalidate a read in an earlier arm.
+fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, value u32, values ref buffer u32, used ref int, reads int, dropped ref bool = {
+  let arm = tree.nodes[int frame.arg]
+  if frame.subject != 0 && frame.subject == arm.a && arm.d != 0 then {
+    var channel_type = outer t value
+    if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
+    if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values (copy used) channel_type.a
+  }
+  if frame.subject != 0 && frame.subject == arm.c then {
+    frame.reads_arm = frame.reads_arm || reads != frame.reads_before
+    frame.dropped_arm = frame.dropped_arm || copy dropped
+    dropped = frame.dropped_before
+  } else {
+    if copy dropped && frame.reads_arm && q.peer_error == 0 then q.peer_error = t.statement
+    frame.dropped_before = copy dropped
+  }
+  frame.reads_before = reads
 }
 
 fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, word str, arg u32, value u32 -> u32 = {
@@ -3680,6 +3694,27 @@ fn peer_direction t ref types.Table, signature u32 -> int = {
   }
 }
 
+fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped bool, reads ref int -> u32, Place = {
+  if tree.refs[int n.token] < 0x80000000 then {
+    let value = named_value q t tree frame n context calls access
+    read_data t tree n false
+    if !access.place then return value, Temporary
+    let _ = join_use t value t.uses.len
+    return value, Rooted
+  }
+  let slot = local_slot tree locals n
+  if slot < 0 then {
+    types.fail t "expected a local"
+    return 0, Temporary
+  }
+  if peer && slot == 0 then {
+    reads = copy reads + 1
+    if dropped && q.peer_error == 0 then q.peer_error = t.statement
+  }
+  let value = refined tree facts frame.node locals[slot].ty
+  value, local_access t locals[slot] slot inputs value access
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -3702,6 +3737,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   if t.error.len != 0 then return
   let peer = int fnc.member == s.root && inputs == 1 && peer_direction t fnc.signature != 0
   var dropped = false
+  var reads = 0
   t.statement = 1
   var all_literal = false
   var ranges = buffer FieldUse
@@ -3746,27 +3782,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       id = 0
       match n.kind {
         parse.Name => {
-          let slot = tree.refs[int n.token]
-          if slot < 0x80000000 then {
-            value = named_value q t tree frame n context calls access
-            read_data t tree n false
-            if access.place then {
-              place = Rooted
-              let _ = join_use t value t.uses.len
-            }
-          } else {
-            let at_slot = local_slot tree locals[0..count] n
-            if at_slot < 0 then {
-              types.fail t "expected a local"
-              return
-            }
-            if dropped && at_slot == 0 then {
-              types.reject t 27 "entry handle already dropped"
-              return
-            }
-            value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
-            place = local_access t locals[at_slot] at_slot inputs value access
-          }
+          let ty, location = read_name q t tree frame n context calls access locals[0..count] facts[0..narrowed] inputs peer dropped reads
+          value = ty
+          place = location
         }
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
@@ -4208,16 +4226,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Select => {
-        let arm = tree.nodes[int frame.arg]
-        if frame.subject != 0 && frame.subject == arm.a && arm.d != 0 then {
-          var channel_type = outer t value
-          if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
-          if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values used channel_type.a
-        }
-        if frame.subject != 0 && frame.subject == arm.c then {
-          frame.dropped_arm = frame.dropped_arm || dropped
-          dropped = frame.dropped_before
-        } else frame.dropped_before = dropped
+        select_input q t tree frame value values used reads dropped
         let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal
         count = end
         narrowed = frame.narrowed
@@ -4509,7 +4518,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !lex.same word "print" then {
             lend t 0 value access
             value = handle_value t tree locals[0..count] word n.b value
-            if peer && drops_peer t tree stack[0..depth] word n.b then dropped = true
+            if peer && drops_peer q t tree stack[0..depth] word n.b then dropped = true
             access = Access { }
             continue
           }
@@ -5140,6 +5149,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- walk name the overflowing store in the parent's own order.
 -- Non-generic functions have one type per expression in the
 -- source tree. Specializations may disagree on the same node.
+-- Ownership follows ordinary type checking.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root, functions ref buffer u16, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
@@ -5298,6 +5308,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.member = root.member
     t.statement = 0
     types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+    return
+  }
+  if q.peer_error != 0 then {
+    t.member = root.member
+    t.statement = q.peer_error
+    types.reject t 27 "entry handle already consumed or dropped in a loop"
     return
   }
   shape.finish t
