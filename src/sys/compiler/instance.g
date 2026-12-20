@@ -1832,6 +1832,7 @@ const STATIC u16 = 0xfffe
 -- Target is the bound vertex for a function, a declared type
 -- for a block parameter, or a root slot for a reference.
 type Local = rec
+  declaration u32,
   ty u32,
   token u32,
   target u16,
@@ -1878,7 +1879,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { ty, token, 0, (if mutable then Var else Let), false, Whole, (if implicit then u32 0 else t.statement) }
+  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -1911,6 +1912,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     let item = if list == 0 then value else t.items[int list].a
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
+    locals[count].declaration = name
     if list == 0 then locals[count].origin = bound_origin access else {
       let index = count - start
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
@@ -3641,6 +3643,8 @@ fn record_operand t ref types.Table, inferred view u32, arity int, node u32, val
 -- directly to the result. A nested block has its own place.
 -- Tagged parameters keep the caller's loan. A local
 -- tagged value has storage of its own.
+-- A local address belongs to its declaration, even
+-- when a later block reuses the same resolver slot.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -3711,6 +3715,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               types.fail t "expected a local"
               return
             }
+            if calls.len != 0 then calls[int frame.node] = locals[at_slot].declaration
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
             locals[at_slot].unused = 0

@@ -188,12 +188,11 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
   int item.b * (input.width ty / 8)
 }
 
--- References to inline records and enums use the existing address
--- of the argument. A by-value argument still receives its own slot.
-fn named_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
+-- The caller supplies storage for a reference argument.
+fn supported_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Ref then return false
   let target = instance.outer t item.a
-  target.kind == types.Named && inline_size imports tree t target != 0
+  input.scalar (scalar target.kind) || target.kind == types.Named && inline_size imports tree t target != 0
 }
 
 -- Scalar options store a boolean tag followed by the aligned value.
@@ -626,12 +625,31 @@ fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
+-- The low bits hold the last write position. A scalar whose
+-- address is taken lives in a slot from its declaration onward.
+-- Mark both the declaration and the use that needs its address.
+const ADDRESS u32 = 0x80000000
+
+fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, id u32 -> str = {
+  if !input.scalar (representation t inferred[int id]) then return ""
+  let n = types.operand tree id
+  if n.kind == parse.Name then {
+    if tree.refs[int n.token] > 0x80000000 then {
+      let binding = int targets[int id]
+      if binding == 0 then return "unsupported local address"
+      writes[binding] = writes[binding] | ADDRESS
+    }
+  } else if n.kind != parse.Field && n.kind != parse.Index then return "unsupported scalar address"
+  writes[int id] = ADDRESS
+  ""
+}
+
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
 -- A print offset by the node count follows its arguments.
 -- A write through a reference leaves its address unchanged.
-fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, printers slice int -> str = {
+fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, printers slice int -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
   if root then {
@@ -648,7 +666,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     if id == 0 then continue
     if id < 0 then {
       position = position + 1
-      writes[-id] = position
+      writes[-id] = writes[-id] & ADDRESS | position
       continue
     }
     if id >= tree.nodes.len then {
@@ -710,6 +728,17 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         }
         let target = int targets[id] - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
+        var formal = t.items[int functions[target].signature].a
+        arg = n.b
+        while arg != 0 && formal != 0 {
+          let param = t.items[int formal]
+          if (instance.outer t param.a).kind == types.Ref then {
+            let why = address_use tree t inferred targets writes arg
+            if why.len != 0 then return why
+          }
+          formal = param.b
+          arg = tree.nodes[int arg].next
+        }
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
@@ -750,12 +779,26 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         depth = instance.save stack depth (int n.a)
         depth = instance.save stack depth (int n.b)
       }
-      parse.Prefix | parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
+      parse.Prefix => {
+        if tree.input.tokens[int n.token].kind == lex.Ref then {
+          let why = address_use tree t inferred targets writes n.a
+          if why.len != 0 then return why
+        }
+        depth = instance.save stack depth (int n.a)
+      }
+      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
       parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
   }
   ""
+}
+
+fn bind_scalar f ref Func, s ref Builder, value int, write u32 -> int = {
+  if write & ADDRESS == 0 then return value
+  let base = aggregate.slot f s (input.width f.values[value].ty / 8)
+  aggregate.store_value f s base value
+  base
 }
 
 -- Destructure one result in declaration order. Every binding,
@@ -775,15 +818,16 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       locals = locals + 1
       let _, offset, _ = field_layout imports tree t item (u32 (i + 1))
       let part = t.items[int imports.fields[int plain.first + i]]
-      s.path.slots[locals] = aggregate.read f s (aggregate.address f s base offset) (scalar part.kind)
-      lastset[locals] = int writes[int binding]
+      let scalar_value = aggregate.read f s (aggregate.address f s base offset) (scalar part.kind)
+      s.path.slots[locals] = bind_scalar f s scalar_value writes[int binding]
+      lastset[locals] = int (writes[int binding] & ADDRESS - 1)
       binding = tree.nodes[int binding].next
     }
     return ""
   }
   if locals == limit then return "local capacity"
   locals = locals + 1
-  lastset[locals] = if inline_value item then 0 else int writes[int head]
+  lastset[locals] = if inline_value item then 0 else int (writes[int head] & ADDRESS - 1)
   if inline_value item then {
     if tree.input.tokens[int tree.nodes[int head].token].kind == lex.Blank then return ""
     let bytes = inline_size imports tree t item
@@ -791,7 +835,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
     s.path.slots[locals] = base
   } else {
-    s.path.slots[locals] = value
+    s.path.slots[locals] = bind_scalar f s value writes[int head]
     s.path.slots[locals + input.LOCALS] = s.extra[s.count]
   }
   ""
@@ -1013,7 +1057,9 @@ fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table
 
 -- A guard narrowed this immutable option. Its slot still
 -- points at the original tag and aligned scalar payload.
-fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, n parse.Node, value u32, locals int, stack slice Step, targets slice u32 -> str = {
+fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
+  let n = types.operand tree id
+  let address = writes.len != 0 && writes[int id] & ADDRESS != 0
   let ty = representation t value
   let slot = tree.refs[int n.token]
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
@@ -1022,6 +1068,9 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if inline_value item then {
       let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
       if why.len != 0 then return why
+    } else if input.scalar ty && writes.len != 0 && writes[int targets[int id]] & ADDRESS != 0 then {
+      let base = s.path.slots[local]
+      put s (if address then base else aggregate.read f s base ty)
     } else if input.scalar ty && f.values[s.path.slots[local]].ty == PTR then {
       let base = s.path.slots[local]
       put s (aggregate.read f s (aggregate.address f s base (input.width ty / 8)) ty)
@@ -1049,7 +1098,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if inline_value item then {
         let why = inline_result f s imports targets tree stack t item base false
         if why.len != 0 then return why
-      } else put s (aggregate.read f s base ty)
+      } else put s (if address then base else aggregate.read f s base ty)
     } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
       let why = text f s pool tree constant.b false
       if why.len != 0 then return why
@@ -1223,7 +1272,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     while param != 0 {
       let item = t.items[int param]
       let value = instance.outer t item.a
-      let fixed = inline_value value && inline_size imports tree t value != 0 || named_ref imports tree t value
+      let fixed = inline_value value && inline_size imports tree t value != 0 || supported_ref imports tree t value
       let ty = representation t item.a
       if !fixed && ty <= input.UNIT || locals == input.PARAMETERS then return "unsupported parameter"
       locals = locals + 1
@@ -1287,7 +1336,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
     let branch_value = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match
-    let ty = if branch_value && named_ref imports tree t (instance.outer t inferred[int step.node]) then PTR else representation t inferred[int step.node]
+    let ty = if branch_value && supported_ref imports tree t (instance.outer t inferred[int step.node]) then PTR else representation t inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }
@@ -1347,16 +1396,20 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Prefix => {
         if entry != 0 then return "unsupported application prefix"
-        if token.kind == lex.Ref && named_ref imports tree t (instance.outer t inferred[int step.node]) then {
+        if token.kind == lex.Ref && supported_ref imports tree t (instance.outer t inferred[int step.node]) then {
           depth = instance.save stack depth Step { n.a, 0 }
           continue
         }
-        if token.kind == lex.Copy && named_ref imports tree t (instance.outer t inferred[int n.a]) then {
+        if token.kind == lex.Copy && supported_ref imports tree t (instance.outer t inferred[int n.a]) then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.a, 0 }
           } else {
             let item = instance.outer t inferred[int step.node]
+            if input.scalar ty then {
+              put s (aggregate.read f s (take s) ty)
+              continue
+            }
             let why = inline_result f s imports targets tree stack[0..depth] t item (take s) false
             if why.len != 0 then return why
           }
@@ -1375,7 +1428,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Name => {
-        let why = read_name f s imports pool tree t n inferred[int step.node] locals stack[0..depth] targets
+        let why = read_name f s imports pool tree t step.node inferred[int step.node] locals stack[0..depth] targets writes
         if why.len != 0 then return why
       }
       parse.Integer | parse.Decimal | parse.Unary => {
@@ -1432,7 +1485,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let bytes, offset, _ = field_layout imports tree t item targets[int step.node]
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
-          put s (aggregate.read f s addr ty)
+          put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
         } else {
           if !lex.same (types.spelling tree n) "len" then return "unsupported runtime field"
           let _ = take s
@@ -1443,7 +1496,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           let item = instance.outer t inferred[int n.b]
-          if if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT && !named_ref imports tree t item then return "unsupported local"
+          if if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT && !supported_ref imports tree t item then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
@@ -1467,6 +1520,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             var base = 0
             if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
               let local = int (slot - 0x80000000)
+              if input.scalar (scalar item.kind) && (target.kind == types.Ref || writes[int tree.refs[tree.input.tokens.len + int n.token]] & ADDRESS != 0) then {
+                aggregate.store_value f s s.path.slots[local] value
+                continue
+              }
               if !inline_value item then {
                 s.path.slots[local] = value
                 s.path.slots[local + input.LOCALS] = s.extra[s.count]
@@ -1518,7 +1575,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let stride = input.width element / 8
             if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
               let ptr = aggregate.element f s base length stride
-              if storing then aggregate.store_value f s ptr (take s) else put s (aggregate.read f s ptr element)
+              if storing then aggregate.store_value f s ptr (take s) else if writes[int step.node] & ADDRESS != 0 then put s ptr else put s (aggregate.read f s ptr element)
             }
           } else {
             let index = take s

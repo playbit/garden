@@ -307,6 +307,14 @@ def main():
                          "assert get event == 42 && get Skip == 0 && (u16 event) == 256 }"),
         ("enum_generic", "type Holder T = enum Full v T | Empty\n"
                          "fn main = { let x = Full { 42 }; assert (match x { Full v => v; Empty => 0 }) == 42 }"),
+        ("scalar_reference", "fn add n ref int = { n = (copy n) + 1 }\n"
+                             "fn relay n ref int = add n\n"
+                             "fn main = { var x = 2; let p = ref x; x = 5; "
+                             "for _ in 0..3 { relay p; x = x + 1 }; assert x == 11 && copy p == 11 }"),
+        ("scalar_places", "type Box = rec n i16\nglobal g i16\n"
+                          "fn set n ref i16 = { n = -42 }\n"
+                          "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
+                          "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
         ("record_reference", "type Box = rec n int\n"
                              "fn change a ref Box -> int = { a.n = 10; 3 }\n"
                              "fn read a Box, x int -> int = a.n + x\n"

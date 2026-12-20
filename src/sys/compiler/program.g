@@ -581,7 +581,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
+    let error = source.discover tree t functions body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
