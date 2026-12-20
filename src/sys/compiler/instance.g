@@ -2688,7 +2688,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
 -- subjects need a layout up front to decide whether to move.
 fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node u32, value u32, access Access -> u32 = {
   frame.pattern_root = access.root
-  frame.pattern_loan = access.loan
+  frame.pattern_loan = if reference t value then stored_loan t value access else access.loan
   frame.pattern_expires = access.expires
   frame.pattern_owner = owner t tree value access.origin
   frame.pattern_origin = bound_origin access
@@ -3982,16 +3982,6 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   }
 }
 
--- A pattern can unwrap Some without first binding the option.
--- Keep a direct place just as a normal binding would.
-fn wrap_some t ref types.Table, expected u32, value u32, access ref Access -> u32 = {
-  lend t expected value (copy access)
-  if borrows t value then access.loan = stored_loan t value (copy access)
-  access = temporary_value (copy access)
-  if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
-  types.intern t types.Optional value 0
-}
-
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -4465,7 +4455,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             locals[count].origin = bound_origin access
             if reference t condition.a then {
-              locals[count].loan = access.loan
+              locals[count].loan = stored_loan t value access
               locals[count].target = access.root
               locals[count].expires = access.expires
             }
@@ -4746,7 +4736,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Call => {
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
-          value = wrap_some t frame.param value access
+          lend t frame.param value access
+          access = temporary_value access
+          if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
+          value = types.intern t types.Optional value 0
           place_output t tree stack[0..depth] frame value global_init body_result
           let _ = join_use t value t.uses.len
           continue

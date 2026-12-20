@@ -3355,6 +3355,8 @@ def bad_bindings(peer):
                  b"  let v, _ = { push a 1, push b 1 }\n  trim a\n  let _ = v\n}")
     compare_site(b"fn main = @take { a b =>\n  var c = buffer int\n  let v = if true then a else b\n"
                  b"  trim c\n  let _ = v\n}", b"fn take f (fn view int, view int) = { }\n")
+    compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer opt view int\n  push a (Some b[0..1])\n"
+                 b"  if let r = a[0] then {\n    trim a\n    let _ = r\n  }\n}")
     # Placement checks the selected loan after the callee's result
     # is known. A joined view can protect either earlier local.
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
