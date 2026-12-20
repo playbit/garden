@@ -116,9 +116,13 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
   while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
     next = next - 1
   }
-  if next == 0 then return "expected array destination"
   let bytes = array_size t item
   if bytes == 0 then return "unsupported array element"
+  if next == 0 || stack[next - 1].phase > 0 && tree.nodes[int stack[next - 1].node].kind == parse.Return then {
+    if f.result < layout.FIRST then return "expected array result"
+    put s source
+    return ""
+  }
   let step = stack[next - 1]
   let parent = tree.nodes[int step.node]
   let discard = step.phase < 0
@@ -355,6 +359,21 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
   ""
 }
 
+-- The caller owns the return slot and passes it after the ordinary
+-- arguments. Complete the copy before leaving the callee's frame.
+-- SSA needs only the aggregate calling convention (layout.FIRST).
+-- The byte count comes from the checked source type.
+fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes int -> bool = {
+  var value = if f.result != input.UNIT then take s else if f.entry == 0 then 0 else s.path.slots[1]
+  if dst != 0 then {
+    if !aggregate.transfer_bytes f s dst value bytes imports.clear imports.move then return false
+    value = dst
+  }
+  if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+  finish f s RETURN value 0 0
+  true
+}
+
 -- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
@@ -386,6 +405,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   enter f s first
   var size = 0
   var boot_arg = 0
+  var result_addr = 0
+  var result_size = 0
   var locals = 0
   if entry != 0 then {
     locals = 2
@@ -393,8 +414,16 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   } else if ready != 0 then {
     boot_arg = emit f s { op = ARG, ty = PTR, imm = 0 }
   } else {
-    f.result = representation t (instance.result t signature)
-    if f.result < 0 then return "expected a scalar result"
+    let result = instance.result t signature
+    let output = instance.outer t result
+    if output.kind == types.Fixed then {
+      result_size = array_size t output
+      if result_size == 0 then return "unsupported array result"
+      f.result = layout.FIRST
+    } else {
+      f.result = representation t result
+      if f.result < 0 then return "expected a scalar result"
+    }
     var param = t.items[int signature].a
     var arg = 0
     while param != 0 {
@@ -410,6 +439,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       param = item.b
     }
+    if result_size != 0 then result_addr = emit f s { op = ARG, ty = PTR, imm = arg }
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
   var lastset = arr input.BINDINGS int
@@ -596,7 +626,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let printing = !direct && head.kind == parse.Name && lex.same (types.spelling tree head) "print" && pushable tree step.node false == 0
         if direct || printing then {
           let target = if printing then 0 else int targets[int step.node]
-          if target == 1 || target > input.FUNCTIONS || ty < 0 then return "unsupported direct call"
+          let item = instance.outer t inferred[int step.node]
+          if target == 1 || target > input.FUNCTIONS || ty < 0 && item.kind != types.Fixed then return "unsupported direct call"
           if phase == 0 then {
             var interrupted = direct && target == 0
             var args = arr 32 u32
@@ -618,6 +649,14 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             }
           } else if printing then {
             let why = print_values f s imports tree t inferred n.b
+            if why.len != 0 then return why
+          } else if item.kind == types.Fixed then {
+            let bytes = array_size t item
+            if bytes == 0 then return "unsupported array result"
+            put s (aggregate.slot f s bytes)
+            if !invoke f s target (int (boot.count tree n.b) + 1) layout.FIRST then return "call capacity"
+            let base = take s
+            let why = array_value f s imports tree stack[0..depth] t item base
             if why.len != 0 then return why
           } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
         } else {
@@ -873,8 +912,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if s.path.current != 0 then {
-          finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
-          if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+          if !return_value f s imports result_addr result_size then return "return capacity"
           s.path.current = 0
         }
       }
@@ -885,8 +923,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     if s.count > f.operands then f.operands = s.count
   }
   if s.path.current != 0 then {
-    finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
-    if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+    if !return_value f s imports result_addr result_size then return "return capacity"
   }
   if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
