@@ -88,6 +88,8 @@ fn float_bits value float, ty int -> u64 = {
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
+-- Index and slice operands run before their base. Discovery
+-- order need not match the token order used by loop headers.
 fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
   var stack = buffer u32
   var depth = instance.save stack 0 body
@@ -133,7 +135,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
           }
           let source = tree.refs[tree.input.tokens.len + int place.token]
           if source == 0 || int source >= writes.len then return "unsupported local assignment"
-          writes[int source] = n.token
+          if n.token > writes[int source] then writes[int source] = n.token
         }
         depth = instance.save stack depth n.b
       }

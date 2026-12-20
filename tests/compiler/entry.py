@@ -31,8 +31,13 @@ def main():
     first = "".join(f"var a{i} = 0; let _ = a{i}; " for i in range(100))
     writes = "".join(f"a{i} = 1; " for i in range(100))
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
+    index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
+    base = '({ n = 0; "a" })'
     cases = {}
     for name, body in [
+        ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
+        ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
+        ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
                     "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
@@ -134,11 +139,12 @@ def main():
         chain.append(f"fn f{i} -> int = {body}")
     chain.append("fn main = { let _ = f3299 () }")
 
-    # C emission fails for these inputs before we can freeze the pack.
+    # The C snapshot or checked stream cannot represent these cases.
     # Check the same stored definitions directly, including dead uses.
     refusals = []
     for value, main, why in [
-        (b"x" * (linker.PROGRAM_MAX // 256), b"  @X\n" * 256, "literal pool capacity"),
+        (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
+        (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
         (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
         (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
@@ -154,7 +160,11 @@ def main():
             leaf = b"\x04" + one + b"X\0" + snapshot.digest(constant) + bytes(4)
             group += one + b"X\0" + snapshot.digest(leaf)
             pack = lex.unit(group, text, leaf, constant)
-        refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack), why))
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack)
+        if why is None:
+            large = raw
+        else:
+            refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
@@ -190,6 +200,13 @@ def main():
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
                 assert actual == expected[name, target], (name, target)
                 images[name, target] = actual
+        # The final literal starts beyond the 2 MiB instruction buffer.
+        # Compare scanners directly and execute the load on each profile.
+        for target, sdk, page in profiles:
+            data = large + target + lex.unit(page) + sdk
+            actual = test.exchange(peer, data, linker.PROGRAM_MAX)
+            first = images.setdefault(("large", target), actual)
+            assert len(actual) > 2**21 and actual == first
         for raw, error in refusals:
             for target, sdk, page in profiles:
                 test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -206,7 +223,7 @@ def main():
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
-                for name in cases:
+                for name in [*cases, "large"]:
                     start = console.stat().st_size
                     # These cases have no persistent state. Reuse one label to stay within 64 pins.
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
@@ -216,7 +233,7 @@ def main():
                         runtime.wait(lambda: site in console.read_bytes()[start:], name)
                     else:
                         assert "exited with 0" in result, (name, result)
-                print(len(cases) - len(faults), "normal exits and", len(faults), "fault sites passed")
+                print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
 
