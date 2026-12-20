@@ -4587,7 +4587,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     completed = frame.node
     let n = tree.nodes[int frame.node]
     let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
-    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
+    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index && !(n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try) then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Select && n.kind != parse.Block then all_literal = false
     match if start then parse.Call else n.kind {
       parse.Index => {
