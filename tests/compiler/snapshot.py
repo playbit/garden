@@ -3363,6 +3363,14 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
                  b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
                  b"type Row = enum Full v ref int | Empty\n")
+    # Reserve the destination before a nested initializer. Graph
+    # overflow belongs to the deepest callee at statement zero.
+    stacks = b"  let _ = buffer int\n"
+    compare_site(b"fn main = {\n" + stacks * 65 + b"}")
+    compare_site(b"fn main = {\n" + stacks * 63 +
+                 b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")
+    compare_site(b"fn main = {\n" + stacks * 60 + b"  @deep ()\n}",
+                 b"fn deep = {\n" + stacks * 5 + b"}\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @relay a\n  let _ = v\n}",
                  b"fn relay p ref buffer int = @clear p\n", dependency=b"fn clear x ref buffer int = { trim x }\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @clear (ref ref a)\n  let _ = v\n}",

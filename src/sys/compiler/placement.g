@@ -529,7 +529,10 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
         persistent t tree id item objects schemas
         if item.shape >= SIZED then objects = objects + 1
         t.values[int member].placement = u16 schemas.len
-      } else if n.kind == parse.Global then channels t tree fields values seen id
+      } else if n.kind == parse.Global then {
+        if values[int id].shape != FIXED then q.globals = q.globals + 1
+        channels t tree fields values seen id
+      }
     }
     if t.error.len != 0 then return
   }
@@ -668,7 +671,8 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
 }
 
 -- An initializer joins its global before entering statement one.
-fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
+fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32, peak ref int = {
+  var live = copy peak
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
@@ -676,6 +680,17 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.BindingStack | instance.ReleaseStack => {
+        layout t tree fields values id
+        if t.error.len != 0 then return
+        if values[int id].shape != FIXED then {
+          if site.kind == instance.ReleaseStack then live = live - 1 else {
+            live = live + 1
+            if live > input.STACKS then types.reject t 26 "more than 64 data stacks live at once"
+            if live > copy peak then peak = live
+          }
+        }
+      }
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
@@ -831,6 +846,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
+    var peak = 0
     var param = signature.a
     while param != 0 {
       let item = t.items[int param]
@@ -838,11 +854,42 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       channels t tree fields values seen item.a
       if t.error.len != 0 then return
+      if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
     let body = bodies[int f.body - 1]
     results q t body (int index)
-    if body.first_use != 0 then uses t tree fields values seen f.member body.first_use
+    if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
+    q.functions[int index].stacks = peak
     if t.error.len != 0 then return
+  }
+}
+
+-- Static calls run above all stacks used by their callers.
+-- The graph limit is diagnosed at the deepest function, after
+-- checking the individual binding sites in every body.
+fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
+  var peak = 0
+  var member = u32 0
+  for i in 0..order.len {
+    let index = int order[order.len - 1 - i]
+    let f = q.functions[index]
+    let v = graph[int f.vertex - 1]
+    if f.started || v.effects & instance.SUSPENDS != 0 then continue
+    let top = f.base + f.stacks
+    if top > peak then {
+      peak = top
+      member = f.member
+    }
+    for edge in sites[f.first..f.end] {
+      if edge.target == 0 || u32 edge.caller != f.vertex || tree.nodes[int edge.node].kind == parse.Prefix then continue
+      let target = ref q.functions[int edge.target - 1]
+      if target.base < top then target.base = top
+    }
+  }
+  if q.globals + peak > input.STACKS then {
+    t.member = member
+    t.statement = 0
+    types.reject t 26 "program needs more than 64 data stacks"
   }
 }

@@ -11,6 +11,8 @@ type Function = rec
   body u32,
   sources u32,
   shrinks u32,
+  stacks int,
+  base int,
   first int,
   end int,
   first_slot u32,
@@ -45,6 +47,7 @@ const STARTS byte = 2
 type LocalSlot = rec token u32, position u32
 
 type Queue = rec
+  globals int,
   clock u32,
   active u32,
   suspending_global u32,
@@ -63,7 +66,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | BindingStack#12 | ReleaseStack#13
 
 -- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. Keep this check in order with other uses.
@@ -166,17 +169,17 @@ fn join_use t ref types.Table, ty u32, cursor int -> int = {
 fn reserve_value t ref types.Table, value u32, cursor int -> int = {
   if !t.recording_body then return cursor
   match (outer t value).kind {
-    types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => return layout_use t value cursor
+    types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => return layout_use t value cursor Layout
     _ => return cursor
   }
 }
 
 -- Reserve binding storage before walking the initializer. A tuple
 -- lays out each result in order. Payloads still follow evaluation.
-fn layout_use t ref types.Table, target u32, cursor int -> int = {
+fn layout_use t ref types.Table, target u32, cursor int, kind UseKind -> int = {
   var i = t.uses.len
-  let site = Use { t.statement, u16 target, Layout, false }
-  if cursor < i && t.uses[cursor].kind == Layout && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  let site = Use { t.statement, u16 target, kind, false }
+  if kind == Layout && cursor < i && t.uses[cursor].kind == Layout && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
   push t.uses site
   while i > cursor {
     t.uses[i] = t.uses[i - 1]
@@ -1991,7 +1994,21 @@ fn check_used t ref types.Table, local Local, message str = {
   }
 }
 
-fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access -> int = {
+-- Reserve each variable-size destination before its initializer.
+-- A nested block in that initializer must not reuse the same slot.
+fn stack_binding t ref types.Table, ty u32 -> bool = match (outer t ty).kind {
+  types.Named | types.Fixed | types.Array | types.Buffer | types.Optional | types.Packed => true
+  _ => false
+}
+
+fn close_bindings t ref types.Table, locals slice Local = {
+  for local in locals {
+    check_used t local "unused binding"
+    if t.recording_body && stack_binding t local.ty then push t.uses Use { t.statement, u16 local.ty, ReleaseStack, false }
+  }
+}
+
+fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, first int -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
     types.reject t 8 "binding has no value"
@@ -2009,11 +2026,14 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     types.reject t 9 "wrong number of bindings"
     return count
   }
+  let scoped = stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block
+  var cursor = first
   while name != 0 {
     let item = if list == 0 then value else t.items[int list].a
+    if scoped && t.recording_body && stack_binding t item then cursor = layout_use t item cursor BindingStack
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
-    if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then {
+    if scoped then {
       let parent = if stack.len >= 2 && stack[stack.len - 2].callbacks then 2 else 1
       locals[count].outer_count = u16 stack[stack.len - parent].mark
     }
@@ -3871,7 +3891,7 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
   access.writable = local.binding == Var || reference t value
   if t.recording_body then {
     let target = placement.tracked t value (local.binding == BlockParam)
-    if target != 0 then { let _ = layout_use t target t.uses.len }
+    if target != 0 then { let _ = layout_use t target t.uses.len Layout }
   }
   if local.binding == Var then Rooted else Immutable
 }
@@ -4746,7 +4766,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             place_output t tree stack[0..depth] frame value global_init body_result
             if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
-          for i in frame.mark..count { check_used t locals[i] "unused binding" }
+          close_bindings t locals[frame.mark..count]
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access
@@ -4775,7 +4795,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
-        count = bind_results t tree locals[0..locals.len] count narrowed stack[0..depth] n value access
+        count = bind_results t tree locals[0..locals.len] count narrowed stack[0..depth] n value access (int frame.use_start)
         if let _ = inferred then buffer_binding t tree stack[0..depth] calls frame.node value count
         access = Access { }
         value = types.intern t types.Unit 0 0
@@ -5639,11 +5659,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
         let init = bodies[int d.reverse - 1]
         placement.results q t init (-1)
-        if init.first_use != 0 then placement.uses t tree fields values messages member init.first_use
+        var stacks = 0
+        if init.first_use != 0 then placement.uses t tree fields values messages member init.first_use stacks
         if t.error.len != 0 then return
       }
     }
   }
+  placement.stack_bases q t tree graph[0..graph.len] functions[0..functions.len] sites[0..sites.len]
+  if t.error.len != 0 then return
   scrub q t tree graph[0..graph.len] functions[0..functions.len]
   if pins.len != 0 then select_pins s b
   if t.error.len != 0 then return
