@@ -1376,7 +1376,7 @@ def bad_bindings(peer):
 
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
-    def compare_order(*decls, ops=(0xfffffffc, 0xfffffffb, 0xfffffffa)):
+    def compare_order(*decls):
         groups, objects = {}, []
         for line in decls:
             name = line.removeprefix(b"scrub ").split()[1]
@@ -1394,7 +1394,7 @@ def bad_bindings(peer):
         assert control.returncode == 1 and control.stderr.startswith(b"E"), control.stderr
         site = b" ".join(control.stderr.split()[:2]) + b" "
         data = digest(groups[b"main"]) + lex.unit(*objects[-2:], *objects[:-2])
-        for op in ops:
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
@@ -1447,8 +1447,7 @@ def bad_bindings(peer):
     for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
         compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
                       b"fn later -> bool = {\n  let _ = binary print\n  true\n}",
-                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}",
-                      ops=(0xfffffffb, 0xfffffffa))
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
     for use in (b"@X", b"binary @X"):
         compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
     compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
@@ -1469,6 +1468,54 @@ def bad_bindings(peer):
                           b"fn first -> bool = @EARLY", b"fn second -> bool = @LATE",
                           b"global key bool = @first ()",
                           b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+
+    compare_order(b"fn child = { true }", b"fn printflush = { }", b"fn printint x int = { true }",
+                  b'fn main = {\n  let _ = prog @child\n  print "hi"\n}')
+    compare_order(b"global a int = true", b"global b int = false", b"fn child = { let _ = @a }",
+                  b"fn printflush = { }", b"fn printint x int = { let _ = @b }",
+                  b'fn main = {\n  let _ = prog @child\n  print "hi"\n}')
+    for first, second in ((b"prog @child", b"@other ()"), (b"@other ()", b"prog @child")):
+        compare_order(b"global a int = true", b"global b int = false",
+                      b"fn child = { let _ = @a }", b"fn other = { let _ = @b }",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    one = b"fn one -> int = {\n  yield ()\n  1\n}"
+    two = b"fn two -> int = {\n  yield ()\n  2\n}"
+    a = b"global a int = {\n  let _ = @b\n  @one ()\n}"
+    main = b"fn main = { let _ = @a }"
+    compare_order(one, two, b"global b int = @two ()", a, main)
+    compare_order(one, b"global b int = @one ()", a, main)
+    compare_order(b"global a int = {\n  yield ()\n  1\n}",
+                  b"global b int = {\n  yield ()\n  2\n}",
+                  b"fn child = { let _ = @a }",
+                  b"fn other = {\n  let _ = @b\n  let _ = @a\n}",
+                  b"fn main = {\n  let _ = prog @child\n  @other ()\n}")
+
+    compare_order(b"global a int = {\n  yield ()\n  1\n}",
+                  b"global b int = {\n  yield ()\n  2\n}",
+                  b"fn child = { let _ = @a }", b"fn other = { let _ = @b }",
+                  b"fn main = {\n  let _ = prog @child\n  @other ()\n  @child ()\n}")
+
+    compare_order(one, two, b"global a int = @one ()", b"global b int = @two ()",
+                  b"fn child = { let _ = @a }", b"fn printflush = { }",
+                  b"fn printint x int = {\n  let _ = @b\n  let _ = @a\n}",
+                  b'fn main = {\n  let _ = prog @child\n  print "hi"\n}')
+    compare_order(one, two, b"global b int = @two ()", a, b"fn printflush = { }",
+                  b"fn printint x T = { let _ = @a }",
+                  b'fn main = {\n  print "hi"\n  let _ = sourceof @printint\n}')
+
+    for initializer, dependency in (
+            (b"{\n  yield ()\n  1\n}", b""),
+            (b"{\n  let tx, _ = channel int\n  try send tx 1\n  1\n}", b""),
+            (b"{\n  let _, rx = channel int\n  try recv rx\n}", b""),
+            (b"{\n  let _, rx = channel int\n  for i in rx { let _ = i }\n  1\n}", b""),
+            (b"select { until 0 => 1 }", b""),
+            (b"{\n  let _ = await spawn coro @get\n  1\n}", b"fn get -> int = 1\n"),
+            (b"{\n  let _ = spawn cell @idle\n  1\n}", b"fn idle = { }\n"),
+            (b"{\n  let _ = spawn prog @idle ()\n  1\n}", b"fn idle = { }\n"),
+            (b"@get ()", b"fn get -> int = {\n  yield ()\n  1\n}\n"),
+            (b"@invoke {\n  yield ()\n  1\n}", b"fn invoke f (fn -> int) -> int = f ()\n")):
+        compare_site(b"fn main = { let _ = @init }", b"global init int = " + initializer + b"\n",
+                     "global initializer suspends", dependency)
 
     for source in (
             b"fn main = { true }",
@@ -3083,6 +3130,12 @@ fn next = { let _ = prog later }
 fn child x Queue = { let _ = prog next }
 fn middle = { let _ = prog child }
 fn main = { let _ = prog middle }""", "P")
+        # The child contributes code to the hash but runs its own initializers.
+        for label, init in (("child_suspend", "global init int = { yield (); 2 }"),
+                            ("child_wait", "fn get -> int = { yield (); 2 }\nglobal init int = get ()")):
+            compare_rows(label, init + """
+fn child = { let _ = init }
+fn main = { let _ = prog child }""", "P")
         compare_rows("spawn_unit", """fn child = { }
 fn main = { let _ = spawn prog child }""", "P")
         compare_rows("spawn_received", """fn main p cap prog byte = { let _ = spawn prog p "worker" 1 }""", "")
@@ -3899,6 +3952,15 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("global_coro", """fn work -> int = { yield (); 1 }
+fn launch -> task int = spawn coro work
+global bg task int = launch ()
+fn main = { let _ = await bg }"""),
+                ("global_default", """global init int = select { until 0 => 1; default => 2 }
+fn main = { let _ = init }"""),
+                ("global_inactive", """fn ignore f (fn -> int) -> int = 1
+global init int = ignore { yield (); 2 }
+fn main = { let _ = init }"""),
                 ("start_task", "fn work = { }\nfn main = { let _ = spawn coro work }"),
                 ("start_cell", "fn work = { }\nfn main = { let _ = spawn cell work }"),
                 ("start_name", 'persist doc int\nfn work = { let _ = doc }\nfn main = { let _ = spawn cell work "worker-1" }'),

@@ -61,7 +61,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32 = {
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32 = {
   use sys.compiler.instance sys.compiler
   var q = instance.Queue { }
   instance.seed q t tree root s
@@ -71,7 +71,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var calls = buffer u32
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
-  instance.check q t tree b s sites calls pins
+  instance.check q t tree b s sites calls pins executable
   if t.error.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
@@ -92,7 +92,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   if t.error.len != 0 then return
   for d in s.definitions {
     let named = d.roles & compiler.resolve.PROGRAM != 0
-    if !named && (d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
+    if !named && (d.roles & compiler.resolve.BINARY == 0 || d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
     for c in if named then "P " else "B " { push out c }
     for c in tree.input.source[d.name..d.end] { push out c }
     if !named then {
@@ -105,6 +105,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   }
   var index = 0
   for f in q.functions {
+    if !with_code && executable.len != 0 && !f.live then continue
     let d = tree.definitions[int f.member]
     for c in tree.input.source[d.name..d.end] { push out c }
     for i in 0..f.arity {
@@ -170,7 +171,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var types = compiler.types.Table { memory = storage, values = values, reads = ref reads }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
-  scope.with_children = op == 0xfffffffa || op == 0xfffffffb
+  scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
   if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser source
   if issue.len == 0 && (runtime || op == 0xffffffff) then {
     for d in s.definitions {
@@ -229,7 +230,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       }
     }
     if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields op else signatures declared types tree
+      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else signatures declared types tree
     }
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
