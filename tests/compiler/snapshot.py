@@ -3363,6 +3363,9 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
                  b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
                  b"type Row = enum Full v ref int | Empty\n")
+    compare_site(b"fn main = {\n  var a = buffer byte\n  var b = buffer byte\n  var c = buffer byte\n"
+                 b"  print (if true then a[0..0] else @hold b) {\n    trim c\n    1\n  }\n}",
+                 b"fn hold a ref buffer byte -> view byte = a[0..0]\n")
     compare_site(b"fn main = {\n  var a = buffer arr 1 byte\n  push a (arr 1 byte)\n"
                  b"  print a[0] {\n    trim a\n    1\n  }\n}")
     compare_site(b"fn main = {\n  print {\n    var a = buffer 1 byte\n    ref a\n  } {\n"
@@ -4546,7 +4549,7 @@ fn main = {
   var a = buffer byte
   var b = buffer byte
   var c = buffer byte
-  print (if true then a[0..0] else b[0..0]) { trim c; 1 }
+  print (if true then a[0..0] else if false then b[0..0] else a[0..0]) { trim c; 1 }
   print { var x = buffer byte; x } { var y = buffer byte; trim y; 1 }
   separate a
 }"""),

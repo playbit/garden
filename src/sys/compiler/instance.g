@@ -84,6 +84,7 @@ type Loan = rec
   first_closed u16,
   shrink u16,
   live u32,
+  alternatives u32,
   held u32,
   receiver u16,
   when_called u16,
@@ -1741,22 +1742,71 @@ fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bi
   let _ = call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
 }
 
+-- A wide print operand can still have a precise set of places.
+-- Follow projections through each choice to its named bindings.
+-- A call or a departed local leaves the conservative hold intact.
+fn print_places t ref types.Table, tree ref types.Source, first u32, locals slice Local, prior u32 -> u32 = {
+  var result = prior
+  var work = buffer u32
+  var count = save work 0 first
+  var choice = false
+  while count != 0 {
+    count = count - 1
+    var n = tree.nodes[int work[count]]
+    while n.kind == parse.Index || n.kind == parse.Field || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try {
+      n = tree.nodes[int n.a]
+    }
+    match n.kind {
+      parse.Block => {
+        var last = n.b
+        if last == 0 then return 0
+        while tree.nodes[int last].next != 0 { last = tree.nodes[int last].next }
+        count = save work count last
+      }
+      parse.If | parse.IfLet => {
+        choice = true
+        count = save work count n.b
+        if n.c != 0 then count = save work count n.c
+      }
+      parse.Match | parse.Select => {
+        choice = true
+        var arm = if n.kind == parse.Select then n.a else n.b
+        while arm != 0 {
+          let branch = tree.nodes[int arm]
+          count = save work count (if n.kind == parse.Select then branch.c else branch.b)
+          arm = branch.next
+        }
+      }
+      parse.Return | parse.Panic | parse.Break | parse.Continue => { }
+      _ => {
+        if !choice then return 0
+        while n.kind == parse.Prefix || n.kind == parse.Field || n.kind == parse.Index {
+          n = tree.nodes[int n.a]
+        }
+        if n.kind != parse.Name then return 0
+        let slot = local_slot tree locals n
+        if slot < 0 then return 0
+        let local = locals[slot]
+        result = loan t { live = result, local = u16 (slot + 1), source = local.loan }
+      }
+    }
+  }
+  if result == prior then 0 else result
+}
+
 -- Print evaluates all arguments before invoking the first
 -- printer. Earlier references and variable-size sequences
 -- must still be readable after evaluating the last argument.
-fn printable t ref types.Table, frame ref Frame, arg parse.Node, count int, value u32, access Access -> types.Kind = {
+fn printable t ref types.Table, tree ref types.Source, frame ref Frame, arg parse.Node, locals slice Local, value u32, access Access -> types.Kind = {
   let kind = (outer t value).kind
   let inline = kind == types.Fixed || kind == types.Bound && (arg.kind == parse.Index || arg.kind == parse.Field)
   if t.recording_body && arg.next != 0 && (reference t value || kind == types.Array || kind == types.Buffer || inline && !access.temporary) then {
-    var source = stored_loan t value access
-    let closed = u16 (count + 1)
-    if arg.kind == parse.If || arg.kind == parse.IfLet || arg.kind == parse.Match || arg.kind == parse.Select then {
-      while source != 0 {
-        let arm = t.loans[int source - 1]
-        frame.held = loan t { source = arm.source, live = frame.held, first_closed = closed }
-        source = arm.prior
-      }
-    } else if source != 0 then frame.held = loan t { source = source, live = frame.held, first_closed = closed }
+    let source = stored_loan t value access
+    if source != 0 then {
+      let item = t.loans[int source - 1]
+      let alternatives = if item.prior == 0 || item.callee != 0 then u32 0 else print_places t tree frame.arg locals frame.held
+      frame.held = loan t { source = source, live = frame.held, first_closed = u16 (locals.len + 1), alternatives = alternatives }
+    }
   }
   let x = through t value
   if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
@@ -4882,7 +4932,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if value != 0 then {
             let arg = tree.nodes[int frame.arg]
             if arg.kind != parse.String && !string_constant tree arg then frame.param = 1
-            top = save targets top (printable t frame arg count value access)
+            top = save targets top (printable t tree frame arg locals[0..count] value access)
             frame.arg = arg.next
           }
           if frame.arg != 0 then {
