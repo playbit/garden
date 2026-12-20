@@ -318,7 +318,11 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
                 return Number { }
               }
             }
-            if active == chain.len then {
+            if active >= chain.len then {
+              if active > enclosing then {
+                t.member = u32 chain[active - 1]
+                t.statement = 1
+              }
               types.reject t 4 "definitions nest deeper than 64"
               return Number { }
             }
@@ -565,7 +569,11 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
-          types.fail t "definitions nest deeper than 64"
+          if job.action == Check && job.parent != 0 then {
+            t.member = job.parent - 1
+            t.statement = 1
+            types.reject t 4 "definitions nest deeper than 64"
+          } else types.fail t "definitions nest deeper than 64"
           return
         }
         match n.kind {
@@ -664,7 +672,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let kind = s.nodes[int s.definitions[int edge.target].node].kind
         if kind == parse.Function && edge.roles & (resolve.CALLED | resolve.PROGRAM) == 0 then continue
         if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
-        let job = Demand { member = edge.target, depth = depth, action = (if kind == parse.Function then Signature else Check) }
+        let declaring = if s.nodes[int parent.node].kind == parse.Constant then u32 (index + 1) else u32 0
+        let job = Demand { member = edge.target, depth = depth, action = (if kind == parse.Function then Signature else Check), parent = declaring }
         if top == work.len then push work job else work[top] = job
         top = top + 1
       }

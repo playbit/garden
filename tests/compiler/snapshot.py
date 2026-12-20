@@ -1398,6 +1398,10 @@ def bad_bindings(peer):
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
+    for kind, initial in (("int", "1"), ("bool", "true")):
+        chain = [f"const N0 {kind} = {initial}".encode()]
+        chain.extend(f"const N{i} {kind} = @N{i-1}".encode() for i in range(1, 65))
+        compare_order(*chain, b"fn main = { let _ = @N64 }")
     for use in (b"@X", b"binary @X"):
         compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
     compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
