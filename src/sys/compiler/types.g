@@ -33,7 +33,6 @@ type Table = rec
   reads ref buffer u32,
   uses ref buffer instance.Use,
   loans ref buffer instance.Loan,
-  tracking_loans bool,
   concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,

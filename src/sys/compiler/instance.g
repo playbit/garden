@@ -8,8 +8,7 @@ type Function = rec
   bindings arr 8 u32,
   signature u32,
   first_use u32,
-  first_loan u32,
-  end_loan u32,
+  body u32,
   sources u32,
   first int,
   end int,
@@ -120,7 +119,7 @@ fn local_loan t ref types.Table, value u32, access Access -> Loan = {
 }
 
 fn stored_loan t ref types.Table, value u32, access Access -> u32 = {
-  if !t.tracking_loans || access.loan != 0 then return access.loan
+  if !t.recording_body || access.loan != 0 then return access.loan
   if access.root == STATIC then return loan t { static_data = true }
   if access.expires then return loan t (local_loan t value access)
   0
@@ -282,7 +281,10 @@ type Body = rec
   read u32,
   stop u32,
   first_type u32,
-  end_type u32
+  end_type u32,
+  first_use u32,
+  first_loan u32,
+  end_loan u32
 
 -- A read checks the global immediately. Calls queue their bodies.
 -- Pause the enclosing body at each new global, then resume after
@@ -2854,7 +2856,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     locals[count].origin = BoundValue
     if borrows t item.a then {
       locals[count].target = u16 (count + 1) | PARTIAL
-      if t.tracking_loans then locals[count].loan = loan t { sources = u32 1 << u32 count }
+      if t.recording_body then locals[count].loan = loan t { sources = u32 1 << u32 count }
     }
     if (outer t item.a).kind == types.Function then {
       if blocks == fnc.blocks.len then {
@@ -3174,7 +3176,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
-    if t.tracking_loans && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t value access
       input.prior = frame.access.loan
@@ -3453,7 +3455,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
-    if frame.access.loan == 0 && t.tracking_loans && returns_borrow t sig then frame.access.loan = loan t { }
+    if frame.access.loan == 0 && t.recording_body && returns_borrow t sig then frame.access.loan = loan t { }
     var arg = frame.access.loan
     if arg != 0 then {
       t.loans[int arg - 1].complete = true
@@ -3772,7 +3774,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   let items = values[frame.mark..end]
   let result = types.intern t types.Tuple (types.list_of t items) 0
-  if frame.static_data && t.tracking_loans then {
+  if frame.static_data && t.recording_body then {
     frame.access.loan = loan t { prior = frame.access.loan, static_data = true }
   }
   if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC
@@ -4764,13 +4766,15 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   t.first_type = u32 t.concrete.len
   t.recording_body = true
   let first_use = t.uses.len
+  let first_loan = u32 t.loans.len
   body q graph t tree { member = member } b s sites calls pins inferred
-  s.definitions[int member].reverse = finish_uses t first_use
+  let checks = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
   for data in t.reads[begin..t.reads.len] { t.values[int data].mark = 0 }
-  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len, t.first_type, u32 t.concrete.len }
+  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len, t.first_type, u32 t.concrete.len, checks, first_loan, u32 t.loans.len }
   s.definitions[int member].mark = u32 bodies.len
+  s.definitions[int member].reverse = u32 bodies.len
   while graph.len < q.count { push graph Vertex { } }
   for edge in sites[first..sites.len] {
     if edge.target == 0 then continue
@@ -5365,17 +5369,15 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.recording_body = true
     let first_use = t.uses.len
     t.first_type = u32 t.concrete.len
-    q.functions[i].first_loan = u32 t.loans.len
-    t.tracking_loans = true
+    let first_loan = u32 t.loans.len
     body q graph t tree f b s sites calls pins (if f.arity == 0 && f.blocks[0] == 0 then inferred else None)
-    t.tracking_loans = false
-    q.functions[i].end_loan = u32 t.loans.len
-    q.functions[i].first_use = finish_uses t first_use
+    let checks = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
     for data in t.reads[int begin..int t.read_cursor] { t.values[int data].mark = 0 }
-    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor, t.first_type, u32 t.concrete.len }
+    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor, t.first_type, u32 t.concrete.len, checks, first_loan, u32 t.loans.len }
     if prior == 0 then s.definitions[int f.member].reverse = f.vertex
+    q.functions[i].body = u32 bodies.len
     graph[int f.vertex - 1].last = u32 bodies.len
     q.active = 0
     q.functions[i].end = sites.len
@@ -5405,14 +5407,16 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len != 0 then return
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
-  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len]
+  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len]
   if t.error.len != 0 then return
   if t.uses.len != 0 then {
     for k in 0..total {
       let member = if executable.len == 0 then tree.program[k] else executable[k]
       let d = s.definitions[int member]
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
-        placement.uses t tree fields values messages member d.reverse
+        let init = bodies[int d.reverse - 1]
+        placement.results q t init (-1)
+        if init.first_use != 0 then placement.uses t tree fields values messages member init.first_use
         if t.error.len != 0 then return
       }
     }
