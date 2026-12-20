@@ -1834,7 +1834,7 @@ def bad_bindings(peer):
     compare_order(b'fn main x arr opt link int = {\n  var y = x\n  let r, _, _ = { ref y, Some (ref y), Some ({ 1, "a" }) }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
     compare_order(b"type List = rec item view opt link int",
                   b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, @List { item = z } }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
-    for other in (b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
+    for other in (b"z[0]", b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
         compare_order(b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, "
                       + other + b" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
     box = b"type Box T = rec item T"
@@ -4313,6 +4313,19 @@ fn main = {
                 ("copy_none", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else None; if let p = r then { let _ = encode (copy p) } }"),
                 ("copy_alias", "fn main x arr opt link int = { var y = x; let r = ref y; var s = r; let _ = encode (copy (if true then r else s)) }"),
                 ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
+                ("projected_root", """type Box = rec data arr 2 byte, xs arr opt link int
+fn main x arr opt link int = {
+  var y = Box { arr 2 byte, x }
+  let r, _ = { ref y, (if true then "a" else y.data) }
+  let _ = encode (copy (if true then ref y else r))
+  let s, _ = { ref y, (copy ref y.data)[0..1] }
+  let _ = encode (copy (if true then ref y else s))
+}"""),
+                ("indexed_root", """fn main x arr opt link int = {
+  var y = x
+  let r, _ = { ref y, y[0] }
+  let _ = encode (copy (if true then ref y else r))
+}"""),
                 ("tuple_same_root", """const WORD str = "a"
 type List = rec item view opt link int
 fn main x arr opt link int = {
