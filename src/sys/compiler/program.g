@@ -530,7 +530,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if instance.stack_sequence (instance.outer t item.a).kind then paths[index + 1].need = paths[index + 1].need + 1
       param = item.b
     }
-    let error = source.discover tree t functions body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
+    let error = source.discover tree t functions body.c index inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
     if error.len != 0 then return error
     index = index + 1
   }

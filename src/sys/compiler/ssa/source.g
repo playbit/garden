@@ -415,7 +415,7 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
 -- The join holds the union until the enclosing statement ends.
 -- Discovery also sees dead suffixes. A returned sequence
 -- needs the receiving binding's stack even there.
-fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
+fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, index int, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
   let statement_end = tree.nodes.len
   let scope_end = statement_end + 1
   let branch_start = statement_end + 2
@@ -423,7 +423,9 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
   var scopes = buffer Scope
   var open = 0
   var active = (u64 1 << u64 (copy need)) - 1
-  if !root && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
+  let root = index == 0
+  let output = instance.result t functions[order[index]].signature
+  if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
     var last = body
     if tree.nodes[int body].kind == parse.Block then {
       last = tree.nodes[int body].b

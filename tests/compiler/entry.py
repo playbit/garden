@@ -226,6 +226,7 @@ def main():
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("discarded_tail", 'fn g = { var a = copy "x"; assert a.len == 1; return; { a } }\nfn main = g ()'),
         ("sequence_return", "fn twice a arr byte -> arr byte = { var out = buffer byte; "
                             "for b in a { push out b }; for b in a { push out b }; copy out[0..out.len] }\n"
                             'fn main = { let d = twice (copy "abc"); assert d.len == 6 && d[3] == 97 }'),
