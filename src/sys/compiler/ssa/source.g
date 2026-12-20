@@ -40,9 +40,9 @@ fn literal_bits bits u64, negative bool -> int = {
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
-fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer u32 -> str = {
+fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer u32, symbols view u32 -> str = {
   for _ in tree.nodes { push writes 0 }
-  var symbols = arr input.FUNCTIONS u32
+  symbols[0] = 1
   var stack = buffer u32
   push order 0
   var index = 0

@@ -410,26 +410,30 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   stacks data p paths pool
 }
 
--- Only the entry frame and one leaf can be live together.
+-- The checker has already visited every callee before its caller.
+-- Sum frames along the longest emitted path in that order. A call
+-- omitted after a divergent argument needs no frame. Symbol IDs
+-- above the last application function belong to runtime helpers.
 -- Reserve the symbols before encoding any references.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, targets view u32, inferred slice u32, identity str -> str = {
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
   if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   if functions.len > input.FUNCTIONS then return "function capacity"
-  for i in 0..functions.len {
-    let item = functions[i]
-    if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 || i != 0 && item.first != item.end then return "expected direct calls to scalar leaves"
+  for item in functions {
+    if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 then return "expected ordinary scalar functions"
   }
   var order = buffer int
   var writes = buffer u32
-  let error = ssa.source.discover tree t functions inferred targets order writes
+  var symbols = arr input.FUNCTIONS u32
+  let error = ssa.source.discover tree t functions inferred targets order writes symbols
   if error.len != 0 then return error
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = arm64.object.symbol obj "app_failure"
   let ready = arm64.object.symbol obj "app_root_ready"
   var f = ssa.Func { }
-  var caller = 0
+  var paths = buffer Usage
+  push paths Usage { }
   for i in 0..order.len {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
@@ -442,10 +446,26 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     f.length = word.len
     std.blit pool.bytes[pool.n..pool.n + word.len] word
     pool.n = pool.n + word.len
+    let first = obj.nr
     if !arm64.object.add obj f (i + 1) then return "app encoding failed"
-    if caller + obj.frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
-    if i == 0 then caller = obj.frame
+    push paths Usage { cursor = first, frame = obj.frame }
   }
+  push paths Usage { cursor = obj.nr }
+  for index in postorder {
+    let id = int symbols[int index]
+    if id == 0 then continue
+    var peak = 0
+    for r in obj.refs[paths[id].cursor..paths[id + 1].cursor] {
+      let callee = int r.symbol
+      if callee == 0 || callee > order.len then continue
+      if !paths[callee].done then return "invalid call order"
+      if peak < paths[callee].peak then peak = paths[callee].peak
+    }
+    paths[id].peak = paths[id].frame + peak
+    paths[id].done = true
+    if paths[id].peak + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+  }
+  if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
   let name = tree.input.source[d.name..d.end]

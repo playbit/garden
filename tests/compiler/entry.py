@@ -33,6 +33,11 @@ def main():
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     cases = {}
     for name, body in [
+        ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
+        ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
+                    "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
+        ("cross", "fn a x int -> int = x * 2\nfn b x int -> int = a x + 1\n"
+                  "fn c x int -> int = b (a x)\nfn main = { assert a 1 + c 2 + b 0 == 12 }"),
         ("helper", "fn helper = { }\nfn main = helper ()"),
         ("square", "fn square x int -> int = x * x\nfn main = { assert square 7 == 49 }"),
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
@@ -91,8 +96,7 @@ def main():
     for text, why in [
         ("fn main x int = { }", "unsupported application entry"),
         ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
-        ("fn f = { }\nfn g = f ()\nfn main = g ()", "expected direct calls to scalar leaves"),
-        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected direct calls to scalar leaves"),
+        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)

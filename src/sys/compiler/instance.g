@@ -4934,7 +4934,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- walk name the overflowing store in the parent's own order.
 -- Non-generic functions have one type per expression in the
 -- source tree. Specializations may disagree on the same node.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root, inferred opt view u32 = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root, functions ref buffer u16, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -5069,7 +5069,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
   }
   if t.error.len != 0 then return
-  var functions = buffer u16
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
   if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len]
