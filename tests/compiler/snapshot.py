@@ -1810,6 +1810,13 @@ def bad_bindings(peer):
     compare_order(b"type Inner = rec y " + layers + b"opt link int",
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
+    compare_order(b"fn pick -> ref int = {\n  var n = 1\n  let p = ref n\n  return p\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick -> slice int = arr 2 int", b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 3 int", b"fn pick w @Wrap -> view int = w.xs",
+                  b"fn main w @Wrap = { let _ = @pick w }")
+    compare_order(b"fn pick x view int -> view int = {\n  var a = arr 2 int\n  if true then x else a[0..1]\n}",
+                  b"fn main = {\n  var a = arr 3 int\n  let _ = @pick a\n}")
     node = b"type Node = rec next opt link int"
     compare_order(node, b"type Doc = rec child obj @Node", b"persist doc @Doc",
                   b"fn main xs arr 3 @Node = { newobj @doc.child xs[0] }")
