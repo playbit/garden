@@ -630,6 +630,7 @@ fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
 -- A print offset by the node count follows its arguments.
+-- A write through a reference leaves its address unchanged.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, printers slice int -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
@@ -725,7 +726,9 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          if compiler.fold.declaration tree place < 0 && (instance.outer t inferred[int n.b]).kind != types.Never then {
+          let rhs = (instance.outer t inferred[int n.b]).kind
+          let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
+          if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int n.token]
             if source == 0 || int source >= writes.len then return "unsupported local assignment"
             depth = instance.save stack depth (0 - int source)
@@ -1002,7 +1005,8 @@ fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table
     choices[index].arm = prev.next
   }
   let index = copy open - 1
-  let ty = if inline_value (instance.outer t result) then layout.FIRST else representation t result
+  let item = instance.outer t result
+  let ty = if inline_value item then layout.FIRST else if item.kind == types.Ref then PTR else representation t result
   let why = next_arm f s tree t choices[index] ty
   tree.nodes[int choices[index].arm].b, why
 }
@@ -1282,7 +1286,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let n = types.operand tree step.node
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
-    let ty = representation t inferred[int step.node]
+    let branch_value = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match
+    let ty = if branch_value && named_ref imports tree t (instance.outer t inferred[int step.node]) then PTR else representation t inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }

@@ -313,6 +313,11 @@ def main():
                              "fn get a ref Box -> int = read (copy a) (change a)\n"
                              "fn main = { var a = Box { 7 }; assert read a (change a) == 10; "
                              "let b = ref a; b.n = 4; assert get b == 7 && a.n == 10 }"),
+        ("reference_choice", "type Box = rec n int\n"
+                             "fn set x ref Box = { x.n = 10 }\n"
+                             "fn main = { var a = Box { 1 }; var b = Box { 2 }; "
+                             "set (if a.n == 1 then ref b else ref a); "
+                             "set (match b.n { 10 => ref a; _ => ref b }); assert a.n == 10 }"),
         ("enum_reference", "type Event = enum Move x int | Skip\n"
                            "fn take e ref Event -> int = match e { Move n => { e = Skip; n }; Skip => 0 }\n"
                            "fn main = { var e = Move { 42 }; assert take e == 42 && take e == 0 }"),
