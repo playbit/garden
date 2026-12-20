@@ -755,6 +755,12 @@ static bool part(struct writer* w, uint32_t field, uint32_t* id, uint64_t* offse
     return true;
 }
 
+static bool tuple_payload(const struct checker* ck, uint32_t t) {
+    while (ck->types[t].kind == TY_OPT)
+        t = ck->types[t].a;
+    return ck->types[t].kind == TY_TUPLE;
+}
+
 /* A tuple header stores sized results by pointer, including under an
  * option. tinfo's tuple shape describes escape, not a byte layout. */
 static bool tuple_layout(
@@ -764,10 +770,7 @@ static bool tuple_layout(
     struct checker*     ck = w->ck;
     const struct type*  ty = &ck->types[t];
     const struct tinfo* info = tinfo_get(w->st, t, 0);
-    uint32_t            payload = t;
-    while (ck->types[payload].kind == TY_OPT)
-        payload = ck->types[payload].a;
-    if (ck->types[payload].kind != TY_TUPLE) {
+    if (!tuple_payload(ck, t)) {
         if (info->shape == SH_FIXED) {
             *size = info->size;
             *alignment = info->align;
@@ -834,10 +837,7 @@ static bool layout(struct writer* w) {
         }
         /* Even a tuple with no data stacks needs its real byte layout
          * under every option tag. tuple_parts counts only the stacks. */
-        uint32_t payload = t;
-        while (ck->types[payload].kind == TY_OPT)
-            payload = ck->types[payload].a;
-        if (ck->types[payload].kind == TY_TUPLE) {
+        if (tuple_payload(ck, t)) {
             uint64_t size;
             uint32_t align;
             if (info->tuple_parts)
@@ -911,8 +911,11 @@ static bool layout(struct writer* w) {
                         && ty->kind != TY_VIEW)))
                 return false;
             uint32_t align = elem->align ? elem->align : 8;
-            if (ty->kind == TY_REF && elem->tuple_parts)
-                align = 8;
+            if (ty->kind == TY_REF && tuple_payload(ck, ty->a)) {
+                uint64_t size;
+                if (!tuple_layout(w, ty->a, 0, false, &size, &align))
+                    return false;
+            }
             if (!put(w, align, PART, wire_type(w, ty->a), 1, ty->b))
                 return false;
         }
