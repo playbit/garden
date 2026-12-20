@@ -1804,6 +1804,10 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main = {\n  var v = Some ({ @Node { next = None }, 1 })\n"
+                  b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
+                  b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
     for choice in (b"if true then try held else try held", b"select { default => try held }"):
         compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
                       b"  let held = Some ({ ref n, @Node { next = None } })\n"
@@ -4249,6 +4253,15 @@ fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
                 ("nested_sibling", """type Node = rec next opt link int
 fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
+                ("copy_fresh_reference", """type Node = rec next opt link int
+type Box = rec item opt ref Node
+fn main = {
+  var n = Node { next = None }
+  var box = Box { Some (ref n) }
+  let held = Some ({ copy (ref box.item), Node { next = None } })
+  let _, x = select { default => try held }
+  let _ = encode x
+}"""),
                 ("copy_diverge", 'fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else panic "a")) }'),
                 ("copy_none_block", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else { None }; if let p = r then { let _ = encode (copy p) } }"),
                 ("copy_match", "fn main x arr opt link int = { var y = x; let r = if true then ref y else (match 0 { 0 => ref y; _ => ref y }); let _ = encode (copy r) }"),

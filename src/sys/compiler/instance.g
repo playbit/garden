@@ -1847,7 +1847,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | ByAddress#5
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | ByAddress#5 | HeldLinks#6
 
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
@@ -1859,16 +1859,17 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 -- A pinned tuple can carry its pin through a reference
 -- even when none of the results stores a link inline.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
+  let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
     types.Object => return part == Objects
-    types.Link => return part == DirectLinks || part == AnyLinks
+    types.Link => return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
   var header = outer t root
   while header.kind == types.Optional { header = outer t header.a }
-  let indirect = part == AnyLinks && header.kind == types.Tuple
+  let indirect = part == HeldLinks && header.kind == types.Tuple
   let sized_part = part == VariableSize || part == ByAddress
   var work = buffer u32
   var seen = arr 1024 u64
@@ -1896,13 +1897,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
         }
       }
       types.Object => { if part == Objects then return true }
-      types.Link => { if part == DirectLinks || part == AnyLinks then return true }
+      types.Link => { if links then return true }
       types.Ref | types.View => { if indirect then return true }
       types.Array | types.Buffer | types.Packed => { if sized_part then return true }
       types.Slice => { if sized_part && depth != 0 then return true }
       _ => { }
     }
-    if depth == 64 && part != DirectLinks && part != AnyLinks && part != ByAddress then continue
+    if depth == 64 && !links && part != ByAddress then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
@@ -1947,7 +1948,7 @@ fn referent t ref types.Table, ty u32 -> u32 = {
 fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> bool = {
   if origin == Whole then return false
   if origin == BoundValue then return contains t tree ty DirectLinks
-  contains t tree (referent t ty) AnyLinks
+  contains t tree (referent t ty) HeldLinks
 }
 
 -- A reference field points into storage. Reading the field
@@ -2719,6 +2720,8 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
 }
 
+-- Copying a stored address preserves its existing pin. It does
+-- not copy the referent. A pinned whole pins each result on use.
 fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32, op lex.Kind, value u32, access Access -> u32, Access = {
   let operand = outer t value
   let temporary = Access { }
@@ -2749,7 +2752,14 @@ fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32,
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
-  if operand.kind == types.Ref then return operand.a, Access { origin = (if access.root != 0 && access.root & PARTIAL == 0 then BoundValue else Component) }
+  if operand.kind == types.Ref then {
+    let whole = access.root != 0 && access.root & PARTIAL == 0
+    let links = if whole then DirectLinks else AnyLinks
+    if t.recording_body && (pinned t tree value access.origin || contains t tree operand.a links) then {
+      return operand.a, Access { origin = Component, pins = 0xffffffff }
+    }
+    return operand.a, temporary
+  }
   if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { origin = Component }
   types.reject t 8 "copy needs a reference, view or slice"
   return 0, temporary
