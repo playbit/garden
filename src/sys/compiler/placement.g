@@ -661,6 +661,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
       instance.ExplicitCopy => {
         layout t tree fields values id

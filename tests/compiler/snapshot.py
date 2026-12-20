@@ -1810,6 +1810,60 @@ def bad_bindings(peer):
     compare_order(b"type Inner = rec y " + layers + b"opt link int",
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
+    compare_order(b"fn pick -> ref int = {\n  var n = 1\n  let p = ref n\n  return p\n}",
+                  b"fn main = { let _ = @pick () }")
+    for body in (b"var b = buffer 3 int\n  push b 1",
+                 b"var n = 1\n  let o = Some (ref n)\n  match o {\n    Some y => y\n    None => panic \"a\"\n  }",
+                 b"let y = {\n    var a = 1\n    ref a\n  }\n  y"):
+        compare_order(b"fn pick -> ref int = {\n  " + body + b"\n}",
+                      b"fn main = { let _ = @pick () }")
+    for body in (b"let _, r = { 0, ref n }\n  r", b"let r, _ = { Some (ref n), 0 }\n  try r"):
+        compare_order(b"fn pick -> ref int = {\n  var n = 1\n  " + body + b"\n}",
+                      b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref int -> ref int = {\n  var n = 1\n  let r, _ = { x, ref n }\n  r\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick -> ref int = {\n  let r, _ = {\n    var n = 1\n    ref n, 0\n  }\n  r\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn main = { let _, _ = { (arr 3 int)[0..1], 0 } }")
+    compare_order(b"type Box = rec p ref int",
+                  b"fn pick x ref int -> ref int = {\n  var n = 1\n  let r, _ = { x, @Box { p = ref n } }\n  r\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick x ref int -> ref int = {\n  let y = Some (Some x)\n  try try y\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick -> opt opt ref int = {\n  var n = 1\n  Some (Some (ref n))\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"type Box = rec p opt slice int",
+                  b"fn pick -> slice int = {\n  var n = arr 2 int\n  try @Box { p = Some n[0..1] }.p\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"type Box = rec p opt opt ref int",
+                  b"fn pick -> ref int = {\n  var n = 1\n  try try @Box { p = Some (Some (ref n)) }.p\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref int -> ref int = {\n  var y = x\n  var a = 1\n  y = ref a\n  y\n}",
+                  b"fn main = {\n  var n = 2\n  let _ = @pick n\n}")
+    compare_order(b"fn make -> arr 2 int = arr 2 int", b"fn pick -> view int = (@make ())[0..1]",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick -> view int = {\n  var a = arr 3 int\n  let r = ref a\n  copy r\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = if true then x.xs else x.xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
+    compare_order(b"type Inner = rec value ref int", b"type Outer = rec inner @Inner",
+                  b"fn pick -> ref int = {\n  var n = 1\n  @Outer { inner = @Inner { value = ref n } }.inner.value\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref buffer int -> view int = copy x",
+                  b"fn main = {\n  var z = buffer int\n  let _ = @pick z\n}")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = (if true then copy x else copy x).xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
+    compare_order(b"fn pick x ref int, z ref int -> ref int = {\n  var y = x\n  y = z\n  y\n}",
+                  b"fn main = {\n  var a = 1\n  var b = 2\n  let _ = @pick a b\n}")
+    compare_order(b"fn pick -> ref int = {\n  let y = {\n    var b = buffer 3 int\n    push b 1\n  }\n  y\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = (try { Some (copy x) }).xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
+    compare_order(b"fn pick -> slice int = arr 2 int", b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 3 int", b"fn pick w @Wrap -> view int = w.xs",
+                  b"fn main w @Wrap = { let _ = @pick w }")
+    compare_order(b"fn pick x view int -> view int = {\n  var a = arr 2 int\n  if true then x else a[0..1]\n}",
+                  b"fn main = {\n  var a = arr 3 int\n  let _ = @pick a\n}")
     node = b"type Node = rec next opt link int"
     compare_order(node, b"type Doc = rec child obj @Node", b"persist doc @Doc",
                   b"fn main xs arr 3 @Node = { newobj @doc.child xs[0] }")
@@ -4460,6 +4514,25 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("optional_rebind", """fn pick x ref int, y ref int -> ref int = {
+  var r = Some (Some x)
+  r = Some (Some y)
+  let _ = r
+  x
+}
+fn main = { var n = 1; var m = 2; let _ = pick n m }"""),
+                ("caller_tuple", """fn pick x ref int -> ref int = { let y = 0; let r, _ = { x, y }; r }
+fn main = { var n = 1; let _ = pick n }"""),
+                ("caller_optional", """type Box = rec p opt opt ref int
+fn pick x ref int -> ref int = try try (Box { p = Some (Some x) }).p
+fn main = { var n = 1; let _ = pick n }"""),
+                ("caller_variant", """type Wrap = enum Full y ref int | No
+fn pick x ref int -> ref int = match (if true then Full { x } else No) { Full y => y; No => panic "no" }
+fn main = { var n = 1; let _ = pick n }"""),
+                ("caller_storage", """type Text = rec text str
+type TextRef = rec target ref Text
+fn borrowtext t ref Text -> str = (TextRef { target = t }).target.text
+fn main = { var t = Text { text = "a" }; let _ = borrowtext t }"""),
                 ("fresh_initializer", """type Node = rec next opt link int
 type Doc = rec child obj Node
 persist doc Doc
