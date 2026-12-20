@@ -3365,12 +3365,14 @@ def bad_bindings(peer):
                  b"type Row = enum Full v ref int | Empty\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @relay a\n  let _ = v\n}",
                  b"fn relay p ref buffer int = @clear p\n", dependency=b"fn clear x ref buffer int = { trim x }\n")
-    compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @clear a\n  let _ = v\n}",
-                 b"fn clear x ref buffer int = { trim (ref x) }\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @clear (ref ref a)\n  let _ = v\n}",
+                 b"fn clear x ref buffer int = { trim (ref ref x) }\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  for x in a[0..0] {\n    @clear a\n    let _ = x\n  }\n}",
                  b"fn clear x ref buffer int = { trim x }\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  let p = ref a\n  @clear (ref p)\n  let _ = v\n}",
                  b"fn clear x ref buffer int = { trim x }\n")
+    compare_site(b"fn main = {\n  var a = buffer 4 int\n  for x in ref a {\n    @clear a\n    let _ = x\n  }\n}",
+                 b"fn clear x ref buffer 4 int = { trim x }\n")
     compare_site(b"fn main = {\n  var a = buffer 4 int\n  @clear a[0..0] a\n}",
                  b"fn clear v view int, x ref buffer 4 int = {\n  trim x\n  let _ = v\n}\n")
     compare_site(b"fn main = {\n  var a = buffer int\n  @reset a\n}",

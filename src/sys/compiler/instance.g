@@ -3880,7 +3880,9 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
 -- has only the root of its operand.
 fn receiver tree ref types.Source, arg parse.Node, access Access -> u16 = {
   var name = arg
-  if arg.kind == parse.Prefix && tree.input.tokens[int arg.token].kind == lex.Ref then name = tree.nodes[int arg.a]
+  while name.kind == parse.Prefix && tree.input.tokens[int name.token].kind == lex.Ref {
+    name = tree.nodes[int name.a]
+  }
   if name.kind != parse.Name || tree.refs[int name.token] <= 0x80000000 then return 0
   (if access.storage != 0 then access.storage else access.root) & PARTIAL - 1
 }
@@ -3903,12 +3905,17 @@ fn active_loans t ref types.Table, locals view Local -> u32 = {
 -- The receiver itself is exempt. Other live references and
 -- earlier operands stay live through the call. Check only
 -- after the callee's parameter effects are known.
+-- A projection into an aggregate does not shrink the
+-- entire owner. Only follow aliases of the sequence itself.
 fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument byte, held u32, own u32 = {
   if !t.recording_body || slot == 0 || slot > locals.len then return
   var root = slot
   if (outer t locals[slot - 1].ty).kind == types.Ref then {
     root = int (locals[slot - 1].target & PARTIAL - 1)
     if root == 0 || root > slot then return
+    let owner_type = through t locals[root - 1].ty
+    let sequence = through t locals[slot - 1].ty
+    if owner_type.kind != sequence.kind || owner_type.a != sequence.a then return
   }
   let target = locals[root - 1]
   let param = (outer t target.ty).kind == types.Ref
@@ -4042,7 +4049,8 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   let _ = reserve_value t ty t.uses.len
   locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
   let kind = (outer t value).kind
-  if t.recording_body && (kind == types.Slice || kind == types.View) then frame.held = loan t { source = stored_loan t value access, live = frame.held }
+  let bounded_ref = kind == types.Ref && (through t value).kind == types.Bound
+  if t.recording_body && (kind == types.Slice || kind == types.View || bounded_ref) then frame.held = loan t { source = stored_loan t value access, live = frame.held }
   if kind != types.Receive then {
     if borrows t ty then locals[count].loan = stored_loan t value access
     locals[count].origin = if copied_part t tree ty then Component else origin
