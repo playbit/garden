@@ -1741,9 +1741,18 @@ def bad_bindings(peer):
     compare_order(b"fn take x T, cb (fn arr T) = cb (loop { })", b"fn main x arr int = @take x { }")
     compare_order(b"fn take cb (fn arr arr int) = cb (loop { })", b"fn main = @take { }")
     compare_order(b"fn ignore x T, cb (fn (fn arr arr T)) = { }", b"fn main = @ignore 1 { it (loop { }) }")
+    compare_order(b"fn ignore x T, cb (fn (fn opt T), opt T) = { }", b'fn main = @ignore "x" { f v => f v }')
+    compare_order(b"fn ignore x T, cb (fn (fn -> slice T)) = { }", b'fn main = @ignore "x" { let _ = (it ()).len }')
     pair = b"fn ignore x T, cb (fn wchan slice T, slice T) = { }"
     compare_order(pair, b'fn main = @ignore "x" { tx v => try send tx v }')
     compare_order(pair, b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
+    compare_order(b"persist doc opt link arr arr int", pair, b'fn main = @ignore "x" { tx v =>\n  select {\n    default => { let _ = @doc }\n    send tx v _ => { }\n  }\n}')
+    compare_order(b"fn take x T -> slice T = { loop { } }", b'fn main = { let _ = (@take "x").len }')
+    compare_order(b"fn take x T, cb (fn -> slice T) = { let _ = (cb ()).len }", b'fn main = @take "x" { loop { } }')
+    compare_order(b"fn ignore x T, cb (fn wchan opt T) = { }", b'fn main = @ignore "x" { try send it (loop { }) }')
+    compare_order(b"fn ignore x T, cb (fn wchan opt T, T) = { }", b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
+    compare_order(b"persist bad opt link obj str", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" {\n  match if @bad then it else it {\n    None => { }\n    _ => { }\n  }\n}')
     sender = b"fn ignore x T, cb (fn wchan arr T) = { }"
     compare_order(sender, b"fn main x arr int = @ignore x { try send it (loop { }) }")
     compare_order(sender, b"fn main x arr int = @ignore x { select { send it (loop { }) _ => { } } }")
@@ -2089,6 +2098,16 @@ def bad_bindings(peer):
         root = group(member(b"main", main, (name, digest(binding))))
         packet = lex.unit(root, main, binding, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
+    # A mailbox post moves its message just like a channel send.
+    device = b"\x01fn post output wchan T, message T -> bool\n"
+    binding = group(member(b"std.mailbox.post", device))
+    helper = b"\x01fn ignore x T, cb (fn wchan slice T, slice T) = { }\n"
+    target = group(member(b"ignore", helper))
+    main = b'\x01fn main = @ignore "x" { tx v => let _ = @std.mailbox.post tx v }\n'
+    root = group(member(b"main", main, (b"ignore", digest(target)), (b"std.mailbox.post", digest(binding))))
+    packet = lex.unit(root, main, target, helper, binding, device)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "E025 main:1")
 
     gift = b"\x01fn gift -> cap Any = loop { }\n"
     grant = group(member(b"gift", gift))
@@ -4092,8 +4111,12 @@ fn main = ignore "x" { }"""),
 fn main = ignore "x" { { it } }"""),
                 ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { let _ = it.len }"""),
+                ("borrow_block_pattern", """fn ignore x T, cb (fn (fn slice T), slice T) = { }
+fn main = ignore "x" { f v => f v }"""),
                 ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
 fn main x arr int = ignore x { it (loop { }) }"""),
+                ("select_never_optional", """fn ignore x T, cb (fn wchan opt T) = { }
+fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
                 ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
 fn main x arr int = ignore x { try send it (loop { }) }"""),
                 ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }

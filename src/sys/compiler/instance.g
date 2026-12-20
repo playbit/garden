@@ -1429,6 +1429,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
       frame.device = true
+      frame.send = lex.same name "std.mailbox.post"
       frame.atomic = belongs name "std.atomic."
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
@@ -2162,13 +2163,13 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
 
 -- A place is taken only by an arm that binds a handle. Other
 -- subjects need a layout up front to decide whether to move.
-fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32 -> u32 = {
+fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32, first u32 -> u32 = {
   var source = tree.nodes[int node]
   while source.kind == parse.Prefix && tree.input.tokens[int source.token].kind == lex.Try {
     source = tree.nodes[int source.a]
   }
   if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
-    let _ = reserve_value t value t.uses.len
+    let _ = reserve_value t value (int first)
   }
   var ty = if (outer t value).kind == types.Ref then (outer t value).a else value
   if (outer t ty).kind == types.Packed then ty = (outer t ty).a
@@ -2390,6 +2391,12 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
   var arm = tree.nodes[int frame.arg]
   let previous = frame.subject
   if previous != 0 && previous != arm.c then {
+    if previous == arm.b then {
+      let _ = reserve_value t value t.uses.len
+      if t.items[int value].kind != types.Never && frame.expected != value then {
+        let _ = reserve_value t frame.expected t.uses.len
+      }
+    }
     value_first t frame.use_start frame.use_split
     frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
   }
@@ -2434,10 +2441,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         }
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
-      } else {
-        if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
-        let _ = reserve_value t value t.uses.len
-      }
+      } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
       let _ = reserve_value t binding t.uses.len
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
@@ -2549,7 +2553,10 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].unused = 0
   frame.local_call = true
-  if scope[index].binding == BlockParam then frame.fields = u32 scope[index].block else frame.call.vertex = u32 scope[index].block
+  if scope[index].binding == BlockParam then {
+    frame.fields = unnamed t (u32 scope[index].block)
+    frame.subject = t.items[int frame.fields].a
+  } else frame.call.vertex = u32 scope[index].block
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -2574,7 +2581,18 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let next = join_use t value (int frame.call.first_use - 1)
       frame.call.first_use = u32 (next + 1)
     }
-    if frame.send && item.b == 0 then { let _ = reserve_value t value t.uses.len }
+    if frame.local_call && frame.subject != 0 then {
+      let formal = t.items[int frame.subject]
+      if !reference t formal.a then { let _ = reserve_value t value t.uses.len }
+      frame.subject = formal.b
+    }
+    if frame.send && item.b == 0 then {
+      let _ = reserve_value t value t.uses.len
+      let message = frame.call.bindings[0]
+      if message != value && (outer t message).kind == types.Optional then {
+        let _ = reserve_value t message t.uses.len
+      }
+    }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
   }
   frame.param = item.b
@@ -2695,6 +2713,36 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
+-- A binding or assignment supplies the destination through a
+-- block's last expression, a branch or try. Other calls need
+-- their own result storage before the first operand is evaluated.
+fn call_sink t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool -> bool = {
+  var child = node
+  var depth = stack.len
+  while depth != 0 {
+    depth = depth - 1
+    let parent = tree.nodes[int stack[depth].node]
+    match parent.kind {
+      parse.Let => return tree.nodes[int parent.a].next == 0
+      parse.Assign => return parent.b == child && (outer t stack[depth].param).kind != types.Slice
+      parse.Block => if tree.nodes[int child].next != 0 then return false
+      parse.If | parse.IfLet | parse.Match => if child == parent.a then return false
+      parse.Select => if tree.nodes[int stack[depth].arg].c != child then return false
+      parse.Prefix => if tree.input.tokens[int parent.token].kind != lex.Try then return false
+      parse.Construct => return (outer t stack[depth].param).kind != types.Slice
+      parse.Call => {
+        let head = tree.nodes[int parent.a]
+        if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
+        let name = types.spelling tree head
+        return lex.same name "Some" || lex.same name "push" && child != parent.b
+      }
+      _ => return false
+    }
+    child = stack[depth].node
+  }
+  global_init
+}
+
 -- Inside a literal, its own callback parameter has no bound
 -- vertex. Its declared pattern determines argument storage.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
@@ -2722,8 +2770,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
-    let declared = if frame.fields == 0 then sig else unnamed t frame.fields
-    reserve_arguments t declared (int frame.use_start)
+    reserve_arguments t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       connect q t edges 0 0 frame.call.vertex
@@ -3421,7 +3468,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          frame.subject = match_subject t tree n.a value
+          frame.subject = match_subject t tree n.a value frame.use_start
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
@@ -3739,6 +3786,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             used = frame.mark
           }
           value = finish_call q t tree frame n start edges
+          if !start && t.recording_body && t.error.len == 0 && !call_sink t tree stack[0..depth] frame.node global_init then {
+            let _ = reserve_value t value (int frame.use_start)
+          }
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
             if belongs tree.input.source[d.name..d.end] "std.instance." then {
