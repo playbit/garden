@@ -5,6 +5,15 @@
 -- expect: E023 f:12 Link a link into pool is stored in _
 -- expect: E023 first:1 Link the result is a copy of Node, which holds links
 -- expect: E023 two:1 Link the result is a copy of Node, int, which holds links
+-- expect: E023 nested:1 Link the value is a copy of opt int, opt Node, int, which holds links
+-- expect: E023 nested:4 Link held is a copy of opt Node, int, which holds links
+-- expect: E023 nested:6 Link n.left is read from a copy
+-- expect: E023 nestedref:4 Link r.left is read from a copy
+-- expect: E023 nestedcopy:6 Link r.left is read from a copy
+-- expect: E023 nestedcopy:8 Link other.left is read from a copy
+-- expect: E023 savedref:5 Link r.left is read from a copy
+-- expect: E023 storedpair:3 Link r.left is read from a copy
+-- expect: E023 wrappedref:5 Link v.left is read from a copy
 -- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:2 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:4 Link pool[] is a copy of Node, which holds links
@@ -78,6 +87,49 @@ fn f = {
 type Pair = rec a Node, k int
 fn first pool view Node -> Node = pool[0]
 fn two pool view Node -> Node, int = { pool[0], 1; }
+fn nested y Node = {
+  let _ = encode (Some ({ 1, Some ({ y, 1 }) }))
+  let fresh, held = { Node { 0, None, None }, Some ({ y, 1 }) }
+  let _ = encode fresh
+  let _ = encode held
+  let n, _ = if y.key == 0 then try held else { Node { 1, None, None }, 1 }
+  let _ = n.left
+}
+fn nestedref pool view Node = {
+  var n = pool[0]
+  let _, held = { 0, Some ({ ref n, 1 }) }
+  let r, _ = try held
+  let _ = r.left
+}
+fn nestedcopy pool view Node = {
+  var n = pool[0]
+  var held = Some ({ ref n, 1 })
+  let q = ref held
+  let heldtwo = copy q
+  let r, _ = try heldtwo
+  let _ = r.left
+  let other, _ = try (copy q)
+  let _ = other.left
+}
+fn savedref pool view Node = {
+  var n = pool[0]
+  var saved = Some (ref n)
+  let p = ref saved
+  let r = try (copy p)
+  let _ = r.left
+}
+fn storedpair pool view Node = {
+  let held = Some ({ pool[0], ref pool[1] })
+  let _, r = try held
+  let _ = r.left
+}
+fn wrappedref pool view Node = {
+  var n = pool[0]
+  let held = Some ({ 1, Some (Some (ref n)) })
+  let _, r = try held
+  let v = try (try r)
+  let _ = v.left
+}
 fn mk -> Pair = Pair { Node { 1, None, None }, 2 }
 fn mkb -> buffer Node = buffer Node
 fn parts pool view Node, other ref buffer Node = {
