@@ -553,6 +553,16 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
   }
 }
 
+-- A named child is checked with its parent before applying
+-- the limit to the executable's own storage namespaces.
+fn storage_limit t ref types.Table = {
+  if t.error.len == 0 && t.excess_store != 0 then {
+    t.member = u32 t.excess_store - 1
+    t.statement = 0
+    types.reject t 4 "more than 31 bound storage namespaces"
+  }
+}
+
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
 -- Declarations are shared. A later call can select a different
@@ -672,7 +682,10 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
                 if lex.same name (parse.spelling s.input (int token)) then known = true
               }
               if !known then {
-                if storage.len == 31 then types.fail t "more than 31 bound storage namespaces" else push storage n.b
+                if storage.len < 31 then push storage n.b else if t.excess_store == 0 then {
+                  t.excess_store = u16 (index + 1)
+                  if !r.with_children then storage_limit t
+                }
               }
               continue
             }

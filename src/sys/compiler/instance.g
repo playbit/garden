@@ -4350,6 +4350,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   trim t.variables
   types.normalize t tree start
   types.validate t tree
+  fold.storage_limit t
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   var values = buffer placement.Value
   if t.error.len == 0 then placement.definitions t tree fields executable schemas values

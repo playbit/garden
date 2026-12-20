@@ -2162,15 +2162,15 @@ def bad_bindings(peer):
     doc = b"\x01persist k int\n"
     inner = group(member(b"a.lib.k", doc))
     outer = group(member(b"lib.k", doc))
-    child = b"\x01fn child = { }\n"
-    named = group(member(b"child", child))
     main = main[:-2] + b"  let _ = @a.lib.k\n  let _ = @lib.k\n  let _ = prog @child\n}\n"
-    extra = [(b"a.lib.k", digest(inner)), (b"lib.k", digest(outer)), (b"child", digest(named))]
-    root = group(member(b"a.main", main, *sorted(links + extra)))
-    pack = lex.unit(root, main, *objects, inner, outer, doc, child, named)
-    for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
-        test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0,
-                      "more than 31 bound storage namespaces")
+    for child, error in ((b"\x01fn child = { }\n", "E004 v31:0 "),
+                         (b"\x01fn child = { assert 42 }\n", "E008 child:1 ")):
+        named = group(member(b"child", child))
+        extra = [(b"a.lib.k", digest(inner)), (b"lib.k", digest(outer)), (b"child", digest(named))]
+        root = group(member(b"a.main", main, *sorted(links + extra)))
+        pack = lex.unit(root, main, *objects, inner, outer, doc, child, named)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0, error)
 
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
