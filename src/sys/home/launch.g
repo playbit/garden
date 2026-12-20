@@ -152,8 +152,8 @@ fn compare = {
   let y = frame.BAR + 24
   var paired = false
   for i in 0..files.VIEWS {
-    if windows[i].scene == 0 || windows[i].branch.len > 0 || !std.ap.equal windows[i].hash base then continue
     let original = frame.APP - i
+    if original == trial || windows[i].scene == 0 || !std.ap.equal windows[i].hash base then continue
     if frame.index original < 0 then continue
     frame.bring original
     let other = ref frame.stack[frame.count - 1]

@@ -265,6 +265,33 @@ fn main = {
   filenames "i⌚" 2 1200
   pixels ()
   defaults ()
+  nestedtrial ()
+}
+
+-- A trial's running revision can itself be customized. Even an
+-- unchanged copy must compare against the other window, never itself.
+fn nestedtrial = {
+  use sys.home.launch sys.home sys.home.frame std.ui
+  ui.winw = 1280
+  ui.winh = 800
+  frame.count = 0
+  launch.base = sha256 "South Pier"
+  launch.windows[1].scene = 2
+  launch.windows[1].hash = launch.base
+  launch.windows[1].branch = home.look.words "private-south"
+  launch.windows[0].scene = 3
+  launch.windows[0].branch = home.look.words "private-harbor"
+  frame.bring (frame.APP - 1)
+  frame.bring frame.APP
+  for i in 0..2 {
+    launch.windows[0].hash = if i == 0 then sha256 "Harbor" else launch.base
+    launch.arrange = frame.APP
+    launch.compare ()
+    let a = frame.stack[0].area
+    let b = frame.stack[1].area
+    assert frame.front () == frame.APP && a.y + a.h < b.y
+  }
+  print "home_panel: a trial and its private base are both visible\n"
 }
 
 -- An upgrade can make the launcher and the pin identical while the
