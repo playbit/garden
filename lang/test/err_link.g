@@ -43,6 +43,7 @@
 -- expect: E023 armref:3 Link x.left is read from a copy
 -- expect: E023 copies:2 Link y[].left is read from a copy
 -- expect: E023 copyjoin:3 Link y.nodes[].left is read from a copy
+-- expect: E023 copychoice:5 Link p is a copy of arr opt link int, which holds links
 -- expect: E023 g:3 Link a link into gns in the value built aside for gns[], which its copy would break
 -- expect: E023 g:8 Link a link into other is stored in gns[]
 -- A link target must be in the same array or pool as the link (lang.md
@@ -221,6 +222,13 @@ fn copyjoin c bool, w ref Outer -> int = {
   var t = Holder { 1, buffer Node }
   let y = copy (if c then ref t else ref w.t)
   if let l = y.nodes[0].left then l.key else 0
+}
+fn copychoice c bool, d bool, xs arr opt link int = {
+  var y = xs
+  var z = xs
+  var h = if c then Some (ref y) else Some (ref z)
+  let p = if d then ref y else try (copy ref h)
+  let _ = encode (copy p)
 }
 type Hn = rec key int, nx opt link Hn, name str, m opt cap Memory
 global gns buffer Hn

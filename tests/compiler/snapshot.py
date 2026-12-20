@@ -1609,8 +1609,15 @@ def bad_bindings(peer):
                   b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
                   b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
     generic = (b"type Flag T = enum#byte Off#0 | On#1", b"type Bit = packed @Flag int")
-    compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
-                  b"fn take y T, x opt @Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for tag in (b"opt ", b"opt opt "):
+        compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
+                      b"fn take y T, x " + tag + b"@Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for first in (b"true", b"1"):
+        compare_order(b"type Flag T = enum Off | On n T", b"fn take y T, x opt packed @Flag T = { }",
+                      b"fn main p opt @Flag int = @take " + first + b" p")
+    for target, source in ((b"opt opt T", b"opt int"), (b"opt view T", b"opt arr int"),
+                           (b"opt slice T", b"opt arr int"), (b"opt opt link T", b"opt opt ref int")):
+        compare_order(b"fn take y T, x " + target + b" = { }", b"fn main x " + source + b" = @take true x")
     for tag in (b"opt ", b"opt opt "):
         compare_order(*generic, b"type Bits = packed @Bit",
                       b"fn take x " + tag + b"@Flag T = { }", b"fn main x " + tag + b"@Bits = @take x")
@@ -1821,7 +1828,11 @@ def bad_bindings(peer):
                   b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
                   b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
+    for other in (b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
+        compare_order(b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, "
+                      + other + b" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
     box = b"type Box T = rec item T"
+    compare_order(box, b'fn main x arr opt link int = {\n  var y = x\n  let q = @Box { item = ref y }\n  let r, _ = { ref y, q }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
     compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let c = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let b = c\n  let x, _ = try b.item\n  let _ = encode x\n}')
     compare_order(node, box, b'fn main xs arr @Node = {\n  let b = @Box { item = Some ({ xs, 1 }) }\n  let x, _ = try b.item\n  let _ = encode x\n}')
     compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let b = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let x, _ = { try b.item }\n  let _ = encode x\n}')
@@ -4301,7 +4312,7 @@ fn main = {
   let r, _ = { ref y, 1 }
   let p = if true then ref y else r
   let _ = encode (copy p)
-  let _, s = { 1, ref y }
+  let _, s = { "a", ref y }
   let q = if true then ref y else s
   let _ = encode (copy q)
 }"""),
