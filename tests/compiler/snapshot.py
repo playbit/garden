@@ -3326,6 +3326,11 @@ def bad_bindings(peer):
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         compare_site(b"fn main" + main, b"fn take " + signature + b"\n", reason)
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> ref int = {\n  var n = 1\n  let p = Some (Some (ref n))\n  assert p\n  assert p\n  p\n}\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> opt opt ref int = {\n  var n = 1\n  @relay n\n}\n",
+                 dependency=b"fn relay x opt opt ref int -> opt opt ref int = x\n")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -5388,13 +5393,14 @@ fn main xs arr 3 byte = relay xs"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
 fn relay p opt opt ref int -> opt opt ref int = p
+fn forward p opt opt ref int -> opt opt ref int = relay p
 fn pair p opt opt ref int -> opt opt ref int, int = p, 1
 fn replace p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
 fn main = {
   var y = 1
   take y
   edit y
-  let p, _ = pair (relay y)
+  let p, _ = pair (forward y)
   edit p
   var m = try memcreate 4096
   replace m

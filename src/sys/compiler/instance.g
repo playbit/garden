@@ -3016,6 +3016,8 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- A synchronous call can pin this parameter in place.
 -- The first such part copied to a cell fails at transfer,
 -- after evaluating every argument.
+-- Until result masks are available, a returned tagged loan
+-- can come from any borrowing parameter.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -3033,6 +3035,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
+    if access.expires && borrows t (subst t frame.call item.a) then frame.access.borrowed_local = true
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
       frame.call.first_use = u32 (next + 1)
@@ -3396,6 +3399,12 @@ fn function_result t ref types.Table, value u32, target u32, access Access = {
   if kind == types.Ref || kind == types.View || reference t target then push t.uses Use { t.statement, u16 value, EscapingResult, false }
 }
 
+fn call_access t ref types.Table, value u32, local bool -> Access = {
+  if value == 0 || reference t value then return Access { }
+  if borrows t value then return Access { temporary = true, expires = local, borrowed_local = local }
+  Access { temporary = true, expires = (outer t value).kind != types.Tuple }
+}
+
 fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
   if frame.mark != 0 then {
     let target = ref stack[frame.mark - 1]
@@ -3692,7 +3701,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[at_slot].unused = 0
             access.place = true
             access.origin = locals[at_slot].origin
-            access.expires = if at_slot < inputs then !borrows t value else !reference t value || locals[at_slot].expires
+            access.expires = if at_slot < inputs then !borrows t value else !reference t locals[at_slot].ty || locals[at_slot].expires
             access.storage = u16 (at_slot + 1)
             if locals[at_slot].binding != Var || access.origin == Component then access.storage = access.storage | PARTIAL
             if locals[at_slot].binding != BlockParam then access.root = locals[at_slot].target
@@ -4494,11 +4503,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               selection q t tree calls n.a t.items[int ty].plain
             }
           }
-          access = Access { }
-          if value != 0 && !reference t value then {
-            access.expires = (outer t value).kind != types.Tuple
-            access.temporary = true
-          }
+          access = call_access t value frame.access.borrowed_local
         }
       }
       _ => types.fail t "invalid expression frame"
