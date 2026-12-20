@@ -1884,6 +1884,9 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 -- carries mappings, which keep a choice of its owner by address.
 -- A pinned tuple can carry its pin through a reference
 -- even when none of the results stores a link inline.
+-- Generic records and enums have no declared layout until
+-- specialized. A fixed array or option can still declare a
+-- link even when the type it reaches is a variable.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
@@ -1931,7 +1934,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       _ => { }
     }
     if depth == 64 && (part == Objects || part == Handles) then continue
-    if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
+    if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
       types.Tuple => if !sized_part && part != Roots then types.signature t work lex.MAX x.a
@@ -2354,13 +2357,18 @@ fn join_root prior u16, root u16 -> u16 = {
 -- its type. Select moves later operands before all the bodies.
 -- An if starts with its then value. Match and select accumulate
 -- possible roots without promising a whole referent.
+-- Whichever arm supplies the view type, convert the array
+-- arm to a borrow before joining their possible roots.
 fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
   if t.recording_body && pinned t tree value access.origin then frame.access.origin = Component
   frame.access.part = frame.access.part || access.part
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
-  let root = if t.items[int value].kind == types.Never then ABSENT else access.root
-  if prior == 0 then frame.access.root = ABSENT
+  var root = if t.items[int value].kind == types.Never then ABSENT else access.root
+  if prior == 0 then frame.access.root = ABSENT else if t.items[int prior].kind != types.Never && t.items[int value].kind != types.Never then {
+    if reference t prior && !reference t value then root = access.storage | PARTIAL
+    if !reference t prior && reference t value then frame.access.root = frame.access.storage | PARTIAL
+  }
   frame.access.root = join_root frame.access.root root
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.access.storage = access.storage
@@ -2839,7 +2847,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
   if op == lex.Try then {
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
-    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
+    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, storage = access.storage, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
@@ -2923,7 +2931,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
     }
     if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
-      let part = access.part && !reference t item.a && contains t tree value AnyLinks && (t.items[int item.a].variable || !contains t tree item.a DirectLinks)
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks && !contains t tree item.a DirectLinks
       if part || pinned t tree value access.origin then copy_use t value item.a access
     }
     if frame.serialize && item.b == 0 then copy_use t value 0 access
