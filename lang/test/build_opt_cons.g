@@ -37,7 +37,27 @@ fn replace p opt opt ref cap Memory = {
   p = try memcreate 4096
 }
 
+-- A missing option contributes no second root to the result.
+fn choose first bool, a opt view int, b opt view int -> opt view int = {
+  if first then return a
+  b
+}
+
+fn relay first bool, x opt view int, unused opt view int -> opt view int = {
+  if first then return choose true x None
+  choose false None x
+}
+
+fn forward first bool, x view int -> opt view int = {
+  var local = arr 2 int
+  relay first x local
+}
+
 fn main = {
+  var values = arr 2 int
+  values[0] = 42
+  assert (try forward true values)[0] == 42
+  assert (try forward false values)[0] == 42
   var memory = try memcreate 4096
   replace memory
   let v = try map memory

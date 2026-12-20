@@ -3365,6 +3365,10 @@ def bad_bindings(peer):
                   b"fn relay x str, y str -> str = @choose x (@literal ())",
                   b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
                   b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    for args in (b"a None", b"None a"):
+        compare_order(b"fn choose a opt view int, b opt view int -> opt view int = {\n  if true then return a\n  b\n}",
+                      b"fn take -> opt view int = {\n  var a = arr 2 int\n  @choose " + args + b"\n}",
+                      b"fn main = { let _ = @take () }")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -5424,6 +5428,10 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_one", """fn choose a opt view int, b opt view int -> opt view int = { if true then return a; b }
+fn relay x opt view int, y opt view int -> opt view int = choose x None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
                 ("borrow_absent", """fn choose a opt view int, b opt view int -> opt view int = if true then a else b
 fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
 fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }

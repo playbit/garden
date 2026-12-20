@@ -2396,13 +2396,12 @@ static struct root call_root(
     for (uint32_t k = 0; k < nargs && k < 32; k++) {
         if ((gi->res_mask >> k) & 1) {
             struct root a = ref_root(st, &args[k]);
-            if (r.kind != R_NONE && !root_eq(r, a)) {
-                sources++;
-            }
             out->wide |= args[k].wide;
             out->far |= args[k].far;
             struct root kept = root_join(st, r, a);
             if (r.kind != R_NONE && a.kind != R_NONE && !root_eq(r, a)) {
+                /* None adds no source, in either argument order. */
+                sources++;
                 lost_note(st, out, root_eq(kept, a) ? r : a); /* as a join's (join_root) */
             }
             lost_note(st, out, args[k].lost);
