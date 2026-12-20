@@ -2014,6 +2014,8 @@ fn close_bindings t ref types.Table, locals slice Local, message str = {
   }
 }
 
+-- A tuple gets its backing stacks when the finished value
+-- is bound, after temporaries in its initializer are gone.
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, first int -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
@@ -2036,7 +2038,11 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   var cursor = first
   while name != 0 {
     let item = if list == 0 then value else t.items[int list].a
-    cursor = open_binding t item cursor
+    var payload = outer t item
+    while payload.kind == types.Optional { payload = outer t payload.a }
+    if payload.kind == types.Tuple then {
+      let _ = open_binding t item t.uses.len
+    } else cursor = open_binding t item cursor
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
     if scoped then {

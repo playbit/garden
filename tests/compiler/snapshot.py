@@ -3369,6 +3369,8 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n" + stacks * 64 + b"  if true then let _ = buffer int\n}")
     compare_site(b"fn main x opt buffer int = {\n" + stacks * 63 + b"  if let _ = x then { }\n}")
     compare_site(b"fn main x buffer int = {\n  let _, _ = { { x, x }, 0 }\n" + stacks * 62 + b"}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
+                 b"  let _, _ = {\n    let _ = buffer int\n    { x, 1 }, 0\n  }\n" + stacks + b"}")
     compare_site(b"fn main = {\n  let _ = @text\n" + stacks * 64 + b"}", b"persist text str\n")
     compare_site(b"fn main x buffer int = {\n  let _ = x.len\n  let _ = @y\n}",
                  b"global y int = @deep ()\n", dependency=b"fn deep -> int = {\n" + stacks * 64 + b"  1\n}\n")
