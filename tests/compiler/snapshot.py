@@ -1706,6 +1706,8 @@ def bad_bindings(peer):
     compare_order(b'fn main = { let _ = try decode arr 4294967295 byte "x" }')
     compare_order(b"fn take -> opt str = loop { }", b"fn main = { let _ = try @take () }")
     compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  let _ = try @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0)\n}')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try decode str "x" } }')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try (if true then decode str "x" else None) } }')
     for element in (b"arr int", b"int"):
         compare_order(b"type Row T = rec y wchan T, xs T",
                       b'fn main y wchan ' + element + b' = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, y = {\n    let _ = decode str "x"\n    y\n  } }\n}')

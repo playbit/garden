@@ -2765,7 +2765,8 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
-fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
+  var implied = value
   var child = node
   var depth = stack.len
   var wrapped = false
@@ -2791,8 +2792,13 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
+        implied = (outer t implied).a
       }
-      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+      parse.Construct => {
+        let field = outer t stack[depth].expected
+        let kind = if field.kind == types.Variable then (outer t implied).kind else field.kind
+        return wrapped || kind != types.Slice, Move
+      }
       parse.Call => {
         if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
         let head = tree.nodes[int parent.a]
@@ -2816,7 +2822,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
 
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
-  let sink, usage = destination t tree stack frame.node global_init result_type
+  let sink, usage = destination t tree stack frame.node value global_init result_type
   match tree.nodes[int frame.node].kind {
     parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
     parse.Block => if usage != Discard || !reference t value then {
@@ -3761,9 +3767,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.arg != 0 then {
           frame.use_split = u32 t.uses.len
           id = next_field t tree frame calls
-          let wanted = subst t frame.call frame.param
-          reading = (outer t wanted).kind == types.Slice
-          context = if t.items[int wanted].variable then u32 0 else wanted
+          frame.expected = subst t frame.call frame.param
+          reading = (outer t frame.expected).kind == types.Slice
+          context = if t.items[int frame.expected].variable then u32 0 else frame.expected
           depth = save stack depth frame
         } else {
           access = Access { }
