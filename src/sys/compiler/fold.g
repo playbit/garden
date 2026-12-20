@@ -555,11 +555,12 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 
 -- Without children the type checker reaches the overflowing
 -- declaration in the middle of a body. Preserve any earlier error.
-fn store_error t ref types.Table, member u32 = {
+fn store_error t ref types.Table, s ref types.Source, member u32 = {
   if t.error.len != 0 then return
   t.member = member
   t.statement = 0
-  types.reject t 4 "more than 31 bound storage namespaces"
+  let token = s.nodes[int s.definitions[int member].node].b
+  if (parse.spelling s.input (int token)).len > 64 then types.reject t 4 "a storage namespace longer than 64 bytes" else types.reject t 4 "more than 31 bound storage namespaces"
 }
 
 -- A call needs the signature before its arguments.
@@ -673,18 +674,25 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             require t s n.a depth
             if n.b == 0 then continue
             if n.kind == parse.Persist then {
+              if t.store_limit != 0 then continue
               let name = parse.spelling s.input (int n.b)
-              if name.len > 64 then types.fail t "a storage namespace longer than 64 bytes"
-              if d.roles & resolve.LIVE == 0 then continue
-              var known = false
-              for token in storage {
-                if lex.same name (parse.spelling s.input (int token)) then known = true
+              if name.len <= 64 then {
+                if d.roles & resolve.LIVE == 0 then continue
+                var known = false
+                for token in storage {
+                  if lex.same name (parse.spelling s.input (int token)) then known = true
+                }
+                if known then continue
+                if storage.len < 31 then {
+                  push storage n.b
+                  continue
+                }
+                if r.with_children then {
+                  t.excess_store = true
+                  continue
+                }
               }
-              if !known then {
-                if storage.len < 31 then push storage n.b else if r.with_children then t.excess_store = true else if defer_errors && !t.excess_store then {
-                  if t.store_limit == 0 then t.store_limit = u32 index + 1
-                } else store_error t (u32 index)
-              }
+              if defer_errors && !r.with_children && !t.excess_store then t.store_limit = u32 index + 1 else store_error t s (u32 index)
               continue
             }
           }

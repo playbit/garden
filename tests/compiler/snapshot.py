@@ -2166,6 +2166,12 @@ def bad_bindings(peer):
         for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             test.exchange(peer, struct.pack("<I", op) + data, 0, error)
 
+    overlong = b"persist extra int in " + b"a" * 65
+    reads = b"".join(b"  let _ = @" + key + b"\n" for key, _ in links)
+    compare_order(*(doc[1:-1] for doc in objects[1::2]), overlong,
+                  b"fn main = {\n" + reads + b"  let _ = @extra\n}")
+    compare_order(overlong, b"fn main = {\n  assert 42\n  let _ = @extra\n}")
+
     # The parent already needs 32 stores. Naming a separate child
     # cannot postpone that refusal until after the duplicate key.
     doc = b"\x01persist k int\n"
