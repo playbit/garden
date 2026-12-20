@@ -702,7 +702,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     types.fail t "expected a type"
     return
   }
-  if tree.definitions[owner].count != 0 then read_index t owner
+  read_index t owner
   if t.values[owner].state != fold.VISITED then fold.require t tree def 0
   var fields = body.a
   if body.kind == parse.Enumeration then {
@@ -3493,7 +3493,18 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
     s.definitions[i].reverse = 0
   }
   let decl = tree.nodes[int tree.definitions[root].node]
+  if !types.entry tree decl then {
+    types.fail t "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   let signature = types.declared t tree decl
+  types.normalize t tree 1
+  if t.error.len != 0 then return
+  let params = t.items[int t.items[int signature].plain].a
+  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
+    types.fail t "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   if t.items[int signature].variable then {
     types.fail t "generic entry"
     return
@@ -3513,8 +3524,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if member == q.functions[0].member then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
-      let ty = field_type t tree n 0
-      if d.roles & resolve.LIVE != 0 && !has_zero t tree ty false then types.fail t "persistent root has no zero value"
+      let _ = field_type t tree n 0
       continue
     }
     if n.kind == parse.Global then {
@@ -3980,6 +3990,13 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     }
     stack[depth - 1].cursor = item.cursor + 1
     let index = t.reads[item.cursor]
+    if index & fold.FIELD != 0 then {
+      trim t.error
+      t.code = 0
+      types.validate_node t tree (index - fold.FIELD)
+      if t.error.len != 0 then return
+      continue
+    }
     let data = tree.nodes[int tree.definitions[int index].node]
     let state = t.values[int index].mark
     if state != 0 then {
@@ -4037,7 +4054,13 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32 = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32 = {
+  var bodies = buffer Body
+  var graph = buffer Vertex
+  if t.error.len != 0 then {
+    constants q graph t tree b s sites calls pins bodies[0..0]
+    return
+  }
   let start = t.items.len
   q.clock = clock_type t tree b s
   var has_scrub = false
@@ -4073,8 +4096,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       rank = rank + 1
     }
   }
-  var bodies = buffer Body
-  var graph = buffer Vertex
   q.used = calls.len
   var order = buffer u16
   var head = 0
@@ -4152,8 +4173,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   types.normalize t tree start
+  types.validate t tree
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
+  if t.error.len == 0 then placement.definitions t tree fields executable
   if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
     select_live q s sites[0..sites.len]
     if has_scrub then {

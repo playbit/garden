@@ -39,7 +39,8 @@ type Table = rec
   pattern bool,
   objects bool,
   letters arr 26 u32,
-  pending u16,
+  pending ref buffer u32,
+  checked int,
   items buffer Type
 
 fn fail t ref Table, message str = {
@@ -219,7 +220,7 @@ fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  if counts && s.definitions[index].count != 0 then instance.read_index t index
+  if counts then instance.read_index t index
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -365,6 +366,11 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
           f.kind = if lex.same word "arr" then Fixed else Bound
           if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern then 0 else 1)
+          if t.error.len != 0 && t.code == 0 && s.nodes[int f.node].kind == parse.Fixed then {
+            t.member = u32 (member s.definitions n.token)
+            t.statement = 0
+            t.code = 10
+          }
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -439,85 +445,100 @@ fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
 
 -- Validate the declaration pattern even for omitted fields and
 -- variants never selected by a constructor.
-fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool = {
-  var id = head
-  while id != 0 && t.error.len == 0 {
-    let f = s.nodes[int id]
-    let name = spelling s f
-    let start = t.items.len
-    let ty = read t s f.a bindings
-    normalize t s start
-    if t.error.len != 0 then return
-    var owner = u32 0
-    let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
-    var other = head
-    while other != id {
-      let field = s.nodes[int other]
-      if lex.same (spelling s field) name then {
-        fail t "duplicate field name"
-        return
-      }
-      if f.b != 0 && lex.same (spelling s field) root then owner = other
-      other = field.next
-    }
-    if f.b != 0 then {
-      if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
-        fail t "in needs a view rooted in an earlier Memory field"
-        return
-      }
-      let handle = read t s s.nodes[int owner].a bindings
-      let cap_type = t.items[int t.items[int handle].plain]
-      if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
-        fail t "in needs a view rooted in an earlier Memory field"
-        return
-      }
-    }
-    id = f.next
+fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32 = {
+  let f = s.nodes[int id]
+  let name = spelling s f
+  let ty = read t s f.a bindings
+  if t.items[int ty].plain == 0 then normalize_range t s (int ty) (int ty + 1)
+  if t.error.len != 0 then return
+  var owner = u32 0
+  var duplicate = false
+  let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
+  var other = head
+  while other != id {
+    let field = s.nodes[int other]
+    if lex.same (spelling s field) name then duplicate = true
+    if f.b != 0 && lex.same (spelling s field) root then owner = other
+    other = field.next
   }
+  if f.b != 0 then {
+    if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
+      reject t 8 "in needs a view rooted in an earlier Memory field"
+      return
+    }
+    let handle = read t s s.nodes[int owner].a bindings
+    if t.items[int handle].plain == 0 then normalize_range t s (int handle) (int handle + 1)
+    let cap_type = t.items[int t.items[int handle].plain]
+    if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
+      reject t 8 "in needs a view rooted in an earlier Memory field"
+      return
+    }
+  }
+  if duplicate then reject t 6 "duplicate field name"
 }
 
-fn check_nominal t ref Table, s ref Source, decl parse.Node = {
-  let body = s.nodes[int decl.a]
-  let bindings = parameters t s decl
-  if body.kind == parse.Record then {
-    check_fields t s body.a bindings true
-    return
+fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
+  let tag_node = s.nodes[int id].b
+  var current = u64 0
+  if tag_node != 0 then {
+    let tag, _ = parse.unsigned (spelling s s.nodes[int tag_node]) 0xffffffffffffffff
+    current = tag
   }
   var v = body.a
-  var tags = arr 256 u64
   var variants = 0
-  while v != 0 && t.error.len == 0 {
+  var duplicate = false
+  while v != id {
+    variants = variants + 1
     if variants == 256 then {
-      fail t "more than 256 variants"
+      reject t 4 "more than 256 variants"
       return
     }
     if body.b != 0 then {
-      let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
-      if !valid then {
-        fail t "invalid enum tag"
-        return
-      }
-      for i in 0..variants {
-        if tags[i] == tag then {
-          fail t "duplicate enum tag"
-          return
-        }
-      }
-      tags[variants] = tag
+      let prior, _ = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+      if prior == current then duplicate = true
     }
-    variants = variants + 1
-    check_fields t s s.nodes[int v].a bindings false
     v = s.nodes[int v].next
   }
+  if duplicate then reject t 8 "duplicate enum tag"
 }
 
--- Reading a pattern can demand more declarations. Drain the first-use
--- list iteratively so recursive record types never recurse in the checker.
+-- A completed type has already checked its pattern at first use.
+fn validate_node t ref Table, s ref Source, id u32 = {
+  let node = s.nodes[int id]
+  let i = member s.definitions node.token
+  if t.values[i].mark == 2 then return
+  t.member = u32 i
+  t.statement = 0
+  let decl = s.nodes[int s.definitions[i].node]
+  let body = s.nodes[int decl.a]
+  if node.kind == parse.Fixed then {
+    let _ = fold.count t s node.a 0
+    if t.error.len != 0 && t.code == 0 then t.code = 10
+    return
+  }
+  if node.kind == parse.Variant then {
+    check_variant t s body id
+    return
+  }
+  var head = body.a
+  if body.kind == parse.Enumeration then {
+    var next = s.nodes[int head].next
+    while next != 0 && s.nodes[int next].token < node.token {
+      head = next
+      next = s.nodes[int head].next
+    }
+    head = s.nodes[int head].a
+  }
+  check_field t s head (parameters t s decl) (body.kind == parse.Record) id
+}
+
+-- Signature-only queries and declarations never instantiated still
+-- check every field. Reading a field can append work.
 fn validate t ref Table, s ref Source = {
-  while t.pending != 0 && t.error.len == 0 {
-    let i = int t.pending - 1
-    t.pending = t.values[i].next
-    check_nominal t s s.nodes[int s.definitions[i].node]
+  while t.checked < t.pending.len && t.error.len == 0 {
+    let id = t.pending[t.checked]
+    t.checked = t.checked + 1
+    validate_node t s id
   }
 }
 
@@ -606,25 +627,26 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- Normalize through constructors and type arguments before following
 -- field edges. A nominal declaration ends the search, so a recursive
 -- field can refer back to the same instance through an alias.
-fn normalize t ref Table, s ref Source, start int = {
-  var i = start
-  while i < t.items.len && t.error.len == 0 {
-    let x = t.items[i]
-    if x.kind == Alias then {
-      let body = s.nodes[int x.a].a
-      let value = read t s body x.b
-      t.items[i].first = value
-    }
-    i = i + 1
-  }
+-- A wrapper can be the first type requested even when its
+-- alias operand was interned before the start of this walk.
+fn normalize t ref Table, s ref Source, start int = normalize_range t s start t.items.len
+
+-- A single field can precede a failed alias in a later parameter.
+-- Visit its dependencies without retrying that unrelated alias.
+fn normalize_range t ref Table, s ref Source, start int, end int = {
   var stack = buffer u32
-  for root in start..t.items.len {
+  for root in start..end {
     if t.error.len != 0 then return
     if t.items[root].plain != 0 then continue
     var id = u32 root
     var depth = 0
     loop {
-      let x = t.items[int id]
+      var x = t.items[int id]
+      if x.kind == Alias && x.first == 0 then {
+        x.first = read t s s.nodes[int x.a].a x.b
+        if t.error.len != 0 then return
+        t.items[int id].first = x.first
+      }
       t.items[int id].plain = 0xffffffff
       let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap || x.kind == Variable then u32 0 else x.a
       let right = if x.kind == Named || x.kind == List || x.kind == Function then x.b else u32 0
@@ -656,15 +678,17 @@ fn normalize t ref Table, s ref Source, start int = {
   }
 }
 
+fn entry s ref Source, d parse.Node -> bool = d.kind == parse.Function && d.b == 0 && d.c != 0 && s.nodes[int d.a].next == 0 && (d.a == 0 || s.nodes[int d.a].a != 0)
+
 fn argument t ref Table, s ref Source, root u32 -> u32 = {
   let d = s.nodes[int root]
-  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 || d.a != 0 && s.nodes[int d.a].a == 0 then {
+  if !entry s d then {
     fail t "a program needs a body, no result and at most one transferable argument"
     return 0
   }
   if d.a == 0 then return intern t Unit 0 0
   let ty = s.nodes[int d.a].a
-  read t s ty 0
+  read_until t s ty 0 0 true
 }
 
 -- Variables are numbered by their first occurrence in the signature.

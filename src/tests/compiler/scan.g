@@ -65,13 +65,12 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   use sys.compiler.instance sys.compiler
   var q = instance.Queue { }
   instance.seed q t tree root s
-  if t.error.len != 0 then return
   var sites = buffer instance.Call
   let with_code = op != 0xfffffffc
   var calls = buffer u32
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
-  instance.check q t tree b s sites calls pins executable
+  instance.check q t tree b s sites calls pins executable fields
   if t.error.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
@@ -166,9 +165,10 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var reads = buffer u32
+  var pending = buffer u32
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
-  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads }
+  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, pending = ref pending }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
@@ -223,15 +223,13 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
     if types.error.len == 0 then {
-      let argument = compiler.boot.check types tree s.definitions[s.root].node
-      if types.error.len == 0 && op >= 0xfffffffc then {
-        boot = compiler.boot.digest types tree fields argument
-        if types.error.len == 0 then compiler.shape.collect types tree roots
+      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else {
+        let argument = compiler.boot.check types tree s.definitions[s.root].node
+        if types.error.len == 0 then boot = compiler.boot.digest types tree fields argument
+        if types.error.len == 0 then signatures declared types tree
       }
     }
-    if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else signatures declared types tree
-    }
+    if types.error.len == 0 && op >= 0xfffffffc then compiler.shape.collect types tree roots
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {

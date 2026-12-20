@@ -1541,6 +1541,95 @@ def bad_bindings(peer):
         compare_site(b"fn main = { let _ = " + call + b" }", b"scrub fn wipe " + callee + b"\n",
                      dependency=dependency)
 
+    for ty in (b"rec x arr arr byte, x int", b"rec x arr arr byte, y int in x",
+               b"rec x arr arr byte, x int in x",
+               b"enum#byte A#0 x arr arr byte | B#0"):
+        compare_order(b"type Bad = " + ty, b"fn main a @Bad = { }")
+    for ty in (b"ref str", b"slice ref int"):
+        compare_order(b"persist bad " + ty, b"fn main = { let _ = @bad }")
+
+    # A signature needs its fields before suspension is checked.
+    for ty in (b"rec x int, x int", b"rec x str, y int in x", b"enum#byte A#0 | B#0"):
+        bad = b"type Bad = " + ty
+        compare_order(bad, one, b"global a int = @one ()", b"fn main x @Bad = { let _ = @a }")
+        for fields in (b"a @Bad, b @Other", b"b @Other, a @Bad"):
+            compare_order(bad, b"type Other = rec y int, y bool", b"type Pair = rec " + fields,
+                          b"fn main x @Pair = { }")
+
+    for parent in (b"rec y int in z, c @Late", b"rec y int, y int, c @Late", b"rec c @Late, y int in z",
+                   b"enum#byte A#0 | B#0 c @Late", b"enum#byte A#0 c @Late | B#0"):
+        compare_order(b"type Late = rec x int, x bool", b"type Outer = " + parent, b"fn main x @Outer = { }")
+
+    for fields in (b"x int, x int, b @Other", b"b @Other, x int, x int"):
+        compare_order(b"type Other = rec y int, y int", b"type Pair = rec " + fields,
+                      b"fn main x @Pair = { let _ = !1 }")
+    compare_order(b"type Pair = rec x int, x int", b"fn main x @Pair = { let _ = !1 }")
+
+    compare_order(b"type Pair = rec x int, x int, later arr 0 byte", b"fn main x @Pair = { }")
+    compare_order(b"const BAD int = 1 / 0", b"type Pair = rec x int, x int, later arr @BAD byte",
+                  b"fn main x @Pair = { }")
+    compare_order(b"type Pair = rec x int, earlier arr 0 byte, x int", b"fn main x @Pair = { }")
+    compare_order(b"const BAD int = 1 / 0", b"type Pair = rec earlier arr @BAD byte, x int, x int",
+                  b"fn main x @Pair = { }")
+
+    compare_order(b"type Pair = rec x int, x int, n arr 0 byte",
+                  b"fn main = {\n  let _ = !1\n  let _ = @Pair { }\n}")
+    compare_order(b"const BAD int = 1 - 1", b"type Pair = rec n arr @BAD byte, x int, x int",
+                  b"fn main x @Pair = { }")
+    compare_order(b"const Q byte = 2", b"const BAD int = @Q / 0", b"type Pair = rec n arr @BAD byte",
+                  b"fn main x @Pair = { }")
+
+    for params in (b"x @Pair, y arr 0 byte", b"y arr 0 byte, x @Pair"):
+        compare_order(b"type Pair = rec x int, x int", b"fn f " + params + b" = { }", b"fn main = @f 1 2")
+    compare_order(b"type Row = arr 0 int", b"fn main a @Row = { }")
+    compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn main a @Row = { }")
+
+    compare_order(b"type Row = arr 0 int", b"type Pair = rec x int, x int",
+                  b"fn f x @Pair, y @Row = { }", b"fn main = @f 1 2")
+    compare_order(b"const Q byte = 2", b"const BAD int = @Q / 0", b"fn f x arr @BAD int = { }",
+                  b"global g bool = {\n  let _ = prog @f\n  true\n}", b"fn main = { let _ = @g }")
+    compare_order(b"const BAD int = 1 / 0", b"fn f x arr @BAD int = { }", b"fn main = { let _ = prog @f }")
+    compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn f x @Row = { }",
+                  b"fn main = { let _ = prog @f }")
+
+    # Suspension precedes layout. Scrub signatures follow layout.
+    wipe = b"scrub fn wipe x int -> bool = true"
+    for ty in (b"opt cap Memory", b"int"):
+        root = b"persist bad " + ty
+        compare_order(root, b"global later arr arr byte", b"fn main = {\n  commit @bad\n  let _ = @later\n}")
+        compare_order(root, wipe, b"fn main = {\n  let _ = @bad\n  let _ = @wipe 1\n}")
+    uses = b"fn main = {\n  let _ = @bad\n  let _ = @wipe 1\n}"
+    for ty in (b"int", b"arr arr byte"):
+        compare_order(b"global bad " + ty, wipe, uses)
+    compare_order(b"global bad arr arr byte", one, b"global a int = @one ()",
+                  b"fn main = {\n  let _ = @bad\n  let _ = @a\n}")
+
+    compare_order(b"global a arr arr byte", b"global b buffer 4 arr int",
+                  b"fn child = { let _ = @a }",
+                  b"fn other = {\n  let _ = @b\n  let _ = @a\n}",
+                  b"fn main = {\n  let _ = prog @child\n  @other ()\n}")
+
+    for body in (
+            b"rec xs arr byte, ys arr arr byte",
+            b"enum One xs arr 4294967295 byte, z byte | Two ys arr arr byte",
+            b"rec xs buffer 4 arr byte", b"rec xs arr byte, b int",
+            b"rec xs buffer buffer int", b"rec xs arr 2 arr byte",
+            b"rec xs slice str", b"rec xs slice ref int", b"rec xs slice cap Memory",
+            b"rec xs slice obj int", b"rec xs ref str", b"rec xs obj cap Memory",
+            b"rec xs arr str", b"rec xs str, ys arr byte",
+            b"rec xs arr 536870912 int", b"rec xs arr 4294967295 byte, z byte",
+            b"rec xs buffer 4294967295 byte", b"enum One xs arr 4294967295 byte | Two",
+            b"rec xs opt arr 4294967295 byte", b"rec xs arr 4294967287 byte, z int",
+            b"enum#u32 One#1 xs arr 4294967292 byte | Two#2"):
+        compare_site(b"fn main x @Bad = { }", b"type Bad = " + body + b"\n")
+
+    inline = b"\x01type Bad = rec next @Bad\n"
+    cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
+    main = b"\x01fn main x @Bad = { }\n"
+    root = group(member(b"main", main, (b"Bad", digest(cycle))))
+    packet = lex.unit(root, main, cycle, inline)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "E025 Bad:0 ")
+
     for initializer, dependency in (
             (b"{\n  yield ()\n  1\n}", b""),
             (b"{\n  let tx, _ = channel int\n  try send tx 1\n  1\n}", b""),
@@ -1902,14 +1991,14 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
                       "commit takes persistent roots by name")
 
-    for ty, reason in ((b"int in " + b"a" * 65, "a storage namespace longer than 64 bytes"),
-                       (b"cap prog0", "persistent root has no zero value")):
-        doc = b"\x01persist doc " + ty + b"\n"
-        declaration = group(member(b"doc", doc))
-        main = b"\x01fn main = { let _ = @doc }\n"
-        root = group(member(b"main", main, (b"doc", digest(declaration))))
-        pack = lex.unit(root, main, declaration, doc)
-        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
+    compare_order(b"persist doc cap prog0", b"fn main = { let _ = @doc }")
+    doc = b"\x01persist doc int in " + b"a" * 65 + b"\n"
+    declaration = group(member(b"doc", doc))
+    main = b"\x01fn main = { let _ = @doc }\n"
+    root = group(member(b"main", main, (b"doc", digest(declaration))))
+    pack = lex.unit(root, main, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
+                  "a storage namespace longer than 64 bytes")
 
     doc = b"\x01persist doc obj int\n"
     declaration = group(member(b"doc", doc))
@@ -2113,6 +2202,9 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
                   0, "at most one transferable argument")
     main = b"\x01fn main x @Choice = { }\n"
+    tagged = b" | ".join(f"V{i}#{i}".encode() for i in range(256))
+    for last in (b"0", b"256"):
+        compare_order(b"type Choice = enum#u32 " + tagged + b" | Final#" + last, b"fn main x @Choice = { }")
     variants = b" | ".join(f"V{i}".encode() for i in range(257))
     text = b"\x01type Choice = enum " + variants + b"\n"
     choice = group(member(b"Choice", text))
@@ -3032,6 +3124,8 @@ def requirements(peer):
             return code, rows
 
         compare_rows("hello", None, "")
+        compare_rows("field_wrapped_alias", "type Count = int\ntype Box = rec x opt Count\n"
+                     "fn main a Box = { }", "")
         # An implicit printer signature reads N between two bodies of helper.
         prelude = tree / "prelude.g"
         prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"
@@ -3990,6 +4084,9 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("layout_limit", "type Big = rec xs arr 4294967295 byte\nfn main x Big = { }"),
+                ("layout_tail", "type Tail = rec start int, rest buffer byte\nglobal x Tail\nfn main = { let _ = x.start }"),
+                ("layout_link", "type Node = rec next link Node\nfn main x Node = { }"),
                 ("scrub_alias", """type Text = str
 type OK = bool
 scrub fn wipe x Text -> OK = true
