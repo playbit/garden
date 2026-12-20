@@ -1,6 +1,8 @@
 -- run: home_source: concluded thread withdrew only the unsent source request
 -- run: home_source: a thread query survived a 35-message save
 -- run: home_source: presence, retained revisions and review state are independent
+-- run: home_source: program selection and cancelled requests keep their revisions separate
+-- run: home_source: startup failures and pending scenes preserve other windows
 -- run: home_source: old and current AP source links resolved
 
 -- Show Source for an installed cell across old and current source graphs.
