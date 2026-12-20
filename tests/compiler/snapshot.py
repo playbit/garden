@@ -5456,6 +5456,10 @@ fn main = { var a = arr 2 byte; let _ = take a }"""),
                 ("borrow_separate", """fn relay x view byte, y view byte -> opt view byte, str = { if true then return None, "abc"; x, x }
 fn take x view byte -> opt view byte = { var a = arr 2 byte; let v, _ = relay x a; v }
 fn main = { var b = arr 2 byte; let _ = take b }"""),
+                ("borrow_readonly", """fn literal -> str = "abc"
+fn relay x view byte, y view byte -> str = if true then literal () else x
+fn take x view byte -> str = { var a = arr 2 byte; relay x a }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
                 ("borrow_slices", """fn literal -> str = "abc"
 fn relay x slice int, y slice int -> slice int, str = x, literal ()
 fn take x slice int -> slice int = { var a = arr 2 int; let v, _ = relay x a; v }
