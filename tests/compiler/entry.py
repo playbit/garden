@@ -136,6 +136,11 @@ def main():
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
+        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
+        ("grow_outer", "{ var a = arr 2 int; var b = arr 2 int; for x in { var z = buffer int; push z 1; "
+                       "if true then a[0..2] else b[0..2] } { var y = buffer int; push y 42; assert x == 0 } }"),
+        ("grow_length", "{ assert { var a = buffer int; push a 42; a.len } + "
+                        "{ var b = buffer int; push b 1; b[0] } == 2 }"),
         ("grow_nested", "{ for x in { var z = buffer int; push z 19; { var a = buffer int; push a 42; "
                         "push a 13; a[0..2] } } { var b = buffer int; push b 1; push b 2; assert x > 12 } }"),
         ("grow_index", "{ assert ({ var a = buffer int; push a 42; a[0..1] })"

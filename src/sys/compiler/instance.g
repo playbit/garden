@@ -1136,10 +1136,11 @@ const LENGTH u32 = 0xffffffff
 
 -- A mapped view and the handle that owns its storage
 -- are initialized together. Neither may be retargeted.
+-- Length is read-only but its place still belongs to the sequence.
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
-    access = Access { }
+    access = Access { storage = borrow_root t base (copy access), loan = access.loan }
     return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
@@ -3890,8 +3891,18 @@ fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack 
 -- needs a local data stack. Record the loan before closing
 -- the scope. Callee results resolve before stack placement.
 fn block_loan t ref types.Table, calls ref buffer u32, frame ref Frame, value u32, access Access = {
-  if t.items[int frame.param].kind == types.Unit then return
-  calls[int frame.node] = stored_loan t value access
+  if calls.len == 0 || t.items[int frame.param].kind == types.Unit then return
+  let root = if access.loan == 0 then borrow_root t value access & PARTIAL - 1 else u16 0
+  if access.loan != 0 || root > u16 frame.mark && root <= u16 resolve.LOCALS then {
+    calls[int frame.node] = loan t { source = access.loan, local = root, first_closed = u16 (frame.mark + 1) }
+  }
+}
+
+-- An unbraced arm has no following statement in its scope.
+-- Only a binding directly inside a block keeps its stack.
+fn buffer_binding t ref types.Table, tree ref types.Source, stack slice Frame, calls ref buffer u32, id u32, value u32, count int = {
+  if calls.len == 0 || (outer t value).kind != types.Buffer then return
+  if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
 fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, trims ref bool -> u32 = {
@@ -4650,9 +4661,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
         count = bind_results t tree locals[0..locals.len] count narrowed n value access
-        if let _ = inferred then {
-          if (outer t value).kind == types.Buffer then calls[int frame.node] = u32 count
-        }
+        if let _ = inferred then buffer_binding t tree stack[0..depth] calls frame.node value count
         access = Access { }
         value = types.intern t types.Unit 0 0
       }

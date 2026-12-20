@@ -360,13 +360,17 @@ type Scope = rec
   result u16,
   wide bool
 
-fn take_stack scope ref Scope, binding u32, active ref u64, need ref int -> u32 = {
+fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u32 = {
   var mask = u64 1
   for i in 0..input.STACKS {
     if copy active & mask == 0 then {
-      active = copy active | mask
-      scope.owned = scope.owned | mask
-      if u32 scope.result == binding then scope.held = mask
+      if binding != 0 then {
+        if scopes.len == 0 then return 0
+        let scope = ref scopes[scopes.len - 1]
+        active = copy active | mask
+        scope.owned = scope.owned | mask
+        if u32 scope.result == binding then scope.held = mask
+      }
       if copy need <= i then need = i + 1
       return u32 (i + 1)
     }
@@ -429,7 +433,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           if targets[id] != 0 then {
             let loan = t.loans[int targets[id] - 1]
             scope.result = loan.local
-            scope.wide = loan.wide
+            scope.wide = loan.wide && loan.last_local >= loan.first_closed
           }
           open = instance.save scopes open scope
           depth = instance.save stack depth (tree.nodes.len + 1)
@@ -469,8 +473,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       parse.Let | parse.Assign => {
         if n.kind == parse.Let && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
           if initializing then return "unsupported buffer in initializer"
-          if open == 0 || targets[id] == 0 then return "missing buffer binding"
-          targets[id] = take_stack scopes[open - 1] targets[id] active need
+          targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
         }
         if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Index then {
