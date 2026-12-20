@@ -671,7 +671,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
-          if loan.wide || loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
+          if loan.wide || loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.last_temp != original.last_temp || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
         } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"

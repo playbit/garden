@@ -1386,6 +1386,17 @@ def bad_bindings(peer):
     compare_site(b"fn main = { if let y = Some (@make ())[0..1] then { let _ = y.len } }",
                  b"fn make -> arr 2 int = arr 2 int\n")
 
+    compare_site(b"""fn main = {
+  match Some (@make ())[0..1] {
+    Some y => {
+      var z = y
+      z = (@make ())[0..1]
+      let _ = z.len
+    }
+    None => { }
+  }
+}""", b"fn make -> arr 2 int = arr 2 int\n")
+
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
     def compare_order(*decls):
