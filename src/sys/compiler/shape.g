@@ -1,6 +1,6 @@
 -- Persistent values use the stored representation in lib/schema.h.
 -- Field and variant names survive. Declaration names do not.
-type Writer = rec bytes buffer 4096 byte, failed bool
+type Writer = rec bytes buffer 4096 byte, failed bool, invalid bool
 
 fn put w ref Writer, value byte = {
   if w.bytes.len == 4096 then w.failed = true else push w.bytes value
@@ -57,10 +57,13 @@ type Frame = rec
   field u32,
   tagged bool,
   link_parent bool,
-  in_slice bool
+  in_slice bool,
+  variants byte
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
+-- The schema reader also opens a frame per enclosing variant except
+-- for empty tagged variants. A scalar or back edge opens no frame.
 fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
@@ -73,10 +76,11 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
       }
       let ty = t.items[int id]
       let in_slice = depth != 0 && stack[depth - 1].in_slice
+      let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
       if ty.kind != types.Named then {
-        if required && in_slice && t.invalid_schema == 0 then {
+        if in_slice then {
           match ty.kind {
-            types.Link | types.Slice | types.Object | types.Array | types.Buffer | types.Packed => t.invalid_schema = u16 (t.member + 1)
+            types.Link | types.Slice | types.Object | types.Array | types.Buffer | types.Packed => w.invalid = true
             _ => { }
           }
         }
@@ -89,7 +93,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         put w tag
         if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
         if ty.kind != types.Prog && ty.a != 0 then {
-          stack[depth] = Frame { link_parent = ty.kind == types.Link, in_slice = in_slice || ty.kind == types.Slice }
+          if depth + int variants >= stack.len then w.invalid = true
+          stack[depth] = Frame { link_parent = ty.kind == types.Link, in_slice = in_slice || ty.kind == types.Slice, variants = variants }
           depth = depth + 1
           id = ty.a
           continue
@@ -101,7 +106,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
-            if required && !stack[depth - 1].link_parent && t.invalid_schema == 0 then t.invalid_schema = u16 (t.member + 1)
+            if !stack[depth - 1].link_parent then w.invalid = true
             put w 26
             short w distance
             id = 0
@@ -113,7 +118,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
           let index = types.member s.definitions s.nodes[int ty.a].token
           if t.values[index].state != fold.VISITED then fold.require t s ty.a 0
           let body = s.nodes[int s.nodes[int ty.a].a]
-          var frame = Frame { id = id, in_slice = in_slice }
+          if depth + int variants >= stack.len then w.invalid = true
+          var frame = Frame { id = id, in_slice = in_slice, variants = variants }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
@@ -126,6 +132,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
             }
             put w (if frame.tagged then 27 else 17)
             frame.variant = body.a
+            frame.variants = variants + 1
           }
           short w (boot.count s body.a)
           stack[depth] = frame
@@ -151,7 +158,10 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         let tag, ok = parse.unsigned (types.spelling s s.nodes[int v.b]) 0xffffffff
         if !ok then types.fail t "invalid enum tag" else word w (u32 tag)
       }
-      if !frame.tagged || v.a != 0 then short w (boot.count s v.a)
+      if !frame.tagged || v.a != 0 then {
+        if depth + int frame.variants > stack.len then w.invalid = true
+        short w (boot.count s v.a)
+      }
       stack[top].field = v.a
       stack[top].variant = v.next
     } else depth = top
@@ -166,6 +176,7 @@ type Root = rec member u32, digest arr 32 byte
 -- storage is checked. A refused schema contributes no digest there.
 fn digest w ref Writer, t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
   write w t s t.items[int ty].plain required
+  if required && w.invalid && t.invalid_schema == 0 then t.invalid_schema = u16 (t.member + 1)
   if required && w.failed then types.reject t 33 "schema past 4096 bytes or 64 levels"
   if w.failed || t.error.len != 0 then return None
   Some (sha256 w.bytes[0..w.bytes.len])

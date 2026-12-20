@@ -2118,6 +2118,17 @@ def bad_bindings(peer):
         test.exchange(peer, query + digest(together) + combined, 0, "E033 probe.big:0 ")
         test.exchange(peer, query + digest(user) + lex.unit(user, main, bad, invalid), 0, "E004 probe.doc:0 ")
 
+    # Empty tagged variants skip the schema reader's field frame.
+    for form, depth, ok in ((b"enum V", 62, True), (b"enum V", 63, False), (b"enum#u32 V#0", 63, True)):
+        text = b"\x01type Doc = " + form + b"\n"
+        record = group(member(name, text))
+        doc = b"\x01persist doc " + b"opt " * depth + b"@probe.Doc\n"
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, text)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if ok else "E004 probe.doc:0 ")
+
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
     for expr, reason in (
