@@ -702,7 +702,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     types.fail t "expected a type"
     return
   }
-  if tree.definitions[owner].count != 0 then read_index t owner
+  read_index t owner
   if t.values[owner].state != fold.VISITED then fold.require t tree def 0
   var fields = body.a
   if body.kind == parse.Enumeration then {
@@ -3979,6 +3979,13 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     }
     stack[depth - 1].cursor = item.cursor + 1
     let index = t.reads[item.cursor]
+    if index & fold.FIELD != 0 then {
+      trim t.error
+      t.code = 0
+      types.validate_node t tree (index - fold.FIELD)
+      if t.error.len != 0 then return
+      continue
+    }
     let data = tree.nodes[int tree.definitions[int index].node]
     let state = t.values[int index].mark
     if state != 0 then {

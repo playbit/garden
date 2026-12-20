@@ -220,7 +220,7 @@ fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  if counts && s.definitions[index].count != 0 then instance.read_index t index
+  if counts then instance.read_index t index
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -497,32 +497,38 @@ fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
   if duplicate then reject t 8 "duplicate enum tag"
 }
 
--- Each declaration contributes its fields and tags once, interleaved
--- with the declarations they require. Reading a field can append work.
+-- A completed type has already checked its pattern at first use.
+fn validate_node t ref Table, s ref Source, id u32 = {
+  let node = s.nodes[int id]
+  let i = member s.definitions node.token
+  if t.values[i].mark == 2 then return
+  t.member = u32 i
+  t.statement = 0
+  let decl = s.nodes[int s.definitions[i].node]
+  let body = s.nodes[int decl.a]
+  if node.kind == parse.Variant then {
+    check_variant t s body id
+    return
+  }
+  var head = body.a
+  if body.kind == parse.Enumeration then {
+    var next = s.nodes[int head].next
+    while next != 0 && s.nodes[int next].token < node.token {
+      head = next
+      next = s.nodes[int head].next
+    }
+    head = s.nodes[int head].a
+  }
+  check_field t s head (parameters t s decl) (body.kind == parse.Record) id
+}
+
+-- Signature-only queries and declarations never instantiated still
+-- check every field. Reading a field can append work.
 fn validate t ref Table, s ref Source = {
   while t.checked < t.pending.len && t.error.len == 0 {
     let id = t.pending[t.checked]
     t.checked = t.checked + 1
-    let node = s.nodes[int id]
-    let i = member s.definitions node.token
-    t.member = u32 i
-    t.statement = 0
-    let decl = s.nodes[int s.definitions[i].node]
-    let body = s.nodes[int decl.a]
-    if node.kind == parse.Variant then {
-      check_variant t s body id
-      continue
-    }
-    var head = body.a
-    if body.kind == parse.Enumeration then {
-      var next = s.nodes[int head].next
-      while next != 0 && s.nodes[int next].token < node.token {
-        head = next
-        next = s.nodes[int head].next
-      }
-      head = s.nodes[int head].a
-    }
-    check_field t s head (parameters t s decl) (body.kind == parse.Record) id
+    validate_node t s id
   }
 }
 

@@ -402,6 +402,10 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
 -- Counts depend on the order declarations first need one another.
 -- Check them once in the written type, before concrete field expansion
 -- can reorder or repeat them. Visit type arguments before their owner.
+-- Initializer dependencies are declaration indices (at most 65534).
+-- The high bit marks a field or variant syntax node in the same walk.
+const FIELD u32 = 0x80000000
+
 type Visit = rec
   node u32,
   depth int,
@@ -435,8 +439,10 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner && n.kind == parse.Parameter then {
-      let index = types.member s.definitions n.token
-      if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
+      if reads then push t.reads (FIELD | v.node) else {
+        let index = types.member s.definitions n.token
+        if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
+      }
       continue
     }
     if v.owner then {
@@ -490,9 +496,9 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
         }
         parse.Record | parse.Enumeration => next.node = n.a
         parse.Variant | parse.Parameter => {
-          if !reads then {
-            if n.kind == parse.Variant then push t.pending v.node else top = enqueue stack top Visit { v.node, v.depth, false, true }
-          }
+          if n.kind == parse.Variant then {
+            if reads then push t.reads (FIELD | v.node) else push t.pending v.node
+          } else top = enqueue stack top Visit { v.node, v.depth, false, true }
           next.node = n.a
         }
         _ => { }
