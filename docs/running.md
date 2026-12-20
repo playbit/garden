@@ -1538,14 +1538,15 @@ the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
 Run `python3 -Bu tests/compiler/entry.py` to compile argument-free
-application leaves from frozen Source packs on both builds of the G
-scanner. Compare the complete flat images, including program identity,
-with the checked-stream control for Mac and web. Run both profiles in a
-disposable Mac instance with their matching runtime pages. Check early
-return, integer ranges, short-circuit branches and a failing assertion's
-statement number. The exporter builds the control and seeds the native
-scanner. Each candidate request carries only the pack and target support
-inputs. This test leaves the installed compiler unchanged.
+application entries and their direct scalar callees from frozen Source
+packs on both builds of the G scanner. Compare the complete flat images,
+including program identity, with the checked-stream control for Mac and
+web. Run both profiles in a disposable Mac instance with their matching
+runtime pages. Check early return, integer ranges, short-circuit branches,
+nested arguments and fault sites in both caller and callee. The exporter
+builds the control and seeds the native scanner. Each candidate request
+carries only the pack and target support inputs. This test leaves the
+installed compiler unchanged.
 
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited

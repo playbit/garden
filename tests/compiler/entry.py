@@ -33,6 +33,18 @@ def main():
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     cases = {}
     for name, body in [
+        ("helper", "fn helper = { }\nfn main = helper ()"),
+        ("square", "fn square x int -> int = x * x\nfn main = { assert square 7 == 49 }"),
+        ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
+        ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
+        ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("interrupted", "fn f x int, y int, z int = { assert x + y == z }\nfn g -> int = 3\n"
+                        "fn main = f 1 (if true then return else return) (g ())"),
+        ("callee", "fn helper x int = { let y = x; assert y == 0 }\nfn main = helper 1"),
+        ("abandoned", "fn f x int -> int = 1 + { return x; 2 }\nfn main = { assert f 1 == 1 }"),
+        ("deadtext", 'fn f = { }\nfn main = { f (); return; let _ = "unused" }'),
+        ("deadmatch", "{ return; assert match 1 { 1 => true; _ => false } }"),
+        ("deadcall", "fn f x int -> int = x\nfn main = { return; assert match 1 { 1 => f 2 == 2; _ => false } }"),
         ("empty", "{ }"),
         ("early", "{ if true then return }"),
         ("dead", "{ if true then return else return; assert false }"),
@@ -67,7 +79,8 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            (tree / "probe.g").write_text(f"fn main = {body}\n")
+            text = body if body.startswith("fn ") else f"fn main = {body}"
+            (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
             subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
@@ -78,7 +91,8 @@ def main():
     for text, why in [
         ("fn main x int = { }", "unsupported application entry"),
         ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
-        ("fn helper = { }\nfn main = helper ()", "expected a single application leaf"),
+        ("fn f = { }\nfn g = f ()\nfn main = g ()", "expected direct calls to scalar leaves"),
+        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected direct calls to scalar leaves"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -115,7 +129,7 @@ def main():
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             for target, _, page in profiles:
                 push(page)
-                faults = {"fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
+                faults = {"callee": b"assert failed", "fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
                           "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
                 for name in cases:
@@ -123,7 +137,7 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), name)
                     if name in faults:
                         assert "faulted" in result, result
-                        site = b"main:2 " + faults[name]
+                        site = (b"helper:2 " if name == "callee" else b"main:2 ") + faults[name]
                         runtime.wait(lambda: site in console.read_bytes()[start:], name)
                     else:
                         assert "exited with 0" in result, result
