@@ -1725,6 +1725,10 @@ def bad_bindings(peer):
         work = b"fn work x " + ty + b" = { }"
         compare_order(work, b"fn main x " + ty + b" = { let _ = spawn prog @work x }")
         compare_order(work, b"fn main x " + ty + b" = { let _ = spawn cell @work x }")
+    for sig in (b"x int, cb (fn int) = cb x", b"cb (fn int), x int = cb x", b"cb (fn int) -> int = 1",
+                b"x int, y int = { }", b"x int -> int = x", b"x T = { }"):
+        for expr in (b"prog @work", b"spawn prog @work 0"):
+            compare_order(b"fn work " + sig, b"fn main = { let _ = " + expr + b" }")
     compare_order(b"fn work cb (fn int) = cb 1",
                   b"fn main = {\n  let _ = 1\n  let _ = spawn prog @work (loop { })\n}")
     compare_order(b"fn work x view int = { }", b"fn main x view int = { let _ = spawn prog @work x }")

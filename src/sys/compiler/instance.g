@@ -1573,16 +1573,33 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
 -- A program reference selects a hash dependency without making
 -- an ordinary call. A direct call can use the same instance.
 fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int -> u32 = {
-  if s.definitions[member].mark != 0 then return s.definitions[member].mark
   let decl = tree.nodes[int tree.definitions[member].node]
-  if decl.kind != parse.Function || decl.c == 0 then {
-    types.fail t "prog needs a function"
+  if decl.kind != parse.Function then {
+    types.reject t 8 "prog needs a function"
     return 0
   }
+  if s.definitions[member].mark != 0 then return s.definitions[member].mark
   let sig = types.declared t tree decl
   if t.error.len != 0 then return 0
-  if t.items[int sig].variable then {
-    types.fail t "generic program"
+  let signature = t.items[int sig]
+  var param = signature.a
+  var generic = signature.variable
+  while param != 0 {
+    let item = t.items[int param]
+    if (outer t item.a).kind == types.Function then generic = true
+    param = item.b
+  }
+  if generic then {
+    types.reject t 11 "a program with type variables or block parameters has no code hash"
+    return 0
+  }
+  let first = t.items[int signature.a].a
+  if !types.entry tree decl then {
+    types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+    return 0
+  }
+  if first != 0 && !boot.transferable (outer t first).kind then {
+    types.reject t 8 "invalid program argument"
     return 0
   }
   let id = require q t { member = u32 member, signature = sig }
@@ -1592,8 +1609,7 @@ fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 fn program_site q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, graph ref buffer Vertex, edges ref buffer Call, calls ref buffer u32, node u32 = {
   let member = fold.declaration tree tree.nodes[int tree.nodes[int node].b]
-  let target = program q t tree s member
-  if target == 0 then return
+  let target = s.definitions[member].mark
   if calls.len != 0 then calls[int node] = target
   let dest = q.functions[int target - 1].vertex
   while graph.len < int dest { push graph Vertex { } }
@@ -1628,7 +1644,7 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
-fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = types.operand tree args
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
@@ -1650,22 +1666,11 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return 0
   }
   if lex.same word "prog" then {
-    let start = t.items.len
-    t.in_declaration = true
-    let boot = types.argument t tree node
-    types.normalize t tree start
-    types.declared_at t boot index
-    if t.error.len != 0 then return 0
-    let kind = (outer t boot).kind
-    if kind == types.Function then {
-      types.reject t 11 "a program with a block parameter has no code hash"
-      return 0
-    }
-    if !compiler.boot.transferable kind then {
-      types.reject t 8 "invalid program argument"
-      return 0
-    }
-    return types.intern t types.Prog boot 0
+    let target = program q t tree s index
+    if target == 0 then return 0
+    let sig = t.items[int q.functions[int target - 1].signature]
+    let payload = if sig.a == 0 then types.intern t types.Unit 0 0 else t.items[int sig.a].a
+    return types.intern t types.Prog payload 0
   }
   if lex.same word "binary" then {
     if s.definitions[index].mark == 0 then {
@@ -3308,7 +3313,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             depth = save stack depth frame
             continue
           } else if builtin && (lex.same word "prog" || lex.same word "sourceof") then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             if t.error.len == 0 && lex.same word "prog" then {
               program_site q t tree s graph edges calls frame.node
             }
@@ -3842,7 +3847,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             access = Access { }
             continue
           }
