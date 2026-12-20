@@ -10,6 +10,7 @@ type Function = rec
   first_use u32,
   body u32,
   sources u32,
+  shrinks u32,
   first int,
   end int,
   first_slot u32,
@@ -82,6 +83,9 @@ type Loan = rec
   retarget u32,
   first_closed u16,
   shrink u16,
+  receiver u16,
+  when_called u16,
+  through_parameter bool,
   outer_count u16,
   last_local u16,
   last_fixed u16,
@@ -2329,7 +2333,8 @@ fn assign t ref types.Table, locals view Local, slot int, target u32, value u32,
     local.trimmed = true
     if local.lent then trims = true
   }
-  if kind == types.Buffer || kind == types.Array then shrink t locals[0..locals.len] slot
+  let whole = (through t target).kind
+  if (whole == types.Buffer || whole == types.Array) && !reference t value then shrink t locals[0..locals.len] slot 0 0 0
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -3220,6 +3225,15 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       input.source = access.loan
       input.static_data = access.root == STATIC
       input.argument = byte index
+      let formal = outer t (subst t frame.call item.a)
+      if formal.kind == types.Ref then {
+        let ty = (outer t formal.a).kind
+        if ty == types.Buffer || ty == types.Bound || ty == types.Array then {
+          let arg = tree.nodes[int frame.arg]
+          if arg.kind == parse.Name then input.receiver = access.storage & PARTIAL - 1
+          if arg.kind == parse.Prefix && tree.input.tokens[int arg.token].kind == lex.Ref && tree.nodes[int arg.a].kind == parse.Name then input.receiver = access.root & PARTIAL - 1
+        }
+      }
       frame.access.loan = loan t input
     }
     if frame.call.first_use != 0 then {
@@ -3454,7 +3468,7 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 -- A load or store evaluates the offset and values before
 -- the bytes. A raw send evaluates the channel, gift, then bytes.
 -- A call with no borrowing arguments can still return static data.
-fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
+fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call, locals slice Local -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
     let known = subst t frame.call output
@@ -3500,7 +3514,9 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     while arg != 0 {
       t.loans[int arg - 1].callee = u16 target
-      arg = t.loans[int arg - 1].prior
+      let input = t.loans[int arg - 1]
+      if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t locals (int input.receiver) (u16 target) input.argument frame.access.loan
+      arg = input.prior
     }
   } else if t.recording_body && !frame.device && frame.call.arity == 1 then {
     let word = types.spelling tree tree.nodes[int n.a]
@@ -3859,11 +3875,31 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
 -- calls in the loan before comparing the two storage slots.
 -- A joined reference protects the whole lifetime, including
 -- siblings declared later in the same block.
-fn shrink t ref types.Table, locals slice Local, slot int = {
+-- A call also keeps its other arguments live. Test their
+-- original loans before filtering them for the return value.
+fn shrink t ref types.Table, locals slice Local, slot int, callee u16, argument byte, arguments u32 = {
   if !t.recording_body || slot == 0 then return
+  let target = locals[slot - 1]
+  let param = (outer t target.ty).kind == types.Ref
+  var check = Loan { shrink = u16 slot, outer_count = target.outer_count, statement = t.statement, when_called = callee, argument = argument, through_parameter = param }
+  if param then {
+    if slot > 32 || target.loan == 0 || t.loans[int target.loan - 1].sources != u32 1 << u32 (slot - 1) then return
+    let _ = loan t check
+  }
+  var other = arguments
+  while other != 0 {
+    let arg = t.loans[int other - 1]
+    if arg.argument != argument && (arg.local != 0 || arg.source != 0) then {
+      check.source = if arg.source != 0 then arg.source else loan t { local = arg.local }
+      let site = loan t check
+      push t.uses Use { site, u16 target.ty, LoanCheck, false }
+    }
+    other = arg.prior
+  }
   for local in locals[slot..locals.len] {
     if local.loan == 0 || !reference t local.ty then continue
-    let site = loan t { source = local.loan, shrink = u16 slot, outer_count = locals[slot - 1].outer_count, statement = t.statement }
+    check.source = local.loan
+    let site = loan t check
     push t.uses Use { site, u16 local.ty, LoanCheck, false }
   }
 }
@@ -3953,9 +3989,9 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   lend t 0 value access
   frame.param = buffer_element t value access
   if !pushing then {
-    let receiver = (outer t value).kind
-    if dst.kind == parse.Name && tree.refs[int dst.token] > 0x80000000 && (receiver == types.Bound || receiver == types.Buffer) then {
-      shrink t locals (int (access.storage & PARTIAL - 1))
+    if dst.kind == parse.Name && tree.refs[int dst.token] > 0x80000000 then {
+      shrink t locals (int (access.storage & PARTIAL - 1)) 0 0 0
+      if (outer t value).kind == types.Ref then trims = true
     } else trims = true
     return types.intern t types.Unit 0 0
   }
@@ -3965,6 +4001,22 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.access.root = borrow_root t value access | PARTIAL
   frame.use_split = u32 t.uses.len
   0
+}
+
+fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int = {
+  let condition = outer t value
+  if condition.kind != types.Optional then {
+    types.reject t 8 "if let needs an option"
+    return
+  }
+  let _ = reserve_value t value t.uses.len
+  locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
+  locals[count].origin = bound_origin access
+  if reference t condition.a then {
+    locals[count].loan = stored_loan t value access
+    locals[count].target = access.root
+    locals[count].expires = access.expires
+  }
 }
 
 fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int = {
@@ -4447,19 +4499,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           lend t 0 value access
           frame.mark = count + 1
           if n.kind == parse.IfLet then {
-            let condition = outer t value
-            if condition.kind != types.Optional then {
-              types.reject t 8 "if let needs an option"
-              return
-            }
-            let _ = reserve_value t value t.uses.len
-            locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
-            locals[count].origin = bound_origin access
-            if reference t condition.a then {
-              locals[count].loan = stored_loan t value access
-              locals[count].target = access.root
-              locals[count].expires = access.expires
-            }
+            option_binding t tree n value access locals[0..locals.len] count narrowed
+            if t.error.len != 0 then return
             count = count + 1
           } else {
             narrowed = narrow t tree n value place access count facts narrowed
@@ -4835,7 +4876,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             for arg in values[frame.mark..used] { let _ = join_use t arg t.uses.len }
             used = frame.mark
           }
-          value = finish_call q t tree frame n start edges
+          value = finish_call q t tree frame n start edges locals[0..count]
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]

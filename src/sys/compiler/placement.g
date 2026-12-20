@@ -665,7 +665,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.shrink != 0 then {
-          if loan.local == loan.shrink || loan.wide && loan.last_local > loan.outer_count then types.reject t 22 "shrink under live reference"
+          let overlap = if loan.through_parameter then loan.sources & u32 1 << u32 (loan.shrink - 1) != 0 || loan.wide else loan.local == loan.shrink || loan.wide && loan.last_local > loan.outer_count
+          if overlap then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end then loan.last_fixed else loan.last_local
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
@@ -725,6 +726,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- may use that result on either side of a join. Neither a
 -- partial argument list nor that later join is the call.
 -- A wide static return affects the forwarded result.
+-- Shrinks propagate in the same callee-first order. Each bit
+-- names a whole reference parameter. Without that effect a
+-- conditional shrink check has no root to compare.
 -- Only a wide parameter return borrows every argument.
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
@@ -732,6 +736,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
+    if item.shrink != 0 then {
+      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then continue
+      if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
+    }
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
       if callee.sources & u32 1 << u32 item.argument == 0 then {
