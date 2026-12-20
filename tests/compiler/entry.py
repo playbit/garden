@@ -58,6 +58,8 @@ def main():
         ("nopnested", '{ { { print "nested"; nop () } } }'),
         ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("mixedprint", r'{ print "int " (-17) " byte " (byte 7) " flag " true " float " (f32 1.25) "\n" }'),
+        ("custom_call", "{ printint 42 }"),
+        ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
         ("fullprint", '{ print ' + ' '.join(str(i) for i in range(32)) + ' }'),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
@@ -142,6 +144,8 @@ def main():
             tree = Path(tmp)
             if name in ("batch", "nopsite", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
+            if name in ("custom_call", "custom_literal"):
+                (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             text = body if body.startswith(("fn ", "const ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
@@ -265,7 +269,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"output": b"direct\nagain\n", "batch": b"batched\n", "constantprint": b"joined!\n",
-                          "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
+                          "custom_literal": b"ok", "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",

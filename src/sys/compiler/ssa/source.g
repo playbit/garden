@@ -93,12 +93,14 @@ type Imports = rec quit int, builtin arr input.BUILTINS int, printers arr 15 int
 fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> str = {
   let count = int (boot.count tree first)
   if count > s.count then return "missing print arguments"
+  if imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
   let start = s.count - count
   s.count = start
   var arg = first
   for i in start..start + count {
     let kind = representation t inferred[int arg]
-    if kind <= 0 || kind >= imports.printers.len || imports.printers[kind] == 0 then return "unsupported print argument"
+    if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
+    if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
     if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
     if !invoke f s imports.printers[kind] 1 input.UNIT then return "call capacity"
