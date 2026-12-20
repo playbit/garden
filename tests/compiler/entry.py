@@ -227,6 +227,15 @@ def main():
                         "a = buffer int; push a 42; let w = a[0..1]; assert w[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
                            "let v = a[0..1]; assert v[0] == i } }"),
+        ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
+                            "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
+                            "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
+        ("trim_explicit", "fn take x ref buffer 2 byte = { assert x.len == 1 }\n"
+                          "fn read x view byte = { assert x[0] == 2 }\n"
+                          "fn main = { var a = buffer 2 byte; push a 1; take (ref a); trim a; "
+                          "push a 2; read a[0..1]; read a[0..1][0..1]; trim a; assert a.len == 0 }"),
+        ("trim_after_print", "{ var b = buffer 2 byte; push b 65; print b[0..1][0..1] b.len; "
+                             "trim b; push b 66; assert b.len == 1 && b[0] == 66 }"),
         ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
                        "fn relay b ref buffer int = put b 41\n"
                        "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
@@ -348,6 +357,15 @@ def main():
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
         ("discarded_tail", 'fn g = { var a = copy "x"; assert a.len == 1; return; { a } }\nfn main = g ()'),
+        ("sequence_length", 'fn f -> arr byte = copy "abc"\n'
+                            'fn main = { assert (f ()).len == 3; return; assert (f ()).len == 0 }'),
+        ("sequence_replace", "fn make n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn main = { var b = make 1; assert b[0] == 1; b = buffer int; assert b.len == 0 }"),
+        ("sequence_project", "fn f n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn check a view int, b view int = { assert a[0] == 1 && b[0] == 2 }\n"
+                             "fn main = { assert (f 42)[0] == 42; check (f 1)[0..1] (f 2)[0..1] }"),
+        ("sequence_nested", 'fn id a arr byte -> arr byte = a\n'
+                            'fn main = { assert (id (copy "abc"))[1] == 98 }'),
         ("sequence_return", "fn twice a arr byte -> arr byte = { var out = buffer byte; "
                             "for b in a { push out b }; for b in a { push out b }; copy out[0..out.len] }\n"
                             'fn main = { let d = twice (copy "abc"); assert d.len == 6 && d[3] == 97 }'),
@@ -577,7 +595,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_forward", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_forward", "trim_after_print", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -689,8 +707,6 @@ def main():
         ("\n".join(chain), "cell stack capacity"),
         (f"type R = rec {fields}\nfn main = {{ let _ = R {{ {values} }} }}", "constructor capacity"),
         (nested, "constructor capacity"),
-        ('fn f -> arr byte = copy "x"\nfn main = { return; assert (f ()).len == 1 }',
-         "expected sequence binding"),
         ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
          "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
@@ -815,6 +831,7 @@ def main():
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_forward": b"AB2",
+                          "trim_after_print": b"A1",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",

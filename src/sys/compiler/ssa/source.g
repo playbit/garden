@@ -807,6 +807,8 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- The join holds the union until the enclosing statement ends.
 -- Discovery also sees dead suffixes. A returned sequence
 -- needs the receiving binding's stack even there.
+-- A negative node beyond the write positions requests a
+-- stack for a projected call after evaluating any index.
 fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer u16, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -839,7 +841,8 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
   var position = u32 0
   while depth > 0 {
     depth = depth - 1
-    let id = stack[depth]
+    let projected = stack[depth] < 0 - tree.nodes.len
+    let id = if projected then 0 - tree.nodes.len - stack[depth] else stack[depth]
     if id == 0 then continue
     if id == branch_start then {
       open = instance.save scopes open Scope { before = active }
@@ -967,7 +970,13 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           continue
         }
         if unsupported then return "unsupported sequence argument"
-        if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then return "expected sequence binding"
+        if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
+          if !projected then return "expected sequence binding"
+          if initializing then return "unsupported buffer in initializer"
+          let home = take_stack scopes[0..open] TEMPORARY active need
+          if home == 0 then return "data stack capacity"
+          push writes Write { u32 id, home }
+        }
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
@@ -1026,9 +1035,12 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         if n.kind == parse.For then depth = instance.save stack depth (0 - id)
         depth = instance.save stack depth (int n.a)
       }
-      parse.Index => {
-        depth = instance.save stack depth (int n.a)
-        depth = instance.save stack depth (int n.b)
+      parse.Index | parse.Field => {
+        let id_base = int n.a
+        let base = tree.nodes[id_base]
+        let call = base.kind == parse.Call && instance.stack_sequence (instance.outer t inferred[id_base]).kind
+        depth = instance.save stack depth (if call then 0 - tree.nodes.len - id_base else id_base)
+        if n.kind == parse.Index then depth = instance.save stack depth (int n.b)
       }
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
@@ -1045,7 +1057,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         if n.a != 0 && instance.stack_sequence (instance.outer t inferred[int n.a]).kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence result"
         depth = instance.save stack depth (int n.a)
       }
-      parse.Unary | parse.Assert | parse.Panic | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
+      parse.Unary | parse.Assert | parse.Panic | parse.Loop => depth = instance.save stack depth (int n.a)
       parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
@@ -1592,7 +1604,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   ""
 }
 
-fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, peer int, locals int -> str = {
+fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, peer int, locals int, home int -> str = {
   let phase = step.phase
   let head = tree.nodes[int n.a]
   let service_id = byte_op tree head
@@ -1668,7 +1680,14 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       let base = take s
       let why = inline_result f s imports targets tree stack[0..copy depth] t item base false
       if why.len != 0 then return why
-    } else if !invoke f s target (int (boot.count tree n.b)) (if sequence then layout.FIRST else ty) then return "call capacity"
+    } else if !invoke f s target (int (boot.count tree n.b)) (if sequence then layout.FIRST else ty) then return "call capacity" else if sequence && home != 0 then {
+      let header = take s
+      let element = scalar (instance.outer t item.a).kind
+      let why = fill_stack f s imports home element header (aggregate.read f s header INT) false
+      if why.len != 0 then return why
+      let base, length = aggregate.counted f s (take s)
+      putwide s base length
+    }
   } else {
     if head.kind != parse.Name then return "unsupported application call"
     let word = types.spelling tree head
@@ -2042,7 +2061,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Call => {
         if entry != 0 then return "unsupported runtime expression"
-        let why = lower_call f s imports pool tree t inferred targets stack depth step n ty peer locals
+        let why = lower_call f s imports pool tree t inferred targets stack depth step n ty peer locals (int writes[int step.node])
         if why.len != 0 then return why
       }
       parse.Panic => {

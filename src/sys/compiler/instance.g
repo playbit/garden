@@ -4438,19 +4438,28 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
     if tree.nodes[int parent.b].kind == parse.Range then {
-      if use_site.kind == parse.Call then {
-        let head = tree.nodes[int use_site.a]
-        if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
-      }
       if use_site.kind == parse.Let && discarded_scope tree stack[0..stack.len - 2] then return
       if use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
     } else if numeric element || element == types.Bool then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
   }
-  if parent.kind == parse.Call then {
-    let call = stack[stack.len - 1].call
-    if call.first_use != 0 && t.items[int call.signature].b == 0 then return
+  var caller = stack.len
+  var operand = id
+  while caller > 0 {
+    caller = caller - 1
+    let frame = stack[caller]
+    let n = tree.nodes[int frame.node]
+    if n.kind == parse.Call then {
+      if frame.call.first_use != 0 && t.items[int frame.call.signature].b == 0 then return
+      let head = tree.nodes[int n.a]
+      if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
+      break
+    }
+    if n.a != operand then break
+    if n.kind == parse.Index && tree.nodes[int n.b].kind == parse.Range || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
+      operand = frame.node
+    } else break
   }
   if parent.kind == parse.Call && parent.b == id then {
     let head = tree.nodes[int parent.a]
