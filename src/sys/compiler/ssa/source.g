@@ -629,7 +629,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Copy && array_ref t (instance.outer t inferred[int n.a]) then {
-          if !array_argument tree targets n.a then return "expected local array reference"
+          if !array_argument tree targets n.a && symbols.len > 1 then return "expected local array reference"
         }
         if op != lex.Try && !(op == lex.Ref && targets[id] != 0) && (op != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
           if symbols.len > 1 then return "unsupported application expression"

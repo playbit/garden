@@ -95,6 +95,7 @@ def main():
                            "assert x[0] == 7 && y[0] == 42 }\n"
                            "fn main = { var b = buffer int; push b 7; var a = copy b[0..1]; "
                            "test a; let z = clone a; a[0] = 1; assert z[0] == 7 }"),
+        ("array_ref_dead", '{ var a = copy "x"; return; let _ = copy { ref a } }'),
         ("array_ref_empty", 'fn clone x ref arr byte -> arr byte = copy x\n'
                             'fn main = { var a = copy ""; let b = clone a; assert b.len == 0 }'),
         ("array_ref", "fn set x ref arr int = { x[0] = 42 }\n"
