@@ -151,7 +151,12 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
     while cursor < end {
       let id = int imports.fields[int (plain.first + cursor)]
       let kind = t.items[id].kind
-      if !input.scalar (scalar kind) && (kind != types.Named || tag != 0 || plain.kind != types.Named) then return 0, 0, 0
+      if !input.scalar (scalar kind) then {
+        if tag != 0 || plain.kind != types.Named then return 0, 0, 0
+        if kind == types.Fixed then {
+          if !input.scalar (scalar (instance.outer t t.items[id].a).kind) then return 0, 0, 0
+        } else if kind != types.Named then return 0, 0, 0
+      }
       if id >= t.layouts.len then return 0, 0, 0
       let field = t.layouts[id]
       if field.state < placement.COMPLETE || field.shape != placement.FIXED then return 0, 0, 0
@@ -283,7 +288,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     if ordinal == 0 || size == 0 then return "missing field position"
     let addr = aggregate.address f s dst offset
     let part = int imports.fields[int (t.items[int item.plain].first + start + ordinal - 1)]
-    if t.items[part].kind == types.Named then {
+    if t.items[part].kind == types.Named || t.items[part].kind == types.Fixed then {
       if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
     } else aggregate.store_value f s addr s.stack[i]
     arg = field.next
@@ -356,7 +361,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     put s base
   } else {
     let wide = match parent.kind {
-      parse.Let | parse.For => false
+      parse.Let | parse.For | parse.Construct => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Call | parse.Panic | parse.Field | parse.Index => true
@@ -1497,7 +1502,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
           let part = instance.outer t inferred[int step.node]
-          if part.kind == types.Named then {
+          if part.kind == types.Named || part.kind == types.Fixed then {
             let why = inline_result f s imports targets tree stack[0..depth] t part addr false
             if why.len != 0 then return why
           } else put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
@@ -1565,7 +1570,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
             let part = instance.outer t inferred[int n.a]
-            if part.kind == types.Named then {
+            if part.kind == types.Named || part.kind == types.Fixed then {
               let length = inline_size imports tree t part
               if length == 0 || !aggregate.transfer_bytes f s addr (take s) length imports.clear imports.move then return "nested field capacity"
             } else aggregate.store_value f s addr (take s)

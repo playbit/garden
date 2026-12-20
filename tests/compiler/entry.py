@@ -323,6 +323,19 @@ def main():
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
                           "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("array_field", "type Row = rec tag byte, cells arr 3 i16, n u32\n"
+                        "fn set x ref i16 = { x = -42 }\n"
+                        "fn main = { var a = Row { n = 8 }; set a.cells[1]; var b = Row { }; b.cells = a.cells; "
+                        "a.cells[1] = 2; assert a.n == 8 && b.cells.len == 3 && b.cells[1] == -42 && b.cells[2] == 0 }"),
+        ("array_field_capture", "type Row = rec cells arr 3 int, n int\n"
+                                "fn main = { var a = arr 3 int; a[1] = 42; "
+                                "let r = Row { cells = a, n = { a[1] = 4; 6 } }; "
+                                "assert r.cells[1] == 42 && a[1] == 4 && r.n == 6 }"),
+        ("array_field_call", "type Row = rec tag byte, cells arr 2 int\nglobal g Row\n"
+                             "fn make a arr 2 int -> Row = Row { 1, a }\n"
+                             "fn first a view int -> int = a[0]\n"
+                             "fn main = { g.cells[0] = 42; let r = make g.cells; g.cells[0] = 0; "
+                             "assert first r.cells == 42 && r.tag == 1 && g.cells[0] == 0 }"),
         ("nested_record", "type Inner = rec x i8, y u32, z i16\n"
                           "type Outer = rec b byte, i Inner, n i32, on bool\n"
                           "fn change p ref Inner = { p.x = -3 }\n"
