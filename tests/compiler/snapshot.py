@@ -3366,6 +3366,12 @@ def bad_bindings(peer):
     # Reserve the destination before a nested initializer. Graph
     # overflow belongs to the deepest callee at statement zero.
     stacks = b"  let _ = buffer int\n"
+    compare_site(b"fn main = {\n" + stacks * 64 + b"  if true then let _ = buffer int\n}")
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 63 + b"  if let _ = x then { }\n}")
+    compare_site(b"fn main x buffer int = {\n  let _, _ = { { x, x }, 0 }\n" + stacks * 62 + b"}")
+    compare_site(b"fn main = {\n  let _ = @text\n" + stacks * 64 + b"}", b"persist text str\n")
+    compare_site(b"fn main x buffer int = {\n  let _ = x.len\n  let _ = @y\n}",
+                 b"global y int = @deep ()\n", dependency=b"fn deep -> int = {\n" + stacks * 64 + b"  1\n}\n")
     compare_site(b"fn main = {\n" + stacks * 65 + b"}")
     compare_site(b"fn main = {\n" + stacks * 63 +
                  b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")

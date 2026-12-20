@@ -48,6 +48,7 @@ type LocalSlot = rec token u32, position u32
 
 type Queue = rec
   globals int,
+  entry_stacks int,
   clock u32,
   active u32,
   suspending_global u32,
@@ -1997,13 +1998,18 @@ fn check_used t ref types.Table, local Local, message str = {
 -- Reserve each variable-size destination before its initializer.
 -- A nested block in that initializer must not reuse the same slot.
 fn stack_binding t ref types.Table, ty u32 -> bool = match (outer t ty).kind {
-  types.Named | types.Fixed | types.Array | types.Buffer | types.Optional | types.Packed => true
+  types.Tuple | types.Named | types.Fixed | types.Array | types.Buffer | types.Optional | types.Packed => true
   _ => false
 }
 
-fn close_bindings t ref types.Table, locals slice Local = {
+fn open_binding t ref types.Table, ty u32, cursor int -> int = {
+  if !t.recording_body || !stack_binding t ty then return cursor
+  layout_use t ty cursor BindingStack
+}
+
+fn close_bindings t ref types.Table, locals slice Local, message str = {
   for local in locals {
-    check_used t local "unused binding"
+    check_used t local message
     if t.recording_body && stack_binding t local.ty then push t.uses Use { t.statement, u16 local.ty, ReleaseStack, false }
   }
 }
@@ -2030,7 +2036,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   var cursor = first
   while name != 0 {
     let item = if list == 0 then value else t.items[int list].a
-    if scoped && t.recording_body && stack_binding t item then cursor = layout_use t item cursor BindingStack
+    cursor = open_binding t item cursor
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
     if scoped then {
@@ -2781,6 +2787,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let ty = read_type t (field_type t tree f subject.b) frame.pattern_owner parse.Match
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
+      let _ = open_binding t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
       locals[end].origin = if copied_part t tree ty then Component else frame.pattern_owner
       if reference t ty then {
@@ -2840,6 +2847,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       if arm.a != 0 then {
         let _ = read_link t subject.a frame.pattern_owner parse.Match
         let _ = reserve_value t subject.a t.uses.len
+        let _ = open_binding t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
         if reference t subject.a then {
@@ -2853,7 +2861,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
-    for i in count..end { check_used t locals[i] "unused binding" }
+    close_bindings t locals[count..end] "unused binding"
     frame.arg = arm.next
   }
   if frame.arg == 0 then {
@@ -2987,7 +2995,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if !frame.read || !access.range then lend t frame.expected value access
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
-      for i in frame.mark..count { check_used t locals[i] "unused binding" }
+      close_bindings t locals[frame.mark..count] "unused binding"
       if !statement then {
         close_loan t value access.loan frame.mark true
         join_arm t tree frame value literal access
@@ -3027,6 +3035,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         binding = types.intern t types.Optional item 0
       } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
       let _ = reserve_value t binding t.uses.len
+      let _ = open_binding t binding t.uses.len
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
   }
@@ -4050,6 +4059,7 @@ fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value 
     return
   }
   let _ = reserve_value t value t.uses.len
+  let _ = open_binding t condition.a t.uses.len
   locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
   locals[count].origin = bound_origin access
   if reference t condition.a then {
@@ -4067,6 +4077,7 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   frame.mark = count
   frame.param = value
   let _ = reserve_value t ty t.uses.len
+  let _ = open_binding t ty t.uses.len
   locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
   let kind = (outer t value).kind
   let bounded_ref = kind == types.Ref && (through t value).kind == types.Bound
@@ -4568,7 +4579,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = if reverse then n.c else n.b
           frame.arg = if reverse then n.b else n.c
           if reverse then {
-            if n.kind == parse.IfLet then check_used t locals[count - 1] "unused binding"
+            if n.kind == parse.IfLet then close_bindings t locals[count - 1..count] "unused binding"
             count = frame.mark - 1
             narrowed = frame.narrowed
           }
@@ -4583,7 +4594,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
-          for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
+          close_bindings t locals[frame.mark - 1..count] "unused binding"
           count = frame.mark - 1
           if !statement then close_loan t value access.loan count true
           if frame.arg != 0 then {
@@ -4643,7 +4654,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.expected value access
           if statement then discard t tree value
           narrowed = frame.narrowed
-          for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
+          close_bindings t locals[frame.mark - 1..count] "unused binding"
           count = frame.mark - 1
           if !statement then {
             close_loan t value access.loan count true
@@ -4731,7 +4742,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           discard t tree value
           let source = outer t frame.param
           let _ = join_use t (if source.kind == types.Receive then source.a else frame.param) t.uses.len
-          check_used t locals[frame.mark] "unused loop variable"
+          close_bindings t locals[frame.mark..count] "unused loop variable"
           count = frame.mark
           narrowed = frame.narrowed
           value = types.intern t types.Unit 0 0
@@ -4766,7 +4777,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             place_output t tree stack[0..depth] frame value global_init body_result
             if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
-          close_bindings t locals[frame.mark..count]
+          close_bindings t locals[frame.mark..count] "unused binding"
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access

@@ -21,8 +21,6 @@ const ADDRESS byte = 64
 -- need separate stacks. Only an optional preserves that distinction.
 const COMPLETE byte = 2
 
-const SPLIT byte = 4
-
 -- A variable-size collection owns its elements. Their links
 -- pin a copied part but do not pin the collection as a whole.
 const NESTED_LINKS byte = 8
@@ -37,7 +35,8 @@ type Value = rec
   alignment byte,
   shape byte,
   flags byte,
-  state byte
+  state byte,
+  parts byte
 
 fn width kind types.Kind -> byte = match kind {
   types.Byte | types.Bool | types.I8 => 1
@@ -151,7 +150,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
-      if item.state & SPLIT != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
+      if item.parts != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -162,6 +161,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if inner != types.Ref && inner != types.Link && inner != types.View then out.size = extent t (aligned (int item.size + int item.alignment) item.alignment)
       } else if k == types.Packed then {
         out = item
+        out.parts = 0
         if out.shape < SIZED then out.shape = SIZED
       } else if k == types.Slice then {
         if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags & (REFERENCE | SLICE | HANDLE | LINK | OBJECT) != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
@@ -226,8 +226,9 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
             break
           }
           let item = values[int entry]
-          if item.shape != FIXED then part.value.state = part.value.state | SPLIT
-          part.value.state = part.value.state | item.state & (SPLIT | NESTED_LINKS)
+          let count = int part.value.parts + (if item.shape != FIXED then 1 else int item.parts)
+          part.value.parts = byte (if count > input.STACKS then input.STACKS + 1 else count)
+          part.value.state = part.value.state | item.state & NESTED_LINKS
           part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
@@ -527,7 +528,7 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
       if n.kind == parse.Persist then {
         let item = values[int id]
         persistent t tree id item objects schemas
-        if item.shape >= SIZED then objects = objects + 1
+        if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then {
         if values[int id].shape != FIXED then q.globals = q.globals + 1
@@ -683,9 +684,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.BindingStack | instance.ReleaseStack => {
         layout t tree fields values id
         if t.error.len != 0 then return
-        if values[int id].shape != FIXED then {
-          if site.kind == instance.ReleaseStack then live = live - 1 else {
-            live = live + 1
+        let item = values[int id]
+        let count = if item.shape == FIXED then int item.parts else 1
+        if count != 0 then {
+          if site.kind == instance.ReleaseStack then live = live - count else {
+            live = live + count
             if live > input.STACKS then types.reject t 26 "more than 64 data stacks live at once"
             if live > copy peak then peak = live
           }
@@ -857,6 +860,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
+    if index == 0 then q.entry_stacks = peak
     let body = bodies[int f.body - 1]
     results q t body (int index)
     if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
@@ -868,15 +872,19 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
 -- Static calls run above all stacks used by their callers.
 -- The graph limit is diagnosed at the deepest function, after
 -- checking the individual binding sites in every body.
+-- With only global stacks there is no offending function.
 fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
   var peak = 0
-  var member = u32 0
+  var member = types.NO_MEMBER
+  let entry = q.functions[0]
+  let initial = if graph[int entry.vertex - 1].effects & instance.SUSPENDS != 0 then 0 else q.entry_stacks
   for i in 0..order.len {
     let index = int order[order.len - 1 - i]
     let f = q.functions[index]
     let v = graph[int f.vertex - 1]
     if f.started || v.effects & instance.SUSPENDS != 0 then continue
-    let top = f.base + f.stacks
+    let base = if v.initializer != 0 && f.base < initial then initial else f.base
+    let top = base + f.stacks
     if top > peak then {
       peak = top
       member = f.member
