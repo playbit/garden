@@ -4333,7 +4333,7 @@ fn main x arr opt link int = {
   let _, s = { WORD, ref y }
   let q = if true then ref y else s
   let _ = encode (copy q)
-  let u, _ = { ref y, List { item = (if true then y else y) } }
+  let u, _ = { ref y, List { item = (if true then y else y[0..1]) } }
   let v, _ = { ref y, List { item = y[0..y.len] } }
   let _ = encode (copy (if true then ref y else v))
   let _ = encode (copy (if true then ref y else u))
