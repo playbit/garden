@@ -601,21 +601,6 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
   }
 }
 
--- C checks generic bodies again after erasing names. Lookup then
--- selects the last structurally equivalent target. Select those
--- edges while writing, leaving the original non-generic calls intact.
-fn structural q ref instance.Queue, t ref types.Table = {
-  for i in 0..q.buckets.len { q.buckets[i] = 0 }
-  for i in 0..q.functions.len {
-    var f = q.functions[i]
-    for j in 0..f.arity { f.bindings[j] = t.items[int f.bindings[j]].plain }
-    let slot = instance.bucket f
-    f.next = q.buckets[slot]
-    q.functions[i] = f
-    q.buckets[slot] = u32 (i + 1)
-  }
-}
-
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
 fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32 = {
@@ -705,15 +690,8 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
       for j in f.first..f.end {
         let edge = sites[j]
         if edge.node == 0 then continue
-        var target = edge.target
-        let callee = q.functions[int target - 1]
-        if (f.arity != 0 || f.blocks[0] != 0) && (callee.arity != 0 || callee.blocks[0] != 0) then {
-          target = instance.lookup q callee (instance.bucket callee)
-          if target == 0 then {
-            types.fail t "missing structural instance"
-            return
-          }
-        }
+        let target = instance.structural_target q t f edge.target
+        if target == 0 then return
         slots[int edge.node] = target
       }
       swap_slots f slots
@@ -742,7 +720,8 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 -- overwrites its slot before the current body is written.
 fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
   var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
-  structural q t
+  for i in 0..q.buckets.len { q.buckets[i] = 0 }
+  for i in 0..q.functions.len { instance.index_plain q t i }
   bodies g q t tree b s sites calls fields
   if t.error.len != 0 then return arr 32 byte
   boot.write g t tree fields[0..fields.len]

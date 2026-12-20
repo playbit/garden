@@ -1503,6 +1503,19 @@ def bad_bindings(peer):
                   b"fn printint x T = { let _ = @a }",
                   b'fn main = {\n  print "hi"\n  let _ = sourceof @printint\n}')
 
+    # Generic callers select the last equivalent target after type erasure.
+    wipe = b"scrub fn wipe x T -> bool = true"
+    compare_order(b"type Count = int", wipe,
+                  b"fn launch x T = { let _ = spawn coro @wipe x }",
+                  b"fn helper = { let _ = @wipe 1 }",
+                  b"fn main x @Count = {\n  @launch x\n  @helper ()\n}")
+    for param in (b"T", b"int"):
+        compare_order(b"type Text = str", b'const TEXT @Text = "abc"', wipe,
+                      b"scrub fn other x int -> bool = true",
+                      b"fn launch x " + param + b" = { let _ = spawn coro @wipe @TEXT }",
+                      b'fn helper = { let _ = @wipe "x" }',
+                      b"fn main = {\n  @launch 1\n  let _ = @other 1\n  @helper ()\n}")
+
     nested = (b"scrub fn one x int -> bool = true", b"scrub fn two x int -> bool = true",
               b"global b bool = @two 1", b"global a bool = {\n  let _ = @b\n  @one 1\n}")
     compare_order(*nested[:2], b"fn ignore f (fn) = { }",

@@ -3571,7 +3571,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
 -- child can use the same generic helper with a different printer.
 -- Start with concrete roots and calls from live global initializers,
 -- then follow the checked calls, including implicit printer calls.
-fn select_live q ref Queue, s ref snapshot.Snapshot, tree ref types.Source, sites slice Call = {
+fn select_live q ref Queue, s ref snapshot.Snapshot, sites slice Call = {
   var work = buffer int
   for i in 0..q.functions.len {
     let f = q.functions[i]
@@ -3589,7 +3589,6 @@ fn select_live q ref Queue, s ref snapshot.Snapshot, tree ref types.Source, site
     for i in f.first..f.end {
       if sites[i].target == 0 then continue
       let target = int sites[i].target - 1
-      if tree.nodes[int sites[i].node].kind == parse.Prefix then q.functions[target].started = true
       if q.functions[target].live then continue
       q.functions[target].live = true
       push work target
@@ -3608,6 +3607,47 @@ fn select_pins s ref snapshot.Snapshot, b ref bind.Bindings = {
       if e.roles & resolve.BINARY == 0 then continue
       let target = int e.target
       s.definitions[target].roles = s.definitions[target].roles | resolve.BINARY
+    }
+  }
+}
+
+-- C rechecks generic bodies after erasing type names. A lookup
+-- then selects the last structurally equivalent instance.
+fn index_plain q ref Queue, t ref types.Table, i int = {
+  var f = q.functions[i]
+  for j in 0..f.arity { f.bindings[j] = t.items[int f.bindings[j]].plain }
+  let slot = bucket f
+  f.next = q.buckets[slot]
+  q.functions[i] = f
+  q.buckets[slot] = u32 (i + 1)
+}
+
+fn structural_target q ref Queue, t ref types.Table, f Function, target u32 -> u32 = {
+  if f.arity == 0 && f.blocks[0] == 0 then return target
+  let callee = q.functions[int target - 1]
+  if callee.arity == 0 && callee.blocks[0] == 0 then return target
+  let id = lookup q callee (bucket callee)
+  if id == 0 then types.fail t "missing structural instance"
+  id
+}
+
+-- A child can add an alias or change discovery order. Only index
+-- instances in this executable before identifying coroutine entries.
+fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph slice Vertex, sites slice Call, order slice u16 = {
+  for i in 0..q.buckets.len { q.buckets[i] = 0 }
+  for id in order {
+    let v = graph[int id]
+    if v.site != 0 then continue
+    let i = int v.parent - 1
+    if q.functions[i].live then index_plain q t i
+  }
+  for f in q.functions {
+    if !f.live then continue
+    for edge in sites[f.first..f.end] {
+      if edge.target == 0 || tree.nodes[int edge.node].kind != parse.Prefix then continue
+      let target = structural_target q t f edge.target
+      if target == 0 then return
+      q.functions[int target - 1].started = true
     }
   }
 }
@@ -4073,8 +4113,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q scrubbed order[0..order.len]
   types.normalize t tree start
   if t.error.len == 0 && (scrubbed.len != 0 || pins.len != 0 || executable.len != 0) then {
-    select_live q s tree sites[0..sites.len]
-    if scrubbed.len != 0 then scrub q t graph[0..graph.len] scrubbed[0..scrubbed.len]
+    select_live q s sites[0..sites.len]
+    if scrubbed.len != 0 then {
+      starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
+      if t.error.len == 0 then scrub q t graph[0..graph.len] scrubbed[0..scrubbed.len]
+    }
     if pins.len != 0 then select_pins s b
   }
 }
