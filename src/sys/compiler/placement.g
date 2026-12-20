@@ -117,7 +117,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
       if k == types.Object then {
-        if item.flags & (REFERENCE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
+        if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
         out.flags = OBJECT
       } else if k == types.Optional then {
@@ -130,7 +130,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
       } else if k == types.Slice then {
         if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
         out.size = 16
-        out.flags = REFERENCE | SLICE
+        out.flags = SLICE
       } else if k == types.Fixed || k == types.Bound then {
         out = item
         if k == types.Bound && item.shape != FIXED then types.reject t 25 "element has no inline size"
@@ -221,9 +221,16 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     types.normalize t tree start
     layout t tree fields values ty
     if t.error.len != 0 then return
-    if n.kind == parse.Persist && !instance.has_zero t tree ty false then {
-      types.fail t "persistent root has no zero value"
-      return
+    if n.kind == parse.Persist then {
+      let item = values[int t.items[int ty].plain]
+      if item.flags & (REFERENCE | HANDLE) != 0 then {
+        types.reject t 24 "persistent root holds a reference or handle"
+        return
+      }
+      if !instance.has_zero t tree ty false then {
+        types.reject t 33 "persistent root has no zero value"
+        return
+      }
     }
   }
 }

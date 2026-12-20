@@ -422,6 +422,8 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_typ
 
 -- Replay the same demand order when checking initializer reads.
 -- Binding order names a constructor before its arguments.
+-- Finish dependencies before the enclosing declaration.
+-- Sibling fields retain their written order.
 fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
   if node == 0 then return
   var stack = buffer Visit
@@ -432,6 +434,12 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
     let v = stack[top]
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
+    if v.owner && n.kind == parse.Type then {
+      let link = u16 (types.member s.definitions n.token + 1)
+      if t.pending == 0 then t.pending = link else t.values[int t.last_pending - 1].next = link
+      t.last_pending = link
+      continue
+    }
     if v.owner then {
       let target = declaration s n
       if target < 0 || !reads && t.values[target].state == VISITED then continue
@@ -459,8 +467,7 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           if !reads then {
             let index = types.member s.definitions n.token
             if nominal then {
-              t.values[index].next = t.pending
-              t.pending = u16 (index + 1)
+              top = enqueue stack top Visit { v.node, v.depth, false, true }
             } else check_alias t s n body
             t.values[index].state = VISITED
           }

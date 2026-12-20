@@ -4151,9 +4151,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   types.normalize t tree start
   types.validate t tree
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if t.error.len == 0 then placement.definitions t tree fields executable
   if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
     select_live q s sites[0..sites.len]

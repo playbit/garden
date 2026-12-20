@@ -40,6 +40,7 @@ type Table = rec
   objects bool,
   letters arr 26 u32,
   pending u16,
+  last_pending u16,
   items buffer Type
 
 fn fail t ref Table, message str = {
@@ -516,6 +517,7 @@ fn validate t ref Table, s ref Source = {
   while t.pending != 0 && t.error.len == 0 {
     let i = int t.pending - 1
     t.pending = t.values[i].next
+    t.values[i].next = 0
     t.member = u32 i
     t.statement = 0
     check_nominal t s s.nodes[int s.definitions[i].node]

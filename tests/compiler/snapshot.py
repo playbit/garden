@@ -1548,8 +1548,20 @@ def bad_bindings(peer):
     for ty in (b"ref str", b"slice ref int"):
         compare_order(b"persist bad " + ty, b"fn main = { let _ = @bad }")
 
+    # A signature needs its fields before suspension is checked.
+    for ty in (b"rec x int, x int", b"rec x str, y int in x", b"enum#byte A#0 | B#0"):
+        bad = b"type Bad = " + ty
+        compare_order(bad, one, b"global a int = @one ()", b"fn main x @Bad = { let _ = @a }")
+        for fields in (b"a @Bad, b @Other", b"b @Other, a @Bad"):
+            compare_order(bad, b"type Other = rec y int, y bool", b"type Pair = rec " + fields,
+                          b"fn main x @Pair = { }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
+    for ty in (b"opt cap Memory", b"int"):
+        root = b"persist bad " + ty
+        compare_order(root, b"global later arr arr byte", b"fn main = {\n  commit @bad\n  let _ = @later\n}")
+        compare_order(root, wipe, b"fn main = {\n  let _ = @bad\n  let _ = @wipe 1\n}")
     uses = b"fn main = {\n  let _ = @bad\n  let _ = @wipe 1\n}"
     for ty in (b"int", b"arr arr byte"):
         compare_order(b"global bad " + ty, wipe, uses)
@@ -1943,14 +1955,14 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
                       "commit takes persistent roots by name")
 
-    for ty, reason in ((b"int in " + b"a" * 65, "a storage namespace longer than 64 bytes"),
-                       (b"cap prog0", "persistent root has no zero value")):
-        doc = b"\x01persist doc " + ty + b"\n"
-        declaration = group(member(b"doc", doc))
-        main = b"\x01fn main = { let _ = @doc }\n"
-        root = group(member(b"main", main, (b"doc", digest(declaration))))
-        pack = lex.unit(root, main, declaration, doc)
-        test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0, reason)
+    compare_order(b"persist doc cap prog0", b"fn main = { let _ = @doc }")
+    doc = b"\x01persist doc int in " + b"a" * 65 + b"\n"
+    declaration = group(member(b"doc", doc))
+    main = b"\x01fn main = { let _ = @doc }\n"
+    root = group(member(b"main", main, (b"doc", digest(declaration))))
+    pack = lex.unit(root, main, declaration, doc)
+    test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
+                  "a storage namespace longer than 64 bytes")
 
     doc = b"\x01persist doc obj int\n"
     declaration = group(member(b"doc", doc))
