@@ -6,6 +6,8 @@ type Step = rec node u32, phase int
 -- A statement can produce a value, even inside another expression.
 -- Save the operand count on entry and check it again after dropping
 -- just that result. Pending operands of the enclosing expression stay live.
+-- In an integer block, move the discard below the scope restore onto
+-- the last child. A pushed nop has no result left to drop.
 fn schedule stack ref buffer Step, depth int, node u32, count int, statement bool -> int = {
   var top = depth
   if statement then top = instance.save stack top Step { node, -1 - count }
@@ -34,14 +36,10 @@ fn representation t ref types.Table, id u32 -> int = {
   scalar x.kind
 }
 
--- Preserve a distinct address for an empty literal. Decode directly
--- into the function's portion of the existing literal pool.
 -- A small source pack can repeat a large constant at every use.
--- Limit decoded bytes, including the address of an empty string.
-fn text f ref Func, s ref Builder, pool ref Pool, word str -> str = {
-  let start = pool.n
-  let room = linker.PROGRAM_MAX - start
-  if room <= 0 then return "literal pool capacity"
+-- Bound decoded bytes as they enter the literal pool.
+fn decode pool ref Pool, word str -> str = {
+  let room = linker.PROGRAM_MAX - pool.n
   extend pool (if word.len < room then word.len else room)
   var i = 1
   while i < word.len - 1 {
@@ -58,11 +56,113 @@ fn text f ref Func, s ref Builder, pool ref Pool, word str -> str = {
     pool.bytes[pool.n] = c
     pool.n = pool.n + 1
   }
+  ""
+}
+
+-- A literal-only print writes one concatenated string. It has one
+-- address even when several of the arguments are empty.
+fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u32, joined bool -> str = {
+  let start = pool.n
+  if start >= linker.PROGRAM_MAX then return "literal pool capacity"
+  var id = first
+  while id != 0 {
+    let arg = types.operand tree id
+    var literal = arg
+    if instance.string_constant tree arg then {
+      let member = compiler.fold.declaration tree arg
+      let constant = tree.nodes[int tree.definitions[member].node]
+      literal = tree.nodes[int constant.b]
+    }
+    if literal.kind != parse.String then return "expected a string literal"
+    let why = decode pool (types.spelling tree literal)
+    if why.len != 0 then return why
+    if !joined then break
+    id = arg.next
+  }
   let length = pool.n - start
   if length == 0 then pool.n = pool.n + 1
   let base = emit f s { op = DATA, ty = PTR, imm = start }
   putwide s base (aggregate.literal f s length)
   ""
+}
+
+type Imports = rec quit int, builtin arr input.BUILTINS int
+
+fn service word str -> int = {
+  if lex.same word "nop" then return input.NOP
+  if lex.same word "cpuTicks" then return input.TICKS
+  if lex.same word "cpuHz" then return input.HZ
+  if lex.same word "monotime" then return input.CLOCK
+  if lex.same word "write" then return input.OUT
+  if lex.same word "print" then return input.PRINT
+  0
+}
+
+-- Only calls that need no argument evaluation can share a doorbell.
+fn pushable tree ref types.Source, id u32, keep_last bool -> int = {
+  if id == 0 then return 0
+  let n = tree.nodes[int id]
+  if n.kind != parse.Call then return 0
+  let head = tree.nodes[int n.a]
+  if head.kind != parse.Name || tree.refs[int head.token] != 0 then return 0
+  let op = service (types.spelling tree head)
+  if op == input.NOP then return if keep_last && n.next == 0 then 0 else input.PUSH
+  if op != input.OUT && op != input.PRINT || n.b == 0 then return 0
+  var arg = n.b
+  while arg != 0 {
+    let a = types.operand tree arg
+    if a.kind != parse.String && !instance.string_constant tree a then return 0
+    arg = a.next
+  }
+  input.PUSHWRITE
+}
+
+-- A lone call is synchronous. A longer run can still stop before
+-- the last nop when that call supplies the value of the block.
+fn batch f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, imports ref Imports, child u32, keep_last bool, top bool -> u32, str = {
+  var id = child
+  var op = pushable tree id keep_last
+  if op == 0 || pushable tree tree.nodes[int id].next keep_last == 0 then return 0, ""
+  loop {
+    let call = tree.nodes[int id]
+    if op == input.PUSHWRITE then {
+      let why = text f s pool tree call.b true
+      if why.len != 0 then return 0, why
+    }
+    if !invoke f s imports.builtin[op] (if op == input.PUSH then 0 else 1) input.UNIT then return 0, "call capacity"
+    op = pushable tree call.next keep_last
+    if op == 0 then break
+    id = call.next
+    if top then s.site = s.site + 1
+  }
+  if !invoke f s imports.builtin[input.FLUSH] 0 input.UNIT then return 0, "call capacity"
+  id, ""
+}
+
+fn nop_loop tree ref types.Source, block u32 -> bool = {
+  var id = tree.nodes[int block].b
+  if id == 0 then return false
+  while id != 0 {
+    if pushable tree id false != input.PUSH then return false
+    id = tree.nodes[int id].next
+  }
+  true
+}
+
+-- Ignore the result of every nop in a loop body and flush once
+-- on loop exit. A break in the condition takes that exit even if
+-- the body is unreachable. A checked nop stays synchronous.
+fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Imports, block u32, stack ref buffer Step, depth int -> int = {
+  let pushed = f.entry == 0 && nop_loop tree block
+  if pushed then stack[depth - 1].phase = 4
+  if s.path.current == 0 then return depth
+  if !pushed then return schedule stack depth block s.count true
+  var id = tree.nodes[int block].b
+  while id != 0 {
+    if !invoke f s imports.builtin[input.PUSH] 0 input.UNIT then return -1
+    id = tree.nodes[int id].next
+  }
+  depth
 }
 
 -- An SSA constant carries the low 64 bits in a signed word.
@@ -177,7 +277,9 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
 -- the frame, even if the test has no fallthrough path.
 -- The runtime optimizer compares signed constant words.
 -- Only the application path accepts the wider literal types.
-fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
+-- The discard, if present, sits below the scope restore.
+-- A pushed nop produces no value to discard.
+fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
     let word = types.spelling tree decl
@@ -259,13 +361,29 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           if s.path.current == 0 then return "unreachable runtime statement"
           if phase == 0 && entry == 0 then depth = instance.save stack depth Step { 0, locals }
           if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
-          depth = instance.save stack depth Step { step.node, int child }
-          depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
+          let discarded = entry == 0 && ty == INT && depth > 1 && stack[depth - 2].node == step.node && stack[depth - 2].phase < 0
+          var last = child
+          var pushed = false
+          if entry == 0 && tree.nodes[int child].kind == parse.Call then {
+            let end, why = batch f s pool tree imports child (ty == INT && !discarded) (step.node == decl.c)
+            if why.len != 0 then return why
+            if end != 0 then {
+              last = end
+              pushed = true
+            }
+          }
+          let more = tree.nodes[int last].next != 0
+          if more then depth = instance.save stack depth Step { step.node, int last } else if discarded then {
+            if s.count != -1 - stack[depth - 2].phase then return "invalid block result"
+            stack[depth - 2] = stack[depth - 1]
+            depth = depth - 1
+          }
+          if !pushed then depth = schedule stack depth child s.count (more || discarded)
         }
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"
-        let why = text f s pool (types.spelling tree n)
+        let why = text f s pool tree step.node false
         if why.len != 0 then return why
       }
       parse.Name => {
@@ -280,9 +398,7 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           let constant = tree.nodes[int tree.definitions[member].node]
           if constant.kind != parse.Constant then return "expected a constant"
           if ty == input.STR then {
-            let literal = tree.nodes[int constant.b]
-            if literal.kind != parse.String then return "unsupported blob constant"
-            let why = text f s pool (types.spelling tree literal)
+            let why = text f s pool tree constant.b false
             if why.len != 0 then return why
           } else {
             if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
@@ -356,13 +472,42 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
               depth = schedule stack depth args[count - 1 - i] s.count (target == 0)
             }
           } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
-        } else if head.kind != parse.Name || !input.numeric ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call" else if phase == 0 then {
-          if !input.numeric (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
-          depth = instance.save stack depth Step { step.node, 1 }
-          depth = instance.save stack depth Step { n.b, 0 }
         } else {
-          let operand = take s
-          convert f s ty operand
+          if head.kind != parse.Name then return "unsupported application call"
+          let word = types.spelling tree head
+          let op = service word
+          if op == input.PRINT then {
+            if pushable tree step.node false == 0 then return "unsupported print arguments"
+            let why = text f s pool tree n.b true
+            if why.len != 0 then return why
+            if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
+          } else if op != 0 && n.b == 0 then {
+            if !invoke f s imports.builtin[op] 0 INT then return "call capacity"
+          } else if phase == 0 then {
+            if op != input.OUT && !lex.same word "exit" then {
+              if !input.numeric ty || scalar (types.scalar word) != ty then return "unsupported application call"
+              if !input.numeric (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
+            }
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { n.b, 0 }
+          } else if op == input.OUT || lex.same word "exit" then {
+            let callee = if op == input.OUT then imports.builtin[input.OUT] else imports.quit
+            if !invoke f s callee 1 input.UNIT then return "call capacity"
+          } else {
+            let operand = take s
+            convert f s ty operand
+          }
+        }
+      }
+      parse.Panic => {
+        if entry != 0 then return "unsupported runtime expression"
+        if phase == 0 then {
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else {
+          if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
+          finish f s TRAP 0 0 0
+          s.path.current = 0
         }
       }
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
@@ -499,11 +644,13 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           if s.path.current != 0 then {
             let cond = take s
             looptest f s s.frames[s.top - 1] cond
-            depth = schedule stack depth (if n.kind == parse.Loop then n.a else n.b) s.count true
           }
+          depth = loop_body f s tree imports (if n.kind == parse.Loop then n.a else n.b) stack depth
+          if depth < 0 then return "call capacity"
         } else {
           s.top = s.top - 1
           endfor f s s.frames[s.top]
+          if phase == 4 && s.path.current != 0 && !invoke f s imports.builtin[input.FLUSH] 0 input.UNIT then return "call capacity"
         }
       }
       parse.For => {
@@ -522,10 +669,12 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
           looptest f s s.frames[s.top - 1] cond
           depth = instance.save stack depth Step { step.node, 2 }
-          depth = schedule stack depth n.b s.count true
+          depth = loop_body f s tree imports n.b stack depth
+          if depth < 0 then return "call capacity"
         } else {
           s.top = s.top - 1
           endfor f s s.frames[s.top]
+          if phase == 4 && s.path.current != 0 && !invoke f s imports.builtin[input.FLUSH] 0 input.UNIT then return "call capacity"
           locals = locals - 1
         }
       }
@@ -607,9 +756,10 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
   if !arm64.begin page target then return 0, "invalid runtime target"
   var f = Func { }
   var pool = Pool { }
+  var imports = Imports { }
   for entry in 1..4 {
     let decl = tree.nodes[int entries[entry - 1]]
-    let why = lower f pool tree t inferred[0..inferred.len] decl entry 0 0 calls[0..0] calls[0..0]
+    let why = lower f pool imports tree t inferred[0..inferred.len] decl entry 0 0 calls[0..0] calls[0..0]
     if why.len != 0 then return 0, why
     let err = optimize f 3
     if err.len != 0 then return 0, err

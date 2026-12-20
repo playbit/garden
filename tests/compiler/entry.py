@@ -40,6 +40,21 @@ def main():
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
+        ("output", r'{ write "direct\n"; let s = "again\n"; write s }'),
+        ("constantprint", 'const Word str = "joined"\nfn main = { print Word "!" "\\n" }'),
+        ("batch", r'{ nop (); print "batch" "ed"; write "\n"; nop (); assert nop () == 0 }'),
+        ("counters", "{ assert cpuHz () > 0; let a = cpuTicks (); assert cpuTicks () >= a }"),
+        ("clock", "{ let a = monotime (); assert monotime () >= a }"),
+        ("sync", "{ for _ in 0..3 { assert nop () == 0 } }"),
+        ("pushed", "{ for _ in 0..2 { for _ in 0..5 { nop (); nop () } } }"),
+        ("breaktest", "{ while { break; false } { nop () }; assert true }"),
+        ("quit", "{ exit 0; assert false }"),
+        ("panic", r'{ write "before\n"; panic "probe panic\n" }'),
+        ("nopresult", "fn value -> int = { nop (); nop (); nop () }\nfn main = { assert value () == 0 }"),
+        ("noplocal", "{ let a = { nop (); nop () }; assert a == 0 }"),
+        ("nopdiscard", "{ nop (); nop () }"),
+        ("nopnested", '{ { { print "nested"; nop () } } }'),
+        ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
                     "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
@@ -219,9 +234,15 @@ def main():
     lex.main(check)
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
+            def expect(start, name, text):
+                runtime.wait(lambda: text in console.read_bytes()[start:].replace(b"\r\n", b"\n"), name)
+
             for target, _, page in profiles:
                 push(page)
-                faults = {"callee": b"assert failed", "fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
+                output = {"output": b"direct\nagain\n", "batch": b"batched\n", "constantprint": b"joined!\n"}
+                faults = {"panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                          "callee": b"assert failed", "fault": b"assert failed",
+                          "overflow": b"overflow", "negate": b"overflow",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
@@ -231,10 +252,13 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
-                        site = (b"helper:2 " if name == "callee" else b"main:2 ") + faults[name]
-                        runtime.wait(lambda: site in console.read_bytes()[start:], name)
+                        prefix = {"callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
+                        site = prefix.get(name, b"main:2 ") + faults[name]
+                        expect(start, name, site)
                     else:
                         assert "exited with 0" in result, (name, result)
+                        if name in output:
+                            expect(start, name, output[name])
                 print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
