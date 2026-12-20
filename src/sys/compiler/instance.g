@@ -597,10 +597,15 @@ fn bound_origin access Access -> Origin = {
   access.origin
 }
 
-fn reference t ref types.Table, ty u32 -> bool = {
+fn payload_kind t ref types.Table, ty u32 -> types.Kind = {
   var x = outer t ty
-  if x.kind == types.Optional then x = outer t x.a
-  x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
+  while x.kind == types.Optional { x = outer t x.a }
+  x.kind
+}
+
+fn reference t ref types.Table, ty u32 -> bool = {
+  let kind = payload_kind t ty
+  kind == types.Ref || kind == types.View || kind == types.Slice
 }
 
 -- Returning or passing a view borrows its backing storage for writing.
@@ -1065,7 +1070,8 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
         }
         let declared = field_type t tree n x.b
         let field = read_type t declared access.origin parse.Field
-        if access.temporary && reference t declared && (outer t declared).kind != types.Slice then {
+        let payload = payload_kind t declared
+        if access.temporary && (payload == types.Ref || payload == types.View) then {
           access.expires = access.borrowed_local
           access.temporary = false
         }
@@ -3500,12 +3506,15 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- same position. The whole tuple carries any of its pins.
 -- A string literal beside a read-only result adds no alternative
 -- root. Decide only once every member of the tuple is known.
+-- Tuple results share a borrow lifetime, but each pin belongs
+-- to just one result. A copied scalar does not lend its place.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
   lend t t.items[int frame.param].a value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
     if index == 0 then frame.access.root = ABSENT
+    if access.expires && reference t value then frame.access.expires = true
     let root = result_root t tree value (copy access)
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {

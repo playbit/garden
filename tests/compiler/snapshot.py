@@ -1817,6 +1817,14 @@ def bad_bindings(peer):
                  b"let y = {\n    var a = 1\n    ref a\n  }\n  y"):
         compare_order(b"fn pick -> ref int = {\n  " + body + b"\n}",
                       b"fn main = { let _ = @pick () }")
+    for body in (b"let _, r = { 0, ref n }\n  r", b"let r, _ = { Some (ref n), 0 }\n  try r"):
+        compare_order(b"fn pick -> ref int = {\n  var n = 1\n  " + body + b"\n}",
+                      b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref int -> ref int = {\n  var n = 1\n  let r, _ = { x, ref n }\n  r\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"type Box = rec p opt opt ref int",
+                  b"fn pick -> ref int = {\n  var n = 1\n  try try @Box { p = Some (Some (ref n)) }.p\n}",
+                  b"fn main = { let _ = @pick () }")
     compare_order(b"fn pick x ref int -> ref int = {\n  var y = x\n  var a = 1\n  y = ref a\n  y\n}",
                   b"fn main = {\n  var n = 2\n  let _ = @pick n\n}")
     compare_order(b"fn make -> arr 2 int = arr 2 int", b"fn pick -> view int = (@make ())[0..1]",
@@ -4493,6 +4501,11 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("caller_tuple", """fn pick x ref int -> ref int = { let y = 0; let r, _ = { x, y }; r }
+fn main = { var n = 1; let _ = pick n }"""),
+                ("caller_optional", """type Box = rec p opt opt ref int
+fn pick x ref int -> ref int = try try (Box { p = Some (Some x) }).p
+fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_variant", """type Wrap = enum Full y ref int | No
 fn pick x ref int -> ref int = match (if true then Full { x } else No) { Full y => y; No => panic "no" }
 fn main = { var n = 1; let _ = pick n }"""),
