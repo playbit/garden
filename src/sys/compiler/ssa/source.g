@@ -111,12 +111,15 @@ fn array_size t ref types.Table, item types.Type -> int = {
 -- Globals accept a direct zero. The shared copy pass redirects
 -- temporary clears once it can see every use, including joins.
 -- Other arguments may still be scheduled above their call.
--- A fixed choice owns its borrowed bytes until the statement
--- ends. A direct borrow of a named array keeps its address.
+-- A block or choice owns its borrowed result until the statement
+-- ends. Each block leaves a scope restore above the consumer.
+-- An if arm has its own restore, even without a block.
 fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   var next = stack.len
+  var scopes = 0
   while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
     next = next - 1
+    if stack[next].node == 0 then scopes = scopes + 1
   }
   let bytes = array_size t item
   if bytes == 0 then return "unsupported array element"
@@ -143,7 +146,8 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       parse.Call | parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
     }
-    if wide && choice then {
+    let block = scopes > (if parent.kind == parse.If then 1 else 0)
+    if wide && (choice || block) && source != 0 then {
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
     }
