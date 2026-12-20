@@ -103,8 +103,10 @@ def exercise(profile, variants):
                 start = console.stat().st_size
                 flags = ["discard"] if revision == "edited" and app == "corpus" else []
                 result = garden("start", "-w", "60", push(apps[app]), app, *flags)
-                trace = console.read_bytes()[start:].replace(b"\r", b"")
-                assert "exited with 0" in result and expected in trace, (result, trace)
+                assert "exited with 0" in result, result
+                # The exit reply can arrive before console output has drained.
+                wait(lambda: expected in console.read_bytes()[start:].replace(b"\r", b""),
+                     f"{revision} {compiler} {app} output {expected!r}")
             print(revision, compiler, "RX, ABI, boundaries and 77,338 cases passed", flush=True)
 
         first = push(variants["stock", "native"][1]["watch"])
