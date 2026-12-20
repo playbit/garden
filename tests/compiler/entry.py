@@ -125,6 +125,11 @@ def main():
                          "use_bytes a (if true then return else return); assert false }"),
         ("array_view", "global b arr 7 byte\nfn set v view byte = { v[0] = 42 }\n"
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
+        ("scalar_view", "fn put x view i16 = { x[1] = -123 }\nfn read x slice i16 -> i16 = x[1..3][1]\n"
+                        "fn main = { var a = arr 5 i16; put a[1..4]; assert read a == -123 }"),
+        ("scalar_choice", "fn read x slice i32 -> i32 = x[0]\nfn main = { var a = arr 5 i32; a[1] = -7; "
+                          "let t = if a[0] == 0 then a[1..4] else a[0..1]; assert read t == -7 }"),
+        ("scalar_bounds", "{ var a = arr 3 u32; a[1..3][2] = 1 }"),
         ("array_store", "global a arr 2 i16\nglobal n int\n"
                         "fn index -> int = { assert n == 1; 1 }\nfn value -> i16 = { n = 1; -7 }\n"
                         "fn main = { a[index ()] = value (); assert a[1] == -7 }"),
@@ -357,6 +362,7 @@ def main():
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
+                          "scalar_bounds": b"index out of bounds",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
