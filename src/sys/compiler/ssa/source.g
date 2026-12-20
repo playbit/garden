@@ -96,9 +96,47 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 type Imports = rec
   quit int,
   clear int,
+  move int,
   builtin arr input.BUILTINS int,
   printers arr 15 int,
   offsets slice u32
+
+fn array_size t ref types.Table, item types.Type -> int = {
+  let ty = scalar (instance.outer t item.a).kind
+  if !input.scalar ty then return 0
+  int item.b * (input.width ty / 8)
+}
+
+-- Only a projection or an implicit byte view needs a length.
+-- An array binding owns its bytes. Build a zero value directly
+-- in the final destination, across scope restores but no effects.
+-- Other arguments may still be scheduled above their call.
+fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int -> str = {
+  var next = stack.len
+  while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
+    next = next - 1
+  }
+  if next == 0 then return "expected array destination"
+  let bytes = array_size t item
+  if bytes == 0 then return "unsupported array element"
+  let step = stack[next - 1]
+  let parent = tree.nodes[int step.node]
+  let discard = step.phase < 0
+  if !discard && (parent.kind == parse.Global || parent.kind == parse.Let || parent.kind == parse.Assign && (types.operand tree parent.a).kind == parse.Name) then {
+    put s source
+    return ""
+  }
+  var base = source
+  if base == 0 then {
+    base = aggregate.slot f s bytes
+    if !aggregate.transfer_bytes f s base 0 bytes imports.clear imports.move then return "array constructor capacity"
+  }
+  if discard then put s base else {
+    if parent.kind != parse.Call && parent.kind != parse.Panic && parent.kind != parse.Field && parent.kind != parse.Index && parent.kind != parse.Assign then return "unsupported array use"
+    putwide s base (aggregate.literal f s (int item.b))
+  }
+  ""
+}
 
 -- All arguments have finished evaluating, including nested prints.
 -- Reuse the first consumed slot for each call, in source order.
@@ -110,7 +148,8 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   s.count = start
   var arg = first
   for i in start..start + count {
-    let kind = representation t inferred[int arg]
+    let item = instance.outer t inferred[int arg]
+    let kind = if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
@@ -328,8 +367,6 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
 -- A pushed nop produces no value to discard.
 -- Execute in program order before reporting entry readiness.
 -- Initializer names lead the literal pool in the same order.
--- Skip unevaluated sibling arguments and scope restores.
--- A direct call can borrow the whole array as a byte view.
 -- The initializer can end in nested blocks. Only scope restores
 -- may intervene between the zero value and its final store.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
@@ -456,12 +493,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let item = instance.outer t inferred[int n.b]
           let value = take s
           if item.kind == types.Fixed then {
-            if value != 0 then return "expected zero array"
-            let width = input.width (representation t item.a) / 8
-            put s base
-            put s (aggregate.literal f s 0)
-            put s (aggregate.literal f s (int item.b * width))
-            if !invoke f s imports.clear 3 input.UNIT then return "array clear capacity"
+            if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array initializer capacity"
           } else aggregate.store_value f s base value
         }
         let length = (fault_name tree n).len
@@ -480,7 +512,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let slot = tree.refs[int n.token]
         if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
           let local = int (slot - 0x80000000)
-          putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
+          let item = instance.outer t inferred[int step.node]
+          if item.kind == types.Fixed then {
+            let why = array_value f s imports tree stack[0..depth] t item s.path.slots[local]
+            if why.len != 0 then return why
+          } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
         } else {
           if entry != 0 then return "runtime needs a local"
           let member = fold.declaration tree n
@@ -492,20 +528,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
             let item = instance.outer t inferred[int step.node]
             if item.kind == types.Fixed then {
-              var next = depth
-              while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
-                next = next - 1
-              }
-              if next == 0 then return "expected array projection"
-              if stack[next - 1].phase < 0 then {
-                put s base
-                continue
-              }
-              let parent = tree.nodes[int stack[next - 1].node]
-              let place = if parent.kind == parse.Assign then types.operand tree parent.a else parent
-              let borrow = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] != 0 && (instance.outer t item.a).kind == types.Byte
-              if !borrow && place.kind != parse.Field && place.kind != parse.Index then return "expected array projection"
-              putwide s base (aggregate.literal f s (int item.b))
+              let why = array_value f s imports tree stack[0..depth] t item base
+              if why.len != 0 then return why
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
             let why = text f s pool tree constant.b false
@@ -565,12 +589,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let head = tree.nodes[int n.a]
         let direct = tree.refs[int head.token] != 0
         if !direct && (instance.outer t inferred[int step.node]).kind == types.Fixed && lex.same (types.spelling tree head) "arr" then {
-          var next = depth
-          while next > 0 && stack[next - 1].node == 0 && stack[next - 1].phase >= 0 {
-            next = next - 1
-          }
-          if next == 0 || tree.nodes[int stack[next - 1].node].kind != parse.Global then return "expected array initializer"
-          put s 0
+          let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0
+          if why.len != 0 then return why
           continue
         }
         let printing = !direct && head.kind == parse.Name && lex.same (types.spelling tree head) "print" && pushable tree step.node false == 0
@@ -651,15 +671,26 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Let => {
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
-          if tree.nodes[int n.a].next != 0 || representation t inferred[int n.b] <= input.UNIT then return "expected a scalar local"
+          let item = instance.outer t inferred[int n.b]
+          if tree.nodes[int n.a].next != 0 || (if item.kind == types.Fixed then array_size t item == 0 else representation t inferred[int n.b] <= input.UNIT) then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
           if locals == input.LOCALS then return "local capacity"
           locals = locals + 1
-          lastset[locals] = int writes[int n.b]
-          s.path.slots[locals] = take s
-          s.path.slots[locals + input.LOCALS] = s.extra[s.count]
+          let item = instance.outer t inferred[int n.b]
+          lastset[locals] = if item.kind == types.Fixed then 0 else int writes[int n.b]
+          let value = take s
+          if item.kind == types.Fixed then {
+            if value != 0 && tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
+            let bytes = array_size t item
+            let base = aggregate.slot f s bytes
+            if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
+            s.path.slots[locals] = base
+          } else {
+            s.path.slots[locals] = value
+            s.path.slots[locals + input.LOCALS] = s.extra[s.count]
+          }
         }
       }
       parse.Index | parse.Assign => {
@@ -671,16 +702,25 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { n.b, 0 }
           } else {
             let slot = tree.refs[int place.token]
+            let value = take s
+            let item = instance.outer t inferred[int n.b]
+            var base = 0
             if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
               let local = int (slot - 0x80000000)
-              s.path.slots[local] = take s
-              s.path.slots[local + input.LOCALS] = s.extra[s.count]
+              if item.kind != types.Fixed then {
+                s.path.slots[local] = value
+                s.path.slots[local + input.LOCALS] = s.extra[s.count]
+                continue
+              }
+              base = s.path.slots[local]
             } else {
               let member = fold.declaration tree place
               if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
-              let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
-              aggregate.store_value f s base (take s)
+              base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
             }
+            if item.kind == types.Fixed then {
+              if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array store capacity"
+            } else aggregate.store_value f s base value
           }
         } else if phase == 0 then {
           if place.kind != parse.Index then return "expected byte index"
