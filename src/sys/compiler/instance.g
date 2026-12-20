@@ -2207,6 +2207,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let f = tree.nodes[int field]
       let ty = read_type t (field_type t tree f subject.b)
       let binding = tree.nodes[int name]
+      let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
       end = end + 1
       field = f.next
@@ -2257,6 +2258,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       }
       if t.error.len != 0 then break
       if arm.a != 0 then {
+        let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         end = count + 1
       }
@@ -2421,6 +2423,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
       } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+      let _ = reserve_value t binding t.uses.len
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
   }
@@ -2663,6 +2666,19 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
   }
 }
 
+-- A synchronous call reserves each formal before evaluating the
+-- arguments, even when an argument never produces its value.
+fn reserve_arguments t ref types.Table, sig u32, first int = {
+  if !t.recording_body then return
+  var cursor = first
+  var list = t.items[int sig].a
+  while list != 0 {
+    let item = t.items[int list]
+    cursor = reserve_value t item.a cursor
+    list = item.b
+  }
+}
+
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2688,21 +2704,15 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
+    reserve_arguments t sig (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       connect q t edges 0 0 frame.call.vertex
     }
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
     if frame.call.first_use != 0 then {
-      var cursor = join_use t value (int frame.call.first_use - 1)
-      if !start && t.recording_body then {
-        var list = t.items[int sig].a
-        while list != 0 {
-          let item = t.items[int list]
-          cursor = reserve_value t item.a cursor
-          list = item.b
-        }
-      }
+      let cursor = join_use t value (int frame.call.first_use - 1)
+      if !start then reserve_arguments t sig cursor
     }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
@@ -3306,6 +3316,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               types.reject t 8 "if let needs an option"
               return
             }
+            let _ = reserve_value t value t.uses.len
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             count = count + 1
           } else {
@@ -3387,6 +3398,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          let _ = reserve_value t value t.uses.len
           frame.subject = match_subject t tree value
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
@@ -3476,6 +3488,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if t.error.len != 0 then return
           frame.mark = count
           frame.param = value
+          let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           count = count + 1
           depth = save stack depth frame

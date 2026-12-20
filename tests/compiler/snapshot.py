@@ -1734,6 +1734,13 @@ def bad_bindings(peer):
     for message in (b"str", b"arr 17 cap Memory"):
         compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
+    compare_order(b"fn take x T, cb (fn arr T) = cb (loop { })", b"fn main x arr int = @take x { }")
+    compare_order(b"fn take cb (fn arr arr int) = cb (loop { })", b"fn main = @take { }")
+    channel_arg = b"fn ignore x T, cb (fn rchan slice T) = { }"
+    compare_order(channel_arg, b"fn main x str = @ignore x { for v in it { let _ = v.len } }")
+    compare_order(channel_arg, b"fn main x str = @ignore x { select { recv it _ => { } } }")
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { if let v = it then { let _ = v.len } }')
     ignored = b"fn ignore x T, cb (fn slice T) = { }"
     compare_order(b"persist doc opt link arr arr int", ignored,
                   b'fn main = @ignore "x" { let _ = (if true then it else if @doc then it else it).len }')
