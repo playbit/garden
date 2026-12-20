@@ -1878,7 +1878,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
         if part == Handles then return true
         if part == ByAddress then {
           if x.kind == types.Opened then return true
-          if x.kind == types.Cap && x.a != types.capability "Channel" && x.a != types.capability "Input" && x.a != types.capability "Clipboard" && x.a != types.capability "Space" && x.a != types.capability "Mailbox" && x.a != types.capability "Instance" then return true
+          if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true
         }
       }
       types.Object => { if part == Objects then return true }
@@ -3999,6 +3999,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t 0 value access
               frame.param = buffer_element t value access
               if lex.same word "push" then {
+                frame.access.origin = owner t tree value access.origin
                 frame.use_split = u32 t.uses.len
                 id = tree.nodes[int n.b].next
                 context = frame.param
@@ -4011,7 +4012,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               value = push_result t tree frame value
             }
-            access = Access { }
+            access = frame.access
             continue
           }
           if lex.same word "binary" then {
