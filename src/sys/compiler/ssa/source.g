@@ -133,7 +133,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     put s source
     return ""
   }
-  var capture = false
+  var capture = !discard && parent.kind == parse.For && (choice || scopes != 0)
   if !discard && parent.kind == parse.Call then {
     let member = compiler.fold.declaration tree tree.nodes[int parent.a]
     if member >= 0 then {
@@ -155,7 +155,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     put s base
   } else {
     let wide = match parent.kind {
-      parse.Let => false
+      parse.Let | parse.For => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Call | parse.Panic | parse.Field | parse.Index => true
@@ -271,6 +271,42 @@ fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Impor
     id = tree.nodes[int id].next
   }
   depth
+}
+
+-- Allocate hidden counters from the high end of the local slots.
+-- The checked binding numbers in the body stay unchanged.
+-- Capture the initial extent once and read elements at each turn.
+-- An array expression supplies a view once. A local array
+-- supplies its fixed count at the bound and again at the load.
+-- A slice variable can be rebound to a shorter slice in the body.
+fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
+  if !input.scalar element then return false
+  var base = take s
+  var length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
+  s.path.slots[index] = aggregate.literal f s 0
+  if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
+  loophead f s s.frames[s.top - 1] index lastset start
+  let i = s.path.slots[index]
+  let cond = emit f s { op = LT, ty = BOOL, a = i, b = length }
+  looptest f s s.frames[s.top - 1] cond
+  if seq.kind == types.Slice then {
+    if local != 0 then {
+      base = s.path.slots[local]
+      length = s.path.slots[local + input.LOCALS]
+    }
+    put s (emit f s { op = GE, ty = BOOL, a = i, b = length })
+    s.top = instance.save s.frames s.top Frame { }
+    branch f s s.frames[s.top - 1] input.UNIT
+    if !escape f s input.BREAK then return false
+    other f s s.frames[s.top - 1]
+    s.top = s.top - 1
+    join f s s.frames[s.top]
+  }
+  if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
+  put s i
+  let ptr = aggregate.element f s base length (input.width element / 8)
+  s.path.slots[binding] = aggregate.read f s ptr element
+  true
 }
 
 -- An SSA constant carries the low 64 bits in a signed word.
@@ -440,6 +476,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var result_addr = 0
   var result_size = 0
   var locals = 0
+  var limit = input.LOCALS
   if entry != 0 then {
     locals = 2
     size = runtime_args f s entry
@@ -750,7 +787,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
-          if locals == input.LOCALS then return "local capacity"
+          if locals == limit then return "local capacity"
           locals = locals + 1
           let item = instance.outer t inferred[int n.b]
           lastset[locals] = if item.kind == types.Fixed then 0 else int writes[int n.b]
@@ -915,18 +952,37 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.For => {
         if phase == 0 then {
           let range = tree.nodes[int n.a]
-          if range.kind != parse.Range || locals == input.LOCALS then return "unsupported runtime loop"
+          if locals == limit then return "local capacity"
           depth = instance.save stack depth Step { step.node, 1 }
-          depth = instance.save stack depth Step { range.b, 0 }
-          depth = instance.save stack depth Step { range.a, 0 }
+          if range.kind == parse.Range then {
+            depth = instance.save stack depth Step { range.b, 0 }
+            depth = instance.save stack depth Step { range.a, 0 }
+          } else {
+            if entry != 0 then return "unsupported runtime loop"
+            let seq = instance.outer t inferred[int n.a]
+            if seq.kind != types.Fixed && representation t inferred[int n.a] != input.STR then return "expected scalar iterable"
+            depth = instance.save stack depth Step { n.a, 0 }
+          }
         } else if phase == 1 then {
           locals = locals + 1
+          lastset[locals] = 0
           s.top = instance.save s.frames s.top Frame { }
-          let hi = take s
-          s.path.slots[locals] = take s
-          loophead f s s.frames[s.top - 1] locals lastset (if entry == 0 then int writes[int step.node] else int tree.nodes[int n.b].token)
-          let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
-          looptest f s s.frames[s.top - 1] cond
+          let start = if entry == 0 then int writes[int step.node] else int tree.nodes[int n.b].token
+          if tree.nodes[int n.a].kind == parse.Range then {
+            let hi = take s
+            s.path.slots[locals] = take s
+            loophead f s s.frames[s.top - 1] locals lastset start
+            let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
+            looptest f s s.frames[s.top - 1] cond
+          } else {
+            let seq = instance.outer t inferred[int n.a]
+            let slot = tree.refs[int tree.nodes[int n.a].token]
+            let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 then int (slot - 0x80000000) else 0
+            if locals == limit then return "local capacity"
+            lastset[limit] = 0
+            if !iterate f s seq (scalar (instance.outer t seq.a).kind) local locals limit lastset start then return "invalid iterable"
+            limit = limit - 1
+          }
           depth = instance.save stack depth Step { step.node, 2 }
           depth = loop_body f s tree imports n.b stack depth
           if depth < 0 then return "call capacity"
@@ -934,6 +990,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.top = s.top - 1
           endfor f s s.frames[s.top]
           if phase == 4 && s.path.current != 0 && !invoke f s imports.builtin[input.FLUSH] 0 input.UNIT then return "call capacity"
+          if tree.nodes[int n.a].kind != parse.Range then limit = limit + 1
           locals = locals - 1
         }
       }
