@@ -46,6 +46,20 @@ def main():
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("output", r'{ write "direct\n"; let s = "again\n"; write s }'),
+        ("record", "type R = rec a byte, b int, c bool, d f32\n"
+                   "fn main = { var r = R { 3, 4, true, 1.5 }; let prior = r; r.b = 9; "
+                   "assert r.b == 9 && prior.b == 4 && prior.a == 3 && r.c && r.d == 1.5 }"),
+        ("record_named", "type R = rec a byte, b int, c bool\n"
+                         "fn main = { var n = 0; var r = R { b = { n = n + 1; n }, a = byte (n + 1) }; "
+                         "assert r.a == 2 && r.b == 1 && !r.c; r = R { }; assert r.b == 0 }"),
+        ("record_call", "type R = rec len int, ok bool\n"
+                        "fn make n int -> R = { if n == 0 then return R { }; R { n, true } }\n"
+                        "fn get r R, extra int -> int = r.len + extra\n"
+                        "fn main = { var r = make 42; assert get r (if true then { r.len = 1; 0 } else 1) == 42; "
+                        "assert r.len == 1 && !(make 0).ok }"),
+        ("record_choice", "type R = rec n int\nfn id v T -> T = v\n"
+                          "fn main = { var a = R { 3 }; var b = if true then a else R { }; "
+                          "a.n = 4; for i in 0..3 { b.n = b.n + i }; assert (id b).n == 6 && (id a).n == 4 }"),
         ("generic_id", "fn id x T -> T = x\nfn main = { assert id 42 == 42; assert id true }"),
         ("generic_nested", "fn id x T -> T = x\nfn relay x T -> T = id (id x)\n"
                            'fn main = { assert relay true; assert relay 42 == 42; assert (relay "ab")[1] == 98 }'),
@@ -244,7 +258,7 @@ def main():
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            text = body if body.startswith(("fn ", "const ", "global ")) else f"fn main = {body}"
+            text = body if body.startswith(("type ", "fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"

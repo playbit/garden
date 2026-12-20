@@ -511,7 +511,7 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str -> str = {
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -567,13 +567,16 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var signatures = buffer u32
   for id in order { push signatures functions[id].signature }
   imports.signatures = signatures[0..signatures.len]
+  imports.fields = fields
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
     specialize q t item sites inferred targets symbols[0..functions.len]
     if t.error.len != 0 then return "missing specialized call"
     let body = tree.nodes[int tree.definitions[int item.member].node]
+    code.swap_slots item targets
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    code.swap_slots item targets
     swap_operands t item inferred
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"

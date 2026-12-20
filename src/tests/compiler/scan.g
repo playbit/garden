@@ -282,7 +282,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       }
       var obj = compiler.arm64.object.create false
       var pool = ssa.Pool { }
-      let failure = compiler.program.entry obj pool types tree s.root q edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len]
+      let failure = compiler.program.entry obj pool types tree s.root q edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return
