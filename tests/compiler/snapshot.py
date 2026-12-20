@@ -155,7 +155,7 @@ fn main rx rchan Check = { }"""),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
                 ("packed_alias", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("packed_program", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
 fn main x prog packed Bit = { }"""),
@@ -1590,6 +1590,42 @@ def bad_bindings(peer):
 
     for params in (b"x @Pair, y arr 0 byte", b"y arr 0 byte, x @Pair"):
         compare_order(b"type Pair = rec x int, x int", b"fn f " + params + b" = { }", b"fn main = @f 1 2")
+    compare_order(b"type Span = int", b"fn helper x (fn packed @Span, arr 0 int) = { }", b"fn main = @helper { }")
+    compare_order(b"type Span = int", b"fn helper x packed @Span, y arr 0 int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Span = packed int", b"fn helper x @Span, y packed int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Pair T = enum A x T | B", b"fn main x packed @Pair = { }")
+    for field in (b"packed @Thing int", b"(fn packed int, @Thing)", b"(fn @Thing, packed int)"):
+        compare_order(b"type Thing = rec x arr 0 int", b"type Doc = rec x " + field, b"fn main x @Doc = { }")
+    compare_order(b"type Doc = (fn packed int, arr 0 int)", b"fn main x @Doc = { }")
+    compare_order(b"const BAD int = 1 / 0", b"type Doc = (fn packed int, arr @BAD int)", b"fn main x @Doc = { }")
+    compare_order(b"type Thing = arr 0 int", b"type Doc = packed @Thing int", b"fn main x @Doc = { }")
+    compare_order(b"type Loop = packed @Loop", b"fn main x @Loop = { }")
+    compare_order(b"type Pair T = rec x arr 0 byte", b"fn main x packed @Pair = { }")
+    compare_order(b"type Pair T = rec x packed int", b"fn main x packed @Pair = { }")
+    compare_order(b"fn main x packed cap Unknown = { }")
+    compare_order(b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag",
+                  b"fn helper x arr 1 packed @Bit = { }", b"fn main y arr 1 @Flag = @helper y")
+    compare_order(b"type Px = int", b"type Flag T = enum#byte Off#0 | On#1",
+                  b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
+                  b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
+    generic = (b"type Flag T = enum#byte Off#0 | On#1", b"type Bit = packed @Flag int")
+    compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
+                  b"fn take y T, x opt @Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for tag in (b"opt ", b"opt opt "):
+        compare_order(*generic, b"type Bits = packed @Bit",
+                      b"fn take x " + tag + b"@Flag T = { }", b"fn main x " + tag + b"@Bits = @take x")
+    tags = (b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag", b"type Bits = packed @Bit")
+    for op in (b"<", b"<=", b"-"):
+        compare_order(*tags, b"fn main x @Bits = { let _ = x " + op + b" x }")
+    for target, source in ((b"Flag", b"Bits"), (b"Bits", b"Flag")):
+        compare_order(*tags, b"fn helper y @" + target + b" = { }", b"fn main x @" + source + b" = @helper x")
+    compare_order(b"type Span = int", b"type Doc = packed @Span", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = packed int", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = rec x packed int", b"fn main x @Doc = { }")
+    compare_order(b"fn helper x packed int = { }", b"fn main = @helper (loop { })")
+    compare_order(b"const ZERO int = 0", b"fn main = {\n  let _ = 1\n  let _ = arr @ZERO byte\n}")
+    compare_order(b"fn main = { let _, _ = channel arr 0 int 1 }")
+    compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode buffer 0 int "x"\n}')
     compare_order(b"type Row = arr 0 int", b"fn main a @Row = { }")
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn main a @Row = { }")
 
@@ -1897,6 +1933,19 @@ def bad_bindings(peer):
     for leaf in (b"cap Memory", b"ref int", b"opened int"):
         compare_order(b"type Inner = rec y " + layers + leaf,
                       b"type Box = rec mid @Inner, tx wchan " + layers + b"@Inner", entry)
+
+    # Blame the repeated declaration, whichever side was reached first.
+    for form in (b"packed", b"opt"):
+        one = b"\x01type One = " + form + b" @Two\n"
+        two = b"\x01type Two = " + form + b" @One\n"
+        cycle = group(member(b"One", one, (b"Two", bytes(32))), member(b"Two", two, (b"One", bytes(32))))
+        for index, name in enumerate((b"One", b"Two")):
+            selector = b"\x05" + digest(cycle) + struct.pack("<I", index)
+            main = b"\x01fn main x @" + name + b" = { }\n"
+            root = group(member(b"main", main, (name, digest(selector))))
+            packet = lex.unit(root, main, selector, cycle, one, two)
+            for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+                test.exchange(peer, struct.pack("<I", op) + digest(root) + packet, 0, "E025 " + name.decode() + ":0 ")
 
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
@@ -4198,9 +4247,31 @@ fn main x Size = { let _ = size x; let _ = size "abc" }"""),
 type Pair = rec one Box int, two Box bool
 fn save x T = { }
 fn main x Pair = save x"""),
+                ("packed_comparison", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+type Bits = packed Bit
+fn main x Bits = { let _ = x == x; let _ = x != x }"""),
+                ("packed_single", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn helper y Flag = { }
+fn main y Bit = helper y"""),
+                ("packed_generic", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+type Bits = packed Bit
+fn take x Flag T = { }
+fn main x Bits = take x"""),
+                ("packed_option", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+fn take x opt Flag T = { }
+fn main x opt Bit = take x"""),
+                ("packed_element", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+type Bits = packed Bit
+fn helper x arr 1 packed Bits = { }
+fn main y arr 1 Bits = helper y"""),
                 ("named_packed", """type Mode = enum#byte Off#0 | On#3
 type Bit = packed Mode
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { }"""),
                 ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
