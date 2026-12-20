@@ -52,6 +52,8 @@ def main():
         ("tuple_loop", "{ let n = 1; var a, b = { n, n }; while a < 4 { a = a + 1; b = b + a }; assert b == 10 }"),
         ("tuple_forward", "fn pair x T -> T, bool = x, true\nfn relay x T -> T, bool = pair x\n"
                           "fn main = { let a, _ = relay 42; let b, ok = relay false; assert a == 42 && !b && ok }"),
+        ("tuple_argument", "fn pair x int -> int, bool = x, true\nfn id x T -> T = x\n"
+                           "fn main = { let a, ok = id (pair 42); assert a == 42 && ok }"),
         ("tuple_choice", "fn next v int -> int = v + 1\nfn main = { var i = 0; "
                          "let a, b = if true then { { i = next i; i }, next i } else { 0, 0 }; assert a == 1 && b == 2 }"),
         ("record", "type R = rec a byte, b int, c bool, d f32\n"

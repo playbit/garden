@@ -198,7 +198,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       let index = int (types.count t param) - later - 1
       if index < 0 then return "missing array parameter"
       for _ in 0..index { param = t.items[int param].b }
-      capture = inline_value (instance.outer t t.items[int param].a)
+      let formal = instance.outer t t.items[int param].a
+      capture = formal.kind == types.Fixed || formal.kind == types.Named
     }
   }
   var base = source
@@ -385,7 +386,7 @@ fn float_bits value float, ty int -> u64 = {
 -- Number a call before its arguments, even though the checker
 -- finishes the arguments first. If an argument never returns, only
 -- visit the prefix through that argument. There is no call to emit.
--- Record the last assignment by initializer, since slots are reused.
+-- Record the last assignment by binding, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
 -- Compare stores and headers in evaluation order, since the index
