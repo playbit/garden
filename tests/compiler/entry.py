@@ -134,6 +134,11 @@ def main():
                       "a[0..1] } else x[0..1]) (if true then { var b = buffer int; push b 12; b[0] } else 0) }"),
         ("grow_iterable", "{ for x in { var z = buffer int; push z 3; var a = buffer int; push a 1; push a 2; a[0..2] } "
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
+        ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
+                            "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
+                            "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
+        ("trim_after_print", "{ var b = buffer 2 byte; push b 65; print b[0..1] b.len; "
+                             "trim b; push b 66; assert b.len == 1 && b[0] == 66 }"),
         ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
                        "fn relay b ref buffer int = put b 41\n"
                        "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
@@ -308,7 +313,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("trim_after_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -458,7 +463,7 @@ def main():
 
             for target, _, page in profiles:
                 push(page)
-                output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                output = {"trim_after_print": b"A1", "print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_print": b"1AB2",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",

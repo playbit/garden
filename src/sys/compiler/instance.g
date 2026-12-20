@@ -3999,6 +3999,8 @@ fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument b
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
+-- A unit call cannot return a loan. accept_argument and
+-- printable hold their operands through the last argument.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
   let seq = through t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
@@ -4009,12 +4011,21 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == types.Buffer then return
   }
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
-  if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
+  if parent.kind == parse.Index && parent.a == id && stack.len >= 2 then {
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
-    if numeric element || element == types.Bool then {
+    if tree.nodes[int parent.b].kind == parse.Range then {
+      if use_site.kind == parse.Call then {
+        let head = tree.nodes[int use_site.a]
+        if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
+      }
+    } else if numeric element || element == types.Bool then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
+  }
+  if parent.kind == parse.Call then {
+    let call = stack[stack.len - 1].call
+    if call.first_use != 0 && t.items[int call.signature].b == 0 then return
   }
   if parent.kind == parse.Call && parent.b == id then {
     let head = tree.nodes[int parent.a]
