@@ -863,8 +863,9 @@ fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool =
   read_index t index
 }
 
+-- Signatures between specializations have no shared body span.
 fn read_index t ref types.Table, index int = {
-  if t.checking_data then {
+  if !t.recording_body then {
     if t.values[index].mark != 2 then push t.reads (u32 index)
     return
   }
@@ -3461,7 +3462,9 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   let first = sites.len
   let begin = t.reads.len
   t.read_cursor = u32 begin
+  t.recording_body = true
   body q graph t tree { member = member } b s sites calls pins None
+  t.recording_body = false
   if t.error.len != 0 then return
   for data in t.reads[begin..t.reads.len] { t.values[int data].mark = 0 }
   push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len }
@@ -3739,7 +3742,6 @@ type Initializer = rec member u32, cursor int, end int
 -- declaration, never the expanded fields of a specialization.
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, bodies slice Body = {
   for index in t.reads { t.values[int index].mark = 0 }
-  t.checking_data = true
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
     for i in 0..count {
@@ -3799,21 +3801,8 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     trim t.error
     t.code = 0
     if data.kind == parse.Type then {
-      let d = tree.definitions[int index]
       let start = t.reads.len
-      let k = tree.nodes[int data.a].kind
-      let alias = k != parse.Record && k != parse.Enumeration
-      for i in 0..d.count {
-        let slot = b.edges[int d.edge + i]
-        let edge = b.edges[int d.edge + int slot.written]
-        if edge.roles & resolve.LIVE == 0 then continue
-        let target = tree.nodes[int tree.definitions[int edge.target].node]
-        if target.kind == parse.Type && alias then {
-          let kind = tree.nodes[int target.a].kind
-          if kind == parse.Record || kind == parse.Enumeration then continue
-        }
-        if target.kind == parse.Constant || target.kind == parse.Type then push t.reads edge.target
-      }
+      fold.walk_type t tree tree.definitions[int index].node 0 true
       depth = save stack depth Initializer { index, start, t.reads.len }
       continue
     }
@@ -3926,7 +3915,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let prior = if first_vertex == 0 then u32 0 else graph[int first_vertex - 1].last
     let begin = if prior == 0 then u32 t.reads.len else bodies[int prior - 1].read
     t.read_cursor = begin
+    t.recording_body = true
     body q graph t tree f b s sites calls pins None
+    t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
     for data in t.reads[int begin..int t.read_cursor] { t.values[int data].mark = 0 }
     push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor }

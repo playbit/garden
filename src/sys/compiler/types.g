@@ -32,7 +32,7 @@ type Table = rec
   conflict bool,
   reads ref buffer u32,
   read_cursor u32,
-  checking_data bool,
+  recording_body bool,
   member u32,
   statement u32,
   variables buffer 8 u32,

@@ -1410,6 +1410,10 @@ def bad_bindings(peer):
         for first, second in ((b"@BAD", b"@N64"), (b"@N64", b"@BAD")):
             compare_order(*chain, b"const BAD bool = !1",
                           b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    for use in (b"@Outer { }", b"arr 1 @Outer"):
+        compare_order(b"const Q byte = 1", b"const BADARG int = @Q", b"const BADBOX int = @Q",
+                      b"type Arg = rec xs arr @BADARG byte", b"type Box T = rec xs arr @BADBOX byte, val T",
+                      b"type Outer = rec x @Box @Arg", b"fn main = { let _ = " + use + b" }")
     globals_ = [b"global g0 bool = true"]
     globals_.extend(f"global g{i} bool = @g{i-1}".encode() for i in range(1, 65))
     for first, second in ((b"@BAD", b"@g64"), (b"@g64", b"@BAD")):
@@ -2943,6 +2947,14 @@ def requirements(peer):
             return code, rows
 
         compare_rows("hello", None, "")
+        # An implicit printer signature reads N between two bodies of helper.
+        prelude = tree / "prelude.g"
+        prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"
+                           "fn printbool x arr N byte = helper true\n"
+                           'fn main = { helper 1; print "hi" }\n')
+        data = subprocess.check_output([test.BUILD / "snapshot", tree, "main", "--requirements"])
+        compare_requirements(peer, "printer_signature_read", data)
+        prelude.unlink()
         for label, declaration, use in (
                 ("unit", "const pair int = 2", "let _ = 1pair + 2pair"),
                 ("count", "const X int = 2", "let _ = X; let _ = arr X byte; let _ = X")):

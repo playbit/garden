@@ -418,7 +418,11 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
 
 -- A record behind a named constructor waits for its own turn in
 -- program order. Ordinary type arguments are needed immediately.
-fn require t ref types.Table, s ref types.Source, node u32, depth int = {
+fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_type t s node depth false
+
+-- Replay the same demand order when checking initializer reads.
+-- Binding order names a constructor before its arguments.
+fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
   if node == 0 then return
   var stack = buffer Visit
   push stack Visit { node, depth, false, false }
@@ -430,9 +434,15 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner then {
       let target = declaration s n
-      if target < 0 || t.values[target].state == VISITED then continue
+      if target < 0 || !reads && t.values[target].state == VISITED then continue
       next.node = s.definitions[target].node
-      if s.nodes[int next.node].kind != parse.Type then continue
+      let d = s.nodes[int next.node]
+      if d.kind != parse.Type then continue
+      if reads then {
+        let body = s.nodes[int d.a]
+        if !v.alias || body.kind != parse.Record && body.kind != parse.Enumeration then instance.read_index t target
+        continue
+      }
     } else {
       if n.next != 0 && n.kind != parse.Type then {
         top = enqueue stack top Visit { n.next, v.depth, v.alias, false }
@@ -446,12 +456,14 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          let index = types.member s.definitions n.token
-          if nominal then {
-            t.values[index].next = t.pending
-            t.pending = u16 (index + 1)
-          } else check_alias t s n body
-          t.values[index].state = VISITED
+          if !reads then {
+            let index = types.member s.definitions n.token
+            if nominal then {
+              t.values[index].next = t.pending
+              t.pending = u16 (index + 1)
+            } else check_alias t s n body
+            t.values[index].state = VISITED
+          }
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
@@ -460,7 +472,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
           next.node = if n.kind == parse.NamedType then n.b else n.a
         }
         parse.Fixed => {
-          let _ = count t s n.a v.depth
+          if reads then {
+            let length = s.nodes[int n.a]
+            if length.kind == parse.Name then instance.read_data t s length true
+          } else {
+            let _ = count t s n.a v.depth
+          }
           next.node = n.b
         }
         parse.Constructor => {
