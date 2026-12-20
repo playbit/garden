@@ -785,6 +785,8 @@ fn output_argument tree ref types.Source, stack slice Step, id u32 -> bool = {
   op == input.OUT || op == input.PRINT
 }
 
+-- An interrupted print discards earlier values without
+-- projecting them into bytes.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32 -> str = {
   let n = types.operand tree id
   let ty = representation t value
@@ -793,7 +795,8 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
     if instance.stack_sequence item.kind then {
-      if targets[int id] != 0 then {
+      let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
+      if targets[int id] != 0 || discarded then {
         put s s.path.slots[local]
         return ""
       }
