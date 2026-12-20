@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Indirect#0 | Message#1 | Decoded#2
+type UseKind = enum#byte Layout#0 | Message#1 | Decoded#2
 
 type Use = rec
   statement u32,
@@ -84,8 +84,8 @@ fn reserve_value t ref types.Table, value u32, cursor int -> int = {
 -- lays out each result in order. Payloads still follow evaluation.
 fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
-  let site = Use { t.statement, u16 target, Indirect, false }
-  if cursor < i && t.uses[cursor].kind == Indirect && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  let site = Use { t.statement, u16 target, Layout, false }
+  if cursor < i && t.uses[cursor].kind == Layout && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
   push t.uses site
   while i > cursor {
     t.uses[i] = t.uses[i - 1]
@@ -2702,7 +2702,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
         var list = (outer t item.a).a
         while list != 0 {
           let part = t.items[int list]
-          push t.uses Use { t.statement, u16 part.a, false }
+          push t.uses Use { t.statement, u16 part.a, Layout, false }
           list = part.b
         }
       }

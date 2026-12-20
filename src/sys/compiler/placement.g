@@ -613,7 +613,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
     let id = t.items[int site.ty].plain
     match site.kind {
-      instance.Indirect => layout t tree fields values id
+      instance.Layout => layout t tree fields values id
       instance.Message => check_message t tree fields values seen id
       instance.Decoded => {
         layout t tree fields values id

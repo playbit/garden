@@ -1704,6 +1704,9 @@ def bad_bindings(peer):
         compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode ' + payload + b' "x"\n}')
     compare_order(b'fn main = { let _ = decode link arr arr int "x" }')
     compare_order(b'fn main = {\n  let _ = decode link arr arr int {\n    let _, _ = channel str 1\n    "x"\n  }\n}')
+    for ty in (b"str", b"int"):
+        compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    decode ' + ty + b' "x"\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = if true then {\n    let _, _ = channel str 1\n    decode str "x"\n  } else None\n}')
     compare_order(b'fn main = {\n  let _ = load int {\n    let _, _ = channel str 1\n    ""\n  } {\n    let _ = decode str ""\n    0\n  }\n}')
     compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    "x"\n  }[{\n    let _ = decode str ""\n    0\n  }]\n}')
     compare_order(b'fn main = {\n  var xs = arr 1 buffer 1 int\n  push xs[{\n    let _, _ = channel str 1\n    0\n  }] {\n    let _ = decode str "x"\n    1\n  }\n}')
