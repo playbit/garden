@@ -10,6 +10,7 @@
 -- expect: E023 nested:6 Link n.left is read from a copy
 -- expect: E023 nestedref:4 Link r.left is read from a copy
 -- expect: E023 nestedcopy:6 Link r.left is read from a copy
+-- expect: E023 nestedcopy:8 Link other.left is read from a copy
 -- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:2 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:4 Link pool[] is a copy of Node, which holds links
@@ -104,6 +105,8 @@ fn nestedcopy pool view Node = {
   let heldtwo = copy q
   let r, _ = try heldtwo
   let _ = r.left
+  let other, _ = try (copy q)
+  let _ = other.left
 }
 fn mk -> Pair = Pair { Node { 1, None, None }, 2 }
 fn mkb -> buffer Node = buffer Node

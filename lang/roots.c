@@ -2025,10 +2025,6 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         }
         out->is_place = 1;
         out->pinned = wb->pinned;
-        /* A binding is one stored value. If that value is pinned,
-         * each link-bearing part read out of it is pinned too, even
-         * across a join that loses the original place (walk_let). */
-        out->pins = wb->pinned ? UINT32_MAX : 0;
         out->root = wb->root;
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
         out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */
@@ -4589,6 +4585,11 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         st->pre_stack = stack_take(st, 1);
     }
     xwalk_form(st, n, pos, out);
+    /* A pinned whole, such as a binding or an explicit copy, pins
+     * every link-bearing part on extraction. A fresh tuple already
+     * identifies the affected results. Keep that mask across joins. */
+    if (out->pinned && !out->pins)
+        out->pins = UINT32_MAX;
     place_expr(st, n);
     st->pre_node = saved_node;
     st->pre_stack = saved_stack;
