@@ -722,20 +722,26 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     var item = t.loans[i]
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
-      if callee.wide then item.wide = true
       if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = false
         item.static_data = false
         item.source = 0
       }
-      if callee.static_data && item.writable then item.static_data = true
     }
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
       item.local = item.local || source.local
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
-      if source.callee != 0 && !source.local && source.sources == 0 && q.functions[int source.callee - 1].static_data then item.static_data = true
+      if source.callee != 0 then {
+        let callee = q.functions[int source.callee - 1]
+        let actual = source.local || source.sources != 0 || source.static_data
+        var roots = if actual then 1 else 0
+        if callee.wide then roots = roots + 1
+        if callee.static_data && source.writable then roots = roots + 1
+        if roots > 1 then item.wide = true
+        if !actual && callee.static_data then item.static_data = true
+      }
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
