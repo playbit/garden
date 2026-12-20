@@ -653,6 +653,8 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
 }
 
 -- An initializer joins its global before entering statement one.
+-- An optional reference may be absent after filtering
+-- the inputs of a call. Clearing a link needs no root.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
@@ -671,7 +673,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
-          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then {
+          let local = loan.local != 0 || loan.sources != 0
+          if loan.link_store && !local && !loan.static_data && loan.definition == 0 && !loan.wide then continue
+          if loan.link_store && local && (original.wide || original.far) then {
+            types.reject t 21 "link destination may reach another root"
+          } else if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then {
             if loan.link_store then types.reject t 23 "link points outside its storage" else types.reject t 21 "reference changes root"
           }
         } else if !loan.joining && loan.local != 0 then types.reject t 21 "reference outlives its storage"
@@ -760,6 +766,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       item.shrinking = source.shrinking
       item.conflict = source.conflict
       item.static_data = item.static_data || source.static_data
+      item.far = item.far || source.far
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
@@ -782,6 +789,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         }
       }
       item.conflict = item.conflict || prior.conflict
+      item.far = item.far || prior.far
       item.wide = item.wide || prior.wide
       if prior.sources != 0 then {
         if item.sources != 0 && item.sources != prior.sources then item.wide = true

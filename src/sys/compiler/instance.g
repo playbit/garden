@@ -97,6 +97,7 @@ type Loan = rec
   writable bool,
   static_data bool,
   wide bool,
+  far bool,
   local u16
 
 -- Results share one root. A reference inside an owned result
@@ -1187,6 +1188,10 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           access.temporary = false
         }
         access.root = part_root t tree field (copy access)
+        if t.recording_body && borrows t declared then {
+          let source = stored_loan t field (copy access)
+          access.loan = loan t { source = source, far = true }
+        }
         access.part = copied_part t tree field
         return field, position
       }
@@ -3115,6 +3120,10 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     frame.param = read_type t base.a frame.access.origin parse.Index
     frame.access.link_field = payload_kind t base.a == types.Link
     frame.access.root = part_root t tree frame.param frame.access
+    if t.recording_body && borrows t base.a then {
+      let source = stored_loan t frame.param frame.access
+      frame.access.loan = loan t { source = source, far = true }
+    }
     frame.access.part = copied_part t tree frame.param
     return n.b
   }
@@ -3636,6 +3645,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    if t.recording_body && borrows t item.a then scope[end].loan = loan t { local = u16 (end + 1) }
     scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
     scope[end].origin = BoundValue
@@ -4636,7 +4646,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           if (outer t value).kind != types.Receive then {
-            locals[count].loan = access.loan
+            if t.recording_body && borrows t ty then {
+              let source = stored_loan t value access
+              locals[count].loan = loan t { source = source, far = borrows t (through t value).a }
+            }
             locals[count].origin = if copied_part t tree ty then Component else origin
             locals[count].expires = access.expires
           }

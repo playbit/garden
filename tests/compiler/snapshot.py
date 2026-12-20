@@ -3368,6 +3368,13 @@ def bad_bindings(peer):
                   b"fn main x int = {\n  let _ = match @g {\n    Some _ => 0\n    None => x\n  }\n}")
     compare_order(b"global g opt opt cap Memory",
                   b"fn main = {\n  match try @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"type H = rec n int, p opt link int",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var b = @H { 2, None }\n"
+                  b"  let d = if true then ref a else ref b\n  d.p = ref a.n\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"type T = rec v ref @H",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var t = @T { ref a }\n  t.v.p = ref a.n\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"fn visit x ref @H, f (fn ref @H) = f x",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var b = @H { 2, None }\n  @visit a { it.p = ref b.n }\n}")
     compare_order(b"type H = rec n int, p opt link int", b"global g buffer @H", b"global other buffer @H",
                   b"fn main = {\n  let h = push @g @H { 1, None }\n  push @other @H { 2, None }\n"
                   b"  h.p = ref @other[0].n\n}")
@@ -4102,6 +4109,15 @@ fn make -> M = {
   M { mem, bytes }
 }
 fn main = { let _ = make () }""", "")
+        compare_rows("cleared_link", """type H = rec n int, p opt link int, slots buffer opt link int
+fn passthru v opt ref int -> opt ref int = v
+fn main = {
+  var t = H { 1, None, buffer opt link int }
+  push t.slots None
+  t.slots[0] = ref t.n
+  for x in t.slots { t.p = x }
+  t.p = passthru None
+}""", "")
         compare_rows("global_link", """type H = rec prev opt link H
 global g buffer H
 fn main = {
