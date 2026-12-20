@@ -4410,7 +4410,7 @@ fn main = {
   var w = Wrap { xs = arr 3 Node }
   let _ = pick w
   let _, _ = pair w
-  run { w.xs, 1 }
+  run { select { default => w.xs, 1 } }
 }"""),
                 ("fresh_return", """type Node = rec next opt link int
 fn fresh -> Node = { let n = Node { next = None }; n }

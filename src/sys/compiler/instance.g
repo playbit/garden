@@ -3770,7 +3770,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = used
           if n.kind == parse.Multi then {
             if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
-            frame.expected = tuple_destination t tree stack[0..depth] id frame.param
+            frame.expected = tuple_destination t tree stack[0..depth] frame.node frame.param
           }
           depth = save stack depth frame
           context = t.items[int frame.param].a
