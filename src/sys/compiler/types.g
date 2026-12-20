@@ -30,6 +30,7 @@ type Table = rec
   error buffer 128 byte,
   code byte,
   conflict bool,
+  failed_count u32,
   member u32,
   statement u32,
   variables buffer 8 u32,

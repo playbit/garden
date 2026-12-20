@@ -1376,12 +1376,12 @@ def bad_bindings(peer):
 
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
-    def compare_order(*decls):
+    def compare_order(*decls, ops=(0xfffffffc, 0xfffffffb, 0xfffffffa)):
         groups, objects = {}, []
         for line in decls:
             name = line.removeprefix(b"scrub ").split()[1]
             keys = set(re.findall(rb"@(\w+)", line))
-            if b"print " in line:
+            if b"print " in line and b"printflush" in groups:
                 keys.update((b"printint", b"printflush"))
             edges = [(key, digest(groups[key])) for key in sorted(keys)]
             text = b"\x01" + line + b"\n"
@@ -1394,7 +1394,7 @@ def bad_bindings(peer):
         assert control.returncode == 1 and control.stderr.startswith(b"E"), control.stderr
         site = b" ".join(control.stderr.split()[:2]) + b" "
         data = digest(groups[b"main"]) + lex.unit(*objects[-2:], *objects[:-2])
-        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+        for op in ops:
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
@@ -1402,6 +1402,18 @@ def bad_bindings(peer):
         chain = [f"const N0 {kind} = {initial}".encode()]
         chain.extend(f"const N{i} {kind} = @N{i-1}".encode() for i in range(1, 65))
         compare_order(*chain, b"fn main = { let _ = @N64 }")
+        for first, second in ((b"@BAD", b"@N64"), (b"@N64", b"@BAD")):
+            compare_order(*chain, b"const BAD bool = !1",
+                          b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    for bad in (b"1 / 0", b"true"):
+        compare_order(b"const BAD int = " + bad, b"fn main x int = { let _ = arr @BAD byte }")
+        compare_order(b"const BAD int = " + bad,
+                      b"fn main x int = {\n  match x {\n    @BAD => { }\n    _ => { }\n  }\n}")
+    for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
+        compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
+                      b"fn later = { let _ = binary print }",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}",
+                      ops=(0xfffffffb, 0xfffffffa))
     for use in (b"@X", b"binary @X"):
         compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
     compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")

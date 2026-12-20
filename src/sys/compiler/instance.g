@@ -125,6 +125,8 @@ type Body = rec
 -- Pause the enclosing body at each new global, then resume after
 -- the initializer has queued its own calls. Edges of a literal
 -- belong to its enclosing syntax, even when it is never called.
+-- A function destination without a call target marks prog. Queue
+-- it for type checking only. It contributes no call or effect.
 fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, reads slice u32, order ref buffer u16 -> int, u32 = {
   var depth = count
   while depth != 0 {
@@ -1350,6 +1352,18 @@ fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
   id
 }
 
+fn program_site q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, graph ref buffer Vertex, edges ref buffer Call, calls ref buffer u32, node u32 = {
+  let member = fold.declaration tree tree.nodes[int tree.nodes[int node].b]
+  let target = program q t tree s member
+  if target == 0 then return
+  if calls.len != 0 then calls[int node] = target
+  let dest = q.functions[int target - 1].vertex
+  while graph.len < int dest { push graph Vertex { } }
+  if graph[int dest - 1].color != 0 then return
+  graph[int dest - 1].parent = u16 target
+  push edges Call { destination = u16 dest, before = q.read_cursor }
+}
+
 -- A foundation digest belongs to the first statement of a program.
 -- It contributes to the body hash but never selects a binary pin.
 fn foundation_site t ref types.Table, tree ref types.Source, f Function, decl parse.Node, site u32, args u32 = {
@@ -1868,7 +1882,7 @@ fn arm_order tree ref types.Source, start u32 -> ArmOrder = {
   InOrder
 }
 
-fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen ref buffer u64, count int -> int = {
+fn number_heads q ref Queue, reads ref buffer u32, t ref types.Table, tree ref types.Source, frame ref Frame, seen ref buffer u64, count int -> int = {
   let ty = frame.subject
   let limit = fold.maximum (outer t ty).kind
   let arm = tree.nodes[int frame.arg]
@@ -1883,6 +1897,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
       if !ok then types.reject t 10 "integer literal out of range"
       bits = v
     } else {
+      read_data q t tree n reads true
       let index = fold.declaration tree n
       if index >= 0 && t.values[index].state != fold.FOLDED then {
         let _ = fold.count t tree tree.definitions[index].node 0
@@ -1969,7 +1984,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 -- Check the heads in source order, even when a leading literal
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
-fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
+fn next_arm q ref Queue, reads ref buffer u32, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
   var heads = start
@@ -2011,7 +2026,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       }
     } else if subject.kind == types.Named && !frame.blank then {
       end = enum_heads q t tree frame calls locals
-    } else if !frame.blank then heads = number_heads t tree frame patterns heads
+    } else if !frame.blank then heads = number_heads q reads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
     for i in count..end { check_used t locals[i] "unused binding" }
     frame.arg = arm.next
@@ -2755,8 +2770,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "sourceof") then {
             value = operand pins s t tree word n.b
             if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
-              let member = fold.declaration tree tree.nodes[int n.b]
-              calls[int frame.node] = program q t tree s member
+              program_site q t tree s graph edges calls frame.node
             }
           } else if head.kind == parse.Name && token == 0 && (lex.same word "push" || lex.same word "trim") then {
             let expected = if lex.same word "push" then 2 else 1
@@ -3091,7 +3105,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
-        let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
+        let used_heads, bindings_end = next_arm q reads t tree frame calls patterns heads locals[0..locals.len]
         heads = used_heads
         count = bindings_end
         if frame.arg != 0 then {
@@ -3721,6 +3735,7 @@ type Initializer = rec member u32, cursor int, end int
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body = {
   for index in reads { t.values[int index].next = 0 }
   q.checking_data = true
+  if t.failed_count != 0 then push reads (t.failed_count - 1)
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
     for i in 0..count {
@@ -3764,6 +3779,13 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
         return
       }
       continue
+    }
+    if depth > 64 then {
+      trim t.error
+      t.member = stack[depth - 1].member
+      t.statement = 1
+      types.reject t 4 "definitions nest deeper than 64"
+      return
     }
     t.values[int index].next = 1
     trim t.error

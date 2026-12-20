@@ -391,8 +391,14 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
   Number { }
 }
 
+-- A count in a type operand may be the last read before a body
+-- fails. Check its initializer after all earlier reads.
 fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
   let result = numeric t s start enclosing types.U32 false
+  if t.error.len != 0 && s.nodes[int start].kind == parse.Name then {
+    let index = declaration s s.nodes[int start]
+    if index >= 0 && s.nodes[int s.definitions[index].node].kind == parse.Constant then t.failed_count = u32 (index + 1)
+  }
   if t.error.len != 0 || s.nodes[int start].kind == parse.Constant then return 0
   if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
   if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
@@ -569,6 +575,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
+          if defer_errors && job.action == Check && job.parent != 0 && n.kind == parse.Constant then continue
           if job.action == Check && job.parent != 0 then {
             t.member = job.parent - 1
             t.statement = 1
@@ -590,8 +597,9 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
               t.statement = 1
               let _ = count t s d.node job.depth
               if t.error.len != 0 then {
-                if !defer_errors || t.code != 0 then return
+                if !defer_errors then return
                 trim t.error
+                t.code = 0
               }
               t.statement = 0
             }
