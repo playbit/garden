@@ -31,8 +31,15 @@ def main():
     first = "".join(f"var a{i} = 0; let _ = a{i}; " for i in range(100))
     writes = "".join(f"a{i} = 1; " for i in range(100))
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
+    index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
+    base = '({ n = 0; "a" })'
     cases = {}
     for name, body in [
+        # The index runs first. The base loops need no phis for these writes.
+        ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
+        ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
+        ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
+        ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
                     "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
@@ -71,6 +78,15 @@ def main():
         ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
         ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
+        ("text", r'{ let s = "ab\n\t\r\0\"\\"; assert s.len == 8; assert s[5] == 0 }'),
+        ("badindex", '{ let x = ""; let _ = x[0] }'),
+        ("badspan", '{ let x = "a"; let _ = x[0..2] }'),
+        ("emptytext", '{ let s = ""; assert s.len == 0 }'),
+        ("textcall", 'fn choose x str, y str, a bool -> str = if a then x else y\n'
+                     'fn main = { let s = choose "hi" "abc" false; assert s.len == 3; assert s[2] == 99 }'),
+        ("substring", 'fn take x str -> str = { return x[1..3] }\nfn main = { let y = take "abc"; assert y.len == 2 && y[0] == 98 }'),
+        ("textconstant", 'const Word str = "ü"\nfn main = { assert Word.len == 2 }'),
+        ("textlocal", 'fn main = { var x = "hi"; for _ in 0..2 { x = "abc" }; assert x.len == 3 }'),
         ("constants", "const A int = -7\nconst B int = A * 2\nconst C bool = true\n"
                       "fn read -> int = probe.B\nfn main = { assert C && read () == -14 }"),
         ("limits", "const Min int = -9223372036854775808\nconst Max u64 = 18446744073709551615\n"
@@ -125,7 +141,32 @@ def main():
         chain.append(f"fn f{i} -> int = {body}")
     chain.append("fn main = { let _ = f3299 () }")
 
+    # The C snapshot or checked stream cannot represent these cases.
+    # Check the same stored definitions directly, including dead uses.
     refusals = []
+    for value, main, why in [
+        (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
+        (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
+        (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
+        (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
+        (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
+    ]:
+        text = b"\x01fn main = {\n" + main + b"}\n"
+        one = struct.pack("<I", 1)
+        group = b"\x04" + one + b"main\0" + snapshot.digest(text)
+        if value is None:
+            group += bytes(4)
+            pack = lex.unit(group, text)
+        else:
+            constant = b'\x01const X str = "' + value + b'"\n'
+            leaf = b"\x04" + one + b"X\0" + snapshot.digest(constant) + bytes(4)
+            group += one + b"X\0" + snapshot.digest(leaf)
+            pack = lex.unit(group, text, leaf, constant)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack)
+        if why is None:
+            large = raw
+        else:
+            refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
@@ -161,6 +202,13 @@ def main():
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
                 assert actual == expected[name, target], (name, target)
                 images[name, target] = actual
+        # The final literal starts beyond the 2 MiB instruction buffer.
+        # Compare scanners directly and execute the load on each profile.
+        for target, sdk, page in profiles:
+            data = large + target + lex.unit(page) + sdk
+            actual = test.exchange(peer, data, linker.PROGRAM_MAX)
+            first = images.setdefault(("large", target), actual)
+            assert len(actual) > 2**21 and actual == first
         for raw, error in refusals:
             for target, sdk, page in profiles:
                 test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -174,18 +222,20 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 faults = {"callee": b"assert failed", "fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
+                          "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
-                for name in cases:
+                for name in [*cases, "large"]:
                     start = console.stat().st_size
-                    result = garden("start", "-w", "60", push(images[name, target]), name)
+                    # These cases have no persistent state. Reuse one label to stay within 64 pins.
+                    result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
-                        assert "faulted" in result, result
+                        assert "faulted" in result, (name, result)
                         site = (b"helper:2 " if name == "callee" else b"main:2 ") + faults[name]
                         runtime.wait(lambda: site in console.read_bytes()[start:], name)
                     else:
-                        assert "exited with 0" in result, result
-                print(len(cases) - len(faults), "normal exits and", len(faults), "fault sites passed")
+                        assert "exited with 0" in result, (name, result)
+                print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
 

@@ -91,6 +91,25 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   true
 }
 
+fn subrange f ref Func, s ref Builder, base int, n int, stride int = {
+  let hi = take s
+  let lo = take s
+  let zero = literal f s 0
+  guard f s (emit f s { op = GE, ty = BOOL, a = lo, b = zero }) true 7
+  guard f s (emit f s { op = LE, ty = BOOL, a = lo, b = hi }) true 7
+  guard f s (emit f s { op = LE, ty = BOOL, a = hi, b = n }) true 7
+  let start = emit f s { op = SPAN, ty = PTR, a = base, b = lo, imm = stride }
+  let size = emit f s { op = SUB, ty = INT, a = hi, b = lo }
+  overflow f s size 1
+  putwide s start size
+}
+
+fn element f ref Func, s ref Builder, base int, n int, stride int -> int = {
+  let idx = take s
+  guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = n }) true 6
+  emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
+}
+
 -- A borrowed inline subarray may become a slice again. Keep its
 -- packing marker through field and index projections so a return
 -- never exports the temporary frame backing of a short slice.
@@ -119,18 +138,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     return true
   }
   if op.op == input.SLICE then {
-    if op.id == 1 then putwide s base n else {
-      let hi = take s
-      let lo = take s
-      let zero = literal f s 0
-      guard f s (emit f s { op = GE, ty = BOOL, a = lo, b = zero }) true 7
-      guard f s (emit f s { op = LE, ty = BOOL, a = lo, b = hi }) true 7
-      guard f s (emit f s { op = LE, ty = BOOL, a = hi, b = n }) true 7
-      let start = emit f s { op = SPAN, ty = PTR, a = base, b = lo, imm = stride }
-      let size = emit f s { op = SUB, ty = INT, a = hi, b = lo }
-      overflow f s size 1
-      putwide s start size
-    }
+    if op.id == 1 then putwide s base n else { subrange f s base n stride }
     if original != 0 && layout.slice p.table op.ty then {
       put s original
       put s (literal f s stride)
@@ -138,9 +146,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     }
     return true
   }
-  let idx = take s
-  guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = n }) true 6
-  let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
+  let dst = element f s base n stride
   if op.op == input.LINK_LOAD || op.op == input.LINK_STORE then return link f s dst op
   if op.op == input.STORE then {
     let value = take s

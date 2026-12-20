@@ -28,6 +28,43 @@ fn scalar kind types.Kind -> int = match kind {
   _ => -1
 }
 
+fn representation t ref types.Table, id u32 -> int = {
+  let x = instance.outer t id
+  if x.kind == types.Slice && (instance.outer t x.a).kind == types.Byte then return input.STR
+  scalar x.kind
+}
+
+-- Preserve a distinct address for an empty literal. Decode directly
+-- into the function's portion of the existing literal pool.
+-- A small source pack can repeat a large constant at every use.
+-- Limit decoded bytes, including the address of an empty string.
+fn text f ref Func, s ref Builder, pool ref Pool, word str -> str = {
+  let start = pool.n
+  let room = linker.PROGRAM_MAX - start
+  if room <= 0 then return "literal pool capacity"
+  extend pool (if word.len < room then word.len else room)
+  var i = 1
+  while i < word.len - 1 {
+    var c = word[i]
+    i = i + 1
+    if c == 92 then {
+      if i == word.len - 1 then return "unknown string escape"
+      let decoded = lex.escape word[i]
+      if decoded < 0 then return "unknown string escape"
+      c = byte decoded
+      i = i + 1
+    }
+    if pool.n == linker.PROGRAM_MAX then return "literal pool capacity"
+    pool.bytes[pool.n] = c
+    pool.n = pool.n + 1
+  }
+  let length = pool.n - start
+  if length == 0 then pool.n = pool.n + 1
+  let base = emit f s { op = DATA, ty = PTR, imm = start }
+  putwide s base (aggregate.literal f s length)
+  ""
+}
+
 -- An SSA constant carries the low 64 bits in a signed word.
 -- Form the minimum signed value without overflowing its magnitude.
 fn literal_bits bits u64, negative bool -> int = {
@@ -51,20 +88,30 @@ fn float_bits value float, ty int -> u64 = {
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
+-- Compare stores and headers in evaluation order, since the index
+-- and slice bounds run before the base. Negative stack entries mark
+-- a position after an assignment RHS or after both for bounds.
 fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
-  var stack = buffer u32
-  var depth = instance.save stack 0 body
+  var stack = buffer int
+  var depth = instance.save stack 0 (int body)
+  var position = u32 0
   while depth > 0 {
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
-    let n = tree.nodes[int id]
+    if id < 0 then {
+      position = position + 1
+      writes[-id] = position
+      continue
+    }
+    let n = tree.nodes[id]
+    if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
         let first = depth
         var arg = n.b
         while arg != 0 {
-          depth = instance.save stack depth arg
+          depth = instance.save stack depth (int arg)
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
         }
@@ -75,16 +122,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
         }
         if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
         if arg != 0 then {
-          targets[int id] = 0
+          targets[id] = 0
           continue
         }
-        let target = int targets[int id] - 1
+        let target = int targets[id] - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
         }
-        targets[int id] = symbols[target]
+        targets[id] = symbols[target]
         push callees (u16 symbols[target])
       }
       parse.Let | parse.Assign => {
@@ -96,24 +143,25 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
           }
           let source = tree.refs[tree.input.tokens.len + int place.token]
           if source == 0 || int source >= writes.len then return "unsupported local assignment"
-          writes[int source] = n.token
+          depth = instance.save stack depth (0 - int source)
         }
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.b)
       }
       parse.Arm => {
-        depth = instance.save stack depth n.next
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.next)
+        depth = instance.save stack depth (int n.b)
       }
       parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
-        if n.kind == parse.If then depth = instance.save stack depth n.c
-        depth = instance.save stack depth n.b
-        depth = instance.save stack depth n.a
+        if n.kind == parse.If then depth = instance.save stack depth (int n.c)
+        depth = instance.save stack depth (int n.b)
+        if n.kind == parse.For then depth = instance.save stack depth (0 - id)
+        depth = instance.save stack depth (int n.a)
       }
       parse.Index => {
-        depth = instance.save stack depth n.a
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.a)
+        depth = instance.save stack depth (int n.b)
       }
-      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth n.a
+      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
       parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
@@ -129,8 +177,17 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
 -- the frame, even if the test has no fallthrough path.
 -- The runtime optimizer compares signed constant words.
 -- Only the application path accepts the wider literal types.
-fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
+fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
+  if entry == 0 then {
+    let word = types.spelling tree decl
+    if word.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+    extend pool word.len
+    f.name = pool.n
+    f.length = word.len
+    std.blit pool.bytes[pool.n..pool.n + word.len] word
+    pool.n = pool.n + word.len
+  }
   push f.values Value { }
   var s = Builder { site = 1 }
   let first = reserve f s 0 0
@@ -144,15 +201,21 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
   } else if ready != 0 then {
     boot_arg = emit f s { op = ARG, ty = PTR, imm = 0 }
   } else {
-    f.result = scalar (instance.outer t (instance.result t signature)).kind
+    f.result = representation t (instance.result t signature)
     if f.result < 0 then return "expected a scalar result"
     var param = t.items[int signature].a
+    var arg = 0
     while param != 0 {
       let item = t.items[int param]
-      let ty = scalar (instance.outer t item.a).kind
+      let ty = representation t item.a
       if ty <= input.UNIT || locals == input.PARAMETERS then return "expected scalar parameters"
-      s.path.slots[locals + 1] = emit f s { op = ARG, ty = ty, imm = locals }
       locals = locals + 1
+      s.path.slots[locals] = emit f s { op = ARG, ty = (if ty == input.STR then PTR else ty), imm = arg }
+      arg = arg + 1
+      if ty == input.STR then {
+        s.path.slots[locals + input.LOCALS] = emit f s { op = ARG, ty = INT, imm = arg }
+        arg = arg + 1
+      }
       param = item.b
     }
   }
@@ -171,6 +234,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if step.node == 0 then {
       while locals > step.phase {
         s.path.slots[locals] = 0
+        s.path.slots[locals + input.LOCALS] = 0
         locals = locals - 1
       }
       continue
@@ -178,7 +242,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     let n = types.operand tree step.node
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
-    let ty = scalar (instance.outer t inferred[int step.node]).kind
+    let ty = representation t inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }
@@ -199,18 +263,34 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
         }
       }
+      parse.String => {
+        if entry != 0 then return "unsupported runtime expression"
+        let why = text f s pool (types.spelling tree n)
+        if why.len != 0 then return why
+      }
       parse.Name => {
         let slot = tree.refs[int n.token]
         if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
-          put s s.path.slots[int (slot - 0x80000000)]
+          let local = int (slot - 0x80000000)
+          putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
         } else {
           if entry != 0 then return "runtime needs a local"
           let member = compiler.fold.declaration tree n
-          if member < 0 || tree.nodes[int tree.definitions[member].node].kind != parse.Constant || ty != BOOL && !input.numeric ty then return "expected a scalar constant"
-          let v = t.values[member]
-          if v.state != compiler.fold.FOLDED then return "unchecked constant"
-          let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
-          put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
+          if member < 0 then return "expected a constant"
+          let constant = tree.nodes[int tree.definitions[member].node]
+          if constant.kind != parse.Constant then return "expected a constant"
+          if ty == input.STR then {
+            let literal = tree.nodes[int constant.b]
+            if literal.kind != parse.String then return "unsupported blob constant"
+            let why = text f s pool (types.spelling tree literal)
+            if why.len != 0 then return why
+          } else {
+            if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
+            let v = t.values[member]
+            if v.state != compiler.fold.FOLDED then return "unchecked constant"
+            let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
+            put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
+          }
         }
       }
       parse.Integer | parse.Decimal | parse.Unary => {
@@ -293,13 +373,13 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           depth = instance.save stack depth Step { n.a, 0 }
         } else {
           let _ = take s
-          put s size
+          put s (if entry == 0 then s.extra[s.count] else size)
         }
       }
       parse.Let => {
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
-          if tree.nodes[int n.a].next != 0 || scalar (instance.outer t inferred[int n.b]).kind <= input.UNIT then return "expected a scalar local"
+          if tree.nodes[int n.a].next != 0 || representation t inferred[int n.b] <= input.UNIT then return "expected a scalar local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
@@ -307,6 +387,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           locals = locals + 1
           lastset[locals] = int writes[int n.b]
           s.path.slots[locals] = take s
+          s.path.slots[locals + input.LOCALS] = s.extra[s.count]
         }
       }
       parse.Index | parse.Assign => {
@@ -319,19 +400,35 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           } else {
             let slot = tree.refs[int place.token]
             if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local destination"
-            s.path.slots[int (slot - 0x80000000)] = take s
+            let local = int (slot - 0x80000000)
+            s.path.slots[local] = take s
+            s.path.slots[local + input.LOCALS] = s.extra[s.count]
           }
         } else if phase == 0 then {
-          if place.kind != parse.Index || tree.nodes[int place.b].kind == parse.Range then return "expected runtime byte index"
+          if place.kind != parse.Index then return "expected byte index"
+          let index = tree.nodes[int place.b]
+          if entry == 0 && (store_byte || representation t inferred[int place.a] != input.STR) then return "expected a string"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { place.a, 0 }
-          depth = instance.save stack depth Step { place.b, 0 }
+          if index.kind == parse.Range then {
+            if entry != 0 then return "expected runtime byte index"
+            depth = instance.save stack depth Step { index.b, 0 }
+            depth = instance.save stack depth Step { index.a, 0 }
+          } else depth = instance.save stack depth Step { place.b, 0 }
           if store_byte then depth = instance.save stack depth Step { n.b, 0 }
         } else {
           let base = take s
-          let index = take s
-          if store_byte && (entry == 1 || base != s.path.slots[1]) then return "invalid runtime destination"
-          byte_access f s base index size store_byte
+          if entry == 0 then {
+            let length = s.extra[s.count]
+            if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length 1 else {
+              let ptr = aggregate.element f s base length 1
+              put s (aggregate.read f s ptr BYTE)
+            }
+          } else {
+            let index = take s
+            if store_byte && (entry == 1 || base != s.path.slots[1]) then return "invalid runtime destination"
+            byte_access f s base index size store_byte
+          }
         }
       }
       parse.Binary | parse.If => {
@@ -394,7 +491,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           s.top = instance.save s.frames s.top Frame { }
-          loophead f s s.frames[s.top - 1] 0 lastset (int n.token)
+          loophead f s s.frames[s.top - 1] 0 lastset (int writes[int step.node])
           depth = instance.save stack depth Step { step.node, 3 }
           depth = instance.save stack depth Step { step.node, 2 }
           if n.kind == parse.Loop then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = instance.save stack depth Step { n.a, 0 }
@@ -421,7 +518,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           s.top = instance.save s.frames s.top Frame { }
           let hi = take s
           s.path.slots[locals] = take s
-          loophead f s s.frames[s.top - 1] locals lastset (int tree.nodes[int n.b].token)
+          loophead f s s.frames[s.top - 1] locals lastset (if entry == 0 then int writes[int step.node] else int tree.nodes[int n.b].token)
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
           looptest f s s.frames[s.top - 1] cond
           depth = instance.save stack depth Step { step.node, 2 }
@@ -448,6 +545,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           depth = instance.save stack depth Step { n.a, 0 }
         } else if s.path.current != 0 then {
           finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
+          if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
           s.path.current = 0
         }
       }
@@ -457,7 +555,10 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if s.top > f.depth then f.depth = s.top
     if s.count > f.operands then f.operands = s.count
   }
-  if s.path.current != 0 then finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
+  if s.path.current != 0 then {
+    finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
+    if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+  }
   if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
   simplify f
@@ -505,9 +606,10 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
   var page = arm64.Buffer { bytes = dst }
   if !arm64.begin page target then return 0, "invalid runtime target"
   var f = Func { }
+  var pool = Pool { }
   for entry in 1..4 {
     let decl = tree.nodes[int entries[entry - 1]]
-    let why = lower f tree t inferred[0..inferred.len] decl entry 0 0 calls[0..0] calls[0..0]
+    let why = lower f pool tree t inferred[0..inferred.len] decl entry 0 0 calls[0..0] calls[0..0]
     if why.len != 0 then return 0, why
     let err = optimize f 3
     if err.len != 0 then return 0, err

@@ -449,14 +449,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for i in 0..order.len {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
-    let why = ssa.source.lower f tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    let why = ssa.source.lower f pool tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     if why.len != 0 then return why
-    let word = types.spelling tree body
-    ssa.extend pool word.len
-    f.name = pool.n
-    f.length = word.len
-    std.blit pool.bytes[pool.n..pool.n + word.len] word
-    pool.n = pool.n + word.len
     if !arm64.object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame
   }

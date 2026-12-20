@@ -41,6 +41,8 @@ type Queue = rec
   clock u32,
   active u32,
   suspending_global u32,
+  escape_member u32,
+  escape_statement u32,
   count int,
   edge_count int,
   used int,
@@ -1651,6 +1653,15 @@ fn string_constant tree ref types.Source, n parse.Node -> bool = {
   if i < 0 then return false
   let decl = tree.nodes[int tree.definitions[i].node]
   decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.String
+}
+
+-- Escape errors belong to emission. Remember the first use, including
+-- in a dead statement, without overriding an earlier checking failure.
+fn literal_site q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node = {
+  if q.escape_statement == 0 && tree.input.tokens[int n.token].bad_escape then {
+    q.escape_member = t.member
+    q.escape_statement = t.statement
+  }
 }
 
 fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> u32 = {
@@ -3429,6 +3440,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
     access.root = STATIC
+    literal_site q t tree tree.nodes[int data.b]
     return string_type t tree data
   }
   construct t tree frame n context
@@ -3706,6 +3718,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.String => {
+          literal_site q t tree n
           access.root = STATIC
           let elem = types.intern t types.Byte 0 0
           value = types.intern t types.Slice elem 0
@@ -5189,4 +5202,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     return
   }
   shape.finish t
+  if t.error.len == 0 && q.escape_statement != 0 then {
+    if let _ = inferred then {
+      t.member = q.escape_member
+      t.statement = q.escape_statement
+      types.reject t 10 "unknown string escape"
+    }
+  }
 }

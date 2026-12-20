@@ -6,8 +6,8 @@ const TEXT int = 64 + 8 * 64
 
 const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0.garden.assets\0.garden.program\0"
 
--- The image cap applies to code and data. The host ELF comparison
--- also needs room for two RELA entries per address, symbols and names.
+-- CODE bounds the instruction buffer. ELF also packs the literals
+-- into this buffer. The flat linker appends them directly to the image.
 const CODE int = 2097152
 
 const REFS int = 131072
@@ -102,6 +102,8 @@ fn symbol obj ref File, name str -> int = {
   obj.count
 }
 
+-- Pool offsets are checked against the completed literals by
+-- both writers. Check the narrowing here, before saving the fixup.
 fn add obj ref File, f ref ssa.Func, id int -> bool = {
   if obj.failed || obj.size > 0 || obj.text < 0 || obj.text >= CODE || id <= 0 || id > obj.count || obj.symbols[id].size != 0 then return reject obj
   let offset = TEXT + obj.text
@@ -113,7 +115,8 @@ fn add obj ref File, f ref ssa.Func, id int -> bool = {
   obj.frame = l.frame
   for r in l.refs {
     if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS && r.symbol != FUNCTION then return reject obj
-    if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.symbol != GLOBALS && r.offset > CODE || r.symbol == GLOBALS && r.offset >= obj.bss || r.dst < 0 || r.dst > 30 then return reject obj
+    if r.pos < 0 || r.pos > p.size - 4 || r.dst < 0 || r.dst > 30 then return reject obj
+    if r.offset < 0 || r.offset > 0xffffffff || r.symbol == GLOBALS && r.offset >= obj.bss then return reject obj
     obj.refs[obj.nr] = Reference { u32 (obj.text + r.pos), u32 r.symbol, u32 r.offset, u32 r.dst }
     obj.nr = obj.nr + 1
   }
