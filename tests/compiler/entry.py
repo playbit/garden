@@ -54,6 +54,11 @@ def main():
         ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
         ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
+        ("signed", "{ let x = i8 7; let y = i16 (-x); assert i32 y == -7 }"),
+        ("wide", "{ let x = u64 18446744073709551615; assert x >> 63 == 1 }"),
+        ("bits", "{ let x = u16 17; let y = u32 ((x | 2) ^ 1); assert byte ((y << 1) & 255) == 36 }"),
+        ("narrow", "{ let x = 128; let _ = i8 x }"),
+        ("shift", "{ let x = u16 16; let _ = 1 << x }"),
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
@@ -111,7 +116,8 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 faults = {"fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
-                          "zero": b"division by zero"}
+                          "zero": b"division by zero", "narrow": b"i8 out of range",
+                          "shift": b"shift by the width or more"}
                 for name in cases:
                     start = console.stat().st_size
                     result = garden("start", "-w", "60", push(images[name, target]), name)
