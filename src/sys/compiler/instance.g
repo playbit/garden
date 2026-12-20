@@ -2536,13 +2536,13 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 
 -- Wait for the common result type. A later arm can turn an
 -- earlier view into a slice. Only mark this choice's own joins.
--- When both arms produce arrays, the choice owns a copy.
--- Only a conversion to a view keeps the selected arm's loan.
+-- A fixed array choice owns a copy unless its elements
+-- contain mappings. A mapped handle keeps its original place.
 -- A conflicting join fails here even when a later call
 -- discards this argument or a projection reads just its length.
 fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   let kind = (outer t value).kind
-  if kind == types.Fixed || kind == types.Bound then {
+  if (kind == types.Fixed || kind == types.Bound) && !contains t tree value Mapping then {
     var result = yielded t tree value access
     result.loan = 0
     return result

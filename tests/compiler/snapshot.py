@@ -3356,6 +3356,11 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    for kind in (b"arr 1 opt cap Memory", b"buffer 2 opt cap Memory"):
+        compare_order(b"global g " + kind, b"global h " + kind,
+                      b"fn main = { let _ = (if true then @g else @h).len }")
+        compare_order(b"global g " + kind,
+                      b"fn main = {\n  let _ = try map (try (if true then @g else @g)[0])\n  let _, _ = channel str 1\n}")
     compare_order(b"global g cap Memory = try memcreate 4096",
                   b"fn relay x view byte -> view byte = if true then try map @g else x",
                   b"fn main = {\n  var a = arr 1 byte\n  let _ = @relay a\n}")
