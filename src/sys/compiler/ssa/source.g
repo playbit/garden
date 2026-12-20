@@ -418,7 +418,7 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
   let actual = tree.nodes[int id]
   if actual.kind == parse.Name && tree.refs[int actual.token] > 0x80000000 then {
     targets[int id] = SEQUENCE_HEADER
-  } else if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Copy && representation t inferred[int actual.a] == input.STR then {
+  } else if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Copy && (representation t inferred[int actual.a] == input.STR || array_ref t (instance.outer t inferred[int actual.a])) then {
     targets[int id] = TEMPORARY
   } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int actual.a]) "buffer" then {
     targets[int id] = TEMPORARY
@@ -628,6 +628,9 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       }
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
+        if op == lex.Copy && array_ref t (instance.outer t inferred[int n.a]) then {
+          if !array_argument tree targets n.a then return "expected local array reference"
+        }
         if op != lex.Try && !(op == lex.Ref && targets[id] != 0) && (op != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
           if symbols.len > 1 then return "unsupported application expression"
           continue
@@ -646,14 +649,14 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
   ""
 }
 
--- A direct call supplies a header. A copy supplies the view
--- before the binding materializes its elements.
+-- A call or an array reference supplies a header. A view
+-- supplies the data and length separately.
 fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
   if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then return id, ""
   if kind == types.Array && init.kind == parse.Prefix then {
-    let source = (instance.outer t inferred[int init.a]).kind
-    if tree.input.tokens[int init.token].kind != lex.Copy || source != types.View && source != types.Slice then return 0, "expected sequence copy"
+    let source = instance.outer t inferred[int init.a]
+    if tree.input.tokens[int init.token].kind != lex.Copy || source.kind != types.View && source.kind != types.Slice && !array_ref t source then return 0, "expected sequence copy"
     return init.a, ""
   }
   0, ""
@@ -662,17 +665,17 @@ fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32
 -- Empty construction keeps mapped pages. On assignment the
 -- destination already exists. A local copy includes its header.
 -- A view supplies only data and the element count.
-fn place_sequence f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, n parse.Node, item types.Type, home int, locals int, current int -> str = {
+fn place_sequence f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, item types.Type, home int, locals int, current int -> str = {
   let init = tree.nodes[int n.b]
   let element = scalar (instance.outer t item.a).kind
   if !input.scalar element || n.kind == parse.Let && tree.nodes[int n.a].next != 0 then return "unsupported buffer initializer"
   if home <= 0 || imports.stack == 0 then return "buffer capacity"
   var source = 0
   var length = 0
-  let from_view = init.kind == parse.Prefix && item.kind == types.Array
-  if from_view then {
+  let from_view = init.kind == parse.Prefix && representation t inferred[int init.a] == input.STR
+  if init.kind == parse.Prefix && item.kind == types.Array then {
     source = take s
-    length = s.extra[s.count]
+    length = if from_view then s.extra[s.count] else aggregate.read f s source INT
   } else if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then {
     if n.kind != parse.Let then return "unsupported sequence assignment"
     source = take s
@@ -747,7 +750,9 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, t ref types.Tabl
   if op == lex.Copy && target != 0 then {
     let item = instance.outer t inferred[int step.node]
     let source = take s
-    return fill_stack f s imports (int target) (scalar (instance.outer t item.a).kind) source s.extra[s.count] true
+    let from_view = representation t inferred[int operand] == input.STR
+    let length = if from_view then s.extra[s.count] else aggregate.read f s source INT
+    return fill_stack f s imports (int target) (scalar (instance.outer t item.a).kind) source length from_view
   }
   if op != lex.Try || !input.scalar ty || (instance.outer t inferred[int operand]).kind != types.Optional then return "unsupported application prefix"
   let width = input.width ty / 8
@@ -1269,7 +1274,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             }
           }
           if locals == limit then return "local capacity"
-          let why = place_sequence f s imports tree t n item (int targets[int step.node]) locals 0
+          let why = place_sequence f s imports tree t inferred n item (int targets[int step.node]) locals 0
           if why.len != 0 then return why
           locals = locals + 1
           homes[locals] = byte targets[int step.node]
@@ -1305,7 +1310,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let slot = tree.refs[int place.token]
             if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local buffer"
             let local = int (slot - 0x80000000)
-            let why = place_sequence f s imports tree t n (instance.outer t inferred[int n.b]) (int homes[local]) locals s.path.slots[local]
+            let why = place_sequence f s imports tree t inferred n (instance.outer t inferred[int n.b]) (int homes[local]) locals s.path.slots[local]
             if why.len != 0 then return why
             s.path.slots[local] = take s
             continue
