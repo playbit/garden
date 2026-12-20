@@ -47,11 +47,13 @@ def main():
         ("clock", "{ let a = monotime (); assert monotime () >= a }"),
         ("sync", "{ for _ in 0..3 { assert nop () == 0 } }"),
         ("pushed", "{ for _ in 0..2 { for _ in 0..5 { nop (); nop () } } }"),
+        ("breaktest", "{ while { break; false } { nop () }; assert true }"),
         ("quit", "{ exit 0; assert false }"),
         ("panic", r'{ write "before\n"; panic "probe panic\n" }'),
         ("nopresult", "fn value -> int = { nop (); nop (); nop () }\nfn main = { assert value () == 0 }"),
         ("noplocal", "{ let a = { nop (); nop () }; assert a == 0 }"),
         ("nopdiscard", "{ nop (); nop () }"),
+        ("nopnested", '{ { { print "nested"; nop () } } }'),
         ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"

@@ -16,18 +16,6 @@ fn symbol obj ref arm64.object.File, id int -> int = {
   index
 }
 
-fn services obj ref arm64.object.File, builtin view int = {
-  use arm64.object
-  builtin[input.OUT] = object.symbol obj "app_write"
-  builtin[input.HZ] = object.symbol obj "app_hz"
-  builtin[input.TICKS] = object.symbol obj "app_ticks"
-  builtin[input.CLOCK] = object.symbol obj "app_monotime"
-  builtin[input.NOP] = object.symbol obj "app_nop"
-  builtin[input.PUSH] = object.symbol obj "app_push_nop"
-  builtin[input.FLUSH] = object.symbol obj "app_flush"
-  builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
-}
-
 fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
@@ -197,7 +185,14 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SELECT_WAIT] = object.symbol obj "app_select_wait"
   p.builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
   p.builtin[input.SELECT_RECEIVED] = p.builtin[input.SELECT_SENT]
-  services obj p.builtin
+  p.builtin[input.OUT] = object.symbol obj "app_write"
+  p.builtin[input.HZ] = object.symbol obj "app_hz"
+  p.builtin[input.TICKS] = object.symbol obj "app_ticks"
+  p.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  p.builtin[input.NOP] = object.symbol obj "app_nop"
+  p.builtin[input.PUSH] = object.symbol obj "app_push_nop"
+  p.builtin[input.FLUSH] = object.symbol obj "app_flush"
+  p.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
   p.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
   p.printers[input.BOOL] = object.symbol obj "app_print_bool"
   p.printers[input.STR] = object.symbol obj "app_print_bytes"
@@ -452,7 +447,14 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
   var imports = source.Imports { quit = object.symbol obj "app_exit" }
-  services obj imports.builtin
+  imports.builtin[input.OUT] = object.symbol obj "app_write"
+  imports.builtin[input.HZ] = object.symbol obj "app_hz"
+  imports.builtin[input.TICKS] = object.symbol obj "app_ticks"
+  imports.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  imports.builtin[input.NOP] = object.symbol obj "app_nop"
+  imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
+  imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
+  imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]

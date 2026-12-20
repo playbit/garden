@@ -6,6 +6,8 @@ type Step = rec node u32, phase int
 -- A statement can produce a value, even inside another expression.
 -- Save the operand count on entry and check it again after dropping
 -- just that result. Pending operands of the enclosing expression stay live.
+-- In an integer block, move the discard below the scope restore onto
+-- the last child. A pushed nop has no result left to drop.
 fn schedule stack ref buffer Step, depth int, node u32, count int, statement bool -> int = {
   var top = depth
   if statement then top = instance.save stack top Step { node, -1 - count }
@@ -148,15 +150,18 @@ fn nop_loop tree ref types.Source, block u32 -> bool = {
 }
 
 -- Ignore the result of every nop in a loop body and flush once
--- on loop exit. In particular, a checked nop stays synchronous.
+-- on loop exit. A break in the condition takes that exit even if
+-- the body is unreachable. A checked nop stays synchronous.
 fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Imports, block u32, stack ref buffer Step, depth int -> int = {
-  if f.entry != 0 || !nop_loop tree block then return schedule stack depth block s.count true
+  let pushed = f.entry == 0 && nop_loop tree block
+  if pushed then stack[depth - 1].phase = 4
+  if s.path.current == 0 then return depth
+  if !pushed then return schedule stack depth block s.count true
   var id = tree.nodes[int block].b
   while id != 0 {
     if !invoke f s imports.builtin[input.PUSH] 0 input.UNIT then return -1
     id = tree.nodes[int id].next
   }
-  stack[depth - 1].phase = 4
   depth
 }
 
@@ -356,21 +361,24 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if s.path.current == 0 then return "unreachable runtime statement"
           if phase == 0 && entry == 0 then depth = instance.save stack depth Step { 0, locals }
           if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
+          let discarded = entry == 0 && ty == INT && depth > 1 && stack[depth - 2].node == step.node && stack[depth - 2].phase < 0
+          var last = child
+          var pushed = false
           if entry == 0 && tree.nodes[int child].kind == parse.Call then {
-            let discarded = depth > 1 && stack[depth - 2].node == step.node && stack[depth - 2].phase < 0
-            let last, why = batch f s pool tree imports child (ty == INT && !discarded) (step.node == decl.c)
+            let end, why = batch f s pool tree imports child (ty == INT && !discarded) (step.node == decl.c)
             if why.len != 0 then return why
-            if last != 0 then {
-              if tree.nodes[int last].next != 0 then depth = instance.save stack depth Step { step.node, int last } else if ty == INT then {
-                if !discarded || s.count != -1 - stack[depth - 2].phase then return "invalid batch result"
-                stack[depth - 2] = stack[depth - 1]
-                depth = depth - 1
-              }
-              continue
+            if end != 0 then {
+              last = end
+              pushed = true
             }
           }
-          depth = instance.save stack depth Step { step.node, int child }
-          depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
+          let more = tree.nodes[int last].next != 0
+          if more then depth = instance.save stack depth Step { step.node, int last } else if discarded then {
+            if s.count != -1 - stack[depth - 2].phase then return "invalid block result"
+            stack[depth - 2] = stack[depth - 1]
+            depth = depth - 1
+          }
+          if !pushed then depth = schedule stack depth child s.count (more || discarded)
         }
       }
       parse.String => {
@@ -636,9 +644,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if s.path.current != 0 then {
             let cond = take s
             looptest f s s.frames[s.top - 1] cond
-            depth = loop_body f s tree imports (if n.kind == parse.Loop then n.a else n.b) stack depth
-            if depth < 0 then return "call capacity"
           }
+          depth = loop_body f s tree imports (if n.kind == parse.Loop then n.a else n.b) stack depth
+          if depth < 0 then return "call capacity"
         } else {
           s.top = s.top - 1
           endfor f s s.frames[s.top]
