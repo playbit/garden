@@ -198,6 +198,8 @@ fn service word str -> int = {
   if lex.same word "cpuHz" then return input.HZ
   if lex.same word "monotime" then return input.CLOCK
   if lex.same word "write" then return input.OUT
+  if lex.same word "randombytes" then return input.RANDOM
+  if lex.same word "erasebytes" then return input.ERASE
   if lex.same word "print" then return input.PRINT
   0
 }
@@ -699,15 +701,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else if op != 0 && n.b == 0 then {
             if !invoke f s imports.builtin[op] 0 INT then return "call capacity"
           } else if phase == 0 then {
-            if op != input.OUT && !lex.same word "exit" then {
+            if op == 0 && !lex.same word "exit" then {
               if !input.numeric ty || scalar (types.scalar word) != ty then return "unsupported application call"
               if !input.numeric (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
             }
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.b, 0 }
-          } else if op == input.OUT || lex.same word "exit" then {
-            let callee = if op == input.OUT then imports.builtin[input.OUT] else imports.quit
-            if !invoke f s callee 1 input.UNIT then return "call capacity"
+          } else if op != 0 || lex.same word "exit" then {
+            let callee = if op != 0 then imports.builtin[op] else imports.quit
+            if !invoke f s callee 1 ty then return "call capacity"
           } else {
             let operand = take s
             convert f s ty operand
