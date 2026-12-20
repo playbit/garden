@@ -1688,6 +1688,11 @@ def bad_bindings(peer):
                     b"opt arr 1 cap Memory"):
         compare_site(b"fn main x @Bad = { }", b"type Bad = rec tx wchan " + message + b"\n")
     compare_site(b"fn main = { let _ = @tx }", b"global tx wchan str\n")
+    for arg in (b"wchan str", b"rchan ref int", b"wchan arr 17 cap Memory", b"rchan arr cap Memory", b"arr arr int"):
+        compare_order(b"fn main x " + arg + b" = { }")
+    compare_order(b"fn helper x wchan str = { }", b"fn main x wchan str = @helper x")
+    compare_order(b"fn helper x wchan T = { }", b"fn main x wchan str = @helper x")
+    compare_order(b"type Text = str", b"fn helper x rchan @Text = { }", b"fn main x rchan @Text = @helper x")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
     generic = b"type Inner T = rec tx wchan T"
@@ -2665,11 +2670,7 @@ def bad_bindings(peer):
     root = group(member(b"main", source, (b"get", digest(callee))))
     packet = lex.unit(root, source, bag, record, callee, helper)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "cannot copy an owned object")
-    # The C expression check accepts the length. The later layout
-    # restriction on slices of objects belongs to placement.
-    source = b"\x01fn main x slice obj int = { let _ = (copy x).len }\n"
-    entry = group(member(b"main", source))
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
+    compare_order(b"fn main x slice obj int = { let _ = (copy x).len }")
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
             (b'fn main = { let _ = await 1 }', "await takes a task"),
@@ -4594,6 +4595,8 @@ fn main x Flag = { let _ = both x }"""),
 fn main x f32 = { let _ = low x }"""),
                 ("branches", """fn save x T = { }
 fn main x byte = { save (if 1 < x then 0 else x); save (if x == 1 then -1 else 0) }"""),
+                ("optional_tuple_binding", "fn take x T = { }\nfn pair -> int, bool = 1, true\n"
+                 "fn main = take (Some (pair ()))"),
                 ("range_binding", "fn take x T = { }\nfn main = take (0..1)"),
                 ("source_scope", "fn draft = {\n" + "  let _ = 0\n" * 4096 + "}\nfn main = { let _ = sourceof draft }"),
                 ("scope_limit", "fn main x int = {\n" + "  let _ = 0\n" * 4093 + "  for _ in 0..x { }\n}"),

@@ -60,6 +60,10 @@ type Visit = rec
 -- Finish each variant before looking at the next one's fields so a
 -- later child cannot hide an earlier placement or extent error.
 fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields slice u32, values slice Value, v ref Visit -> u32 = {
+  if ty.variable then {
+    v.value.alignment = 1
+    return 0
+  }
   let body = tree.nodes[int tree.nodes[int ty.a].a]
   let record = body.kind == parse.Record
   if v.value.alignment == 0 then {
@@ -109,8 +113,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
   let a = width k
   var out = Value { size = u32 a, alignment = a }
   match k {
-    types.Named => out = aggregate_value
-    types.Unit | types.Never | types.Function => out = Value { alignment = 1 }
+    types.Named | types.Tuple => out = aggregate_value
+    types.Unit | types.Never | types.Range | types.Function | types.Variable | types.Unbound => out = Value { alignment = 1 }
     types.Prog => out = Value { size = 32, alignment = 1 }
     types.Cell | types.Cap | types.Program | types.Send | types.Receive => out.flags = HANDLE | CAPABILITY
     types.Task => out.flags = HANDLE
@@ -187,6 +191,19 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
     var child = u32 0
     match ty.kind {
       types.Named => child = aggregate t tree ty fields[0..fields.len] values[0..values.len] stack[depth - 1]
+      types.Tuple => {
+        let part = ref stack[depth - 1]
+        part.value.alignment = 1
+        while part.cursor < ty.count {
+          let entry = fields[int (ty.first + part.cursor)]
+          if values[int entry].state != 2 then {
+            child = entry
+            break
+          }
+          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT)
+          part.cursor = part.cursor + 1
+        }
+      }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
         if values[int ty.a].state != 2 then child = ty.a
       }
@@ -398,9 +415,8 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- Placement belongs to the executable whose cells will run it.
 -- For a root, placement indexes its checked schema even if no
 -- hash edge reaches it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value = {
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
-  var seen = buffer 256 u32
   var queued = buffer byte
   var pending = buffer Instance
   let count = if executable.len == 0 then tree.program.len else executable.len
@@ -520,5 +536,43 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
     layout t tree fields values (u32 site.ty)
     if site.last || t.error.len != 0 then return
+  }
+}
+
+-- Place the concrete signature of each executable instance in
+-- callee order. A channel shares its message slot with fields
+-- and globals that carry the same erased type. Implicit printer
+-- parameters can stay symbolic and have no storage of their own.
+-- A generic parameter can receive multiple results as a tuple.
+-- Each component must satisfy the same message rules.
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16 = {
+  var rest = buffer u32
+  for index in order {
+    let f = q.functions[int index]
+    t.member = f.member
+    t.statement = 0
+    let signature = t.items[int t.items[int f.signature].plain]
+    var param = signature.a
+    var depth = 0
+    while param != 0 || depth != 0 {
+      if param == 0 then {
+        depth = depth - 1
+        param = rest[depth]
+      }
+      let item = t.items[int param]
+      let ty = t.items[int item.a]
+      if ty.kind == types.Tuple then {
+        if item.b != 0 then depth = instance.save rest depth item.b
+        param = ty.a
+        continue
+      }
+      layout t tree fields values item.a
+      if t.error.len != 0 then return
+      channel t tree fields values seen item.a
+      if t.error.len != 0 then return
+      param = item.b
+    }
+    if f.first_use != 0 then uses t tree fields values f.member f.first_use
+    if t.error.len != 0 then return
   }
 }

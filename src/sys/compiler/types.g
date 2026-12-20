@@ -613,7 +613,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         signature t values limit x.a
         signature t values limit x.b
       }
-      Cap => { }
+      Cap | Variable => { }
       _ => { if x.a != 0 then append_field t values limit x.a }
     }
     t.items[id].first = u32 first

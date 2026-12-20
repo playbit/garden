@@ -4357,7 +4357,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if t.excess_store then return
   var values = buffer placement.Value
-  if t.error.len == 0 then placement.definitions t tree fields executable schemas values
+  var messages = buffer 256 u32
+  if t.error.len == 0 then placement.definitions t tree fields executable schemas values messages
   if t.error.len == 0 && schemas.len != 0 then {
     let ns = s.spaces[s.definitions[s.root].ns]
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
@@ -4367,12 +4368,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   var functions = buffer u16
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len]
   if t.error.len != 0 then return
-  for index in functions {
-    let f = q.functions[int index]
-    if f.first_use != 0 then placement.uses t tree fields values f.member f.first_use
-    if t.error.len != 0 then return
-  }
   if t.uses.len != 0 then {
     for k in 0..total {
       let member = if executable.len == 0 then tree.program[k] else executable[k]
