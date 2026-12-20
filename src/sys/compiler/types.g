@@ -35,6 +35,7 @@ type Table = rec
   read_cursor u32,
   recording_body bool,
   excess_store bool,
+  store_limit u32,
   member u32,
   statement u32,
   variables buffer 8 u32,

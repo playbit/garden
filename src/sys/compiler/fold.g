@@ -553,6 +553,15 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
   }
 }
 
+-- Without children the type checker reaches the overflowing
+-- declaration in the middle of a body. Preserve any earlier error.
+fn store_error t ref types.Table, member u32 = {
+  if t.error.len != 0 then return
+  t.member = member
+  t.statement = 0
+  types.reject t 4 "more than 31 bound storage namespaces"
+}
+
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
 -- Declarations are shared. A later call can select a different
@@ -672,11 +681,9 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
                 if lex.same name (parse.spelling s.input (int token)) then known = true
               }
               if !known then {
-                if storage.len < 31 then push storage n.b else if r.with_children then t.excess_store = true else {
-                  t.member = u32 index
-                  t.statement = 0
-                  types.reject t 4 "more than 31 bound storage namespaces"
-                }
+                if storage.len < 31 then push storage n.b else if r.with_children then t.excess_store = true else if defer_errors && !t.excess_store then {
+                  if t.store_limit == 0 then t.store_limit = u32 index + 1
+                } else store_error t (u32 index)
               }
               continue
             }

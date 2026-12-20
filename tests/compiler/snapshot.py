@@ -2157,6 +2157,15 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
                   "more than 31 bound storage namespaces")
 
+    for before, error in ((0, "E008 main:1 "), (31, "E008 main:32 "), (32, "E004 v31:0 ")):
+        lines = main.splitlines(keepends=True)
+        lines.insert(before + 1, b"  assert 42\n")
+        body = b"".join(lines)
+        root = group(member(b"main", body, *links))
+        data = digest(root) + lex.unit(root, body, *objects)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 0, error)
+
     # The parent already needs 32 stores. Naming a separate child
     # cannot postpone that refusal until after the duplicate key.
     doc = b"\x01persist k int\n"

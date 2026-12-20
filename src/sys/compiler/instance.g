@@ -997,6 +997,10 @@ fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool =
 
 -- Signatures between specializations have no shared body span.
 fn read_index t ref types.Table, index int = {
+  if t.store_limit == u32 index + 1 then {
+    fold.store_error t (u32 index)
+    return
+  }
   if !t.recording_body then {
     if t.values[index].mark != 2 then push t.reads (u32 index)
     return
@@ -3697,6 +3701,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
       let _ = field_type t tree n 0
+      if t.store_limit == member + 1 then fold.store_error t member
       continue
     }
     if n.kind == parse.Global then {
