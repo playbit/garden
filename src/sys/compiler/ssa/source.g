@@ -249,7 +249,8 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
-        if n.kind == parse.Call && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
+        let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
+        if n.kind == parse.Call && !direct && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
         let first = depth
         var arg = n.b
         while arg != 0 {
@@ -262,7 +263,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           stack[first + j] = stack[depth - 1 - j]
           stack[depth - 1 - j] = tmp
         }
-        if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
+        if !direct then continue
         if arg != 0 then {
           targets[id] = 0
           continue

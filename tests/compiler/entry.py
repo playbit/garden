@@ -249,6 +249,8 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
+        ("global g arr 3 int\nfn arr -> arr 3 int = g\nfn main = { return; let _ = arr () }",
+         "expected a scalar result"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
