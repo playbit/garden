@@ -1811,6 +1811,28 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    for prefix in (b"", b"return "):
+        compare_order(node, b"type Wrap = rec xs arr 3 @Node", b"fn run a T, cb (fn -> T, int) = { }",
+                      b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run w.xs[0..1] { " +
+                      prefix + b"if true then { w.xs, 1 } else { w.xs[0..1], 1 } }\n}")
+    compare_order(node, b"type Wrap = rec xs arr 3 @Node", b"fn run cb (fn -> T) = { }",
+                  b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run { if true then { w.xs[0..1], 1 } else { w.xs, 1 } }\n}")
+    compare_order(b"fn run cb (fn -> opt int, T) = { let _, _ = cb () }",
+                  b"fn main = @run { None, 1 }")
+    compare_order(b"fn run cb (fn -> byte, T) = { let _, _ = cb () }",
+                  b"fn main = @run { return 1, 1 }")
+    compare_order(node, b"type Wrap = rec xs arr 3 @Node",
+                  b"fn run cb (fn -> view @Node, @Node) = { let _, _ = cb () }",
+                  b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run { w.xs, w.xs[0] }\n}")
+    compare_order(node, b"fn first xs arr @Node -> @Node = xs[0]",
+                  b"fn main xs arr @Node = { let _ = @first xs }")
+    compare_order(node, b'fn first xs arr @Node -> @Node = {\n  let x = xs[0]\n  return x\n}',
+                  b"fn main xs arr @Node = { let _ = @first xs }")
+    compare_order(node, b"fn pair xs arr @Node -> @Node, int = { xs[0], 1 }",
+                  b"fn main xs arr @Node = { let _, _ = @pair xs }")
+    for block in (b"xs[0]", b"return xs[0]"):
+        compare_order(node, b"fn run cb (fn -> @Node) = { let _ = cb () }",
+                      b"fn main xs arr @Node = @run { " + block + b" }")
     compare_order(b"fn take x arr 2 opt link T = { }",
                   b"fn main xs arr arr 2 opt link int = {\n  let n = xs[0]\n  @take n\n}")
     compare_order(node, b"fn take x T = { }", b"fn main xs arr @Node = @take xs[0]")
@@ -4398,6 +4420,31 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("generic_tuple_branch", """fn run cb (fn -> opt int, T) = { let _, _ = cb () }
+fn main = run { if true then { Some 1, 1 } else { None, 1 } }"""),
+                ("inferred_tuple_borrow", """type Node = rec next opt link int
+type Wrap = rec xs arr 3 Node
+fn pair w ref Wrap -> view Node, int = try (Some (if true then { w.xs, 1 } else { w.xs[0..1], 1 }))
+fn run cb (fn -> view Node, T) = { }
+fn main = {
+  var w = Wrap { xs = arr 3 Node }
+  let _, _ = pair w
+  run { if true then { w.xs[0..1], 1 } else { w.xs, 1 } }
+}"""),
+                ("borrowed_return", """type Node = rec next opt link int
+type Wrap = rec xs arr 3 Node
+fn pick w ref Wrap -> view Node = { w.xs }
+fn pair w ref Wrap -> view Node, int = { return w.xs, 1 }
+fn run cb (fn -> view Node, T) = { let _, _ = cb () }
+fn main = {
+  var w = Wrap { xs = arr 3 Node }
+  let _ = pick w
+  let _, _ = pair w
+  run { select { default => w.xs, 1 } }
+}"""),
+                ("fresh_return", """type Node = rec next opt link int
+fn fresh -> Node = { let n = Node { next = None }; n }
+fn main = { let _ = fresh () }"""),
                 ("generic_link_target", """fn take x arr 2 opt link T = { }
 fn main xs arr arr 2 opt link int = { let n = xs[0]; let _ = n; take xs[0] }"""),
                 ("generic_bound_target", """fn take x buffer 2 opt link T = { }
