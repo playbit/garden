@@ -3253,12 +3253,15 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].unused = 0
   frame.local_call = true
-  if t.recording_body then frame.access.loan = loan t { local = u16 (index + 1) }
   if scope[index].binding == BlockParam then {
     frame.fields = unnamed t (u32 scope[index].target)
     frame.subject = t.items[int frame.fields].a
   } else frame.call.vertex = u32 scope[index].target
   frame.call.signature = unnamed t scope[index].ty
+  if t.recording_body then {
+    let borrowed, _ = result_loans t tree frame.call.signature
+    if borrowed then frame.access.loan = loan t { local = u16 (index + 1) }
+  }
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
   if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"

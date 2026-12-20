@@ -4101,6 +4101,8 @@ fn main = { match Idle { Offer m => drop m; Idle => { } } }""", "")
         compare_rows("global_scalar_arm", """type Event = enum Idle | Count n int | Offer m cap Memory
 global g Event = Idle
 fn main = { match g { Count n => { let _ = n }; _ => { } } }""", "")
+        compare_rows("plain_callback_tuple", """fn apply f (fn -> int, int) -> int, int = f ()
+fn main = { let _, _ = apply { 1, 2 } }""", "")
         compare_rows("named_mapping", """type M = rec mem cap Memory, bytes view byte in mem
 fn relay v view byte -> view byte = v
 fn build m cap Memory -> M = {
