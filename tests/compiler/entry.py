@@ -85,6 +85,8 @@ def main():
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("array_print", "{ var a = arr 2 byte; a[0] = 65; a[1] = 66; print 1 a 2 }"),
+        ("erase", "{ var a = arr 4 byte; a[0] = 42; a[1] = 7; erasebytes a[1..4]; "
+                  "assert a[0] == 42 && a[1] == 0; erasebytes a; assert a[0] == 0 }"),
         ("array_local", "fn set b view byte, x byte = { b[1] = x }\n"
                         "fn main = { var a = arr 3 byte; set a 42; let b = a; set a 7; "
                         "assert b[1] == 42 && a[1] == 7 && b.len == 3 }"),
@@ -241,11 +243,13 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root, pack, _, _ = snapshot.freeze(Path("src"), "tests.hello.main")
-        checked = Path(tmp) / "hello.in"
-        subprocess.run([test.BUILD / "export", "--program", "src", "tests.hello.main", checked], check=True)
-        cases["hello"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
+    for name in ("hello", "entropy"):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = f"tests.{name}.main"
+            root, pack, _, _ = snapshot.freeze(Path("src"), program)
+            checked = Path(tmp) / "control.in"
+            subprocess.run([test.BUILD / "export", "--program", "src", program, checked], check=True)
+            cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     # These outstanding arguments make a long chain exceed the cell
     # stack. Splitting it at an unconditional return drops a relocation
@@ -362,6 +366,7 @@ def main():
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_print": b"1AB2",
+                          "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
