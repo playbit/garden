@@ -134,7 +134,16 @@ def main():
         chain.append(f"fn f{i} -> int = {body}")
     chain.append("fn main = { let _ = f3299 () }")
 
-    refusals = []
+    # The C snapshot tool expands every reference into its output and
+    # reaches its own limit first. Supply the two stored definitions directly.
+    value = b'\x01const X str = "' + b"x" * (linker.PROGRAM_MAX // 256) + b'"\n'
+    main = b"\x01fn main = {\n" + b"  @X\n" * 256 + b"}\n"
+    one = struct.pack("<I", 1)
+    leaf = b"\x04" + one + b"X\0" + snapshot.digest(value) + bytes(4)
+    group = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"X\0" + snapshot.digest(leaf)
+    pack = lex.unit(group, main, leaf, value)
+    repeated = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack)
+    refusals = [(repeated, "literal pool capacity")]
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),

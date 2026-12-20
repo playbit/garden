@@ -36,25 +36,30 @@ fn representation t ref types.Table, id u32 -> int = {
 
 -- Preserve a distinct address for an empty literal. Decode directly
 -- into the function's portion of the existing literal pool.
-fn text f ref Func, s ref Builder, pool ref Pool, word str -> bool = {
+-- A small source pack can repeat a large constant at every use.
+-- Limit decoded bytes, including the address of an empty string.
+fn text f ref Func, s ref Builder, pool ref Pool, word str -> str = {
   let start = pool.n
-  extend pool word.len
+  let room = linker.PROGRAM_MAX - start
+  if room <= 0 then return "literal pool capacity"
+  extend pool (if word.len < room then word.len else room)
   var i = 1
   while i < word.len - 1 {
     var c = word[i]
     i = i + 1
     if c == 92 then {
-      if i == word.len - 1 then return false
+      if i == word.len - 1 then return "unknown string escape"
       c = match word[i] {
         110 => byte 10
         116 => byte 9
         114 => byte 13
         48 => byte 0
         34 | 92 => word[i]
-        _ => return false
+        _ => return "unknown string escape"
       }
       i = i + 1
     }
+    if pool.n == linker.PROGRAM_MAX then return "literal pool capacity"
     pool.bytes[pool.n] = c
     pool.n = pool.n + 1
   }
@@ -62,7 +67,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, word str -> bool = {
   if length == 0 then pool.n = pool.n + 1
   let base = emit f s { op = DATA, ty = PTR, imm = start }
   putwide s base (aggregate.literal f s length)
-  true
+  ""
 }
 
 -- An SSA constant carries the low 64 bits in a signed word.
@@ -170,6 +175,7 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
     let word = types.spelling tree decl
+    if word.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
     extend pool word.len
     f.name = pool.n
     f.length = word.len
@@ -253,7 +259,8 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"
-        if !text f s pool (types.spelling tree n) then return "unknown string escape"
+        let why = text f s pool (types.spelling tree n)
+        if why.len != 0 then return why
       }
       parse.Name => {
         let slot = tree.refs[int n.token]
@@ -269,7 +276,8 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           if ty == input.STR then {
             let literal = tree.nodes[int constant.b]
             if literal.kind != parse.String then return "unsupported blob constant"
-            if !text f s pool (types.spelling tree literal) then return "unknown string escape"
+            let why = text f s pool (types.spelling tree literal)
+            if why.len != 0 then return why
           } else {
             if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
             let v = t.values[member]
