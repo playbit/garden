@@ -1811,6 +1811,12 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"type Doc = rec child obj @Node", b"persist doc @Doc",
+                  b"fn main xs arr 3 @Node = { newobj @doc.child xs[0] }")
+    compare_order(node, b"global xs arr 3 @Node", b"global item @Node = @xs[0]",
+                  b"fn main = { let _ = @item }")
+    compare_order(node, b"global item @Node = {\n  let xs = arr 3 @Node\n  xs[0]\n}",
+                  b"fn main = { let _ = @item }")
     for prefix in (b"", b"return "):
         compare_order(node, b"type Wrap = rec xs arr 3 @Node", b"fn run a T, cb (fn -> T, int) = { }",
                       b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run w.xs[0..1] { " +
@@ -4454,6 +4460,11 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("fresh_initializer", """type Node = rec next opt link int
+type Doc = rec child obj Node
+persist doc Doc
+global item Node = Node { next = None }
+fn main = { let _ = item; newobj doc.child (Node { next = None }) }"""),
                 ("fresh_return", """type Node = rec next opt link int
 fn fresh -> Node = { let n = Node { next = None }; n }
 fn main = { let _ = fresh () }"""),

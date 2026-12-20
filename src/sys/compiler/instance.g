@@ -2065,6 +2065,7 @@ fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame
   } else if frame.param != 0 && lex.same word "newobj" then {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "incompatible object initializer"
+    copy_use t value 0 access
     let _ = join_use t value t.uses.len
   } else {
     let elem = object_field t arg value access frame.param
@@ -3371,7 +3372,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     }
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then copy_use t value expected access
-  }
+  } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then copy_use t value expected access
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
