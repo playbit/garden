@@ -318,6 +318,8 @@ fn pattern t ref types.Table, tree ref types.Source, node u32, stack ref buffer 
 -- A later direct use of the same type can still demand that body.
 -- An argument may itself use this declaration. Visit it
 -- before claiming the first use of the declaration body.
+-- Only the declaration breaks recursion. Its fields can name
+-- the same concrete type before the enclosing use finishes.
 fn instances t ref types.Table, tree ref types.Source, first Instance, queued ref buffer byte, pending ref buffer Instance = {
   var stack = buffer Instance
   var depth = instance.save stack 0 first
@@ -328,10 +330,6 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
       depth = pattern t tree current.id stack depth
       continue
     }
-    if current.step == Finish then {
-      push pending Instance { t.items[int current.id].plain, current.member, Finish }
-      continue
-    }
     let i = int current.id
     let ty = t.items[i]
     while queued.len <= i { push queued 0 }
@@ -340,13 +338,17 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
     let alias = decl.kind == parse.Type && k != parse.Record && k != parse.Enumeration
     let mask = if alias then VIA_ALIAS else DIRECT
     if queued[i] & mask != 0 then continue
-    queued[i] = queued[i] | mask
-    if ty.kind == types.Named || ty.kind == types.Alias then {
+    if current.step == Finish then {
+      queued[i] = queued[i] | mask
       if ty.kind == types.Named && ty.b != 0 && !ty.variable && queued[i] & QUEUED == 0 then {
         queued[i] = queued[i] | QUEUED
-        stack[depth].step = Finish
-        depth = depth + 1
+        push pending Instance { ty.plain, current.member, Finish }
       }
+      continue
+    }
+    stack[depth].step = Finish
+    depth = depth + 1
+    if ty.kind == types.Named || ty.kind == types.Alias then {
       if !alias || ty.kind == types.Alias then depth = instance.save stack depth Instance { ty.a, current.member, Declaration }
       if ty.b != 0 then depth = instance.save stack depth Instance { ty.b, current.member, VisitType }
     } else if ty.kind != types.Cap && ty.kind != types.Variable then {

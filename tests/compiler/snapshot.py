@@ -1383,7 +1383,7 @@ def bad_bindings(peer):
             keys = set(re.findall(rb"@(\w+)", line))
             if b"print " in line and b"printflush" in groups:
                 keys.update((b"printint", b"printflush"))
-            edges = [(key, digest(groups[key])) for key in sorted(keys)]
+            edges = [(key, bytes(32) if key == name else digest(groups[key])) for key in sorted(keys)]
             text = b"\x01" + line + b"\n"
             groups[name] = group(member(name, text, *edges))
             objects.extend((groups[name], text))
@@ -1651,6 +1651,9 @@ def bad_bindings(peer):
                   b"type Box = rec x @Outer (@Outer (arr 17 cap Memory))", entry)
     compare_order(generic, b"type Outer T = rec x @Inner str", b"type Wrap = ref @Outer int",
                   b"type Box = rec x @Wrap", entry)
+    for wrapper in (b"", b"ref "):
+        compare_order(b"type Outer T = rec x ref @Outer str, tx wchan T",
+                      b"type Box = rec x " + wrapper + b"@Outer str", entry)
     compare_order(generic, b"type Outer T = rec x @Inner T", b"type Box = rec x @Outer str", entry)
     compare_order(generic, b"type Box = rec x @Inner str, tx wchan arr 17 cap Memory", entry)
 
