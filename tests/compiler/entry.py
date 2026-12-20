@@ -129,6 +129,13 @@ def main():
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
         ("iterate_choice", "{ var a = arr 2 int; a[0] = 1; a[1] = 2; var sum = 0; "
                            "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
+        ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
+                       "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
+                       "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),
+        ("grow_loop", "{ var a = buffer i16; push a (-7); push a 4; var n = 0; "
+                      "for x in a { n = n + int x; trim a }; assert n == -7 && a.len == 0 }"),
+        ("grow_scope", "{ { var a = buffer int; push a 1 }; var b = buffer int; "
+                       "push b ({ push b 2; 3 }); b[0] = 4; let v = b[0..2]; assert v[0] == 4 && v[1] == 3 }"),
         ("counted_order", "{ var a = buffer 2 int; push a ({ push a 1; 2 }); assert a[0] == 1 && a[1] == 2; "
                           "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
         ("counted_disjoint", "{ var a = buffer 2 int; var b = buffer 2 int; push a 1; push b 2; "
@@ -331,6 +338,8 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
+        ("fn main = { var a = buffer int; var b = buffer int; push b 1; a = b; assert a[0] == 1 }",
+         "unsupported buffer use"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:

@@ -279,6 +279,8 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
+  base int,
+  need int,
   frame int,
   caller int,
   cursor int,
@@ -486,6 +488,8 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
+-- Callers precede callees in reverse postorder. Every callee
+-- needs disjoint data stacks above its deepest caller.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -510,11 +514,20 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need
     if error.len != 0 then return error
     index = index + 1
   }
   push paths Usage { cursor = callees.len }
+  for i in 0..postorder.len + 1 {
+    let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
+    if id == 0 || id == 1 && i != 0 then continue
+    let end = paths[id].base + paths[id].need
+    if end > input.STACKS then return "data stack capacity"
+    for target in callees[paths[id].cursor..paths[id + 1].cursor] {
+      if paths[int target].base < end then paths[int target].base = end
+    }
+  }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
@@ -538,6 +551,11 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for i in 0..order.len {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
+    if paths[i + 1].need != 0 && imports.stack == 0 then {
+      imports.stack = object.symbol obj "app_stack"
+      imports.trim = object.symbol obj "app_stack_trim"
+    }
+    imports.base = paths[i + 1].base
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"
