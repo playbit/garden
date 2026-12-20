@@ -608,6 +608,11 @@ fn reference t ref types.Table, ty u32 -> bool = {
   x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
 }
 
+fn borrows t ref types.Table, ty u32 -> bool = {
+  let kind = payload_kind t ty
+  kind == types.Ref || kind == types.View || kind == types.Slice
+}
+
 fn payload_kind t ref types.Table, ty u32 -> types.Kind = {
   var x = outer t ty
   while x.kind == types.Optional { x = outer t x.a }
@@ -2262,7 +2267,7 @@ fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, wor
   }
   let node = tree.nodes[int arg]
   let slot = if node.kind == parse.Name then local_slot tree scope node else -1
-  let owns = slot >= 0 && !reference t scope[slot].ty
+  let owns = slot >= 0 && !borrows t scope[slot].ty
   if lex.same word "lend" then {
     if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.reject t 19 "lend needs a Memory or Display binding"
     return value
@@ -2713,7 +2718,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     let p = tree.nodes[int formal]
     locals[count] = declare t tree locals[0..count] 0 p.token item.a false
     locals[count].origin = BoundValue
-    if reference t item.a then locals[count].target = u16 (count + 1) | PARTIAL
+    if borrows t item.a then locals[count].target = u16 (count + 1) | PARTIAL
     if (outer t item.a).kind == types.Function then {
       if blocks == fnc.blocks.len then {
         types.fail t "more than 4 block parameters"
@@ -3034,7 +3039,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if frame.local_call && frame.subject != 0 then {
       let formal = t.items[int frame.subject]
-      if !reference t formal.a then { let _ = reserve_value t value t.uses.len }
+      if !borrows t formal.a then { let _ = reserve_value t value t.uses.len }
       frame.subject = formal.b
     }
     if frame.send && item.b == 0 then {
@@ -3212,7 +3217,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
       }
       parse.Prefix => {
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
-        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !borrows t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
         let operand = outer t implied
         if operand.kind == types.Optional then implied = operand.a
@@ -3227,7 +3232,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
-          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
+          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !borrows t t.items[int param].a
           return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
@@ -3515,7 +3520,7 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
   var parts = access.parts
   var index = u32 0
   while parts != 0 {
-    if parts & 1 != 0 && (list == 0 || !reference t t.items[int list].a) then {
+    if parts & 1 != 0 && (list == 0 || !borrows t t.items[int list].a) then {
       access.origin = Component
       access.pins = access.pins | u32 1 << index
     }

@@ -5382,7 +5382,16 @@ fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
-fn main = { var y = 1; take y; edit y }"""),
+fn replace p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
+fn main = {
+  var y = 1
+  take y
+  edit y
+  var m = try memcreate 4096
+  replace m
+  let v = try map m
+  store v 0 (u32 1)
+}"""),
                 ("block_projection", """type Item = rec x arr 3 byte
 type Bag = rec old Item deprecated
 fn fill x view byte = { }

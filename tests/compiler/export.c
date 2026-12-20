@@ -1316,7 +1316,7 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
         for (uint32_t p = e->a; p; p = ck->u->nodes[p].next) {
             uint32_t ft = ck->types[list].a;
             if (!list || !value(w, p, ft, ck->u->nodes[p].next != 0)
-                || (!type_is_reference(ck, ft) && !transfer(w, p))
+                || (!type_borrows(ck, ft) && !transfer(w, p))
                 || !record(w, e, INIT_FIELD, wire_type(w, ft), ++count, 0))
                 return false;
             list = ck->types[list].b;
@@ -2173,8 +2173,7 @@ static bool interrupted(
         if (g)
             formal = type_subst(ck, formal, ck->gnodes[g].bindings);
         list = ck->types[list].b;
-        if ((!type_is_reference(ck, formal) && has_handle(w->st, ck->ntype[a]))
-            || !body(w, a, true))
+        if ((!type_borrows(ck, formal) && has_handle(w->st, ck->ntype[a])) || !body(w, a, true))
             return false;
     }
     if (!expression(w, end))
@@ -2777,7 +2776,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             continue;
         }
         if (count == FN_PARAMS_MAX || !value(w, a, t, true)
-            || (!type_is_reference(ck, t) && !transfer(w, a)))
+            || (!type_borrows(ck, t) && !transfer(w, a)))
             return false;
         params[count] = p ? p : source; /* the implicit it */
         types[count] = t;
@@ -2830,7 +2829,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         w->declared[w->ids] = type;
         w->destination[w->ids] = dest;
         if (!record(w, &nodes[param], LET, type, w->ids, 0)
-            || (!type_is_reference(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
+            || (!type_borrows(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
             return false;
     }
     if (!record(w, &nodes[n], INLINE_SCOPE, wire_type(w, result), 0, 0)
@@ -2886,8 +2885,7 @@ static bool direct(
         uint32_t pt = ck->types[list].a;
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
-        if (!value(w, arg, pt, nodes[arg].next != 0)
-            || (!type_is_reference(ck, pt) && !transfer(w, arg))
+        if (!value(w, arg, pt, nodes[arg].next != 0) || (!type_borrows(ck, pt) && !transfer(w, arg))
             || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;

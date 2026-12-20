@@ -381,6 +381,19 @@ void param_copy(
  * depth limit. Save the pointer without copying the payload. */
 void option_part(struct emitter* em, uint32_t t, const char* base, char* out) {
     char ptr[CX_MAX];
+    if (!varsize(em, t)) {
+        if (strlen(base) <= CX_MAX / 2) {
+            snprintf(out, CX_MAX, "%s.v", base);
+            return;
+        }
+        char cb[CX_MAX], ct[CX_MAX], init[CX_MAX];
+        snprintf(ct, sizeof ct, "%s*", ctype(em, t, cb));
+        snprintf(init, sizeof init, "&%s", base);
+        temp_c(em, ct, init, ptr);
+        eline(em, "(void)%s;", ptr);
+        snprintf(out, CX_MAX, "%s->v", ptr);
+        return;
+    }
     if (strlen(base) > CX_MAX / 2) {
         temp_init(em, t, base, ptr);
         eline(em, "(void)%s;", ptr);

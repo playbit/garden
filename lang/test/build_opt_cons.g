@@ -31,7 +31,17 @@ fn nested p opt opt ref int, v opt opt view byte = {
   assert v.len == 2
 }
 
+fn replace p opt opt ref cap Memory = {
+  assert p
+  assert p
+  p = try memcreate 4096
+}
+
 fn main = {
+  var memory = try memcreate 4096
+  replace memory
+  let v = try map memory
+  store v 0 (u32 1)
   -- Some adds a tag even when the payload already has one.
   let both = Some (Some 17)
   assert both
