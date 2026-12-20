@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39
 
 type Ask = rec
   kind RequestKind,
@@ -164,6 +164,12 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
+  if kind == AskRef then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" where "" "" ""
+  if kind == AskTree || kind == AskBody then {
+    let path = sources.path asks[i].cell
+    if kind == AskBody then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where path "" ""
+    return gateway.list g where path
+  }
   if kind == AskCode then return revision.sendone g asks[i].cell
   if kind == AskPrograms then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
   if kind == AskBranches then return gateway.source g gateway.SourceSessions 0 "" "" "" "" ""
@@ -352,6 +358,9 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
+  if a.kind == AskRef then sources.resolved a.cell result text
+  if a.kind == AskTree then sources.listed a.cell result text
+  if a.kind == AskBody then sources.received a.cell result text
   if a.kind == AskCode then revision.answer a.cell result text err
   nfresh = 0
   stillrunning = false

@@ -1,0 +1,368 @@
+-- Visits hold a stable node ID. A moved ref gets a new root, so Back,
+-- other windows and outstanding reads keep their original commit.
+const LIMIT int = 32768
+
+-- Gateway paths allow 591 bytes including dots.
+const PARTS int = 296
+
+-- Source can resolve a named ref but has no operation to enumerate refs.
+const REFS int = 3
+
+type Tip = rec id int, state data.LoadState
+
+global tips arr REFS Tip
+
+type Kind = enum#u32 Branch#0 | Namespace#1 | Definition#2 | Draft#3
+
+type Node = rec
+  parent int,
+  root int,
+  kind Kind,
+  name buffer 128 byte,
+  tag buffer 64 byte,
+  state data.LoadState,
+  first int,
+  count int
+
+global nodes buffer LIMIT Node
+
+fn dynamic id int -> bool = id < -files.BUILTINS
+fn index id int -> int = -id - files.BUILTINS - 1
+fn key i int -> int = -files.BUILTINS - 1 - i
+fn node id int -> ref Node = ref nodes[index id]
+fn tipname i int -> str = if i == 0 then "main" else if i == 1 then "stable" else "upstream"
+
+fn heads = {
+  for i in 0..REFS {
+    if tips[i].state == data.Unasked && real.offer real.AskRef i "" (tipname i) "" then tips[i].state = data.Asked
+  }
+}
+
+fn resolved i int, result int, text str = {
+  let tip = ref tips[i]
+  tip.state = data.Refused
+  if result != 0 || real.cut || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return
+  let pin = look.words text[0..64]
+  if tip.id != 0 && data.same (node tip.id).tag pin then {
+    tip.state = data.Filled
+    return
+  }
+  if nodes.len == LIMIT then return
+  tip.id = key nodes.len
+  var root = Node { parent = files.REFS, root = tip.id, kind = Branch, tag = pin }
+  data.add128 (ref root.name) (tipname i)
+  push nodes root
+  tip.state = data.Filled
+}
+
+fn path id int -> buffer 592 byte = {
+  var result = buffer 592 byte
+  var parts = buffer PARTS int
+  var n = id
+  while n != (node id).root {
+    if parts.len == PARTS then return result
+    push parts n
+    n = (node n).parent
+  }
+  for i in 0..parts.len {
+    let name = (node parts[parts.len - 1 - i]).name
+    if result.len + name.len + 1 > 592 then {
+      trim result
+      return result
+    }
+    if i > 0 then push result 46
+    for c in name { push result c }
+  }
+  result
+}
+
+fn read id int = {
+  let n = node id
+  if n.state != data.Unasked || n.kind == Definition then return
+  if n.kind == Namespace && (path id).len == 0 then {
+    n.state = data.Refused
+    return
+  }
+  if real.offer real.AskTree id "" (node n.root).tag "" then n.state = data.Asked
+}
+
+-- Children of one LIST occupy a contiguous range. The same names
+-- under two commits never share a cache entry.
+fn listed id int, result int, text str = {
+  let n = node id
+  n.state = data.Refused
+  if result != 0 || real.cut then return
+  let first = nodes.len
+  for pass in 0..2 {
+    var s = 0
+    while s < text.len {
+      let end = real.lineend text s
+      let line = text[s..end]
+      s = end + 1
+      var child = Node { parent = id, root = n.root }
+      if pass == 0 && real.starts line "namespace " then {
+        let rest = line[10..line.len]
+        let name = source.last rest[0..real.sentence rest]
+        if name.len == 0 || name.len > 128 then continue
+        child.kind = Namespace
+        data.add128 (ref child.name) name
+      } else if pass == 1 && line.len > 66 && line[64] == 32 && look.ishex line[0..64] then {
+        let pos = real.wordend line 65
+        if pos + 1 >= line.len then continue
+        let name = line[pos + 1..real.wordend line (pos + 1)]
+        if name.len == 0 || name.len > 128 then continue
+        child.kind = Definition
+        child.tag = look.words line[65..pos]
+        data.add128 (ref child.name) name
+      } else continue
+      if nodes.len == LIMIT then return
+      push nodes child
+    }
+  }
+  n.first = first
+  n.count = nodes.len - first
+  n.state = data.Filled
+}
+
+fn tree pane ref files.Browser, root int, selected int -> int = {
+  var cursor = root
+  var sel = selected
+  loop {
+    if cursor == pane.place.id then sel = files.outline.len
+    push files.outline cursor
+    if files.expanded pane cursor then {
+      read cursor
+      if (node cursor).count > 0 then {
+        cursor = key (node cursor).first
+        continue
+      }
+    }
+    while cursor != root {
+      let parent = (node cursor).parent
+      if index cursor + 1 < (node parent).first + (node parent).count then break
+      cursor = parent
+    }
+    if cursor == root then return sel
+    cursor = cursor - 1
+  }
+}
+
+-- Source sessions have no commit of their own. Keep their identity
+-- independent of the order in which Source returns them on refresh.
+global branches buffer 16 int
+
+fn sessions = {
+  trim branches
+  for branch in programs.branches {
+    var id = 0
+    for i in 0..nodes.len {
+      if nodes[i].kind == Draft && data.same nodes[i].tag branch then {
+        id = key i
+        break
+      }
+    }
+    if id == 0 && nodes.len < LIMIT then {
+      id = key nodes.len
+      var n = Node { parent = files.DRAFTS, kind = Draft, tag = branch }
+      data.add128 (ref n.name) (programs.pretty branch)
+      push nodes n
+    }
+    if id != 0 then push branches id
+  }
+}
+
+fn drafts pane ref files.Browser, selected int -> int = {
+  programs.load ()
+  var sel = selected
+  for id in branches {
+    if id == pane.place.id then sel = files.outline.len
+    push files.outline id
+  }
+  sel
+}
+
+fn outline pane ref files.Browser, selected int -> int = {
+  heads ()
+  var sel = selected
+  var old = 0
+  if dynamic pane.place.id then old = (node pane.place.id).root
+  for tip in tips {
+    if tip.id == 0 then continue
+    if tip.id == old then old = 0
+    sel = tree pane tip.id sel
+  }
+  if old != 0 then sel = tree pane old sel
+  sel
+}
+
+fn here id int -> bool = id <= files.SOURCES && id >= files.DRAFTS || dynamic id
+
+type Preview = rec
+  id int,
+  state data.LoadState,
+  code buffer 65536 byte,
+  first int
+
+global previews arr files.BROWSERS Preview
+
+fn received id int, result int, text str = {
+  for i in 0..files.BROWSERS {
+    let p = ref previews[i]
+    if p.id != id || p.state != data.Asked then continue
+    p.state = data.Refused
+    if result == 0 && !real.cut && text.len <= 65536 then {
+      trim p.code
+      for c in text { push p.code c }
+      p.first = 0
+      p.state = data.Filled
+    }
+  }
+}
+
+fn refresh pane ref files.Browser = {
+  programs.refresh ()
+  for i in 0..REFS { if tips[i].state != data.Asked then tips[i].state = data.Unasked }
+  let id = pane.place.id
+  if dynamic id then {
+    let n = node id
+    if n.state == data.Refused then n.state = data.Unasked
+    previews[frame.FILES - pane.window].id = 0
+  }
+  heads ()
+}
+
+fn overview pane ref files.Browser = {
+  use std.ui
+  let id = pane.place.id
+  heads ()
+  programs.load ()
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, pad = 16, gap = 12 } {
+    if id == files.SOURCES then {
+      files.heading "Projects"
+      files.link pane files.PROJECT "Original project" "Local"
+      files.rule ()
+      files.link pane files.DRAFTS "Local edits and trials" ""
+      programs.copies false
+      if finder.pins.len > 0 then {
+        files.rule ()
+        ui.title "Saved revisions" look.BLACK
+        for i in 0..finder.pins.len {
+          let pin = finder.pins[i]
+          if finder.row pin false true (2000 + i) then revision.show pin.hash 0
+        }
+      }
+    } else if id == files.DRAFTS then {
+      files.heading "My private branches"
+      programs.copies false
+    } else {
+      if id == files.PROJECT then {
+        files.heading "Original project"
+        files.link pane files.REFS "Browse committed code" ""
+        files.rule ()
+      }
+      ui.title "Project refs" look.BLACK
+      var loading = false
+      for tip in tips {
+        if tip.state == data.Asked || tip.state == data.Unasked then loading = true
+        if tip.id == 0 then continue
+        let hash = std.base58.encode (look.unhex (node tip.id).tag)
+        files.link pane tip.id hash (if tip.state == data.Refused then "Last seen" else "Read only")
+      }
+      if loading then ui.text "Checking refs..." look.GREY else if tips[0].state == data.Refused then ui.para "Could not read main. Choose Refresh to check again." look.GREY
+    }
+  }
+}
+
+fn view pane ref files.Browser, w int = {
+  use std.ui
+  let id = pane.place.id
+  if !dynamic id then return overview pane
+  let n = node id
+  if n.kind == Draft then {
+    let i = programs.origin n.tag
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
+      files.heading "Private branch"
+      ui.title n.name look.BLACK
+      if i >= 0 then {
+        let item = ref programs.origins[i]
+        ui.para item.entry look.BLACK
+        files.rule ()
+        ui.title "Original revision" look.BLACK
+        ui.para (std.base58.encode item.pin) look.GREY
+        if look.button 81 "Show Base" false then revision.show item.pin 0
+      }
+      ui.para "Opening the branch returns to its own window and keeps any pending edits." look.GREY
+    }
+    return
+  }
+  let root = node n.root
+  let hash = std.base58.encode (look.unhex root.tag)
+  let name = path id
+  ui.box { row = true, w = ui.FILL, padx = 16, h = 42, gap = 8, across = ui.Center } {
+    ui.icon ui.icons.Branch false
+    ui.cuttitle root.name look.BLACK ui.Start
+    ui.label (look.short hash) look.GREY 11 false
+    var current = 0
+    for tip in tips {
+      if tip.id != 0 && data.same (node tip.id).name root.name then current = tip.id
+    }
+    if current != 0 && current != n.root then {
+      if look.button 80 "Show Latest" false then files.reveal pane current
+    } else ui.label "Read only" look.GREY 11 false
+  }
+  files.rule ()
+  if n.kind == Definition then {
+    let p = ref previews[frame.FILES - pane.window]
+    if p.id != id then {
+      p.id = id
+      p.state = data.Unasked
+    }
+    if name.len == 0 then p.state = data.Refused
+    if p.state == data.Unasked && real.offer real.AskBody id "" root.tag "" then p.state = data.Asked
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
+      ui.para name look.BLACK
+      if p.state == data.Refused then ui.para "Could not read this definition. Choose Refresh to retry." look.GREY else if p.state != data.Filled then ui.text "Reading definition..." look.GREY else {
+        let more = revision.lines p.code p.first 24 (w - 32)
+        ui.box { row = true, gap = 6 } {
+          if p.first > 0 && look.button 73 "Previous" false then {
+            p.first = p.first - 24
+            ui.again ()
+          }
+          if more && look.button 74 "Next" false then {
+            p.first = p.first + 24
+            ui.again ()
+          }
+        }
+        files.rule ()
+        ui.title "Commit" look.BLACK
+        ui.para hash look.GREY
+      }
+    }
+  } else {
+    read id
+    if n.count > 0 then ui.list 72 { w = ui.FILL, h = ui.FILL, padx = 8, pady = 6 } n.count 52 { i =>
+      let child = key (n.first + i)
+      let item = node child
+      files.link pane child (if item.kind == Namespace then "Namespace" else item.tag) ""
+    } else ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
+      if nodes.len == LIMIT then ui.para "Home reached its source browser limit." look.GREY else if n.state == data.Refused then ui.para "Could not list this namespace. Choose Refresh to retry." look.GREY else if n.state == data.Filled then ui.text "Empty namespace" look.GREY else ui.text "Reading source..." look.GREY
+    }
+  }
+}
+
+fn footer pane ref files.Browser = {
+  use std.ui
+  let id = pane.place.id
+  ui.box { w = ui.FILL, row = true, h = 48, padx = 12, gap = 8, across = ui.Center } {
+    if look.button 50 "Source and Agent..." false then {
+      choose PageSource
+      frame.open frame.HOME
+    }
+    ui.rect { w = ui.FILL }
+    if id == files.SOURCES then {
+      if look.button 51 "Browse Refs" true then files.reveal pane files.REFS
+    } else if dynamic id && (node id).kind == Draft then {
+      if look.button 51 "Open Branch" true then revision.reopen (node id).tag
+    } else if look.button 52 "Open in New Window" true then files.separate pane
+  }
+}

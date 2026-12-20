@@ -480,51 +480,57 @@ fn sidebar p ref Page, width int, h int = {
 -- Page by fragments of at most 256 bytes, keeping real line numbers.
 -- Use the renderer's decoder. It consumes a raw byte on its own
 -- and keeps an adjacent valid character whole.
-fn definition p ref Page, width int = {
+fn lines code str, first int, limit int, width int -> bool = {
   use std.ui
+  var start = 0
   ui.box { w = ui.FILL, pad = 14, gap = 3, color = look.LIGHTGREY, radius = 4, border = 0.5, bordercolor = look.RULE } {
-    var start = 0
     var line = 0
     var part = 0
     var comment = false
-    let limit = if p.overview then 9 else 24
-    while start < p.field.len && part < p.first + limit {
+    while start < code.len && part < first + limit {
       var end = start
-      while end < p.field.len && p.code[end] != 10 {
-        let _, size = std.text.codepoint p.code[0..p.field.len] end
+      while end < code.len && code[end] != 10 {
+        let _, size = std.text.codepoint code[0..code.len] end
         if end + size > start + 256 then break
         end = end + size
       }
-      let continued = start > 0 && p.code[start - 1] != 10
-      if !continued then comment = real.starts p.code[start..end] "--"
-      if part >= p.first then {
+      let continued = start > 0 && code[start - 1] != 10
+      if !continued then comment = real.starts code[start..end] "--"
+      if part >= first then {
         ui.box { w = ui.FILL, row = true, gap = 12 } {
           ui.box { w = 25 } {
             if continued then ui.label "..." look.MUTED 11 false else ui.label (look.num "" (line + 1)) look.MUTED 11 false
           }
-          let text = p.code[start..end]
+          let text = code[start..end]
           let _ = ui.latin.line text (if comment then look.GREY else look.BLACK) (look.max 30 (width - 68)) (std.text.variation.coord 430)
         }
       }
       part = part + 1
       start = end
-      if start < p.field.len && p.code[start] == 10 then {
+      if start < code.len && code[start] == 10 then {
         start = start + 1
         line = line + 1
       }
     }
-    if start < p.field.len || p.first > 0 then ui.box { row = true, w = ui.FILL, gap = 8, pady = 5 } {
-      if p.overview then {
-        if look.button 72 "Show Full Definition" false then request p Showing p.entry
-      } else {
-        if p.first > 0 && look.button 73 "Previous" false then {
-          p.first = look.max 0 (p.first - limit)
-          ui.again ()
-        }
-        if start < p.field.len && look.button 74 "Next" false then {
-          p.first = p.first + limit
-          ui.again ()
-        }
+  }
+  start < code.len
+}
+
+fn definition p ref Page, width int = {
+  use std.ui
+  let limit = if p.overview then 9 else 24
+  let more = lines p.code[0..p.field.len] p.first limit width
+  if more || p.first > 0 then ui.box { row = true, w = ui.FILL, gap = 8, pady = 5 } {
+    if p.overview then {
+      if look.button 72 "Show Full Definition" false then request p Showing p.entry
+    } else {
+      if p.first > 0 && look.button 73 "Previous" false then {
+        p.first = look.max 0 (p.first - limit)
+        ui.again ()
+      }
+      if more && look.button 74 "Next" false then {
+        p.first = p.first + limit
+        ui.again ()
       }
     }
   }

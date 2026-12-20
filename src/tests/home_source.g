@@ -3,6 +3,7 @@
 -- run: home_source: presence, retained revisions and review state are independent
 -- run: home_source: program selection and cancelled requests keep their revisions separate
 -- run: home_source: startup failures and pending scenes preserve other windows
+-- run: home_source: independent source visits keep their commits
 -- run: home_source: old and current AP source links resolved
 
 -- Show Source for an installed cell across old and current source graphs.
@@ -83,6 +84,7 @@ fn main = {
   discovery ()
   admission ()
   windowtrial ()
+  sourcebrowser ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -574,4 +576,40 @@ fn windowtrial = {
   sharing.answer pending 0 "installed 0 objects" ""
   assert sharing.phase == sharing.Closed && home.launch.owner == 0
   print "home_source: private window trials follow the exact entry and draft\n"
+}
+
+-- A ref can move while one browser is waiting for a definition.
+-- A visit or a late gateway answer must never switch to the other tip.
+fn sourcebrowser = {
+  use sys.home.sources sys.home sys.home.files sys.home.data sys.home.real
+  real.cut = false
+  real.nasks = 0
+  real.nsent = 0
+  let head = "1020304050607080900010203040506070809000102030405060708090000000\n"
+  sources.resolved 0 0 head
+  let root = sources.tips[0].id
+  assert sources.dynamic root
+  sources.listed root 0 "-- top\nnamespace tide_clock  -- Sample tides\n"
+  let space = sources.key (sources.node root).first
+  sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n"
+  let item = sources.key (sources.node space).first
+  assert data.same (sources.path item) "tide_clock.caption"
+  let a = files.bywindow home.frame.FILES
+  let b = files.bywindow (home.frame.FILES - 1)
+  files.visit a root item
+  files.visit b files.SOURCES files.REFS
+  assert files.makeoutline a == 2
+  assert files.outline.len == 3
+  sources.resolved 0 0 "2020304050607080900010203040506070809000102030405060708090000000\n"
+  assert sources.tips[0].id != root
+  assert data.same (sources.node (sources.node item).root).tag head[0..64]
+  assert a.place.id == item && b.place.id == files.REFS
+  files.travel a (-1)
+  files.travel a 1
+  assert a.place.root == root && a.place.id == item
+  sources.previews[0].id = item
+  sources.previews[0].state = data.Asked
+  sources.received item 0 "fn caption -> str = \"Pier\""
+  assert sources.previews[0].state == data.Filled && sources.previews[1].state == data.Unasked
+  print "home_source: independent source visits keep their commits\n"
 }
