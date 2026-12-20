@@ -417,11 +417,13 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
 -- Under a supplied option tag the payload must already match.
 -- Matching the declaration infers its arguments through every
 -- name. Under a supplied tag only one outer name can be removed.
+-- A conflict while inferring arguments takes precedence.
 fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
   var top = 1
   var whole = true
+  var keeps = true
   var tags = 0
   while top != 0 {
     top = top - 1
@@ -474,7 +476,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     whole = false
     if x.kind == types.Named then {
       if x.a != y.a then return false
-      if tags != 0 && t.items[int pair.actual].kind == types.Alias && !across t pair.actual (unnamed t pair.actual) true then return false
+      if tags != 0 && t.items[int pair.actual].kind == types.Alias && !across t pair.actual (unnamed t pair.actual) true then keeps = false
       work[top] = Pair { x.b, y.b }
     } else {
       if x.kind == types.Alias || x.kind == types.Cap then return false
@@ -487,7 +489,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     }
     top = top + 1
   }
-  true
+  keeps
 }
 
 -- A result can itself be a tuple. Each component is a value,
