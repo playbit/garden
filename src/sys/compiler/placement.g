@@ -710,6 +710,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- contribute their individual masks without widening.
 -- At a call, distinct actual arguments can include a literal.
 -- Direct joins with a read-only literal keep their other root.
+-- Even a wide function can receive only absent options.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
@@ -736,6 +737,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       item.wide = item.wide || prior.wide
       item.sources = item.sources | prior.sources
     }
+    if !item.static_data && !item.local && item.sources == 0 then item.wide = false
     if item.static_data && item.sources != 0 then {
       if item.callee != 0 then item.wide = true
       item.static_data = false

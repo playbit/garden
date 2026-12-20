@@ -5424,6 +5424,10 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_absent", """fn choose a opt view int, b opt view int -> opt view int = if true then a else b
+fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
                 ("borrow_static", """fn id a str -> str = a
 fn relay x str, y str -> str = id (if true then x else id "abc")
 fn take x str -> str = { var a = arr 2 byte; relay x a }
