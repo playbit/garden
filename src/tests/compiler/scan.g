@@ -171,7 +171,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var types = compiler.types.Table { memory = storage, values = values, reads = ref reads }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
-  scope.with_children = op == 0xfffffffa || op == 0xfffffffb
+  scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
   if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser source
   if issue.len == 0 && (runtime || op == 0xffffffff) then {
     for d in s.definitions {
