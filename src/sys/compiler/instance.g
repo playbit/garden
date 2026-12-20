@@ -3693,16 +3693,18 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- Tuple results share a borrow lifetime, but each pin belongs
 -- to just one result. A copied scalar does not lend its place.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
-  lend t t.items[int frame.param].a value (copy access)
+  let target = t.items[int frame.param].a
+  lend t target value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
+    if target != 0 && target != value then { let _ = reserve_value t target t.uses.len }
     if index == 0 then frame.access.root = ABSENT
-    if reference t value || borrows t t.items[int frame.param].a && !borrows t value then {
+    if reference t value || borrows t target && !borrows t value then {
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
-    if access.loan != 0 && (borrows t value || borrows t t.items[int frame.param].a) then {
+    if access.loan != 0 && (borrows t value || borrows t target) then {
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
     }
     let root = result_root t tree value (copy access)

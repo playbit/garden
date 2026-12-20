@@ -3412,6 +3412,8 @@ def bad_bindings(peer):
         compare_order(b"fn choose a opt view int, b opt view int -> opt view int = {\n  if true then return a\n  b\n}",
                       b"fn take -> opt view int = {\n  var a = arr 2 int\n  @choose " + args + b"\n}",
                       b"fn main = { let _ = @take () }")
+    compare_order(b'fn relay x str -> opt str, str = {\n  if true then return x, x\n  None, "abc"\n}',
+                  b'fn main = { let _, _ = @relay "a" }')
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
