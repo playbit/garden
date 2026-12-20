@@ -2885,7 +2885,11 @@ static bool direct(
         uint32_t pt = ck->types[list].a;
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
-        if (!value(w, arg, pt, nodes[arg].next != 0) || (!type_borrows(ck, pt) && !transfer(w, arg))
+        /* Even the last value argument needs a private copy. The
+         * callee can write through another argument, a global, or
+         * a view of its own parameter. A borrow still aliases. */
+        bool capture = op == CALL || nodes[arg].next != 0;
+        if (!value(w, arg, pt, capture) || (!type_borrows(ck, pt) && !transfer(w, arg))
             || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
