@@ -1047,7 +1047,6 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
         access.place = true
         access.origin = owner t tree base access.origin
         access.storage = borrow_root t base (copy access) | PARTIAL
-        access.root = 0
         if n.flags & 2 != 0 then access.deprecated = true
         if n.b != 0 then access.made = true
         var other = body.a
@@ -1057,6 +1056,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           other = f.next
         }
         let field = read_type t (field_type t tree n x.b) access.origin parse.Field
+        access.root = part_root t tree field (copy access)
         access.part = copied_part t tree field
         return field, position
       }
@@ -2365,6 +2365,10 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   if prior == 0 then frame.access.root = ABSENT else if t.items[int prior].kind != types.Never && t.items[int value].kind != types.Never then {
     if reference t prior && !reference t value then root = access.storage | PARTIAL
     if !reference t prior && reference t value then frame.access.root = frame.access.storage | PARTIAL
+    if (outer t prior).kind == types.Slice || (outer t value).kind == types.Slice then {
+      if frame.access.root == STATIC then frame.access.root = root
+      if root == STATIC then root = frame.access.root
+    }
   }
   frame.access.root = join_root frame.access.root root
   if prior == 0 || t.items[int prior].kind == types.Never then {
@@ -2773,7 +2777,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.access = access
   frame.access.storage = borrow_root t value access | PARTIAL
-  frame.access.root = if range then frame.access.storage else u16 0
+  if range then frame.access.root = frame.access.storage
   frame.access.place = !range
   frame.access.origin = owner t tree value access.origin
   frame.access.part = false
@@ -2793,9 +2797,17 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return n.b
   } else {
     frame.param = read_type t base.a frame.access.origin parse.Index
+    frame.access.root = part_root t tree frame.param frame.access
     frame.access.part = copied_part t tree frame.param
     return n.b
   }
+}
+
+-- A link or reference in stored data may reach any part of its
+-- owner. A fresh construction still carries the original borrow.
+fn part_root t ref types.Table, tree ref types.Source, ty u32, access Access -> u16 = {
+  if !reference t ty && !contains t tree ty Roots then return 0
+  if access.storage == PARTIAL then access.root | PARTIAL else access.storage
 }
 
 -- A place and a reference stored in it need not have the same
@@ -2852,7 +2864,8 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     let whole = access.root != 0 && access.root & PARTIAL == 0
     let links = if whole then DirectLinks else AnyLinks
     var result = Access { }
-    if reference t operand.a then result.root = access.root | PARTIAL
+    if reference t operand.a || contains t tree operand.a Roots then result.root = access.root | PARTIAL
+    if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL
     if t.recording_body && (pinned t tree value access.origin || contains t tree operand.a links) then {
       result.origin = Component
       result.pins = 0xffffffff
