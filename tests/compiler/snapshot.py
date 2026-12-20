@@ -2031,7 +2031,17 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
                       "commit takes persistent roots by name")
 
-    compare_order(b"persist doc cap prog0", b"fn main = { let _ = @doc }")
+    read = b"fn main = { let _ = @doc }"
+    for ty in (b"cap prog0", b"ref int", b"view int", b"arr 1 cap Memory", b"opened int",
+               b"link int", b"arr 1048488 byte"):
+        compare_order(b"persist doc " + ty, read)
+    for body in (b"enum#byte Ready#0", b"enum#u32 Ready#1", b"rec data arr 1048480 byte",
+                 b"rec field " + b"opt " * 63 + b"int"):
+        compare_order(b"type Doc = " + body, b"persist doc @Doc", read)
+    names = [f"v{i:02}".encode() for i in range(33)]
+    compare_order(*(b"persist " + name + b" arr byte" for name in names),
+                  b"fn main = {\n" + b"".join(b"  let _ = @" + name + b"\n" for name in names) + b"}")
+
     doc = b"\x01persist doc int in " + b"a" * 65 + b"\n"
     declaration = group(member(b"doc", doc))
     main = b"\x01fn main = { let _ = @doc }\n"
@@ -2091,7 +2101,22 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
         pack = lex.unit(root, main, target, doc, entry, *objects)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0,
-                      "persistent back reference needs a link")
+                      "E004 probe.doc:0 ")
+    # The inline back edge fails when the emitter parses the schema.
+    # Earlier placement failures take precedence over that late check.
+    big = b"\x01persist big arr 1048488 byte\n"
+    large = group(member(b"probe.big", big))
+    both = b"\x01fn main = {\n  let _ = @probe.doc\n  let _ = @probe.big\n}\n"
+    together = group(member(b"probe.main", both, (b"probe.big", digest(large)), (b"probe.doc", digest(target))))
+    combined = lex.unit(together, both, target, doc, selector, pair, linked, back, large, big)
+    invalid = b"\x01persist doc opt link slice link int\n"
+    bad = group(member(b"probe.doc", invalid))
+    user = group(member(b"probe.main", main, (b"probe.doc", digest(bad))))
+    for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+        query = struct.pack("<I", op)
+        test.exchange(peer, query + digest(root) + pack, 0, "E004 probe.doc:0 ")
+        test.exchange(peer, query + digest(together) + combined, 0, "E033 probe.big:0 ")
+        test.exchange(peer, query + digest(user) + lex.unit(user, main, bad, invalid), 0, "E004 probe.doc:0 ")
 
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
@@ -3190,6 +3215,11 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("persist_fits", "persist doc arr 1048487 byte\nfn main = { let _ = doc }", "")
+        resized = "".join(f"persist v{i} arr byte\n" for i in range(33))
+        uses = "".join(f"let _ = v{i}; " for i in range(32))
+        compare_rows("resized_split", resized + "fn child = { let _ = v32 }\n"
+                     + "fn main = { " + uses + "let _ = prog child }", "P")
         compare_rows("persist_split", names + "fn child = { let _ = v31 }\n"
                      + "fn main = { " + reads + "let _ = prog child }", "P")
         for label, kind in (("zero", "enum#u32 Ready#1"), ("tag", "enum#byte Ready#0")):

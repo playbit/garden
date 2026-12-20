@@ -603,7 +603,7 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
 
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
-fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32 = {
+fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32, schemas slice arr 32 byte = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
   let d = tree.definitions[index]
@@ -614,8 +614,15 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice 
     token g tree.input.source[d.name..d.end]
     let ty = instance.field_type t tree decl 0
     put_type g t ty
-    if let schema = shape.digest t tree ty (d.roles & resolve.LIVE != 0) then {
-      for c in schema { hash.put g c }
+    if d.roles & resolve.LIVE != 0 then {
+      if value.placement == 0 then {
+        types.fail t "missing persistent layout"
+        return
+      }
+      for c in schemas[int value.placement - 1] { hash.put g c }
+    } else {
+      var w = shape.Writer { }
+      if let schema = shape.digest w t tree ty false then { for c in schema { hash.put g c } }
     }
     return
   }
@@ -662,9 +669,7 @@ fn swap_slots f instance.Function, slots view u32 = {
 -- The hash covers every rooted concrete printer even when a
 -- literal-only print needs no calls. Generic replacements have
 -- instances only at their selected uses and are never rooted.
--- A generic printer can bring a root into the executable without
--- contributing a concrete call. Check its schema without a hash edge.
-fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32 = {
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32, schemas slice arr 32 byte = {
   var printers = buffer resolve.PRINTERS u32
   for index in 0..resolve.PRINTERS {
     let owner = (bind.lookup b s tree.input (resolve.printer_name index)).owner
@@ -685,7 +690,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
     hash.begin g id
     if id < FUNCTIONS then {
       boot.named g t tree t.items[int (id - NAMED)] fields[0..0]
-    } else if id >= globals then data g t tree slots printers[0..printers.len] globals (int (id - globals)) fields else {
+    } else if id >= globals then data g t tree slots printers[0..printers.len] globals (int (id - globals)) fields schemas else {
       let f = q.functions[int (id - FUNCTIONS) - 1]
       for j in f.first..f.end {
         let edge = sites[j]
@@ -705,24 +710,15 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
       if target > NAMED && g.nodes[int target].end == 0 then push work target
     }
   }
-  for member in tree.program {
-    if t.error.len != 0 || g.overflow then return
-    let d = tree.definitions[int member]
-    if d.roles & resolve.LIVE == 0 || g.nodes[int (globals + member)].end != 0 then continue
-    let n = tree.nodes[int d.node]
-    if n.kind == parse.Persist then {
-      let _ = shape.digest t tree (instance.field_type t tree n 0) true
-    }
-  }
 }
 
 -- One call-site table for the syntax tree. Every direct call
 -- overwrites its slot before the current body is written.
-fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32 -> arr 32 byte = {
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice arr 32 byte -> arr 32 byte = {
   var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
   for i in 0..q.buckets.len { q.buckets[i] = 0 }
   for i in 0..q.functions.len { instance.index_plain q t i }
-  bodies g q t tree b s sites calls fields
+  bodies g q t tree b s sites calls fields schemas
   if t.error.len != 0 then return arr 32 byte
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte

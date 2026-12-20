@@ -56,7 +56,8 @@ type Frame = rec
   variant u32,
   field u32,
   tagged bool,
-  link_parent bool
+  link_parent bool,
+  in_slice bool
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
@@ -71,17 +72,24 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         return
       }
       let ty = t.items[int id]
+      let in_slice = depth != 0 && stack[depth - 1].in_slice
       if ty.kind != types.Named then {
+        if required && in_slice && t.invalid_schema == 0 then {
+          match ty.kind {
+            types.Link | types.Slice | types.Object | types.Array | types.Buffer | types.Packed => t.invalid_schema = u16 (t.member + 1)
+            _ => { }
+          }
+        }
         let tag = code ty.kind
         if tag == 0 then {
           w.failed = true
-          if required then types.fail t "type has no persistent schema"
+          if required then types.reject t 33 "type has no persistent schema"
           return
         }
         put w tag
         if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
         if ty.kind != types.Prog && ty.a != 0 then {
-          stack[depth] = Frame { link_parent = ty.kind == types.Link }
+          stack[depth] = Frame { link_parent = ty.kind == types.Link, in_slice = in_slice || ty.kind == types.Slice }
           depth = depth + 1
           id = ty.a
           continue
@@ -93,10 +101,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
-            if required && !stack[depth - 1].link_parent then {
-              types.fail t "persistent back reference needs a link"
-              return
-            }
+            if required && !stack[depth - 1].link_parent && t.invalid_schema == 0 then t.invalid_schema = u16 (t.member + 1)
             put w 26
             short w distance
             id = 0
@@ -108,7 +113,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
           let index = types.member s.definitions s.nodes[int ty.a].token
           if t.values[index].state != fold.VISITED then fold.require t s ty.a 0
           let body = s.nodes[int s.nodes[int ty.a].a]
-          var frame = Frame { id = id }
+          var frame = Frame { id = id, in_slice = in_slice }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
@@ -116,7 +121,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
             frame.tagged = body.b != 0
             if frame.tagged && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
               w.failed = true
-              if required then types.fail t "only u32 enum tags can persist"
+              if required then types.reject t 33 "only u32 enum tags can persist"
               return
             }
             put w (if frame.tagged then 27 else 17)
@@ -159,12 +164,22 @@ type Root = rec member u32, digest arr 32 byte
 -- to the schema, independently of any boot interface for the same type.
 -- A named child contributes its code identity before its own
 -- storage is checked. A refused schema contributes no digest there.
-fn digest t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
-  var w = Writer { }
+fn digest w ref Writer, t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
   write w t s t.items[int ty].plain required
-  if required && w.failed then types.fail t "schema past 4096 bytes or 64 levels"
+  if required && w.failed then types.reject t 33 "schema past 4096 bytes or 64 levels"
   if w.failed || t.error.len != 0 then return None
   Some (sha256 w.bytes[0..w.bytes.len])
+}
+
+-- Schema encoding and entry size are checked during placement.
+-- The reference emitter parses the result only after placement
+-- and body checks. Keep that diagnostic order without a second walk.
+fn finish t ref types.Table = {
+  if t.error.len == 0 && t.invalid_schema != 0 then {
+    t.member = u32 t.invalid_schema - 1
+    t.statement = 0
+    types.reject t 4 "invalid persistent schema"
+  }
 }
 
 fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
@@ -174,6 +189,10 @@ fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let ty = instance.field_type t s n 0
-    if let hash = digest t s ty true then push roots Root { member, hash } else return
+    t.member = member
+    t.statement = 0
+    var w = Writer { }
+    if let hash = digest w t s ty true then push roots Root { member, hash } else return
   }
+  finish t
 }

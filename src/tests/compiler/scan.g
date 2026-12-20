@@ -70,12 +70,13 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var calls = buffer u32
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
-  instance.check q t tree b s sites calls pins executable fields
+  var schemas = buffer arr 32 byte
+  instance.check q t tree b s sites calls pins executable fields schemas
   if t.error.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
   if with_code then {
-    let digest = compiler.code.digest digests deps q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields
+    let digest = compiler.code.digest digests deps q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields schemas[0..schemas.len]
     for c in digest { push out c }
     if op == 0xfffffffa then {
       for row in deps {
@@ -229,7 +230,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         if types.error.len == 0 then signatures declared types tree
       }
     }
-    if types.error.len == 0 && op >= 0xfffffffc then compiler.shape.collect types tree roots
+    if types.error.len == 0 && !calls then compiler.shape.collect types tree roots
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {

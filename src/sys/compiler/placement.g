@@ -368,9 +368,34 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
   }
 }
 
+-- An entry holds the schema, padded to a word, and the fixed value.
+-- Subtract the KVT header and root header from KV_VALUE_MAX.
+const ROOT_BYTES int = 1048576 - 41 - 40
+
+fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer arr 32 byte = {
+  if item.flags & (REFERENCE | HANDLE) != 0 then {
+    types.reject t 24 "persistent root holds a reference or handle"
+    return
+  }
+  if !instance.has_zero t tree id false then {
+    types.reject t 33 "persistent root has no zero value"
+    return
+  }
+  var w = shape.Writer { }
+  if let digest = shape.digest w t tree id true then {
+    if item.shape >= SIZED then {
+      if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
+    } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
+    push schemas digest
+  }
+}
+
 -- A shared declaration may occur earlier in a named child.
 -- Placement belongs to the executable whose cells will run it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32 = {
+-- For a root, placement indexes its checked schema even if no
+-- hash edge reaches it.
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer arr 32 byte = {
+  var objects = 0
   var values = buffer Value
   var seen = buffer 256 u32
   var queued = buffer byte
@@ -396,20 +421,14 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     instances t tree Instance { ty, u16 member, VisitType } queued pending
     layout t tree fields values ty
     if t.error.len != 0 then return
-    if n.kind == parse.Persist then {
-      let item = values[int t.items[int ty].plain]
-      if item.flags & (REFERENCE | HANDLE) != 0 then {
-        types.reject t 24 "persistent root holds a reference or handle"
-        return
-      }
-      if !instance.has_zero t tree ty false then {
-        types.reject t 33 "persistent root has no zero value"
-        return
-      }
-    }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
-      if n.kind == parse.Global then channel t tree fields values seen id
+      if n.kind == parse.Persist then {
+        let item = values[int id]
+        persistent t tree id item objects schemas
+        if item.shape >= SIZED then objects = objects + 1
+        t.values[int member].placement = u16 schemas.len
+      } else if n.kind == parse.Global then channel t tree fields values seen id
     }
     if t.error.len != 0 then return
   }
