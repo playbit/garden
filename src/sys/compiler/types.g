@@ -688,7 +688,7 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
   }
   if d.a == 0 then return intern t Unit 0 0
   let ty = s.nodes[int d.a].a
-  read_until t s ty 0 0 t.recording_body
+  read_until t s ty 0 0 true
 }
 
 -- Variables are numbered by their first occurrence in the signature.

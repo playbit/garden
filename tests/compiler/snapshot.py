@@ -1586,6 +1586,8 @@ def bad_bindings(peer):
 
     compare_order(b"type Row = arr 0 int", b"type Pair = rec x int, x int",
                   b"fn f x @Pair, y @Row = { }", b"fn main = @f 1 2")
+    compare_order(b"const Q byte = 2", b"const BAD int = @Q / 0", b"fn f x arr @BAD int = { }",
+                  b"global g bool = {\n  let _ = prog @f\n  true\n}", b"fn main = { let _ = @g }")
     compare_order(b"const BAD int = 1 / 0", b"fn f x arr @BAD int = { }", b"fn main = { let _ = prog @f }")
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn f x @Row = { }",
                   b"fn main = { let _ = prog @f }")
