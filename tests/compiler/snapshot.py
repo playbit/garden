@@ -1376,7 +1376,7 @@ def bad_bindings(peer):
 
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
-    def compare_order(*decls, ops=(0xfffffffc, 0xfffffffb, 0xfffffffa)):
+    def compare_order(*decls):
         groups, objects = {}, []
         for line in decls:
             name = line.removeprefix(b"scrub ").split()[1]
@@ -1394,7 +1394,7 @@ def bad_bindings(peer):
         assert control.returncode == 1 and control.stderr.startswith(b"E"), control.stderr
         site = b" ".join(control.stderr.split()[:2]) + b" "
         data = digest(groups[b"main"]) + lex.unit(*objects[-2:], *objects[:-2])
-        for op in ops:
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
@@ -1447,8 +1447,7 @@ def bad_bindings(peer):
     for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
         compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
                       b"fn later -> bool = {\n  let _ = binary print\n  true\n}",
-                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}",
-                      ops=(0xfffffffb, 0xfffffffa))
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
     for use in (b"@X", b"binary @X"):
         compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
     compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
