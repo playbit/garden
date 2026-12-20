@@ -51,6 +51,8 @@ def main():
         ("loop", "{ var n = 0; loop { n = n + 1; if n == 3 then break }; assert n == 3 }"),
         ("nestedexit", "{ var n = 0; for i in 0..4 { if i == 2 then continue; loop { n = n + 1; break } }; assert n == 3 }"),
         ("condition", "{ var x = 0; while { x = x + 1; if x == 2 then break; true } { }; assert x == 2 }"),
+        ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
+        ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),

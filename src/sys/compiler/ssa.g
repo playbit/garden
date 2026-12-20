@@ -345,6 +345,8 @@ fn looptest f ref Func, s ref Builder, frame ref Frame, cond int = {
 
 -- Fold multiple incoming exits into binary joins. A continue still
 -- goes through the counted loop increment. A break bypasses it.
+-- An exit can precede block cleanup. Drop its private slots
+-- even when this is the only path reaching the successor.
 fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   let a = other.current
   if a == 0 then return
@@ -353,10 +355,8 @@ fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   f.blocks[a].yes = target
   if b == 0 then s.path = copy other else finish f s JUMP 0 target 0
   enter f s target
-  if b != 0 then {
-    for i in 0..saved.slots.len {
-      if saved.slots[i] == 0 then s.path.slots[i] = 0 else s.path.slots[i] = phi f s other.slots[i] s.path.slots[i]
-    }
+  for i in 0..saved.slots.len {
+    if saved.slots[i] == 0 then s.path.slots[i] = 0 else if b != 0 then s.path.slots[i] = phi f s other.slots[i] s.path.slots[i]
   }
 }
 
