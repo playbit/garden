@@ -267,6 +267,16 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("match_digit", "fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }\n"
+                        "fn main = { assert digit 0 == 48 && digit 2 == 49 && digit 8 == 57 }"),
+        ("match_nested", "const N int = -1\nfn pick x int -> int = match x { N => 7; 2 => "
+                         "match x { 2 => 8; _ => 9 }; _ => 10 }\n"
+                         "fn main = { assert pick (-1) == 7 && pick 2 == 8 && pick 0 == 10 }"),
+        ("match_return", "fn run x int -> int = match x { 0 => return 7; _ => x }\n"
+                         "fn main = { assert run 0 == 7 && run 1 == 1 }"),
+        ("match_groups", "fn pick x int -> int = { var y = 0; match x { "
+                         + "".join(f"{i} => y = {i + 1}; " for i in range(18))
+                         + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
         ("fault", "{ assert true; assert false }"),
     ]:

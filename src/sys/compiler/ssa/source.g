@@ -616,6 +616,84 @@ fn binary f ref Func, s ref Builder, operator lex.Kind, ty int -> str = {
   ""
 }
 
+-- Evaluate the subject once. Each later pattern in an arm runs
+-- only after all previous comparisons have failed.
+type Choice = rec
+  subject int,
+  arm u32,
+  mark int,
+  pending int,
+  group bool
+
+fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, subject int, first u32 -> str = {
+  let mark = s.top
+  let ty = f.values[subject].ty
+  var id = first
+  while id != 0 {
+    let n = tree.nodes[int id]
+    var value = 0
+    if n.kind == parse.Integer then {
+      let bits, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
+      if !ok then return "invalid integer pattern"
+      value = literal_bits bits false
+    } else {
+      let member = compiler.fold.declaration tree n
+      if member < 0 || t.values[member].state != compiler.fold.FOLDED then return "unchecked integer pattern"
+      let v = t.values[member]
+      value = literal_bits v.magnitude (v.negative != 0)
+    }
+    let constant = emit f s { op = CONST, ty = ty, imm = value }
+    put s (emit f s { op = EQ, ty = BOOL, a = subject, b = constant })
+    id = n.next
+    if id != 0 then {
+      s.top = instance.save s.frames s.top Frame { }
+      branch f s s.frames[s.top - 1] BOOL
+      put s (emit f s { op = CONST, ty = BOOL, imm = 1 })
+      other f s s.frames[s.top - 1]
+    }
+    if s.failed != 0 then return "pattern capacity"
+    if s.top > f.depth then f.depth = s.top
+  }
+  while s.top > mark {
+    s.top = s.top - 1
+    join f s s.frames[s.top]
+  }
+  ""
+}
+
+-- Long statement matches close eight tests at a time. Carry
+-- only whether a later group still needs to test its patterns.
+fn close_arms f ref Func, s ref Builder, choice ref Choice = {
+  while s.top > choice.mark {
+    s.top = s.top - 1
+    join f s s.frames[s.top]
+  }
+  if choice.group then {
+    s.top = s.top - 1
+    other f s s.frames[s.top]
+    join f s s.frames[s.top]
+  }
+}
+
+fn next_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, choice ref Choice, ty int -> str = {
+  if choice.pending != 0 && s.top - choice.mark == 8 then {
+    close_arms f s choice
+    put s s.path.slots[choice.pending]
+    s.top = instance.save s.frames s.top Frame { }
+    branch f s s.frames[s.top - 1] input.UNIT
+    choice.mark = s.top
+    choice.group = true
+  }
+  let arm = tree.nodes[int choice.arm]
+  if arm.next == 0 then return ""
+  let why = patterns f s tree t choice.subject arm.c
+  if why.len != 0 then return why
+  s.top = instance.save s.frames s.top Frame { }
+  branch f s s.frames[s.top - 1] ty
+  if choice.pending != 0 then s.path.slots[choice.pending] = emit f s { op = CONST, ty = BOOL }
+  ""
+}
+
 -- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
@@ -689,6 +767,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
   var lastset = arr input.BINDINGS int
   var stack = buffer Step
+  var choices = buffer Choice
+  var open = 0
   var depth = schedule stack 0 decl.c 0 (f.result == input.UNIT)
   var first_initializer = f.nb
   var name = 0
@@ -1030,6 +1110,44 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             byte_access f s base index size storing
           }
         }
+      }
+      parse.Match => {
+        if phase == 0 then {
+          if !input.integer (representation t inferred[int n.a]) || ty < 0 then return "unsupported match type"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+          continue
+        }
+        if phase == 1 then {
+          var pending = 0
+          if ty == input.UNIT && boot.count tree n.b > 16 then {
+            if locals == limit then return "local capacity"
+            pending = limit
+            limit = limit - 1
+            lastset[pending] = 0
+            s.path.slots[pending] = emit f s { op = CONST, ty = BOOL, imm = 1 }
+          }
+          open = instance.save choices open Choice { subject = take s, arm = n.b, mark = s.top, pending = pending }
+        } else {
+          let prev = tree.nodes[int choices[open - 1].arm]
+          if prev.next == 0 then {
+            open = open - 1
+            close_arms f s choices[open]
+            if choices[open].pending != 0 then {
+              limit = limit + 1
+              s.path.slots[limit] = 0
+            }
+            continue
+          }
+          other f s s.frames[s.top - 1]
+          choices[open - 1].arm = prev.next
+        }
+        let why = next_arm f s tree t choices[open - 1] ty
+        if why.len != 0 then return why
+        let arm = tree.nodes[int choices[open - 1].arm]
+        depth = instance.save stack depth Step { step.node, 2 }
+        depth = instance.save stack depth Step { 0, locals }
+        depth = schedule stack depth arm.b s.count (ty == input.UNIT)
       }
       parse.Binary | parse.If => {
         let logical = token.kind == lex.And || token.kind == lex.Or
