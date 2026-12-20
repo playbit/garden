@@ -3727,20 +3727,21 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
   access.parts = 0
 }
 
--- Keep one pin per result until the matching let. A nested
--- tuple can pin its containing result, never a sibling at the
--- same position. The whole tuple carries any of its pins.
--- A string literal beside a read-only result adds no alternative
--- root. Decide only once every member of the tuple is known.
 -- The type checker passes each tuple part its own expected type.
 -- Placement keeps the enclosing result list through tuples and
 -- their branches (roots.c xwalk). Each nested tuple restarts it.
-fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
+fn tuple_layout t ref types.Table, tree ref types.Source, stack slice Frame, own u32 -> u32 = {
   var depth = stack.len
   while depth != 0 {
     depth = depth - 1
     let parent = stack[depth]
-    match tree.nodes[int parent.node].kind {
+    let kind = tree.nodes[int parent.node].kind
+    if parent.callbacks || kind == parse.Return && parent.mark != 0 then {
+      let call = if parent.callbacks then parent.param else stack[parent.mark - 1].param
+      let declared = t.items[int (block_result t call)]
+      return if declared.kind == types.Tuple then declared.a else u32 0
+    }
+    match kind {
       parse.Multi => return parent.fields
       parse.Block | parse.If | parse.IfLet | parse.Match | parse.Select => { }
       _ => break
@@ -3749,6 +3750,11 @@ fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
   own
 }
 
+-- Keep one pin per result until the matching let. A nested
+-- tuple can pin its containing result, never a sibling at the
+-- same position. The whole tuple carries any of its pins.
+-- A string literal beside a read-only result adds no alternative
+-- root. Decide only once every member of the tuple is known.
 -- A call can also supply static data during placement. Mark the
 -- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
@@ -4178,7 +4184,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if n.kind == parse.Multi then {
             frame.use_split = frame.use_start
             if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
-            frame.fields = tuple_layout tree stack[0..depth] frame.param
+            frame.fields = tuple_layout t tree stack[0..depth] frame.param
             frame.expected = frame.fields
           }
           depth = save stack depth frame
