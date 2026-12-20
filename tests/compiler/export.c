@@ -2660,6 +2660,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
         uint32_t sig = ck->sys_sig[b - 1];
+        if ((op == RANDOM_BYTES || op == ERASE_BYTES) && ck->ntype[e->b] == TY_NEVER)
+            return interrupted(w, e, e->b, type, sig, 0);
         uint32_t params = ck->types[sig].a;
         for (uint32_t p = e->b; p; p = nodes[p].next) {
             if (!params || !value(w, p, ck->types[params].a, nodes[p].next != 0))
