@@ -1752,6 +1752,7 @@ def bad_bindings(peer):
     compare_order(b"fn ignore x T, cb (fn (fn T), opt T) = { }", b'fn main = @ignore "x" { f v => f (try v) }')
     compare_order(b"fn take x T = { }", b"fn ignore x T, cb (fn opt T) = { }",
                   b'fn main = @ignore "x" { let _ = spawn coro @take (try it) }')
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _ = try { it } }')
     pair = b"fn ignore x T, cb (fn wchan slice T, slice T) = { }"
     compare_order(pair, b'fn main = @ignore "x" { tx v => try send tx v }')
     compare_order(pair, b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
@@ -4130,7 +4131,7 @@ fn main = ignore "x" { let _ = spawn coro take (try it) }"""),
                 ("borrow_try_block", """fn ignore x T, cb (fn (fn str), opt T) = { }
 fn main = ignore "x" { f v => f (try v) }"""),
                 ("discard_try_block", """fn ignore x T, cb (fn opt T) = { }
-fn main = ignore "x" { try it }"""),
+fn main = ignore "x" { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
                 ("select_never_optional", """fn ignore x T, cb (fn wchan opt T) = { }
 fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
                 ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }

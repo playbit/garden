@@ -2713,10 +2713,12 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
+type Consumption = enum#byte Read#0 | Move#1 | Discard#2
+
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
-fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, bool = {
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
   var child = node
   var depth = stack.len
   var wrapped = false
@@ -2724,50 +2726,56 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
     depth = depth - 1
     let parent = tree.nodes[int stack[depth].node]
     match parent.kind {
-      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, true
-      parse.Return => return wrapped, true
-      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, parent.b == child
+      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, Move
+      parse.Return => return wrapped, Move
+      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, if parent.b == child then Move else Read
       parse.Multi => { }
-      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, false
-      parse.If | parse.IfLet | parse.Match => if child == parent.a then return wrapped, parent.kind == parse.IfLet
+      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, Discard
+      parse.If | parse.IfLet | parse.Match => {
+        if child == parent.a then return wrapped, if parent.kind == parse.IfLet then Move else Read
+        if parent.kind != parse.Match && parent.c == 0 then return wrapped, Discard
+      }
+      parse.Loop | parse.For | parse.While => return wrapped, if child == parent.b || parent.kind == parse.Loop then Discard else Read
       parse.Select => {
         let arm = tree.nodes[int stack[depth].arg]
-        if arm.c != child then return wrapped, arm.b == child
+        if arm.c != child then return wrapped, if arm.b == child then Move else Read
       }
       parse.Prefix => {
-        if parent.flags == 3 then return wrapped, stack[depth].param != 0
-        if parent.flags == 1 || parent.flags == 2 then return wrapped, !reference t t.items[int stack[depth].param].a
-        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, false
+        if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
+        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
       }
-      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, true
+      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
       parse.Call => {
-        if stack[depth].callbacks then return wrapped, t.items[int stack[depth].subject].kind != types.Unit
+        if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
           let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
-          return wrapped, moved
+          return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
         if lex.same name "Some" then wrapped = true else {
-          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, true
-          return wrapped, lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0
+          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+          return wrapped, if lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0 then Move else Read
         }
       }
-      _ => return wrapped, false
+      _ => return wrapped, Read
     }
     child = stack[depth].node
   }
-  return wrapped || global_init, global_init || t.items[int result_type].kind != types.Unit
+  return wrapped || global_init, if global_init || t.items[int result_type].kind != types.Unit then Move else Discard
 }
 
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
-  let sink, move = destination t tree stack frame.node global_init result_type
-  if tree.nodes[int frame.node].kind == parse.Prefix then {
-    if move then { let _ = reserve_value t value t.uses.len }
-  } else if !sink then {
-    let _ = reserve_value t value (int frame.use_start)
+  let sink, usage = destination t tree stack frame.node global_init result_type
+  match tree.nodes[int frame.node].kind {
+    parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
+    parse.Block => if usage != Discard || !reference t value then {
+      let _ = reserve_value t value t.uses.len
+    }
+    _ => if !sink then { let _ = reserve_value t value (int frame.use_start) }
   }
 }
 
@@ -3626,9 +3634,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if t.items[int frame.param].kind == types.Unit then discard t tree value else {
-            let _ = reserve_value t value t.uses.len
-          }
+          if t.items[int frame.param].kind == types.Unit then discard t tree value else place_output t tree stack[0..depth] frame value global_init body_result
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
