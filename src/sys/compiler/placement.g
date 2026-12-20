@@ -664,7 +664,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.retarget != 0 then {
+        if loan.first_closed != 0 then {
+          if loan.local & instance.PARTIAL - 1 >= loan.first_closed then types.reject t 21 "reference outlives its block"
+        } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
         } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
@@ -755,7 +757,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if !item.static_data && item.local == 0 && item.sources == 0 then item.wide = false
     if item.local != 0 && item.sources != 0 then item.wide = true
-    if item.static_data && item.sources != 0 then {
+    if item.static_data && (item.sources != 0 || item.local != 0) then {
       if item.callee != 0 || item.writable then item.wide = true
       item.static_data = false
     }
@@ -769,7 +771,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       if !actual && callee.static_data then item.static_data = true
     }
     t.loans[i] = item
-    if item.statement != 0 && item.retarget == 0 then {
+    if item.statement != 0 && item.retarget == 0 && item.first_closed == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       if item.wide then q.functions[index].wide = true

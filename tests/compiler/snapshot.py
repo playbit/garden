@@ -3352,6 +3352,14 @@ def bad_bindings(peer):
     compare_order(b"fn relay s str -> str = s",
                   b"fn make -> str = {\n  var a = buffer 1 byte\n  push a 42\n  @relay a\n}",
                   b"fn main = {\n  let s = @make ()\n  assert s[0] == 42\n}")
+    for choice in (b"b", b"b[0..1]"):
+        compare_order(b"fn id s view int -> view int = s",
+                      b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
+                      b"  v = if true then " + choice + b" else p\n  v\n}",
+                      b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for body in (b"  let v = {\n    var b = buffer 1 byte\n    push b 77\n    @relay b\n  }",
+                 b"  var a = buffer 1 byte\n  var b = buffer 1 byte\n  var v = @relay a\n  v = @relay b"):
+        compare_order(b"fn relay s str -> str = s", b"fn main = {\n" + body + b"\n  assert v[0] == 77\n}")
     compare_order(b"fn id s view int -> view int = s",
                   b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  @id (if true then a[0..2] else p)\n}",
                   b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
@@ -5482,6 +5490,9 @@ fn main = { var a = arr 2 int; let _ = take a }"""),
 fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
 fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
 fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_literal_cursor", """fn id s str -> str = s
+fn relay p str -> str = { var a = arr 2 byte; var v = id a; v = if true then id "xyz" else id a; let _ = v.len; p }
+fn main = { let _ = relay "ok" }"""),
                 ("borrow_cursor", """fn id s view int -> view int = s
 fn relay p view int -> view int = { var a = arr 2 int; var v = id a; v = a[0..1]; v = id a; let _ = v.len; p }
 fn main = { var a = arr 2 int; let _ = relay a }"""),
