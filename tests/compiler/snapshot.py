@@ -3375,6 +3375,10 @@ def bad_bindings(peer):
                   b"fn main = {\n  var a = @H { 1, None }\n  var t = @T { ref a }\n  t.v.p = ref a.n\n}")
     compare_order(b"type H = rec n int, p opt link int", b"fn visit x ref @H, f (fn ref @H) = f x",
                   b"fn main = {\n  var a = @H { 1, None }\n  var b = @H { 2, None }\n  @visit a { it.p = ref b.n }\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"type T = rec n int, v ref @H",
+                  b"fn get t ref @T -> ref @H = t.v",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var t = @T { 2, ref a }\n"
+                  b"  let b = @get t\n  b.p = ref t.n\n}")
     compare_order(b"type H = rec n int, p opt link int", b"global g buffer @H", b"global other buffer @H",
                   b"fn main = {\n  let h = push @g @H { 1, None }\n  push @other @H { 2, None }\n"
                   b"  h.p = ref @other[0].n\n}")

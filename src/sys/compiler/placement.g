@@ -674,11 +674,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           let local = loan.local != 0 || loan.sources != 0
-          if loan.link_store && !local && !loan.static_data && loan.definition == 0 && !loan.wide then continue
+          let absent = !local && !loan.static_data && loan.definition == 0 && !loan.wide
           if loan.link_store && local && (original.wide || original.far) then {
             types.reject t 21 "link destination may reach another root"
-          } else if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then {
-            if loan.link_store then types.reject t 23 "link points outside its storage" else types.reject t 21 "reference changes root"
+          } else if loan.wide || !loan.link_store && loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then {
+            if !loan.link_store then types.reject t 21 "reference changes root" else if !absent then types.reject t 23 "link points outside its storage"
           }
         } else if !loan.joining && loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
@@ -806,6 +806,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     }
     if item.complete then {
       let callee = q.functions[int item.callee - 1]
+      item.far = item.far || callee.far
       let actual = item.local != 0 || item.sources != 0 || item.static_data || item.definition != 0
       var roots = if actual then 1 else 0
       if callee.wide then roots = roots + 1
@@ -830,6 +831,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           q.functions[index].shrinking = item.shrinking
         }
       }
+      if item.far then q.functions[index].far = true
       if item.wide then q.functions[index].wide = true
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
       q.functions[index].sources = q.functions[index].sources | inputs

@@ -21,6 +21,7 @@ type Function = rec
   live bool,
   static_data bool,
   wide bool,
+  far bool,
   started bool,
   next u32
 
@@ -835,6 +836,7 @@ type Frame = rec
   pattern_loan u32,
   pattern_expires bool,
   pattern_global bool,
+  pattern_stored bool,
   static_data bool,
   subject u32,
   heads int,
@@ -2737,7 +2739,8 @@ fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node
   frame.pattern_owner = owner t tree value access.origin
   frame.pattern_origin = bound_origin access
   let source = matched_place tree node
-  frame.pattern_global = t.recording_body && (access.place || access.unwrapped_place) && source.kind == parse.Name && (outer t value).kind != types.Ref && fold.declaration tree source >= 0
+  frame.pattern_stored = t.recording_body && (access.place || access.unwrapped_place)
+  frame.pattern_global = frame.pattern_stored && source.kind == parse.Name && (outer t value).kind != types.Ref && fold.declaration tree source >= 0
   if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
     let _ = reserve_value t value (int frame.use_start)
   }
@@ -2747,6 +2750,7 @@ fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node
   if subject.kind == types.Named then {
     let body = tree.nodes[int tree.nodes[int subject.a].a]
     if body.kind == parse.Enumeration then {
+      if frame.pattern_stored then frame.pattern_loan = stored_loan t value access
       if access.temporary then frame.pattern_expires = access.borrowed_local
       if boot.count tree body.a > 256 then types.fail t "more than 256 variants"
       if subject.plain == 0 then types.normalize t tree (int ty)
@@ -2789,13 +2793,15 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     }
     while name != 0 && t.error.len == 0 {
       let f = tree.nodes[int field]
-      let ty = read_type t (field_type t tree f subject.b) frame.pattern_owner parse.Match
+      let declared = field_type t tree f subject.b
+      let ty = read_type t declared frame.pattern_owner parse.Match
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
       locals[end].origin = if copied_part t tree ty then Component else frame.pattern_owner
       if reference t ty then {
         locals[end].loan = frame.pattern_loan
+        if frame.pattern_stored && borrows t declared then locals[end].loan = loan t { source = frame.pattern_loan, far = true }
         locals[end].target = frame.pattern_root | PARTIAL
         locals[end].expires = frame.pattern_expires
       }
