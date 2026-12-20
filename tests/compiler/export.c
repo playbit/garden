@@ -1202,6 +1202,17 @@ static bool read_base(struct writer* w, uint32_t n) {
     uint32_t        t = ck->ntype[n];
     if (!expression(w, n))
         return false;
+    /* A borrowed fixed block or choice has its own statement temporary.
+     * A direct name still borrows the original array. */
+    if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
+        const struct node* e = &ck->u->nodes[n];
+        if (e->kind == N_BLOCK || e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH
+            || e->kind == N_SELECT)
+        {
+            enum kind type = wire_type(w, t);
+            return record(w, e, COPY, type, 0, type);
+        }
+    }
     if (!w->program || ck->types[t].kind != TY_REF)
         return true;
     return record(w, &ck->u->nodes[n], DEREF, wire_type(w, ck->types[t].a), 0, wire_type(w, t));
@@ -2649,6 +2660,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
         uint32_t sig = ck->sys_sig[b - 1];
+        if ((op == RANDOM_BYTES || op == ERASE_BYTES) && ck->ntype[e->b] == TY_NEVER)
+            return interrupted(w, e, e->b, type, sig, 0);
         uint32_t params = ck->types[sig].a;
         for (uint32_t p = e->b; p; p = nodes[p].next) {
             if (!params || !value(w, p, ck->types[params].a, nodes[p].next != 0))
@@ -2885,7 +2898,11 @@ static bool direct(
         uint32_t pt = ck->types[list].a;
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
-        if (!value(w, arg, pt, nodes[arg].next != 0) || (!type_borrows(ck, pt) && !transfer(w, arg))
+        /* Even the last value argument needs a private copy. The
+         * callee can write through another argument, a global, or
+         * a view of its own parameter. A borrow still aliases. */
+        bool capture = op == CALL || nodes[arg].next != 0;
+        if (!value(w, arg, pt, capture) || (!type_borrows(ck, pt) && !transfer(w, arg))
             || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
@@ -4244,7 +4261,12 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             }
             return record_binding(w, e, LET, wire_type(w, ck->ntype[e->b]));
         case N_ASSIGN:
-            /* As in lang/cexpr.c, evaluate the value before the place. */
+            /* A fixed-size assignment evaluates the value before the
+             * place. If it never returns, neither the address nor the
+             * store is reached. A growable value may build in place. */
+            if (w->program && ck->ntype[e->b] == TY_NEVER
+                && !is_varsize(w->st, type_through(ck, ck->ntype[e->a])))
+                return expression(w, e->b);
             if (w->program
                 && (has_handle(w->st, ck->ntype[e->a])
                     || (a->kind == N_NAME && ck->types[ck->ntype[e->a]].kind == TY_REF
