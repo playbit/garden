@@ -85,6 +85,11 @@ def main():
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("sequence_stop", '{ var a = copy "AB"; print a (if true then return else return) }'),
+        ("build_arr", Path("lang/test/build_arr.g").read_text()),
+        ("array_ref", "fn set x ref arr int = { x[0] = 42 }\n"
+                      "fn relay y ref arr int = set (ref y)\n"
+                      "fn main = { var b = buffer int; push b 1; var a = copy b[0..1]; "
+                      "relay a; assert a[0] == 42 && b[0] == 1 }"),
         ("sequence_print", '{ var a = copy "AB"; var b = buffer byte; push b 67; print a 1 b a.len }'),
         ("sequence_write", 'fn tail s str -> arr byte = copy s[1..s.len]\n'
                            'fn main = { let t = tail "abcd"; write t }'),
@@ -329,13 +334,13 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            text = body if body.startswith(("fn ", "const ", "global ", "type ")) else f"fn main = {body}"
+            text = body if body.startswith(("-- ", "fn ", "const ", "global ", "type ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -510,6 +515,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                          "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",

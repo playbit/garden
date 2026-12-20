@@ -111,6 +111,12 @@ type Imports = rec
 fn counted kind types.Kind -> bool = kind == types.Bound || instance.stack_sequence kind
 fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.Bound
 
+fn array_ref t ref types.Table, item types.Type -> bool = {
+  if item.kind != types.Ref then return false
+  let value = instance.outer t item.a
+  value.kind == types.Array && input.scalar (scalar (instance.outer t value.a).kind)
+}
+
 fn array_size t ref types.Table, item types.Type -> int = {
   let ty = scalar (instance.outer t item.a).kind
   if !input.scalar ty then return 0
@@ -386,6 +392,20 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
   0
 }
 
+-- An array reference uses the caller's header. Redundant
+-- ref operators forward the same address without a copy.
+fn array_argument tree ref types.Source, targets view u32, id u32 -> bool = {
+  var name = id
+  while tree.nodes[int name].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int name].token].kind == lex.Ref {
+    targets[int name] = 1
+    name = tree.nodes[int name].a
+  }
+  let actual = tree.nodes[int name]
+  if actual.kind != parse.Name || tree.refs[int actual.token] <= 0x80000000 then return false
+  targets[int name] = 1
+  true
+}
+
 -- A returned sequence lives on the callee's stacks until its
 -- caller copies it. A named result already has a header.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, id u32 -> bool = {
@@ -521,7 +541,10 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         var operand = n.b
         while operand != arg && param != 0 {
           let item = t.items[int param]
-          if instance.stack_sequence (instance.outer t item.a).kind then {
+          let formal = instance.outer t item.a
+          if array_ref t formal then {
+            if !array_argument tree targets operand then unsupported = true
+          } else if instance.stack_sequence formal.kind then {
             if !sequence_source tree t inferred targets operand then unsupported = true
           }
           operand = tree.nodes[int operand].next
@@ -594,7 +617,8 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         depth = instance.save stack depth (int n.b)
       }
       parse.Prefix => {
-        if tree.input.tokens[int n.token].kind != lex.Try && (tree.input.tokens[int n.token].kind != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
+        let op = tree.input.tokens[int n.token].kind
+        if op != lex.Try && !(op == lex.Ref && targets[id] != 0) && (op != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
           if symbols.len > 1 then return "unsupported application expression"
           continue
         }
@@ -668,7 +692,7 @@ fn parameters f ref Func, s ref Builder, t ref types.Table, signature u32, local
   while param != 0 {
     let item = t.items[int param]
     let value = instance.outer t item.a
-    let indirect = inline_array value.kind && array_size t value != 0 || instance.stack_sequence value.kind
+    let indirect = inline_array value.kind && array_size t value != 0 || instance.stack_sequence value.kind || array_ref t value
     let ty = representation t item.a
     if !indirect && ty <= input.UNIT || copy locals == input.PARAMETERS then return "unsupported parameter"
     locals = copy locals + 1
@@ -709,6 +733,7 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
 }
 
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, t ref types.Table, inferred slice u32, step Step, operand u32, op lex.Kind, ty int, target u32 -> str = {
+  if op == lex.Ref && target != 0 then return ""
   if op == lex.Copy && target != 0 then {
     let item = instance.outer t inferred[int step.node]
     let source = take s
@@ -794,7 +819,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
-    if instance.stack_sequence item.kind then {
+    if instance.stack_sequence item.kind || array_ref t item then {
       let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
       if targets[int id] != 0 || discarded then {
         put s s.path.slots[local]
@@ -1285,7 +1310,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let storing = n.kind == parse.Assign
         let place = if storing then types.operand tree n.a else n
         if entry == 0 && storing && place.kind == parse.Name then {
-          if (instance.outer t inferred[int n.a]).kind == types.Array then return "unsupported array assignment"
+          if (instance.through t inferred[int n.a]).kind == types.Array then return "unsupported array assignment"
           if phase == 0 && (instance.outer t inferred[int n.a]).kind == types.Buffer && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
             let slot = tree.refs[int place.token]
             if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local buffer"
@@ -1324,7 +1349,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if place.kind != parse.Index then return "expected index"
           let index = tree.nodes[int place.b]
           if entry == 0 then {
-            let seq = instance.outer t inferred[int place.a]
+            let seq = instance.through t inferred[int place.a]
             if !instance.stack_sequence seq.kind && !inline_array seq.kind && (storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR) then return "expected scalar sequence"
           }
           depth = instance.save stack depth Step { step.node, 1 }
@@ -1339,7 +1364,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let base = take s
           if entry == 0 then {
             let length = s.extra[s.count]
-            let seq = instance.outer t inferred[int place.a]
+            let seq = instance.through t inferred[int place.a]
             let element = scalar (instance.outer t seq.a).kind
             let stride = input.width element / 8
             if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
@@ -1447,7 +1472,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { range.a, 0 }
           } else {
             if entry != 0 then return "unsupported runtime loop"
-            let seq = instance.outer t inferred[int n.a]
+            let seq = instance.through t inferred[int n.a]
             if !instance.stack_sequence seq.kind && !inline_array seq.kind && representation t inferred[int n.a] != input.STR then return "expected scalar iterable"
             depth = instance.save stack depth Step { n.a, 0 }
           }
@@ -1463,7 +1488,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
             looptest f s s.frames[s.top - 1] cond
           } else {
-            let seq = instance.outer t inferred[int n.a]
+            let seq = instance.through t inferred[int n.a]
             let slot = tree.refs[int tree.nodes[int n.a].token]
             let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 then int (slot - 0x80000000) else 0
             if locals == limit then return "local capacity"
