@@ -1373,6 +1373,37 @@ def bad_bindings(peer):
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
 
+    # Dependencies precede users. Check that neither a child program
+    # nor the hash walk changes which initializer fails first.
+    def compare_order(*decls):
+        groups, objects = {}, []
+        for line in decls:
+            name = line.removeprefix(b"scrub ").split()[1]
+            keys = set(re.findall(rb"@(\w+)", line))
+            if b"print " in line:
+                keys.update((b"printint", b"printflush"))
+            edges = [(key, digest(groups[key])) for key in sorted(keys)]
+            text = b"\x01" + line + b"\n"
+            groups[name] = group(member(name, text, *edges))
+            objects.extend((groups[name], text))
+        plain = b"\n".join(decls).replace(b"@", b"") + b"\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "prelude.g").write_bytes(plain)
+            control = subprocess.run(["_build/lang", "check", tmp, "main"], capture_output=True)
+        assert control.returncode == 1 and control.stderr.startswith(b"E"), control.stderr
+        site = b" ".join(control.stderr.split()[:2]) + b" "
+        data = digest(groups[b"main"]) + lex.unit(*objects[-2:], *objects[:-2])
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
+            assert actual.startswith(site), (decls, actual, control.stderr)
+
+    for bad in (b"!1", b"1 / 0 == 0"):
+        for first, second in ((b"@key", b"@second ()"), (b"@second ()", b"@key")):
+            compare_order(b"const EARLY bool = " + bad, b"const LATE bool = 1 / 0 == 0",
+                          b"fn first -> bool = @EARLY", b"fn second -> bool = @LATE",
+                          b"global key bool = @first ()",
+                          b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+
     for source in (
             b"fn main = { true }",
             b"fn main x str = { x[0] = 1 }",
