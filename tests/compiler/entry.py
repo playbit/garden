@@ -250,6 +250,15 @@ def main():
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
         ("discarded_tail", 'fn g = { var a = copy "x"; assert a.len == 1; return; { a } }\nfn main = g ()'),
+        ("sequence_length", 'fn f -> arr byte = copy "abc"\n'
+                            'fn main = { assert (f ()).len == 3; return; assert (f ()).len == 0 }'),
+        ("sequence_replace", "fn make n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn main = { var b = make 1; assert b[0] == 1; b = buffer int; assert b.len == 0 }"),
+        ("sequence_project", "fn f n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn check a view int, b view int = { assert a[0] == 1 && b[0] == 2 }\n"
+                             "fn main = { assert (f 42)[0] == 42; check (f 1)[0..1] (f 2)[0..1] }"),
+        ("sequence_nested", 'fn id a arr byte -> arr byte = a\n'
+                            'fn main = { assert (id (copy "abc"))[1] == 98 }'),
         ("sequence_return", "fn twice a arr byte -> arr byte = { var out = buffer byte; "
                             "for b in a { push out b }; for b in a { push out b }; copy out[0..out.len] }\n"
                             'fn main = { let d = twice (copy "abc"); assert d.len == 6 && d[3] == 97 }'),
@@ -431,8 +440,6 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
-        ('fn f -> arr byte = copy "x"\nfn main = { return; assert (f ()).len == 1 }',
-         "expected sequence binding"),
         ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
          "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
