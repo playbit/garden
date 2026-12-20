@@ -3356,6 +3356,12 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    for source in (b"@id (arr 2 int)", b"{\n  var b = buffer int\n  @id b\n}"):
+        compare_order(b"fn id x view int -> view int = x", b"global g view int = " + source,
+                      b"fn main = { let _ = @g }")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = {\n  let _ = {\n    var b = buffer int\n    push b 7\n    @id b[0..1]\n  }[0]\n"
+                  b"  let _, _ = channel str 1\n}")
     for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
         compare_order(b"fn id x view int -> view int = x",
                       b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")

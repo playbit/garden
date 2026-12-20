@@ -2999,6 +2999,8 @@ fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32
 }
 
 -- Keep the collection's place while checking the bounds.
+-- A range borrows the original storage. A view alone
+-- cannot distinguish a held data stack from a fixed array.
 fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, place Place -> u32 = {
   let index = tree.nodes[int n.b]
   let range = index.kind == parse.Range
@@ -3009,7 +3011,10 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.access = access
   frame.access.storage = borrow_root t value access | PARTIAL
-  if range then frame.access.root = frame.access.storage
+  if range then {
+    frame.access.root = frame.access.storage
+    frame.access.loan = stored_loan t value access
+  }
   frame.access.place = !range
   frame.access.origin = owner t tree value access.origin
   frame.access.part = false
@@ -3664,7 +3669,10 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     }
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then function_result t value expected access
-  } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then copy_use t value expected access
+  } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
+    copy_use t value expected access
+    if reference t expected then close_loan t expected (stored_loan t value access) 0 false
+  }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
@@ -4507,7 +4515,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 then close_loan t value access.loan frame.mark true
+            if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
