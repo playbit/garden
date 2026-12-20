@@ -2165,7 +2165,7 @@ fn yielded t ref types.Table, tree ref types.Source, value u32, access Access ->
   var result = temporary_value access
   var payload = outer t value
   while payload.kind == types.Optional { payload = outer t payload.a }
-  let fixed = !contains t tree value VariableSize
+  let fixed = !contains t tree value VariableSize && !contains t tree value Mapping
   if fixed && (payload.kind == types.Fixed || payload.kind == types.Bound || payload.kind == types.Named) then {
     if !access.temporary && access.expires && contains t tree value Roots then result.borrowed_local = true
     result.expires = true
@@ -2173,7 +2173,7 @@ fn yielded t ref types.Table, tree ref types.Source, value u32, access Access ->
   }
   if fixed then result.storage = 0
   if !access.part || !t.recording_body then return result
-  if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple && !contains t tree value Mapping then {
+  if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple then {
     result.origin = Component
     result.part = false
   }

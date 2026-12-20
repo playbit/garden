@@ -3359,6 +3359,8 @@ def bad_bindings(peer):
     for kind in (b"arr 1 opt cap Memory", b"buffer 2 opt cap Memory"):
         compare_order(b"global g " + kind, b"global h " + kind,
                       b"fn main = { let _ = (if true then @g else @h).len }")
+        compare_order(b"global g " + kind, b"fn id x view opt cap Memory -> view opt cap Memory = x",
+                      b"fn main = {\n  let _ = @id (if true then @g else @g)\n  let _, _ = channel str 1\n}")
         compare_order(b"global g " + kind,
                       b"fn main = {\n  let _ = try map (try (if true then @g else @g)[0])\n  let _, _ = channel str 1\n}")
     compare_order(b"global g cap Memory = try memcreate 4096",
