@@ -1549,6 +1549,10 @@ zero, unordered comparisons and a trapping conversion from NaN. Exercise
 string escapes, byte lengths, indexing and slicing through calls and loops.
 Compare synchronous and pushed calls, including a final nop that supplies
 a block result. Check console output, literal-only print, panic and exit.
+Check that a nested print finishes before the outer print starts writing,
+that all 32 arguments retain their order and that an edited printer is
+refused. Compile and run `tests.hello.main` from its frozen pack and check
+the greeting, timings and counter frequency.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.

@@ -206,6 +206,52 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   }
 }
 
+-- Bind only SDK printers whose prelude closure matches. Literal writes
+-- and ordinary calls to G functions do not use these substitutions.
+-- An explicit printer reference shares the G buffer with print.
+-- Do not elide that storage, even for a reference in a dead tail.
+fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.source.Imports -> str = {
+  var buffer_used = false
+  var signed = 0
+  var unsigned = 0
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    let decl = tree.nodes[int d.node]
+    let name = tree.input.source[d.name..d.end]
+    if decl.kind == parse.Global then {
+      if d.ns != 1 || decl.b != 0 || !lex.same name "printlen" && !lex.same name "printbuf" then return "unsupported application global"
+      buffer_used = true
+    } else if d.ns == 1 && decl.kind == parse.Function then {
+      use arm64.object
+      if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
+      if lex.same name "printbytes" && lex.same d.hash (sourceof printbytes) then imports.printers[input.STR] = object.symbol obj "app_print_bytes"
+      if lex.same name "printbool" && lex.same d.hash (sourceof printbool) then imports.printers[input.BOOL] = object.symbol obj "app_print_bool"
+      if lex.same name "printfloat" && lex.same d.hash (sourceof printfloat) then imports.printers[input.F64] = object.symbol obj "app_print_float"
+      if lex.same name "printint" && lex.same d.hash (sourceof printint) then signed = object.symbol obj "app_print_int"
+      if lex.same name "printuint" && lex.same d.hash (sourceof printuint) then unsigned = object.symbol obj "app_print_uint"
+    }
+  }
+  if buffer_used then {
+    for member in tree.program {
+      let d = tree.definitions[int member]
+      if d.ns == 1 then continue
+      let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
+      for i in d.token..end {
+        let target = tree.refs[i]
+        if target == 0 || target >= 0x80000000 then continue
+        let word = parse.spelling tree.input i
+        if word.len > 5 && lex.same word[0..5] "print" && tree.definitions[types.member tree.definitions (target - 1)].ns == 1 then return "unsupported application global"
+      }
+    }
+  }
+  imports.printers[input.F32] = imports.printers[input.F64]
+  for i in 1..imports.printers.len {
+    if input.signed i then imports.printers[i] = signed
+    if input.unsigned i then imports.printers[i] = unsigned
+  }
+  ""
+}
+
 -- G forbids recursion. The sum bounds every direct call chain.
 -- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 -- Keep the sorted IDs in one read-only table at the start of the
@@ -455,6 +501,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  let issue = printers obj tree imports
+  if issue.len != 0 then return issue
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]

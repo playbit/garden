@@ -83,12 +83,6 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
         types.fail t "unsupported application dependencies"
         return
       }
-      for member in tree.program {
-        if tree.nodes[int tree.definitions[int member].node].kind == compiler.parse.Global then {
-          types.fail t "unsupported application global"
-          return
-        }
-      }
       let unit = types.intern t types.Unit 0 0
       let boot = compiler.boot.digest t tree fields unit
       for c in boot { push out c }

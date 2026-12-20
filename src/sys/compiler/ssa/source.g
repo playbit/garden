@@ -86,7 +86,29 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
   ""
 }
 
-type Imports = rec quit int, builtin arr input.BUILTINS int
+type Imports = rec quit int, builtin arr input.BUILTINS int, printers arr 15 int
+
+-- All arguments have finished evaluating, including nested prints.
+-- Reuse the first consumed slot for each call, in source order.
+fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> str = {
+  let count = int (boot.count tree first)
+  if count > s.count then return "missing print arguments"
+  if imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
+  let start = s.count - count
+  s.count = start
+  var arg = first
+  for i in start..start + count {
+    let kind = representation t inferred[int arg]
+    if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
+    if imports.printers[kind] == 0 then return "unsupported prelude printer"
+    let value = s.stack[i]
+    if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
+    if !invoke f s imports.printers[kind] 1 input.UNIT then return "call capacity"
+    arg = tree.nodes[int arg].next
+  }
+  if !invoke f s imports.builtin[input.ENDPRINT] 0 input.UNIT then return "call capacity"
+  ""
+}
 
 fn service word str -> int = {
   if lex.same word "nop" then return input.NOP
@@ -453,31 +475,36 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Call => {
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
-        if tree.refs[int head.token] != 0 then {
-          let target = int targets[int step.node]
+        let direct = tree.refs[int head.token] != 0
+        let printing = !direct && head.kind == parse.Name && lex.same (types.spelling tree head) "print" && pushable tree step.node false == 0
+        if direct || printing then {
+          let target = if printing then 0 else int targets[int step.node]
+          let interrupted = direct && target == 0
           if target == 1 || target > input.FUNCTIONS || ty < 0 then return "unsupported direct call"
           if phase == 0 then {
-            var args = arr input.PARAMETERS u32
+            var args = arr 32 u32
             var count = 0
             var id = n.b
             while id != 0 {
-              if count == args.len then return "argument capacity"
+              if count == args.len || direct && count == input.PARAMETERS then return "argument capacity"
               args[count] = id
               count = count + 1
-              if target == 0 && (instance.outer t inferred[int id]).kind == types.Never then break
+              if interrupted && (instance.outer t inferred[int id]).kind == types.Never then break
               id = tree.nodes[int id].next
             }
-            if target != 0 then depth = instance.save stack depth Step { step.node, 1 }
+            if !interrupted then depth = instance.save stack depth Step { step.node, 1 }
             for i in 0..count {
-              depth = schedule stack depth args[count - 1 - i] s.count (target == 0)
+              depth = schedule stack depth args[count - 1 - i] s.count interrupted
             }
+          } else if printing then {
+            let why = print_values f s imports tree t inferred n.b
+            if why.len != 0 then return why
           } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
         } else {
           if head.kind != parse.Name then return "unsupported application call"
           let word = types.spelling tree head
           let op = service word
           if op == input.PRINT then {
-            if pushable tree step.node false == 0 then return "unsupported print arguments"
             let why = text f s pool tree n.b true
             if why.len != 0 then return why
             if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"

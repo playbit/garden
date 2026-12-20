@@ -4,6 +4,7 @@ import struct
 import subprocess
 import tempfile
 
+import hello
 import lex
 import linker
 import runtime
@@ -33,6 +34,7 @@ def main():
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
+    prelude = Path("src/prelude.g").read_text()
     cases = {}
     for name, body in [
         # The index runs first. The base loops need no phis for these writes.
@@ -55,6 +57,12 @@ def main():
         ("nopdiscard", "{ nop (); nop () }"),
         ("nopnested", '{ { { print "nested"; nop () } } }'),
         ("nopsite", '{ nop (); write "pre"; assert false }'),
+        ("mixedprint", r'{ print "int " (-17) " byte " (byte 7) " flag " true " float " (f32 1.25) "\n" }'),
+        ("literal_comment", '{ print "ok" }'),
+        ("custom_call", "{ printint 42 }"),
+        ("custom_literal", '{ print "ok" }'),
+        ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
+        ("fullprint", '{ print ' + ' '.join(str(i) for i in range(32)) + ' }'),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
                     "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
@@ -135,13 +143,26 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
+            if name in ("batch", "nopsite", "mixedprint", "ordered", "fullprint"):
+                (tree / "prelude.g").write_text(prelude)
+            if name == "literal_comment":
+                (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
+            if name in ("custom_call", "custom_literal"):
+                (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             text = body if body.startswith(("fn ", "const ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
             subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+            assert name not in cases, name
             cases[name] = request, checked.read_bytes()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pack, _, _ = snapshot.freeze(Path("src"), "tests.hello.main")
+        checked = Path(tmp) / "hello.in"
+        subprocess.run([test.BUILD / "export", "--program", "src", "tests.hello.main", checked], check=True)
+        cases["hello"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     # These outstanding arguments make a long chain exceed the cell
     # stack. Splitting it at an unconditional return drops a relocation
@@ -165,6 +186,9 @@ def main():
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
         (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
         (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
+        (None, b"  print 42\n  return\n", "E007 main:1 "),
+        (None, b"  return\n  print ()\n", "E007 main:2 "),
+        (None, b"  print true\n  assert 1\n", "E008 main:2 "),
     ]:
         text = b"\x01fn main = {\n" + main + b"}\n"
         one = struct.pack("<I", 1)
@@ -197,6 +221,19 @@ def main():
                 subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
                 deep = checked.read_bytes()
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
+
+    # The SDK cannot implement a different revision of the prelude.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("fn main = { print 42 }\n")
+        (tree / "prelude.g").write_text(prelude.replace('fn printint n int = {', 'fn printint n int = { printbyte 43;'))
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported prelude printer"))
+
+        (tree / "probe.g").write_text("fn main = { print true; return; let _ = printlen }\n")
+        (tree / "prelude.g").write_text(prelude)
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported application global"))
 
     expected = {}
 
@@ -239,7 +276,9 @@ def main():
 
             for target, _, page in profiles:
                 push(page)
-                output = {"output": b"direct\nagain\n", "batch": b"batched\n", "constantprint": b"joined!\n"}
+                output = {"output": b"direct\nagain\n", "batch": b"batched\n", "constantprint": b"joined!\n",
+                          "custom_literal": b"ok", "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
+                          "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
@@ -259,6 +298,9 @@ def main():
                         assert "exited with 0" in result, (name, result)
                         if name in output:
                             expect(start, name, output[name])
+                        if name == "hello":
+                            runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
+                                errors="replace").replace("\r\n", "\n")), name)
                 print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
