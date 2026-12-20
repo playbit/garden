@@ -7,6 +7,7 @@
 -- expect: E023 two:1 Link the result is a copy of Node, int, which holds links
 -- expect: E023 nested:1 Link the value is a copy of opt int, opt Node, int, which holds links
 -- expect: E023 nested:4 Link held is a copy of opt Node, int, which holds links
+-- expect: E023 nested:6 Link n.left is read from a copy
 -- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:2 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:4 Link pool[] is a copy of Node, which holds links
@@ -85,6 +86,8 @@ fn nested y Node = {
   let fresh, held = { Node { 0, None, None }, Some ({ y, 1 }) }
   let _ = encode fresh
   let _ = encode held
+  let n, _ = if y.key == 0 then try held else { Node { 1, None, None }, 1 }
+  let _ = n.left
 }
 fn mk -> Pair = Pair { Node { 1, None, None }, 2 }
 fn mkb -> buffer Node = buffer Node
