@@ -816,6 +816,7 @@ type Frame = rec
   use_split u32,
   first_arm u32,
   before_arm int,
+  case_result bool,
   access Access,
   read bool,
   broke bool,
@@ -1938,6 +1939,8 @@ type Local = rec
   origin Origin,
   lent bool,
   trimmed bool,
+  group u16,
+  late bool,
   outer_count u16,
   unused u32
 
@@ -1986,7 +1989,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { 0, 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, u16 scope.len, (if implicit then u32 0 else t.statement) }
+  Local { ty = ty, token = token, binding = (if mutable then Var else Let), origin = Whole, outer_count = u16 scope.len, unused = (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -2009,13 +2012,25 @@ fn open_binding t ref types.Table, ty u32, cursor int -> int = {
   layout_use t ty cursor BindingStack
 }
 
+-- In a destructuring binding the variable-size results
+-- reserve their stacks before the initializer. Tuple parts
+-- follow it. Pop the two groups in reverse allocation order.
 fn close_bindings t ref types.Table, locals slice Local, message str, keep int = {
   for local in locals { check_used t local message }
   if !t.recording_body then return
-  for i in 0..locals.len {
-    let j = locals.len - i - 1
-    let ty = locals[j].ty
-    if stack_binding t ty then push t.uses Use { t.statement, u16 ty, (if keep == j then HoldStack else ReleaseStack), false }
+  var end = locals.len
+  while end > 0 {
+    let group = int locals[end - 1].group
+    let first = end - (if group == 0 then 1 else group)
+    for pass in 0..(if group == 0 then 1 else 2) {
+      for i in first..end {
+        let j = first + end - i - 1
+        let local = locals[j]
+        if group != 0 && local.late != (pass == 0) then continue
+        if stack_binding t local.ty then push t.uses Use { t.statement, u16 local.ty, (if keep == j then HoldStack else ReleaseStack), false }
+      }
+    }
+    end = first
   }
 }
 
@@ -2048,6 +2063,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     } else cursor = open_binding t item cursor
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
+    locals[count].late = payload.kind == types.Tuple
     if scoped then {
       let parent = if stack.len >= 2 && stack[stack.len - 2].callbacks then 2 else 1
       locals[count].outer_count = u16 stack[stack.len - parent].mark
@@ -2072,6 +2088,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     name = tree.nodes[int name].next
     list = t.items[int list].b
   }
+  if count > start + 1 then locals[count - 1].group = u16 (count - start)
   count
 }
 
@@ -2984,7 +3001,9 @@ fn select_uses t ref types.Table, tree ref types.Source, first u32, messages sli
 -- A case evaluates its endpoint and optional send value before
 -- introducing the result binding. Only its body sees the binding.
 -- Unlike match, select checks even literal bodies in written order.
-fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Frame, locals view Local, count int, value u32, access Access, literal bool -> u32, int = {
+-- Endpoint uses move ahead of every case. Their places
+-- are live on entry to each arm.
+fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Frame, locals view Local, count int, value u32, access Access, literal bool, held ref int -> u32, int = {
   var arm = tree.nodes[int frame.arg]
   let previous = frame.subject
   if previous != 0 && previous != arm.c then {
@@ -2995,6 +3014,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         let _ = reserve_value t frame.expected t.uses.len
       }
     }
+    frame.before_arm = copy held - (if frame.case_result then 1 else 0)
     value_first t frame.use_start frame.use_split
     frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
   }
@@ -3004,11 +3024,13 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if !frame.read || !access.range then lend t frame.expected value access
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
-      close_bindings t locals[frame.mark..count] "unused binding" (-1)
+      held = close_scope t frame.mark locals[0..count] value access (copy held) statement
       if !statement then {
         close_loan t value access.loan frame.mark true
         join_arm t tree frame value literal access
       }
+      held = arm_places t frame (copy held) (arm.next == 0)
+      frame.case_result = copy held > frame.before_arm
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
@@ -4041,14 +4063,11 @@ fn binary_input t ref types.Table, tree ref types.Source, frame ref Frame, n par
 -- Its backing stack stays live while later operands run, even
 -- though the binding itself is out of scope. Nested statements
 -- release only the places they acquired.
-fn close_block t ref types.Table, frame ref Frame, locals slice Local, value u32, access Access, held int -> int = {
+fn close_scope t ref types.Table, mark int, locals slice Local, value u32, access Access, held int, statement bool -> int = {
   let slot = int (borrow_root t value access & PARTIAL - 1)
   var keep = -1
-  if t.recording_body && t.items[int frame.param].kind != types.Unit && slot > frame.mark && slot <= locals.len then {
-    let kind = (outer t locals[slot - 1].ty).kind
-    if kind == types.Buffer || kind == types.Array then keep = slot - 1 - frame.mark
-  }
-  close_bindings t locals[frame.mark..locals.len] "unused binding" keep
+  if t.recording_body && !statement && slot > mark && slot <= locals.len && stack_binding t locals[slot - 1].ty then keep = slot - 1 - mark
+  close_bindings t locals[mark..locals.len] "unused binding" keep
   held + (if keep < 0 then 0 else 1)
 }
 
@@ -4461,6 +4480,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Select => {
           frame.heads = used
+          frame.before_arm = held
           if n.a == 0 then {
             types.reject t 34 "select has no cases"
             return
@@ -4643,7 +4663,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
-          close_bindings t locals[frame.mark - 1..count] "unused binding" (-1)
+          held = close_scope t (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
           if !statement then close_loan t value access.loan count true
           held = arm_places t frame held (frame.arg == 0)
@@ -4670,7 +4690,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Select => {
         used = select_message t tree frame value values used
-        let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal
+        let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal held
         count = end
         narrowed = frame.narrowed
         access = Access { }
@@ -4705,17 +4725,18 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.expected value access
           if statement then discard t tree value
           narrowed = frame.narrowed
-          close_bindings t locals[frame.mark - 1..count] "unused binding" (-1)
+          held = close_scope t (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
           if !statement then {
             close_loan t value access.loan count true
             join_arm t tree frame value all_literal access
           }
+          held = arm_places t frame held false
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
         let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
-        if frame.fields != 0 || statement then held = arm_places t frame held (frame.arg == 0)
+        if frame.arg == 0 then held = arm_places t frame held true
         heads = used_heads
         count = bindings_end
         if frame.arg != 0 then {
@@ -4829,7 +4850,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             place_output t tree stack[0..depth] frame value global_init body_result
             if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
-          held = close_block t frame locals[0..count] value access held
+          held = close_scope t frame.mark locals[0..count] value access held (t.items[int frame.param].kind == types.Unit)
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access

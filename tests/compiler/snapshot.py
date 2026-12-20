@@ -3380,6 +3380,16 @@ def bad_bindings(peer):
     place = b"    var a = buffer int\n    push a 42\n    a[0]\n"
     compare_site(b"fn main = {\n" + stacks * 62 + b"  assert (if true then {\n" + place +
                  b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  } == 42\n}")
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 62 +
+                 b"  let _ = (if let y = x then y.len else 0) + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
+                 b"  let _ = {\n    let y = Some x\n    (try y).len\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 61 +
+                 b"  let _ = match x {\n    None => {\n      let a = buffer int\n      a.len\n    }\n"
+                 b"    Some _ => {\n      let b = buffer int\n      b.len\n    }\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 61 +
+                 b"  let _ = (if true then {\n    let _, y = { { x, 1 }, x }\n    y.len\n"
+                 b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  }\n}")
     compare_site(b"fn main = {\n" + stacks * 63 +
                  b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")
     compare_site(b"fn main = {\n" + stacks * 60 + b"  @deep ()\n}",
@@ -5259,6 +5269,8 @@ fn main = { let _ = run 1; let _ = run true }"""),
                 ("select_ordered", """fn main = { let tx, rx = channel byte; let n = select { send tx 1 ok => if ok then 1 else 0; recv rx value => int (try value); default => 2 }; assert n == 1 }"""),
                 ("select_cell", """fn watch c opt cell -> int = select { await c v => try v; default => 0 }
 fn main = { let _ = watch None }"""),
+                ("select_places", "fn main = {\n" + "  let _ = buffer int\n" * 63 +
+                 "  let _ = select { default => { let a = buffer int; a.len }; until 0 => { let b = buffer int; b.len } }\n}"),
                 ("select_until", """fn main = { select { until 0 => { }; default => { } } }"""),
                 ("select_alias", """type Inbox = opt rchan int
 fn main x Inbox = select { recv x _ => { }; default => { } }"""),
@@ -6022,7 +6034,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
-                                     "select_recv", "select_send", "select_ordered", "select_cell", "select_until",
+                                     "select_recv", "select_send", "select_ordered", "select_cell", "select_places", "select_until",
                                      "select_optional", "select_nested", "select_generic", "select_alias", "select_deadline",
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",

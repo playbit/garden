@@ -690,6 +690,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         if t.error.len != 0 then return
         let item = values[int id]
         let count = if item.shape == FIXED then int item.parts else 1
+        var mask = u64 0
         for _ in 0..count {
           if site.kind == instance.BindingStack then {
             if used == u64 0xffffffffffffffff then {
@@ -708,9 +709,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             if limit > copy peak then peak = limit
           } else {
             depth = depth - 1
-            if site.kind == instance.HoldStack then held = instance.save pending held slots[depth] else used = used ^ slots[depth]
+            mask = mask | slots[depth]
           }
         }
+        if site.kind == instance.HoldStack then held = instance.save pending held mask else used = used ^ mask
       }
       instance.NextArm | instance.JoinArms | instance.EndStatement => {
         let mark = held - int site.statement
