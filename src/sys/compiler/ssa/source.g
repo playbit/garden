@@ -30,6 +30,13 @@ fn scalar kind types.Kind -> int = match kind {
   _ => -1
 }
 
+-- Runtime diagnostic names have the same 32-byte prefix as
+-- lang/check.c tok_len. Binding still uses the full identifier.
+fn fault_name tree ref types.Source, decl parse.Node -> str = {
+  let word = types.spelling tree decl
+  if word.len > 32 then word[0..32] else word
+}
+
 fn representation t ref types.Table, id u32 -> int = {
   let x = instance.outer t id
   if x.kind == types.Slice && (instance.outer t x.a).kind == types.Byte then return input.STR
@@ -217,9 +224,16 @@ fn float_bits value float, ty int -> u64 = {
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
-fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
+fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
+  if root then {
+    for i in 0..tree.program.len {
+      let d = tree.definitions[int tree.program[tree.program.len - 1 - i]]
+      let n = tree.nodes[int d.node]
+      if n.kind == parse.Global && n.b != 0 then depth = instance.save stack depth (int n.b)
+    }
+  }
   var position = u32 0
   while depth > 0 {
     depth = depth - 1
@@ -307,10 +321,12 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
 -- Only the application path accepts the wider literal types.
 -- The discard, if present, sits below the scope restore.
 -- A pushed nop produces no value to discard.
+-- Execute in program order before reporting entry readiness.
+-- Initializer names lead the literal pool in the same order.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
-    let word = types.spelling tree decl
+    let word = fault_name tree decl
     if word.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
     extend pool word.len
     f.name = pool.n
@@ -350,19 +366,34 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     }
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
-  if ready != 0 then {
-    put s boot_arg
-    put s (aggregate.literal f s 0)
-    if !invoke f s ready 2 input.UNIT then return "entry call capacity"
-  }
   var lastset = arr input.BINDINGS int
   var stack = buffer Step
   var depth = schedule stack 0 decl.c 0 (f.result == input.UNIT)
+  var first_initializer = f.nb
+  var name = 0
+  if ready != 0 then {
+    depth = instance.save stack depth Step { 0, -1 }
+    for i in 0..tree.program.len {
+      let member = int tree.program[tree.program.len - 1 - i]
+      let node = tree.definitions[member].node
+      let data = tree.nodes[int node]
+      if data.kind != parse.Global || data.b == 0 then continue
+      depth = instance.save stack depth Step { node, member + 1 }
+      depth = instance.save stack depth Step { data.b, 0 }
+    }
+  }
   while depth > 0 {
     use compiler.fold
     depth = depth - 1
     let step = stack[depth]
     if step.node == 0 then {
+      if step.phase == -1 then {
+        if s.path.current == 0 then continue
+        put s boot_arg
+        put s (aggregate.literal f s 0)
+        if !invoke f s ready 2 input.UNIT then return "entry call capacity"
+        continue
+      }
       while locals > step.phase {
         s.path.slots[locals] = 0
         s.path.slots[locals + input.LOCALS] = 0
@@ -381,8 +412,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       continue
     }
-    if entry == 0 && s.path.current == 0 && (phase < 2 || n.kind == parse.Block) then continue
-    if s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
+    if entry == 0 && s.path.current == 0 && n.kind != parse.Global && (phase < 2 || n.kind == parse.Block) then continue
+    if entry != 0 && s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
     match n.kind {
       parse.Block => {
         let child = if phase == 0 then n.b else tree.nodes[phase].next
@@ -409,6 +440,18 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           }
           if !pushed then depth = schedule stack depth child s.count (more || discarded)
         }
+      }
+      parse.Global => {
+        if s.path.current != 0 then {
+          let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
+          aggregate.store_value f s base (take s)
+        }
+        let length = (fault_name tree n).len
+        for block in first_initializer..f.nb + 1 {
+          if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
+        }
+        first_initializer = f.nb + 1
+        name = name + length + 1
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"

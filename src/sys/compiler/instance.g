@@ -4569,7 +4569,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
   0
 }
 
-fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body = {
+fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, inferred opt view u32 = {
   let d = tree.definitions[int member]
   if tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
   let first = sites.len
@@ -4578,7 +4578,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   t.first_type = u32 t.concrete.len
   t.recording_body = true
   let first_use = t.uses.len
-  body q graph t tree { member = member } b s sites calls pins None
+  body q graph t tree { member = member } b s sites calls pins inferred
   s.definitions[int member].reverse = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
@@ -5156,7 +5156,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       }
     }
     if global_id != 0 then {
-      initializer q graph t tree b s sites calls pins (global_id - 1) bodies
+      initializer q graph t tree b s sites calls pins (global_id - 1) bodies inferred
       if t.error.len == 0 then depth = save stack depth bodies[bodies.len - 1]
       continue
     }
