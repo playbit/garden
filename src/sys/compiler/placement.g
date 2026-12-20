@@ -314,7 +314,7 @@ type Concrete = rec
   id u16,
   member u16,
   statement u32,
-  owner u16
+  before u32
 
 const VIA_ALIAS byte = 1
 const DIRECT byte = 2
@@ -430,10 +430,22 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- declaration, even if its callee receives the same type.
 -- Signatures and declarations have first claim. Substitution
 -- can also make a field concrete for the first time at a call.
-fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
+fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
   var queued = buffer byte
   var pending = buffer Concrete
+  let entry = q.functions[0].member
+  let root = t.values[int entry].placement
+  t.member = entry
+  t.statement = 0
+  if root != 0 then instances t tree Instance { u32 root, u16 entry, VisitType } queued pending
+  for index in demanded {
+    let site = t.concrete[int index]
+    t.member = u32 site.member
+    t.statement = site.statement
+    instances t tree Instance { u32 site.id, site.member, VisitType } queued pending
+    if t.error.len != 0 then return
+  }
   let count = if executable.len == 0 then tree.program.len else executable.len
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
@@ -442,12 +454,6 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     let n = tree.nodes[int d.node]
     t.member = member
     t.statement = 0
-    if n.kind == parse.Function then {
-      let signature = t.values[int member].placement
-      if member == q.functions[0].member && signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
-      if t.error.len != 0 then return
-      continue
-    }
     if n.kind != parse.Global && n.kind != parse.Persist && n.kind != parse.Type then continue
     if n.kind == parse.Type && n.b != 0 then {
       instances t tree Instance { d.node, u16 member, Declaration } queued pending
@@ -472,16 +478,7 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     }
     if t.error.len != 0 then return
   }
-  for site in t.concrete {
-    if site.owner != 0 then {
-      if !q.functions[int site.owner - 1].live then continue
-    } else if tree.definitions[int site.member].roles & resolve.LIVE == 0 then continue
-    let i = int site.id
-    while queued.len <= i { push queued 0 }
-    if queued[i] & QUEUED != 0 then continue
-    queued[i] = queued[i] | QUEUED
-    push pending Concrete { u16 t.items[i].plain, site.member, site.statement, 0 }
-  }
+  t.statement = 0
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
     let d = tree.definitions[int member]

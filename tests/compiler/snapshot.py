@@ -1703,6 +1703,13 @@ def bad_bindings(peer):
     compare_order(generic, b"fn main x wchan @Inner str = { }")
     create = b"fn create x T -> @Inner T = { loop { } }"
     take = b"fn take x @Inner T = { }"
+    compare_order(generic, create, take, b"global g opt @Inner (arr 17 cap Memory)",
+                  b'fn main x str = {\n  @take (@create x)\n  let _ = @g\n}')
+    compare_order(generic, create, take, b'global g int = {\n  @take (@create "g")\n  1\n}',
+                  b'fn main x str = {\n  let _ = @g\n  @take (@create x)\n}')
+    compare_order(generic, create, take, b'fn left = @take (@create "a")', b'fn right = @take (@create "b")',
+                  b"fn child = @right ()", b'fn helper = {\n  @left ()\n  @right ()\n}',
+                  b'fn main = {\n  let _ = prog @child\n  @helper ()\n}')
     other = b"fn other x @Inner str = { }"
     compare_order(generic, create, other, b"fn main x str = {\n  let a = @create x\n  @other a\n}")
     compare_order(generic, create, other, b"fn main x str = @other (@create x)")

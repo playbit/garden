@@ -35,7 +35,7 @@ type Table = rec
   concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,
-  owner u16,
+  first_type u32,
   excess_store bool,
   store_limit u32,
   member u32,
@@ -88,11 +88,11 @@ fn concrete t ref Table, id u32 = {
   if !t.recording_body then return
   let ty = t.items[int id]
   if ty.b == 0 || ty.variable then return
-  if t.concrete.len != 0 then {
+  if t.concrete.len > int t.first_type then {
     let last = t.concrete[t.concrete.len - 1]
-    if u32 last.id == id && last.owner == t.owner && u32 last.member == t.member && last.statement == t.statement then return
+    if u32 last.id == id && last.before == t.read_cursor && u32 last.member == t.member && last.statement == t.statement then return
   }
-  push t.concrete placement.Concrete { u16 id, u16 t.member, t.statement, t.owner }
+  push t.concrete placement.Concrete { u16 id, u16 t.member, t.statement, t.read_cursor }
 }
 
 fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
@@ -779,6 +779,13 @@ fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
   intern t Function params results
 }
 
+fn declared_at t ref Table, first int, index int = {
+  for i in first..t.concrete.len {
+    t.concrete[i].member = u16 index
+    t.concrete[i].statement = 0
+  }
+}
+
 fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
   let start = t.items.len
   let first = t.concrete.len
@@ -786,13 +793,7 @@ fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
   let sig = pattern_type t s decl
   t.pattern = false
   normalize t s start
-  if first < t.concrete.len then {
-    let owner = u16 (member s.definitions decl.token)
-    for i in first..t.concrete.len {
-      t.concrete[i].member = owner
-      t.concrete[i].statement = 0
-    }
-  }
+  if first < t.concrete.len then declared_at t first (member s.definitions decl.token)
   sig
 }
 
