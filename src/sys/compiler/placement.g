@@ -711,6 +711,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- At a call, distinct actual arguments can include a literal.
 -- Direct joins with a read-only literal keep their other root.
 -- Even a wide function can receive only absent options.
+-- A source is a complete expression. Its prior chain alone is
+-- only a prefix of the arguments. Fall back to a static result
+-- after filtering all actuals, never while joining the prefix.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
@@ -719,7 +722,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       let callee = q.functions[int item.callee - 1]
       if callee.wide then item.wide = true else if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = false
-        item.static_data = callee.static_data && callee.sources == 0
+        item.static_data = false
         item.source = 0
       }
       if callee.static_data && item.writable then item.static_data = true
@@ -729,6 +732,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       item.local = item.local || source.local
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
+      if source.callee != 0 && !source.local && source.sources == 0 && q.functions[int source.callee - 1].static_data then item.static_data = true
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
