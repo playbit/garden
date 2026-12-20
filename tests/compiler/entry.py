@@ -28,6 +28,9 @@ def main():
     earlier = "".join(f"let a{i} = {i}; let _ = a{i}; " for i in range(100))
     later = "".join(f"var b{i} = 0; b{i} = 1; let _ = b{i}; " for i in range(100))
     loops = "for _ in 0..1 { }; " * 90
+    first = "".join(f"var a{i} = 0; let _ = a{i}; " for i in range(100))
+    writes = "".join(f"a{i} = 1; " for i in range(100))
+    bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     cases = {}
     for name, body in [
         ("empty", "{ }"),
@@ -41,6 +44,7 @@ def main():
         ("reuse", "{ var x = 1; { let y = 2; x = y }; let b = x == 2; assert b }"),
         ("carry", "{ var x = 0; for i in 0..4 { let y = i; x = y }; assert x == 3 }"),
         ("nested", "{ var x = false; for i in 0..2 { for j in 0..2 { if i != j then { x = true } } }; assert x }"),
+        ("bounds", "{ " + bounds + " }"),
         ("disjoint", "{ { " + earlier + loops + " }; { " + later + " } }"),
         ("bare", "{ if true then let _ = 1 else return; let x = 2; assert x == 2 }"),
         ("fault", "{ assert true; assert false }"),

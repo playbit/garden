@@ -27,6 +27,7 @@ fn scalar kind types.Kind -> int = match kind {
 -- slot, which can be reused by a later scope.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
+-- Both range bounds run once before entering the header.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -221,7 +222,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           s.top = instance.save s.frames s.top Frame { }
           let hi = take s
           s.path.slots[locals] = take s
-          loophead f s s.frames[s.top - 1] locals lastset (int n.token)
+          loophead f s s.frames[s.top - 1] locals lastset (int tree.nodes[int n.b].token)
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
           looptest f s s.frames[s.top - 1] cond
           depth = instance.save stack depth Step { step.node, 2 }
