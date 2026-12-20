@@ -1811,6 +1811,16 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"type Box = rec item view @Node",
+                  b'fn main xs arr 2 @Node = {\n  var ys = buffer @Node\n  let _ = ys.len\n  let _ = @Box { (if true then xs else ys[0..0]) }\n}')
+    compare_order(node, b"type Tail = rec inner " + b"opt " * 32 + b"buffer int",
+                  b"type Box = rec node @Node, x " + b"opt " * 31 + b"@Tail", b"type Wrap = rec box @Box",
+                  b"type Holder = rec m cap Memory, box @Box",
+                  b'fn main x cap Memory = {\n  let _ = @Tail { }\n  let w = @Wrap { box = @Box { node = @Node { next = None } } }\n  var m = x\n  let _ = @Holder { box = w.box, m = copy ref m }\n}')
+    compare_order(node, b"type Box = rec item @Node", b"fn main xs arr @Node = { let _ = @Box { xs[0] } }")
+    compare_order(node, b'fn main xs arr @Node = {\n  var b = buffer @Node\n  push b xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  var b = arr 2 @Node\n  b[0] = xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  var n = @Node { next = None }\n  let r = ref n\n  r = xs[0]\n}')
     compare_order(b"fn main x arr 2 link link arr arr int = { let _ = x[0] }")
     compare_order(b"fn main x arr 2 link opt slice ref int = { let _ = x[0] }")
     compare_order(b"type Doc = rec bad link slice arr int", b"fn main x @Doc = { let _ = encode x.bad }")
@@ -4380,6 +4390,32 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("borrowed_choice", """type Node = rec next opt link int
+type Wrap = rec xs arr Node
+type Box = rec item view Node
+fn main xs arr Node = {
+  let w = Wrap { xs }
+  let _ = Box { (if true then w.xs else w.xs[0..1]) }
+  var b = buffer view Node
+  push b (match 0 { 0 => w.xs[0..1]; _ => w.xs })
+}"""),
+                ("tuple_address", """type Box T = rec item T
+fn main = {
+  var n = 1
+  let w = Box { Some ({ ref n, 1 }) }
+  let _ = Box { w.item }
+  let v = w.item
+  let _ = Box { v }
+}"""),
+                ("whole_stores", """type Node = rec next opt link int
+type Box = rec item Node
+fn main = {
+  let n = Node { next = None }
+  var b = buffer Node
+  push b n
+  b[0] = n
+  let _ = Box { n }
+}"""),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int

@@ -1980,6 +1980,17 @@ fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> boo
   contains t tree (referent t ty) HeldLinks
 }
 
+-- Storing a value can move links outside their original storage.
+-- A view borrows its backing part without copying the elements.
+fn copy_use t ref types.Table, value u32, destination u32, access Access = {
+  if !t.recording_body then return
+  let origin = if destination != 0 && reference t destination then access.origin else copied access
+  if origin == Whole then return
+  let kind = if origin == Component then PartCopy else BoundCopy
+  let target = if kind == PartCopy then referent t value else value
+  push t.uses Use { t.statement, u16 target, kind, false }
+}
+
 -- A reference field points into storage. Reading the field
 -- does not copy the value reached by that reference.
 fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Origin = {
@@ -2136,6 +2147,7 @@ fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, t
   value_first t frame.use_start frame.use_split
 }
 
+-- Retargeting a local cursor keeps any pin it has acquired.
 fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
   var place = target
   var expected = place
@@ -2156,6 +2168,9 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
   }
   lend t expected value access
   if !fits t place value true then types.reject t 8 "incompatible assignment"
+  if slot != 0 && reference t target && reference t value then {
+    if access.origin == Component then locals[slot - 1].origin = Component
+  } else if (outer t place).kind != types.Slice then copy_use t value place access
 }
 
 -- Check the type and binding here. Movement, the lifetime of a
@@ -2341,8 +2356,8 @@ fn join_root prior u16, root u16 -> u16 = {
 -- possible roots without promising a whole referent.
 -- Whichever arm supplies the view type, convert the array
 -- arm to a borrow before joining their possible roots.
-fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
-  if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
+fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
+  if t.recording_body && pinned t tree value access.origin then frame.access.origin = Component
   frame.access.part = frame.access.part || access.part
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
@@ -2682,7 +2697,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
       for i in frame.mark..count { check_used t locals[i] "unused binding" }
-      if !statement then join_arm t frame value literal access
+      if !statement then join_arm t tree frame value literal access
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
@@ -2811,6 +2826,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     return
   }
   let target = subst t frame.call frame.param
+  copy_use t value target access
   if (outer t target).kind == types.Slice then return
   var root = result_root t tree value access
   if reference t target && !reference t value then { root = access.storage }
@@ -2920,11 +2936,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if frame.serialize && item.b == 0 && copied access != Whole && t.recording_body then {
-      let kind = if copied access == Component then PartCopy else BoundCopy
-      let target = if kind == PartCopy then referent t value else value
-      push t.uses Use { t.statement, u16 target, kind, false }
-    }
+    if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
     } else if frame.bytes_last then {
@@ -3900,7 +3912,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
-            join_arm t frame value all_literal access
+            join_arm t tree frame value all_literal access
             if t.items[int value].kind != types.Never then frame.access.root = access.root
             context = arm_hint t frame.param value
             frame.expected = context
@@ -3910,7 +3922,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             value = types.intern t types.Unit 0 0
             all_literal = false
           } else {
-            join_arm t frame value all_literal access
+            join_arm t tree frame value all_literal access
             let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
             access = yielded t tree value frame.access
@@ -3964,7 +3976,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
-          if !statement then join_arm t frame value all_literal access
+          if !statement then join_arm t tree frame value all_literal access
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
@@ -4179,7 +4191,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             } else {
               lend t frame.param value access
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
-              value = push_result t tree frame value
+              let result = push_result t tree frame value
+              if (outer t frame.param).kind != types.Slice then copy_use t value frame.param access
+              value = result
             }
             access = frame.access
             continue
