@@ -4492,7 +4492,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           if (outer t value).kind != types.Receive then {
-            if borrows t ty then locals[count].loan = access.loan
+            if t.recording_body && borrows t ty then {
+              let source = stored_loan t tree value access
+              locals[count].loan = loan t { source = source, far = true }
+            }
             locals[count].origin = if copied_part t tree ty then Component else origin
             locals[count].expires = access.expires
           }
@@ -4620,6 +4623,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               frame.param = buffer_element t value access
               if lex.same word "push" then {
                 frame.access.origin = owner t tree value access.origin
+                frame.access.scope = access.scope
+                frame.access.owner = access.owner
                 frame.access.loan = access.loan
                 frame.access.expires = access.expires
                 frame.access.root = borrow_root t value access | PARTIAL

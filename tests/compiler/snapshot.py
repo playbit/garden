@@ -3361,6 +3361,13 @@ def bad_bindings(peer):
                   b"    var v = @choose a b\n    v = a[0..1]\n    let _ = v.len\n  }\n}")
     compare_order(choose, b"fn main = {\n  var a = buffer int\n  var b = arr 2 int\n"
                   b"  var v = @choose a b\n  v = a[0..1]\n  let _ = v.len\n}")
+    compare_order(b"fn id x str -> str = x",
+                  b'fn get -> str = {\n  var b = arr 2 str\n  for row in b {\n    let _ = row\n    return @id row\n  }\n  "none"\n}',
+                  b"fn main = { let _ = @get () }")
+    compare_order(b"type Box = rec r ref int, xs buffer int", b"fn get b ref @Box -> ref int = b.r",
+                  b"fn main = {\n  var x = 42\n  let _ = copy {\n    var b = @Box { r = ref x }\n    @get b\n  }\n}")
+    compare_order(b"fn id x ref int -> ref int = x",
+                  b"fn main = {\n  let _ = copy {\n    var b = buffer int\n    @id (push b 1)\n  }\n  let _, _ = channel str 1\n}")
     compare_order(b"type Box = rec other ref int, own int", b"fn get b ref @Box -> ref int = b.other",
                   b"fn main = {\n  var x = 1\n  var b = @Box { ref x, 2 }\n  var r = ref b.own\n"
                   b"  r = @get b\n  let _ = r\n}")
