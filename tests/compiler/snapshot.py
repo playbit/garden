@@ -1768,6 +1768,15 @@ def bad_bindings(peer):
         compare_order(b"fn main m cap Memory = {\n  let _ = 1\n  let _ = map " + ty + b" m\n}")
     compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
     compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")
+    for ty in (b"opt link int", b"arr 2 opt link int", b"buffer 2 opt link int"):
+        compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
+        compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
+    compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    compare_order(b"type Bag = rec xs arr opt link int", b"fn main x @Bag = { let _ = encode x.xs }")
+    compare_order(b"type Node = rec next opt link int", b"fn main xs arr @Node = { let _ = encode xs[0] }")
+    compare_order(b"fn main x opt link int = { let _ = encode (if true then x else x) }")
+    compare_order(b'fn main x opt link int = {\n  let _ = encode (match 0 {\n    0 => x\n    _ => x\n  })\n}')
+    compare_order(b"fn main x opt link int = { let _ = encode (select { default => x }) }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
                b"arr 17 cap Memory", b"arr 2 str"):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
@@ -4184,6 +4193,8 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("whole_link_choice", "fn main x arr opt link int = { let _ = encode (if true then x else x) }"),
+                ("whole_link_array", "fn main x arr opt link int = { let _ = encode x }"),
                 ("map_plain_record", """type Point = rec x i8, y u64
 fn main m cap Memory = { let _ = map arr 2 Point m }"""),
                 ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),

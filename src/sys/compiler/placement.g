@@ -23,6 +23,10 @@ const COMPLETE byte = 2
 
 const SPLIT byte = 3
 
+-- A variable-size collection owns its elements. Their links
+-- pin a copied part but do not pin the collection as a whole.
+const NESTED_LINKS byte = 4
+
 -- Only numbers and their fixed arrays and nonempty records
 -- can be read from a raw mapping. One non-plain field excludes
 -- the entire record, just like a reference or handle does.
@@ -106,6 +110,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
       if item.shape > v.value.shape then v.value.shape = item.shape
       if item.alignment > v.alignment then v.alignment = item.alignment
       v.value.flags = v.value.flags | item.flags
+      if item.state == NESTED_LINKS then v.value.state = NESTED_LINKS
       v.size = aligned v.size item.alignment + int item.size
     }
     let bytes = extent t (aligned v.size v.alignment)
@@ -171,6 +176,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
         out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
+        if item.flags & LINK != 0 || item.state == NESTED_LINKS then out.state = NESTED_LINKS
         out.shape = if k == types.Buffer then GROW else SIZED
       }
     }
@@ -187,7 +193,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     out.size = 0
     out.alignment = 0
   }
-  if out.state != SPLIT || k != types.Tuple && k != types.Optional then out.state = COMPLETE
+  if out.state < COMPLETE || out.state == SPLIT && k != types.Tuple && k != types.Optional then out.state = COMPLETE
   out
 }
 
@@ -619,6 +625,12 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.BoundCopy | instance.PartCopy => {
+        layout t tree fields values id
+        if t.error.len != 0 then return
+        let item = values[int id]
+        if item.flags & LINK != 0 || site.kind == instance.PartCopy && item.state == NESTED_LINKS then types.reject t 23 "copy holds links"
+      }
       instance.Mapped => {
         layout t tree fields values id
         if t.error.len != 0 then return
