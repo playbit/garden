@@ -210,7 +210,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
 -- and ordinary calls to G functions do not use these substitutions.
 -- An explicit printer reference shares the G buffer with print.
 -- Do not elide that storage, even for a reference in a dead tail.
-fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.source.Imports -> str = {
+fn globals obj ref arm64.object.File, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32 -> str = {
   var buffer_used = false
   var signed = 0
   var unsigned = 0
@@ -219,8 +219,17 @@ fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.so
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
     if decl.kind == parse.Global then {
-      if d.ns != 1 || decl.b != 0 || !lex.same name "printlen" && !lex.same name "printbuf" then return "unsupported application global"
-      buffer_used = true
+      if decl.b != 0 then return "unsupported application global"
+      if d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
+        buffer_used = true
+        continue
+      }
+      let ty = ssa.source.representation t (instance.field_type t tree decl 0)
+      if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+      let width = input.width ty / 8
+      obj.bss = layout.round obj.bss width
+      offsets[int member] = u32 (obj.bss + 1)
+      obj.bss = obj.bss + width
     } else if d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
@@ -460,6 +469,8 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- checked stack budget includes calls in dead suffixes, even when
 -- SSA emits no instructions for them. An argument that always
 -- returns stops discovery before the call and later arguments.
+-- Offset zero is valid. Reserve zero in the index for definitions
+-- without application storage, including the SDK printer globals.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -492,6 +503,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
+  var offsets = buffer u32
+  for _ in tree.definitions { push offsets 0 }
   var imports = source.Imports { quit = object.symbol obj "app_exit" }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
@@ -501,8 +514,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
-  let issue = printers obj tree imports
+  let issue = globals obj tree t imports offsets
   if issue.len != 0 then return issue
+  imports.offsets = offsets[0..offsets.len]
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
