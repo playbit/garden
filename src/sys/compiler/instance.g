@@ -1572,34 +1572,41 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
 
 -- A program reference selects a hash dependency without making
 -- an ordinary call. A direct call can use the same instance.
-fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int -> u32 = {
+-- Repeat the signature reads in every specialization of the
+-- referencing body. Only the target instance is cached.
+fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int, checked bool -> u32 = {
   let decl = tree.nodes[int tree.definitions[member].node]
-  if decl.kind != parse.Function then {
+  if decl.kind != parse.Function || decl.c == 0 then {
     types.reject t 8 "prog needs a function"
     return 0
   }
-  if s.definitions[member].mark != 0 then return s.definitions[member].mark
   let sig = types.declared t tree decl
   if t.error.len != 0 then return 0
+  if s.definitions[member].mark != 0 then return s.definitions[member].mark
   let signature = t.items[int sig]
-  var param = signature.a
-  var generic = signature.variable
-  while param != 0 {
-    let item = t.items[int param]
-    if (outer t item.a).kind == types.Function then generic = true
-    param = item.b
-  }
-  if generic then {
-    types.reject t 11 "a program with type variables or block parameters has no code hash"
-    return 0
-  }
-  let first = t.items[int signature.a].a
-  if !types.entry tree decl then {
-    types.reject t 8 "a program needs a body, no result and at most one transferable argument"
-    return 0
-  }
-  if first != 0 && !boot.transferable (outer t first).kind then {
-    types.reject t 8 "invalid program argument"
+  if checked then {
+    var param = signature.a
+    var generic = signature.variable
+    while param != 0 {
+      let item = t.items[int param]
+      if (outer t item.a).kind == types.Function then generic = true
+      param = item.b
+    }
+    if generic then {
+      types.reject t 11 "a program with type variables or block parameters has no code hash"
+      return 0
+    }
+    if !types.entry tree decl then {
+      types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+      return 0
+    }
+    let first = t.items[int signature.a].a
+    if first != 0 && !boot.transferable (outer t first).kind then {
+      types.reject t 8 "invalid program argument"
+      return 0
+    }
+  } else if signature.variable then {
+    types.fail t "generic program"
     return 0
   }
   let id = require q t { member = u32 member, signature = sig }
@@ -1666,7 +1673,7 @@ fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t 
     return 0
   }
   if lex.same word "prog" then {
-    let target = program q t tree s index
+    let target = program q t tree s index true
     if target == 0 then return 0
     let sig = t.items[int q.functions[int target - 1].signature]
     let payload = if sig.a == 0 then types.intern t types.Unit 0 0 else t.items[int sig.a].a
@@ -4580,7 +4587,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
           if t.error.len != 0 || cursor == s.definitions.len then break
           let d = s.definitions[cursor]
           if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
-            let _ = program q t tree s cursor
+            let _ = program q t tree s cursor false
           }
           cursor = cursor + 1
           continue
