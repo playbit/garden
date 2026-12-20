@@ -1,5 +1,6 @@
 -- Lower a checked leaf directly from the source tree.
 -- Keep just the expression path and the builder's open control frames.
+-- Node zero restores the visible bindings on leaving a block.
 type Step = rec node u32, phase int
 
 -- A statement can produce a value, even inside another expression.
@@ -21,6 +22,9 @@ fn scalar kind types.Kind -> int = match kind {
 
 -- G evaluates a store value first, then the index and
 -- finally the base. Schedule in reverse on the work stack.
+-- Loop headers need a back edge only for bindings with a later
+-- assignment. Source token order supplies the same test as the
+-- instruction offsets in the checked stream.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -39,12 +43,30 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if !invoke f s ready 2 input.UNIT then return "entry call capacity"
   }
   var lastset = arr input.BINDINGS int
+  if entry == 0 then {
+    for item in tree.nodes {
+      if item.kind != parse.Assign then continue
+      let place = tree.nodes[int item.a]
+      if place.kind != parse.Name then continue
+      let slot = tree.refs[int place.token]
+      if slot <= 0x80000000 || slot > 0x80000000 + u32 input.LOCALS then return "unsupported local assignment"
+      let index = int (slot - 0x80000000)
+      if lastset[index] < int item.token then lastset[index] = int item.token
+    }
+  }
   var locals = if entry == 0 then 0 else 2
   var stack = buffer Step
   var depth = schedule stack 0 decl.c 0 (entry != 1)
   while depth > 0 {
     depth = depth - 1
     let step = stack[depth]
+    if step.node == 0 then {
+      while locals > step.phase {
+        s.path.slots[locals] = 0
+        locals = locals - 1
+      }
+      continue
+    }
     let n = tree.nodes[int step.node]
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
@@ -62,6 +84,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         let child = if phase == 0 then n.b else tree.nodes[phase].next
         if child != 0 then {
           if s.path.current == 0 then return "unreachable runtime statement"
+          if phase == 0 && entry == 0 then depth = instance.save stack depth Step { 0, locals }
           if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
           depth = instance.save stack depth Step { step.node, int child }
           depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
@@ -110,10 +133,31 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           put s size
         }
       }
+      parse.Let => {
+        if entry != 0 then return "unsupported runtime expression"
+        if phase == 0 then {
+          if tree.nodes[int n.a].next != 0 || scalar (instance.outer t inferred[int n.b]).kind <= input.UNIT then return "expected a scalar local"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.b, 0 }
+        } else {
+          if locals == input.LOCALS then return "local capacity"
+          locals = locals + 1
+          s.path.slots[locals] = take s
+        }
+      }
       parse.Index | parse.Assign => {
         let store_byte = n.kind == parse.Assign
         let place = if store_byte then tree.nodes[int n.a] else n
-        if phase == 0 then {
+        if entry == 0 && store_byte && place.kind == parse.Name then {
+          if phase == 0 then {
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { n.b, 0 }
+          } else {
+            let slot = tree.refs[int place.token]
+            if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local destination"
+            s.path.slots[int (slot - 0x80000000)] = take s
+          }
+        } else if phase == 0 then {
           if place.kind != parse.Index || tree.nodes[int place.b].kind == parse.Range then return "expected runtime byte index"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { place.a, 0 }
@@ -168,7 +212,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           s.top = instance.save s.frames s.top Frame { }
           let hi = take s
           s.path.slots[locals] = take s
-          loophead f s s.frames[s.top - 1] locals lastset 0
+          loophead f s s.frames[s.top - 1] locals lastset (int n.token)
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
           looptest f s s.frames[s.top - 1] cond
           depth = instance.save stack depth Step { step.node, 2 }

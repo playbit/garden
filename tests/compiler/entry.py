@@ -29,6 +29,10 @@ def main():
         ("early", "{ if true then return }"),
         ("range", "{ for i in 0..3 { assert i < 4 } }"),
         ("branch", "{ assert (1 < 2 && 3 > 2) }"),
+        ("locals", "{ let x = 1; var y = 0; if x == 1 then { y = 2 } else { y = 3 }; assert y == 2 }"),
+        ("reuse", "{ var x = 1; { let y = 2; x = y }; let b = x == 2; assert b }"),
+        ("carry", "{ var x = 0; for i in 0..4 { let y = i; x = y }; assert x == 3 }"),
+        ("nested", "{ var x = false; for i in 0..2 { for j in 0..2 { if i != j then { x = true } } }; assert x }"),
         ("fault", "{ assert true; assert false }"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -79,7 +83,9 @@ def main():
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             for target, _, page in profiles:
                 push(page)
-                for name in ("empty", "early", "range", "branch"):
+                for name in cases:
+                    if name == "fault":
+                        continue
                     result = garden("start", "-w", "60", push(images[name, target]), name)
                     assert "exited with 0" in result, result
                 start = console.stat().st_size
