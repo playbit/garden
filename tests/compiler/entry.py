@@ -269,6 +269,18 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("option_value", "fn choose yes bool -> opt i16 = if yes then i16 (-12) else None\n"
+                         "fn main = { if let n = choose true then assert n == -12 else assert false; "
+                         "if let _ = choose false then assert false; try true }"),
+        ("option_order", "global n int\nfn bump -> int = { n = n + 1; n }\n"
+                         "fn pair a opt int, b opt int -> int = try a * 10 + try b\n"
+                         "fn main = { assert pair (bump ()) (Some (bump ())) == 12 && n == 2 }"),
+        ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
+                         "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
+        ("option_match", "fn pick n int -> opt int = match n { 0 => None; _ => 42 }\n"
+                         "fn main = { assert try pick 2 == 42 }"),
+        ("option_fail", "{ var x = Some 1; x = None; let _ = try x }"),
+        ("try_fail", "{ try false }"),
         ("bytes_bad_load", "{ var b = arr 8 byte; let _ = load u64 b 1 }"),
         ("bytes_bad_store", "{ var b = arr 3 byte; store b 0 (i32 7) }"),
         ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
@@ -480,6 +492,7 @@ def main():
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
+                          "option_fail": b"try failed", "try_fail": b"try failed",
                           "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
                           "bytes_bad_blit": b"std.blit: different lengths",
                           "bytes_misaligned": b"std.atomic.load misaligned",
@@ -495,6 +508,7 @@ def main():
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"global_fault": b"init:1 ", "global_panic": b"",
+                                  "option_fail": b"main:3 ", "try_fail": b"main:1 ",
                                   "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
