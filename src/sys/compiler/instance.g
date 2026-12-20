@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5
 
 type Use = rec
   statement u32,
@@ -1213,7 +1213,12 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
     push args (types.intern t types.Cap (types.capability "Memory") 0)
-    if (outer t ty).kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
+    let element = outer t ty
+    if t.recording_body then {
+      let id = if element.kind == types.Slice then element.a else ty
+      push t.uses Use { t.statement, u16 id, Mapped, false }
+    }
+    if element.kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
   } else {
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
     if lex.same word "load" then {

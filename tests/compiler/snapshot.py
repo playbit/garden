@@ -1763,6 +1763,10 @@ def bad_bindings(peer):
     compare_order(b"fn work x T = { }", b"fn main x arr byte = { let _ = spawn cell @work x }")
     compare_order(b"fn work a int, x arr byte = { }",
                   b"fn main x arr byte = { let _ = spawn cell @work 0 x }")
+    for ty in (b"bool", b"slice bool", b"arr 2 bool", b"buffer 2 int", b"opt link int", b"cap Memory"):
+        compare_order(b"fn main m cap Memory = {\n  let _ = 1\n  let _ = map " + ty + b" m\n}")
+    compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
+    compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
                b"arr 17 cap Memory", b"arr 2 str"):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
@@ -4179,6 +4183,8 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("map_plain_record", """type Point = rec x i8, y u64
+fn main m cap Memory = { let _ = map arr 2 Point m }"""),
                 ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),
                 ("alias_fixed", """type Packet = rec id int
 type Items = arr 3 arr 2 Packet

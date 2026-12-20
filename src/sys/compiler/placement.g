@@ -23,6 +23,11 @@ const COMPLETE byte = 2
 
 const SPLIT byte = 3
 
+-- Only numbers and their fixed arrays and nonempty records
+-- can be read from a raw mapping. One non-plain field excludes
+-- the entire record, just like a reference or handle does.
+const NONPLAIN byte = 128
+
 type Value = rec
   size u32,
   alignment byte,
@@ -80,6 +85,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
     v.value.alignment = 1
     v.arm = body.a
     v.cursor = ty.first
+    if !record || v.arm == 0 then v.value.flags = NONPLAIN
     if record && v.arm == 0 then v.value.size = 1
   }
   while v.arm != 0 && t.error.len == 0 {
@@ -171,6 +177,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     types.Byte | types.Bool | types.I8 | types.I16 | types.U16 | types.I32 | types.U32 | types.Int | types.U64 | types.Float | types.F32 => { }
     _ => types.fail t "unsupported declaration layout"
   }
+  if k != types.Fixed && k != types.Named && !instance.numeric k then out.flags = out.flags | NONPLAIN
   if out.flags & SLICE != 0 && k != types.Slice && k != types.Buffer then {
     let base = if k == types.Optional then t.items[int ty.a] else ty
     let record = base.kind == types.Named && tree.nodes[int tree.nodes[int base.a].a].kind == parse.Record
@@ -612,6 +619,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.Mapped => {
+        layout t tree fields values id
+        if t.error.len == 0 && values[int id].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements"
+      }
       instance.Message => check_message t tree fields values seen id
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
