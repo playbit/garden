@@ -4931,7 +4931,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- A named child can reach a shared root before the parent.
 -- Finish checking recursion across both, then let the executable
 -- walk name the overflowing store in the parent's own order.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -5032,7 +5032,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.recording_body = true
     let first_use = t.uses.len
     t.first_type = u32 t.concrete.len
-    body q graph t tree f b s sites calls pins None
+    body q graph t tree f b s sites calls pins (if i == 0 then inferred else None)
     q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
