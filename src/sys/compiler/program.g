@@ -206,6 +206,38 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   }
 }
 
+-- The SDK printers implement the compiler's own prelude. Only use
+-- them for that exact source closure. A replacement must run its own
+-- code, including its globals, once that lowering is available.
+fn stock name str, hash str -> bool = {
+  if lex.same name "printflush" then return lex.same hash (sourceof printflush)
+  if lex.same name "printbytes" then return lex.same hash (sourceof printbytes)
+  if lex.same name "printint" then return lex.same hash (sourceof printint)
+  if lex.same name "printuint" then return lex.same hash (sourceof printuint)
+  if lex.same name "printfloat" then return lex.same hash (sourceof printfloat)
+  if lex.same name "printbool" then return lex.same hash (sourceof printbool)
+  true
+}
+
+fn globals tree ref types.Source -> str = {
+  var buffer_used = false
+  var flush = false
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    let decl = tree.nodes[int d.node]
+    let name = tree.input.source[d.name..d.end]
+    if decl.kind == parse.Global then {
+      if !lex.same name "printlen" && !lex.same name "printbuf" then return "unsupported application global"
+      buffer_used = true
+    } else if d.ns == 1 && decl.kind == parse.Function then {
+      if !stock name d.hash then return "unsupported prelude printer"
+      if lex.same name "printflush" then flush = true
+    }
+  }
+  if buffer_used && !flush then return "unsupported application global"
+  ""
+}
+
 -- G forbids recursion. The sum bounds every direct call chain.
 -- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 -- Keep the sorted IDs in one read-only table at the start of the
@@ -416,6 +448,8 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- returns stops discovery before the call and later arguments.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
+  let issue = globals tree
+  if issue.len != 0 then return issue
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
   if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
@@ -455,6 +489,17 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
+  imports.printers[input.BOOL] = object.symbol obj "app_print_bool"
+  imports.printers[input.STR] = object.symbol obj "app_print_bytes"
+  imports.printers[input.F64] = object.symbol obj "app_print_float"
+  imports.printers[input.F32] = imports.printers[input.F64]
+  let signed = object.symbol obj "app_print_int"
+  let unsigned = object.symbol obj "app_print_uint"
+  for i in 1..imports.printers.len {
+    if input.signed i then imports.printers[i] = signed
+    if input.unsigned i then imports.printers[i] = unsigned
+  }
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
