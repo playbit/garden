@@ -449,6 +449,8 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
     let n = tree.nodes[id]
     if (n.kind == parse.Prefix || n.kind == parse.Call) && targets[id] == TEMPORARY then {
       if initializing then return "unsupported buffer in initializer"
+      let sequence = instance.outer t inferred[id]
+      if !input.scalar (scalar (instance.outer t sequence.a).kind) then return "unsupported temporary element"
       targets[id] = take_stack scopes[0..open] TEMPORARY active need
       if targets[id] == 0 then return "data stack capacity"
       if n.kind == parse.Call then continue

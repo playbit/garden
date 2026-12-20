@@ -401,6 +401,8 @@ def main():
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
+        ("fn f a buffer str, n int = { assert a.len == n }\n"
+         "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
