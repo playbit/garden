@@ -21,6 +21,8 @@ fn scalar kind types.Kind -> int = match kind {
 
 -- G evaluates a store value first, then the index and
 -- finally the base. Schedule in reverse on the work stack.
+-- Once an application path returns, skip its remaining operands
+-- and statements. Only an open branch or loop can resume control.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -56,6 +58,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       }
       continue
     }
+    if entry == 0 && s.path.current == 0 && (phase < 2 || n.kind == parse.Block) then continue
     if s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
     match n.kind {
       parse.Block => {

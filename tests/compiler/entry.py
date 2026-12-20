@@ -27,6 +27,9 @@ def main():
     for name, body in [
         ("empty", "{ }"),
         ("early", "{ if true then return }"),
+        ("dead", "{ if true then return else return; assert false }"),
+        ("operand", "{ assert { return; true } }"),
+        ("body", "{ for i in 0..3 { assert i == 0; return; assert false } }"),
         ("range", "{ for i in 0..3 { assert i < 4 } }"),
         ("branch", "{ assert (1 < 2 && 3 > 2) }"),
         ("fault", "{ assert true; assert false }"),
