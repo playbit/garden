@@ -1804,6 +1804,9 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(b'fn main xs arr 2 opt link int = {\n  var k = 1\n  let _ = xs[{\n    let _ = encode (ref k)\n    0\n  }]\n}')
+    compare_site(b"fn main x @Choice = {\n  match x {\n    @A y => { let _ = y }\n    @B => { }\n  }\n}",
+                 b"type Choice = enum A x opt link int | B\n")
     compare_order(node, b"fn main y @Node = { let _ = encode y.next }")
     compare_order(node, b"fn main xs arr @Node = {\n  let n = xs[0]\n  let _ = n.next\n}")
     compare_order(node, b"fn main xs arr @Node = { let _ = encode xs[0].next }")
@@ -1811,6 +1814,8 @@ def bad_bindings(peer):
     compare_order(b"fn main xs arr 2 opt link int = { let _ = xs[0] }")
     compare_order(b"fn main xs buffer 2 opt link int = { for n in xs { let _ = n } }")
     compare_order(b'fn main x opt link int = {\n  match x {\n    Some y => { let _ = y }\n    None => { }\n  }\n}')
+    compare_order(node, b"fn main seed buffer 2 @Node = {\n  var b = seed\n"
+                  b"  let r = push b @Node { next = None }\n  let _ = encode r\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some (Some (ref n)))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some ({ ref n, 1 }))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"

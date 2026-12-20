@@ -975,15 +975,21 @@ fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
 -- A stored offset is relative to the original field. Check the
 -- owner before exposing a reference, even for a discarded read.
 -- Placement orders this refusal with the surrounding expressions.
-fn read_type t ref types.Table, ty u32, origin Origin -> u32 = {
+fn read_link t ref types.Table, ty u32, origin Origin -> u32 = {
   let x = outer t ty
   let link = if x.kind == types.Optional then outer t x.a else x
-  if link.kind != types.Link then return ty
+  if link.kind != types.Link then return 0
   if t.recording_body && origin == Component then {
     push t.uses Use { t.statement, u16 ty, ReadLink, false }
   }
-  let elem = types.intern t types.Ref link.a 0
-  if x.kind == types.Optional then types.intern t types.Optional elem 0 else elem
+  link.a
+}
+
+fn read_type t ref types.Table, ty u32, origin Origin -> u32 = {
+  let target = read_link t ty origin
+  if target == 0 then return ty
+  let elem = types.intern t types.Ref target 0
+  if (outer t ty).kind == types.Optional then types.intern t types.Optional elem 0 else elem
 }
 
 -- A field position or constructor type can vary between instances.
@@ -1896,7 +1902,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
         if part == Handles then return true
         if part == ByAddress then {
           if x.kind == types.Opened then return true
-          if x.kind == types.Cap && x.a != types.capability "Channel" && x.a != types.capability "Input" && x.a != types.capability "Clipboard" && x.a != types.capability "Space" && x.a != types.capability "Mailbox" && x.a != types.capability "Instance" then return true
+          if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true
         }
       }
       types.Object => { if part == Objects then return true }
@@ -2418,11 +2424,11 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     }
     while name != 0 && t.error.len == 0 {
       let f = tree.nodes[int field]
-      let ty = read_type t (field_type t tree f subject.b) frame.pattern_origin
+      let ty = read_type t (field_type t tree f subject.b) frame.pattern_owner
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
-      locals[end].origin = if reference t ty then frame.pattern_origin else Component
+      locals[end].origin = if reference t ty then frame.pattern_owner else Component
       end = end + 1
       field = f.next
       name = binding.next
@@ -2473,7 +2479,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       }
       if t.error.len != 0 then break
       if arm.a != 0 then {
-        let _ = read_type t subject.a frame.pattern_owner
+        let _ = read_link t subject.a frame.pattern_owner
         let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
@@ -3823,7 +3829,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.pattern_root = access.root
           frame.subject = match_subject t tree n.a value frame.use_start
           frame.pattern_owner = owner t tree value access.origin
-          frame.pattern_origin = if (outer t frame.subject).kind == types.Named then frame.pattern_owner else bound_origin access
+          frame.pattern_origin = bound_origin access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
@@ -4042,6 +4048,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t 0 value access
               frame.param = buffer_element t value access
               if lex.same word "push" then {
+                frame.access.origin = owner t tree value access.origin
                 frame.use_split = u32 t.uses.len
                 id = tree.nodes[int n.b].next
                 context = frame.param
@@ -4054,7 +4061,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               value = push_result t tree frame value
             }
-            access = Access { }
+            access = frame.access
             continue
           }
           if lex.same word "binary" then {
