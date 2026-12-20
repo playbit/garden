@@ -1815,7 +1815,8 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
--- at depth 64 counts. Stop before expanding any deeper fields.
+-- at depth 64 counts. Cached layouts may admit longer paths,
+-- so link checks visit each reachable type once regardless of depth.
 -- A tuple carries sized parts by address in a fixed header.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   match (outer t root).kind {
@@ -1852,7 +1853,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       types.Slice => { if part == VariableSize && depth != 0 then return true }
       _ => { }
     }
-    if depth == 64 then continue
+    if depth == 64 && part != DirectLinks && part != AnyLinks then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
@@ -1873,6 +1874,17 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     }
   }
   false
+}
+
+-- A stored tuple has a single owner. Unwrapping it across a
+-- branch can lose its place but must keep the owner's pin on
+-- every link-bearing part. Fresh tuples keep individual pins.
+fn stored_pins t ref types.Table, tree ref types.Source, ty u32, origin Origin -> u32 = {
+  if origin == Whole then return 0
+  var target = outer t ty
+  while target.kind == types.Optional { target = outer t target.a }
+  if target.kind != types.Tuple then return 0
+  if contains t tree ty (if origin == Component then AnyLinks else DirectLinks) then 0xffffffff else 0
 }
 
 fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "openobj" || lex.same word "newobj" || lex.same word "moveobj" || lex.same word "objref"
@@ -3231,6 +3243,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
             if t.recording_body then {
+              access.pins = stored_pins t tree value access.origin
               let target = placement.tracked t value (locals[at_slot].binding == BlockParam)
               if target != 0 then { let _ = layout_use t target t.uses.len }
             }

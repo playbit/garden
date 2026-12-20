@@ -1772,6 +1772,10 @@ def bad_bindings(peer):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
         compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
     compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    layers = b"arr 1 " * 32
+    compare_order(b"type Inner = rec y " + layers + b"opt link int",
+                  b"type Box = rec mid @Inner, x " + layers + b"@Inner",
+                  b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
     compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
     compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
