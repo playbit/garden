@@ -323,6 +323,17 @@ def main():
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
                           "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("array_reference", "type Row = rec tag byte, a arr 2 int\n"
+                            "fn set a ref arr 2 int, n int = { assert a.len == 2; a[1] = n }\n"
+                            "fn main = { var r = Row { }; set r.a 42; let p = ref r.a; let v = copy p; "
+                            "set p 7; assert p[1] == 7 && v[1] == 42 && r.a[1] == 7 }"),
+        ("array_ref_view", "fn useit a view int, n int = { a[1] = n }\n"
+                           "fn f p ref arr 2 int = { useit p 42; var n = 0; for x in p { n = n + x }; assert n == 42 }\n"
+                           "fn main = { var a = arr 2 int; f a; assert a[1] == 42 }"),
+        ("array_ref_global", "global a arr 2 byte\n"
+                             "fn set a ref arr 2 byte = { a[0] = 42 }\n"
+                             "fn main = { var b = arr 2 byte; set (ref a); set b; "
+                             "let x = ref b; assert a[0] == 42 && x[0..2][0] == 42 && x.len == 2 }"),
         ("array_field", "type Row = rec tag byte, cells arr 3 i16, n u32\n"
                         "fn set x ref i16 = { x = -42 }\n"
                         "fn main = { var a = Row { n = 8 }; set a.cells[1]; var b = Row { }; b.cells = a.cells; "
