@@ -134,6 +134,11 @@ def main():
                       "a[0..1] } else x[0..1]) (if true then { var b = buffer int; push b 12; b[0] } else 0) }"),
         ("grow_iterable", "{ for x in { var z = buffer int; push z 3; var a = buffer int; push a 1; push a 2; a[0..2] } "
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
+        ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
+                       "fn relay b ref buffer int = put b 41\n"
+                       "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
+        ("bound_param", "fn add a ref buffer 3 byte -> int = { push a 42; for v in a { assert v == 42 }; a.len }\n"
+                        "fn main = { var a = buffer 3 byte; assert add a == 1; assert a[0] == 42 }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
