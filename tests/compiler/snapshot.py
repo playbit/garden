@@ -1814,6 +1814,10 @@ def bad_bindings(peer):
     compare_order(b"fn main xs arr 2 opt link int = { let _ = xs[0] }")
     compare_order(b"fn main xs buffer 2 opt link int = { for n in xs { let _ = n } }")
     compare_order(b'fn main x opt link int = {\n  match x {\n    Some y => { let _ = y }\n    None => { }\n  }\n}')
+    for choice in (b"if true then try held else try held", b"select { default => try held }"):
+        compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
+                      b"  let held = Some ({ ref n, @Node { next = None } })\n"
+                      b"  let _, x = " + choice + b"\n  let _ = encode x\n}")
     compare_order(node, b"fn main seed buffer 2 @Node = {\n  var b = seed\n"
                   b"  let r = push b @Node { next = None }\n  let _ = encode r\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some (Some (ref n)))\n}")
@@ -4265,16 +4269,23 @@ fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = 
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
                 ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
                 ("fresh_reference_field", """type Node = rec next opt link int
-type Box = rec item ref Node
+type Box = rec item opt opt ref Node
 type Wrap = rec box Box
 fn main = {
   var n = Node { next = None }
-  let w = Wrap { Box { ref n } }
+  let w = Wrap { Box { Some (Some (ref n)) } }
   let b = w.box
   let held = Some ({ b.item, Node { next = None } })
   let _, x = select { default => try held }
   let _ = encode x
 }"""),
+                ("cached_choice_field", "type Node = rec next opt link int\n"
+                 "type Tail = rec inner " + "opt " * 32 + "buffer int\n"
+                 "type Box = rec item ref Node, node Node, x " + "opt " * 31 + "Tail\n"
+                 "type Wrap = rec box Box\n"
+                 "fn main = { let _ = Tail { }; var n = Node { next = None }; let w = Wrap { box = Box { item = ref n } }; "
+                 "let held = Some ({ (if true then w.box else w.box).item, Node { next = None } }); "
+                 "let _, x = select { default => try held }; let _ = encode x }"),
                 ("fresh_choice_field", """type Node = rec next opt link int
 type Box = rec item ref Node, other buffer Node
 type Wrap = rec box Box

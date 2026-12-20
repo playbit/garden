@@ -31,6 +31,7 @@ fn after pool view Node, key int -> opt int = {
   }
   if found then Some best else None
 }
+fn read_key key ref int -> int = copy key
 fn main = {
   var pool = buffer Node
   insert pool 5
@@ -43,6 +44,13 @@ fn main = {
   insert pool 2
   insert pool 6
   insert pool 5
+  -- The pin on the inner first result belongs to the second
+  -- outer result. The fresh sibling is still a whole value.
+  let fresh, _ = { Node { 0, None, None }, Some ({ pool[0], 1 }) }
+  let _ = encode fresh
+  let _, held = { 0, Some ({ pool[0], ref pool[1].key }) }
+  let _, key = try held
+  assert read_key key == 3
   var k = least pool
   var n = 1
   print k

@@ -333,6 +333,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                     info->tuple_storage = TUPLE_DIRECT;
                 }
                 parts += in->shape != SH_FIXED ? 1 : in->tuple_parts;
+                info->has_link |= in->has_link;
+                info->any_link |= in->any_link;
                 info->has_handle |= in->has_handle;
                 info->has_cap |= in->has_cap;
                 info->has_chan |= in->has_chan;
