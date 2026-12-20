@@ -128,7 +128,7 @@ type Body = rec
 -- belong to its enclosing syntax, even when it is never called.
 -- A function destination without a call target marks prog. Queue
 -- it for type checking only. It contributes no call or effect.
-fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, reads slice u32, order ref buffer u16 -> int, u32 = {
+fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, reads slice u32, order ref buffer u16, replay bool -> int, u32 = {
   var depth = count
   while depth != 0 {
     let v = stack[depth - 1]
@@ -136,7 +136,7 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
       let member = reads[int v.read]
       stack[depth - 1].read = v.read + 1
       let d = s.definitions[int member]
-      if d.mark == 0 && nodes[int d.node].kind == parse.Global && nodes[int d.node].b != 0 then return depth, member + 1
+      if d.mark != 0 == replay && nodes[int d.node].kind == parse.Global && nodes[int d.node].b != 0 then return depth, member + 1
     } else if v.edge < v.end then {
       let edge = edges[int v.edge]
       stack[depth - 1].edge = v.edge + 1
@@ -148,6 +148,42 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
     } else depth = depth - 1
   }
   return 0, 0
+}
+
+-- A child can introduce a shared callee before an implicit printer.
+-- The complete graph picks type errors. After that, replay just the
+-- executable's checked calls and reads to order suspension errors.
+fn executable_order graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, executable slice u32, sites slice Call, bodies slice Body, reads slice u32, order ref buffer u16, stack ref buffer Body = {
+  trim order
+  for i in 0..graph.len { graph[i].color = 0 }
+  var head = 0
+  var depth = 0
+  var cursor = 0
+  loop {
+    let remaining, demand = discover stack depth graph s nodes sites reads order true
+    depth = remaining
+    var member = demand
+    if member == 0 then {
+      if head < order.len then {
+        let body_id = graph[int order[head]].last
+        head = head + 1
+        if body_id != 0 then depth = save stack 0 bodies[int body_id - 1]
+        continue
+      }
+      if cursor == executable.len then break
+      member = executable[cursor] + 1
+      cursor = cursor + 1
+    }
+    let d = s.definitions[int member - 1]
+    let kind = nodes[int d.node].kind
+    if kind == parse.Global && d.mark != 0 then {
+      s.definitions[int member - 1].mark = 0
+      depth = save stack depth bodies[int d.mark - 1]
+    } else if kind == parse.Function && !d.deferred && d.reverse != 0 && graph[int d.reverse - 1].color == 0 then {
+      graph[int d.reverse - 1].color = 1
+      push order (u16 (d.reverse - 1))
+    }
+  }
 }
 
 fn earlier s ref snapshot.Snapshot, member u32, prior u32 -> bool = prior == 0 || s.definitions[int member].position < s.definitions[int prior - 1].position
@@ -2800,7 +2836,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "sourceof") then {
             value = operand pins s t tree word n.b
-            if t.error.len == 0 && calls.len != 0 && lex.same word "prog" then {
+            if t.error.len == 0 && lex.same word "prog" then {
               program_site q t tree s graph edges calls frame.node
             }
           } else if head.kind == parse.Name && token == 0 && (lex.same word "push" || lex.same word "trim") then {
@@ -3452,17 +3488,16 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
   let _ = require q t { member = u32 root, signature = signature }
 }
 
--- Drain the executable before declarations needed only by a
--- named child. A prog expression selects an instance for hashing
--- without queueing its body ahead of the parent's printers.
-fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, with_code bool, executable slice u32 -> u32, u32 = {
-  while q.cursor < executable.len + tree.program.len && t.error.len == 0 {
-    let parent = q.cursor < executable.len
-    let member = if parent then executable[q.cursor] else tree.program[q.cursor - executable.len]
+-- Drain each declaration's calls before starting the next body.
+-- Discovery order selects the final instance after name erasure.
+-- Hashing needs the full program before separating named children.
+fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot -> u32 = {
+  let count = q.functions.len
+  while count == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
+    let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
     let d = tree.definitions[int member]
-    if !parent && executable.len != 0 && d.roles & resolve.LIVE != 0 then continue
-    if member == q.functions[0].member || !with_code && !d.deferred && d.roles & resolve.LIVE == 0 then continue
+    if member == q.functions[0].member then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
       let ty = field_type t tree n 0
@@ -3472,17 +3507,17 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if n.kind == parse.Global then {
       if n.c != 0 then types.fail t "placed global requires raw code"
       if n.b != 0 then {
-        if s.definitions[int member].mark == 0 then return member + 1, 0
+        if s.definitions[int member].mark == 0 then return member + 1
       } else global_zero t tree member (field_type t tree n 0)
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
     if !d.deferred && !t.items[int sig].variable then {
-      return 0, require q t { member = member, signature = sig }
+      let _ = require q t { member = member, signature = sig }
     }
   }
-  return 0, 0
+  0
 }
 
 fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body = {
@@ -3903,32 +3938,37 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   q.used = calls.len
   var order = buffer u16
   var head = 0
+  var next = 0
   var cursor = 0
-  push graph Vertex { parent = 1, color = 1 }
-  push order 0
   var stack = buffer Body
   var depth = 0
   while t.error.len == 0 {
-    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] t.reads[0..t.reads.len] order
+    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] t.reads[0..t.reads.len] order false
     depth = remaining
     var global_id = demand
     if global_id == 0 && head == order.len then {
-      let init, target = pending q t tree s (calls.len != 0) executable
-      global_id = init
-      var selected = target
-      if global_id == 0 then {
-        while selected == 0 && calls.len != 0 && cursor < s.definitions.len && t.error.len == 0 {
-          let d = s.definitions[cursor]
-          if d.roles & resolve.PROGRAM != 0 then selected = program q t tree s cursor
-          cursor = cursor + 1
-        }
-        if selected == 0 || t.error.len != 0 then break
-        let vertex_id = int q.functions[int selected - 1].vertex - 1
+      while next < q.functions.len {
+        let vertex_id = int q.functions[next].vertex - 1
+        next = next + 1
         while graph.len < q.count { push graph Vertex { } }
         if graph[vertex_id].color != 0 then continue
         graph[vertex_id].color = 1
-        graph[vertex_id].parent = u16 selected
+        graph[vertex_id].parent = u16 next
         push order (u16 vertex_id)
+        break
+      }
+      if head == order.len then {
+        global_id = pending q t tree s
+        if global_id == 0 then {
+          if next < q.functions.len then continue
+          if t.error.len != 0 || cursor == s.definitions.len then break
+          let d = s.definitions[cursor]
+          if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
+            let _ = program q t tree s cursor
+          }
+          cursor = cursor + 1
+          continue
+        }
       }
     }
     if global_id != 0 then {
@@ -3967,9 +4007,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     depth = save stack depth bodies[bodies.len - 1]
   }
   constants q graph t tree b s sites calls pins bodies[0..bodies.len]
+  if t.error.len == 0 && executable.len != 0 then {
+    executable_order graph[0..graph.len] s tree.nodes executable sites[0..sites.len] bodies[0..bodies.len] t.reads[0..t.reads.len] order stack
+  }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
-  if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
+  if t.error.len == 0 && (pins.len != 0 || executable.len != 0) then select_pins q s b sites[0..sites.len]
   types.normalize t tree start
 }

@@ -92,7 +92,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   if t.error.len != 0 then return
   for d in s.definitions {
     let named = d.roles & compiler.resolve.PROGRAM != 0
-    if !named && (d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
+    if !named && (d.roles & compiler.resolve.BINARY == 0 || d.mark == 0 || tree.nodes[int d.node].kind != compiler.parse.Constant) then continue
     for c in if named then "P " else "B " { push out c }
     for c in tree.input.source[d.name..d.end] { push out c }
     if !named then {
@@ -105,6 +105,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   }
   var index = 0
   for f in q.functions {
+    if !with_code && executable.len != 0 && !f.live then continue
     let d = tree.definitions[int f.member]
     for c in tree.input.source[d.name..d.end] { push out c }
     for i in 0..f.arity {

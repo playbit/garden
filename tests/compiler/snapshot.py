@@ -1470,6 +1470,8 @@ def bad_bindings(peer):
                           b"global key bool = @first ()",
                           b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
 
+    compare_order(b"fn child = { true }", b"fn printflush = { }", b"fn printint x int = { true }",
+                  b'fn main = {\n  let _ = prog @child\n  print "hi"\n}')
     one = b"fn one -> int = {\n  yield ()\n  1\n}"
     two = b"fn two -> int = {\n  yield ()\n  2\n}"
     a = b"global a int = {\n  let _ = @b\n  @one ()\n}"
