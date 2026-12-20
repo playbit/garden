@@ -390,7 +390,13 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- a position after an assignment RHS or after both for bounds.
 -- An unbraced binding still owns its destination
 -- while nested operands choose their stacks.
+-- Each arm starts with the stacks live after the condition.
+-- The join holds the union until the enclosing statement ends.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
+  let statement_end = tree.nodes.len
+  let scope_end = statement_end + 1
+  let branch_start = statement_end + 2
+  let next_arm = statement_end + 3
   var scopes = buffer Scope
   var open = 0
   var active = u64 0
@@ -409,9 +415,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
-    if id >= tree.nodes.len then {
+    if id == branch_start then {
+      open = instance.save scopes open Scope { before = active }
+      continue
+    }
+    if id >= statement_end then {
       let scope = scopes[open - 1]
-      if id == tree.nodes.len then active = scope.before | scope.owned else {
+      if id == next_arm then {
+        scopes[open - 1].held = scope.held | active
+        active = scope.before
+      } else if id == statement_end then active = scope.before | scope.owned else {
         if !scope.wide then active = active ^ scope.owned | scope.held
         open = open - 1
       }
@@ -438,7 +451,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             scope.wide = loan.wide && loan.last_local >= loan.first_closed
           }
           open = instance.save scopes open scope
-          depth = instance.save stack depth (tree.nodes.len + 1)
+          depth = instance.save stack depth scope_end
         }
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
@@ -449,7 +462,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         var arg = n.b
         while arg != 0 {
           depth = instance.save stack depth (int arg)
-          if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth tree.nodes.len
+          if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
         }
@@ -477,7 +490,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           if initializing then return "unsupported buffer in initializer"
           if targets[id] == 0 then {
             open = instance.save scopes open Scope { before = active }
-            depth = instance.save stack depth (tree.nodes.len + 1)
+            depth = instance.save stack depth scope_end
           }
           targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
@@ -499,11 +512,23 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         depth = instance.save stack depth (int n.b)
       }
       parse.Arm => {
-        depth = instance.save stack depth (int n.next)
+        if n.next != 0 then {
+          depth = instance.save stack depth (int n.next)
+          depth = instance.save stack depth next_arm
+        }
         depth = instance.save stack depth (int n.b)
       }
-      parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
-        if n.kind == parse.If then depth = instance.save stack depth (int n.c)
+      parse.If | parse.Match => {
+        depth = instance.save stack depth scope_end
+        if n.kind != parse.Match && n.c != 0 then {
+          depth = instance.save stack depth (int n.c)
+          depth = instance.save stack depth next_arm
+        }
+        depth = instance.save stack depth (int n.b)
+        depth = instance.save stack depth branch_start
+        depth = instance.save stack depth (int n.a)
+      }
+      parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
         if n.kind == parse.For then depth = instance.save stack depth (0 - id)
         depth = instance.save stack depth (int n.a)
@@ -977,25 +1002,23 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Let => {
         if entry != 0 then return "unsupported runtime expression"
         let item = instance.outer t inferred[int n.b]
-        if phase == 0 || instance.stack_sequence item.kind then {
-          if instance.stack_sequence item.kind then {
-            let init = tree.nodes[int n.b]
-            if phase == 0 && item.kind == types.Array && init.kind == parse.Prefix then {
-              let kind = (instance.outer t inferred[int init.a]).kind
-              if tree.input.tokens[int init.token].kind != lex.Copy || kind != types.View && kind != types.Slice then return "expected sequence copy"
-              depth = instance.save stack depth Step { step.node, 1 }
-              depth = instance.save stack depth Step { init.a, 0 }
-              continue
-            }
-            if locals == limit then return "local capacity"
-            let why = place_sequence f s imports tree t n item (int targets[int step.node]) locals 0
-            if why.len != 0 then return why
-            locals = locals + 1
-            homes[locals] = byte targets[int step.node]
-            lastset[locals] = int writes[int n.b]
-            s.path.slots[locals] = take s
+        if instance.stack_sequence item.kind then {
+          let init = tree.nodes[int n.b]
+          if phase == 0 && item.kind == types.Array && init.kind == parse.Prefix then {
+            let kind = (instance.outer t inferred[int init.a]).kind
+            if tree.input.tokens[int init.token].kind != lex.Copy || kind != types.View && kind != types.Slice then return "expected sequence copy"
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { init.a, 0 }
             continue
           }
+          if locals == limit then return "local capacity"
+          let why = place_sequence f s imports tree t n item (int targets[int step.node]) locals 0
+          if why.len != 0 then return why
+          locals = locals + 1
+          homes[locals] = byte targets[int step.node]
+          lastset[locals] = int writes[int n.b]
+          s.path.slots[locals] = take s
+        } else if phase == 0 then {
           if tree.nodes[int n.a].next != 0 || (if inline_array item.kind then array_size t item == 0 else representation t inferred[int n.b] <= input.UNIT) then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
