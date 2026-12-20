@@ -96,6 +96,8 @@ def main():
                            "fn main = { var b = buffer int; push b 7; var a = copy b[0..1]; "
                            "test a; let z = clone a; a[0] = 1; assert z[0] == 7 }"),
         ("array_ref_dead", '{ var a = copy "x"; return; let _ = copy { ref a } }'),
+        ("array_ref_dead_call", "fn f x ref arr byte = { return; let _ = copy { x } }\n"
+                                'fn main = { var a = copy "x"; f a }'),
         ("array_ref_empty", 'fn clone x ref arr byte -> arr byte = copy x\n'
                             'fn main = { var a = copy ""; let b = clone a; assert b.len == 0 }'),
         ("array_ref", "fn set x ref arr int = { x[0] = 42 }\n"
@@ -431,6 +433,8 @@ def main():
         ("\n".join(chain), "cell stack capacity"),
         ('fn f -> arr byte = copy "x"\nfn main = { return; assert (f ()).len == 1 }',
          "expected sequence binding"),
+        ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
+         "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn f a buffer str, n int = { assert a.len == n }\n"
          "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),

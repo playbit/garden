@@ -371,6 +371,8 @@ type Scope = rec
 
 -- A sequence constructed for an argument lasts through
 -- the statement. Its stack belongs to no local binding.
+-- An unsupported copy keeps the unassigned marker until
+-- lowering reaches it. A dead suffix never needs storage.
 const TEMPORARY u32 = 0xffffffff
 
 -- Among uses of a sequence name, distinguish the address
@@ -629,7 +631,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Copy && array_ref t (instance.outer t inferred[int n.a]) then {
-          if !array_argument tree targets n.a && symbols.len > 1 then return "expected local array reference"
+          if !array_argument tree targets n.a then targets[id] = TEMPORARY
         }
         if op != lex.Try && !(op == lex.Ref && targets[id] != 0) && (op != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
           if symbols.len > 1 then return "unsupported application expression"
@@ -651,10 +653,11 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
 
 -- A call or an array reference supplies a header. A view
 -- supplies the data and length separately.
-fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, id u32, kind types.Kind -> u32, str = {
+fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
   if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then return id, ""
   if kind == types.Array && init.kind == parse.Prefix then {
+    if targets[int id] == TEMPORARY then return 0, "expected local array reference"
     let source = instance.outer t inferred[int init.a]
     if tree.input.tokens[int init.token].kind != lex.Copy || source.kind != types.View && source.kind != types.Slice && !array_ref t source then return 0, "expected sequence copy"
     return init.a, ""
@@ -747,6 +750,7 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
 
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, t ref types.Table, inferred slice u32, step Step, operand u32, op lex.Kind, ty int, target u32 -> str = {
   if op == lex.Ref && target != 0 then return ""
+  if op == lex.Copy && target == TEMPORARY then return "expected local array reference"
   if op == lex.Copy && target != 0 then {
     let item = instance.outer t inferred[int step.node]
     let source = take s
@@ -1265,7 +1269,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let item = instance.outer t inferred[int n.b]
         if instance.stack_sequence item.kind then {
           if phase == 0 then {
-            let operand, error = sequence_operand tree t inferred n.b item.kind
+            let operand, error = sequence_operand tree t inferred targets n.b item.kind
             if error.len != 0 then return error
             if operand != 0 then {
               depth = instance.save stack depth Step { step.node, 1 }
