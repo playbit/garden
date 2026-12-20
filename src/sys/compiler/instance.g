@@ -73,6 +73,25 @@ fn join_use t ref types.Table, ty u32, cursor int -> int = {
   cursor + 1
 }
 
+fn reverse_uses sites view Use = {
+  for i in 0..sites.len / 2 {
+    let j = sites.len - 1 - i
+    let temp = sites[i]
+    sites[i] = sites[j]
+    sites[j] = temp
+  }
+}
+
+-- The checker needs the destination's type before checking the
+-- value, and the base before its index. Placement follows evaluation
+-- order. Rotate the two adjacent ranges without changing either one.
+fn value_first t ref types.Table, first u32, split u32 = {
+  if first >= split || int split == t.uses.len then return
+  reverse_uses t.uses[int first..int split]
+  reverse_uses t.uses[int split..t.uses.len]
+  reverse_uses t.uses[int first..t.uses.len]
+}
+
 fn finish_uses t ref types.Table, first int -> u32 = {
   if first == t.uses.len then return 0
   t.uses[t.uses.len - 1].last = true
@@ -605,6 +624,8 @@ type ArmOrder = enum#byte InOrder#0 | TypedFirst#1 | LiteralsLast#2
 
 type Frame = rec
   node u32,
+  use_start u32,
+  use_split u32,
   access Access,
   read bool,
   broke bool,
@@ -2652,6 +2673,22 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   constructed q t tree frame calls
 }
 
+fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, completed u32, expected u32, value u32, access Access = {
+  var actual = access
+  lend t expected value actual
+  if decl.kind == parse.Constant && (outer t expected).kind == types.Slice && fits t expected value true then {
+    types.reject t 10 "a string constant needs a string literal"
+    return
+  }
+  if decl.kind == parse.Function then { let _ = join_use t expected t.uses.len }
+  if t.items[int value].kind == types.Never then return
+  if t.items[int expected].kind == types.Unit then {
+    if tree.nodes[int completed].kind != parse.Block then discard t tree value
+  } else if !fits t expected value true then {
+    if decl.kind == parse.Constant then types.reject t 8 "incompatible constant initializer" else types.reject t 8 "wrong function result"
+  }
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
@@ -2702,7 +2739,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       place = Temporary
       completed = id
       let n = types.operand tree id
-      var frame = Frame { node = id, read = reading, narrowed = narrowed }
+      var frame = Frame { node = id, read = reading, narrowed = narrowed, use_start = u32 t.uses.len }
       reading = false
       id = 0
       match n.kind {
@@ -3037,18 +3074,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
-      let expected = body_result
-      lend t expected value access
-      if decl.kind == parse.Constant && (outer t expected).kind == types.Slice && fits t expected value true then {
-        types.reject t 10 "a string constant needs a string literal"
-        return
-      }
-      if t.items[int value].kind == types.Never then return
-      if t.items[int expected].kind == types.Unit then {
-        if tree.nodes[int completed].kind != parse.Block then discard t tree value
-      } else if !fits t expected value true then {
-        if decl.kind == parse.Constant then types.reject t 8 "incompatible constant initializer" else types.reject t 8 "wrong function result"
-      }
+      check_result t tree decl completed body_result value access
       return
     }
     depth = depth - 1
@@ -3061,6 +3087,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     match if start then parse.Call else n.kind {
       parse.Index => {
         if frame.param == 0 then {
+          frame.use_split = u32 t.uses.len
           id = index_base t tree frame n value access place
           if id != 0 then {
             depth = save stack depth frame
@@ -3072,6 +3099,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             lend t integer value access
             if !fits t integer value true then types.reject t 8 "index must be an int"
           }
+          value_first t frame.use_start frame.use_split
           value = frame.param
           let _ = join_use t value t.uses.len
           access = frame.access
@@ -3324,11 +3352,13 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if access.deprecated then types.reject t 37 "deprecated field"
           if access.made then types.fail t "field only set at construction"
           if !access.writable then types.reject t 14 "element is read-only"
+          frame.use_split = u32 t.uses.len
           frame.param = value
           depth = save stack depth frame
           id = n.b
           context = value
         } else {
+          value_first t frame.use_start frame.use_split
           assign t locals frame.mark frame.param value access
           access = Access { }
           value = types.intern t types.Unit 0 0
@@ -4252,5 +4282,5 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   scrub q t tree graph[0..graph.len] functions[0..functions.len]
   if pins.len != 0 then select_pins s b
-  shape.finish t
+  shape.finish t tree fields values
 }

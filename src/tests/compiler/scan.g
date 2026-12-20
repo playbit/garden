@@ -136,6 +136,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.fold sys.compiler.reach
+  use sys.compiler.shape
   var s = compiler.snapshot.create ()
   let runtime = op == 0xfffffff9
   let data = input[32..(if runtime then input.len - 34 else input.len)]
@@ -167,10 +168,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var sites = buffer bind.Call
   var uses = buffer compiler.instance.Use
   var reads = buffer u32
+  var checks = buffer shape.Check
   var pending = buffer u32
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
-  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, uses = ref uses, pending = ref pending }
+  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, uses = ref uses, pending = ref pending, schema_checks = ref checks }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
@@ -204,7 +206,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   }
   var boot = arr 32 byte
   var manifest = reach.Manifest { }
-  var roots = buffer compiler.shape.Root
+  var roots = buffer shape.Root
   var declared = buffer byte
   let calls = op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa
   if op != 0xffffffff then {
@@ -231,7 +233,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         if types.error.len == 0 then signatures declared types tree
       }
     }
-    if types.error.len == 0 && !calls then compiler.shape.collect types tree roots
+    if types.error.len == 0 && !calls then shape.collect types tree roots
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {

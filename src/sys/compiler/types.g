@@ -42,7 +42,7 @@ type Table = rec
   letters arr 26 u32,
   pending ref buffer u32,
   checked int,
-  invalid_schema u16,
+  schema_checks ref buffer shape.Check,
   items buffer Type
 
 fn fail t ref Table, message str = {

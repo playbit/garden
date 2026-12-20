@@ -1613,6 +1613,12 @@ def bad_bindings(peer):
                           b"fn main = { let _ = @doc.bad }")
         compare_order(kind + b"doc arr 2 opt link arr arr int", b"fn main = { let _ = @doc[0] }")
 
+    compare_order(b"fn give -> opt link arr arr int = None", b"fn main = { let _ = @give () }")
+    bad = b"persist bad opt link obj str"
+    compare_order(linked, bad, b"fn main = { @doc = if @bad then None else None }")
+    compare_order(linked, bad, b"global xs arr 2 int",
+                  b"fn main = { let _ = (if @doc then @xs else @xs)[if @bad then 0 else 1] }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):
@@ -2148,6 +2154,17 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, target, doc, record, hidden)
         for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0, "E004 probe.doc:0 ")
+
+    leaf = b"\x01type Leaf = rec n int\n"
+    elem = group(member(b"probe.Leaf", leaf))
+    for count, valid in ((536870911, True), (536870912, False)):
+        hidden = f"\x01type Doc = rec bad opt link arr {count} @probe.Leaf\n".encode()
+        record = group(member(name, hidden, (b"probe.Leaf", digest(elem))))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, hidden, elem, leaf)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if valid else "E004 probe.doc:0 ")
 
     # Empty tagged variants skip the schema reader's field frame.
     for form, depth, ok in ((b"enum V", 62, True), (b"enum V", 63, False), (b"enum#u32 V#0", 63, True)):
