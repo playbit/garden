@@ -47,6 +47,10 @@ def main():
         ("bounds", "{ " + bounds + " }"),
         ("disjoint", "{ { " + earlier + loops + " }; { " + later + " } }"),
         ("bare", "{ if true then let _ = 1 else return; let x = 2; assert x == 2 }"),
+        ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
+        ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
+        ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("zero", "{ let x = 0; let _ = 1 / x }"),
         ("fault", "{ assert true; assert false }"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -99,16 +103,18 @@ def main():
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             for target, _, page in profiles:
                 push(page)
+                faults = {"fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
+                          "zero": b"division by zero"}
                 for name in cases:
-                    if name == "fault":
-                        continue
+                    start = console.stat().st_size
                     result = garden("start", "-w", "60", push(images[name, target]), name)
-                    assert "exited with 0" in result, result
-                start = console.stat().st_size
-                result = garden("start", "-w", "60", push(images["fault", target]), "fault")
-                assert "faulted" in result, result
-                runtime.wait(lambda: b"main:2 assert failed" in console.read_bytes()[start:], "assertion site")
-                print(len(cases) - 1, "normal exits and assertion site passed")
+                    if name in faults:
+                        assert "faulted" in result, result
+                        site = b"main:2 " + faults[name]
+                        runtime.wait(lambda: site in console.read_bytes()[start:], name)
+                    else:
+                        assert "exited with 0" in result, result
+                print(len(cases) - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
 

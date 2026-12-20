@@ -579,17 +579,21 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
   let neg = op.op == input.NEG
   let a = if neg then emit f s { op = CONST, ty = op.ty } else take s
   let k = if neg then SUB else if op.op == input.ADD then ADD else if op.op >= input.BITAND then BITAND + op.op - input.BITAND else SUB + op.op - input.SUB
+  checked_integer f s k op.ty a b
+}
+
+fn checked_integer f ref Func, s ref Builder, k int, ty int, a int, b int = {
   if k == DIV || k == REM then {
-    let zero = emit f s { op = CONST, ty = op.ty }
+    let zero = emit f s { op = CONST, ty = ty }
     let ok = emit f s { op = NE, ty = BOOL, a = b, b = zero }
     guard f s ok true 2
   } else if k == SHL || k == SHR then {
-    let width = emit f s { op = CONST, ty = op.ty, imm = input.width op.ty }
+    let width = emit f s { op = CONST, ty = ty, imm = input.width ty }
     let ok = emit f s { op = LT, ty = BOOL, a = b, b = width }
     guard f s ok true 5
   }
-  let v = emit f s { op = k, ty = op.ty, a = a, b = b }
-  if k == ADD || k == SUB || k == MUL || (k == DIV || k == REM) && input.signed op.ty then overflow f s v 1
+  let v = emit f s { op = k, ty = ty, a = a, b = b }
+  if k == ADD || k == SUB || k == MUL || (k == DIV || k == REM) && input.signed ty then overflow f s v 1
   put s v
 }
 
