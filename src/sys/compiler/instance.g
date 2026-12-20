@@ -699,6 +699,7 @@ type Frame = rec
   serialize bool,
   send bool,
   raw_send bool,
+  payload_part u32,
   bytes_last bool,
   callbacks bool,
   local_call bool,
@@ -2843,6 +2844,9 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 -- with direct links is pinned on entry. Both still reject
 -- an argument that was already pinned before the call.
 -- A generic parameter has no layout at the declaration.
+-- A synchronous call can pin this parameter in place.
+-- The first such part copied to a cell fails at transfer,
+-- after evaluating every argument.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2874,11 +2878,15 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
     }
     let site = tree.nodes[int frame.node]
-    if (frame.send || frame.serialize) && item.b == 0 || site.kind == parse.Prefix && site.flags == 2 then {
+    if (frame.send || frame.serialize) && item.b == 0 then {
       copy_use t value 0 access
     } else if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
-      let part = access.part && !reference t item.a && contains t tree value AnyLinks && (t.items[int item.a].variable || !contains t tree item.a DirectLinks)
-      if part || pinned t tree value access.origin then copy_use t value item.a access
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks
+      if pinned t tree value access.origin || part && (t.items[int item.a].variable || !contains t tree item.a DirectLinks) then {
+        copy_use t value item.a access
+      } else if part && site.kind == parse.Prefix && site.flags == 2 && frame.payload_part == 0 then {
+        frame.payload_part = value
+      }
     }
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
@@ -3135,6 +3143,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
       if t.recording_body then {
+        if frame.payload_part != 0 then copy_use t frame.payload_part 0 { part = true }
         var param = t.items[int sig].a
         while param != 0 {
           let item = t.items[int param]
