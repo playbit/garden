@@ -1796,12 +1796,33 @@ def bad_bindings(peer):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
         compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
     compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    compare_order(b'fn main x cap Memory = {\n  var y = x\n  let _ = copy ref y\n}')
+    compare_order(b'fn main x arr cap Memory = {\n  var y = x\n  let _ = encode (copy ref y)\n}')
+    compare_order(b'fn main x opt link int = {\n  var y = x\n  let _ = encode (copy ref y)\n}')
+    compare_order(b"fn take x ref arr opt link int = { let _ = encode (copy x) }",
+                  b'fn main z arr opt link int = {\n  var y = z\n  @take y\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var r = ref y\n  let _ = encode (copy r)\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let _ = encode (copy (if true then ref y else ref z))\n}')
+    compare_order(b"fn invoke r ref arr opt link int, cb (fn ref arr opt link int) = cb r",
+                  b'fn main x arr opt link int = {\n  var y = x\n  @invoke y { let _ = encode (copy it) }\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var r = Some (Some (ref y))\n  let _ = encode (copy try try r)\n}')
     layers = b"arr 1 " * 32
     compare_order(b"type Inner = rec y " + layers + b"opt link int",
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main = {\n  var v = Some ({ @Node { next = None }, 1 })\n"
+                  b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
+                  b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  let r, _, _ = { ref y, Some (ref y), Some ({ 1, "a" }) }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
+    compare_order(b"type List = rec item view opt link int",
+                  b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, @List { item = z } }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
+    for other in (b"z[0]", b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
+        compare_order(b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, "
+                      + other + b" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
     box = b"type Box T = rec item T"
+    compare_order(box, b'fn main x arr opt link int = {\n  var y = x\n  let q = @Box { item = ref y }\n  let r, _ = { ref y, q }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
     compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let c = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let b = c\n  let x, _ = try b.item\n  let _ = encode x\n}')
     compare_order(node, box, b'fn main xs arr @Node = {\n  let b = @Box { item = Some ({ xs, 1 }) }\n  let x, _ = try b.item\n  let _ = encode x\n}')
     compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let b = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let x, _ = { try b.item }\n  let _ = encode x\n}')
@@ -4254,6 +4275,58 @@ fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
                 ("nested_sibling", """type Node = rec next opt link int
 fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
+                ("copy_fresh_reference", """type Node = rec next opt link int
+type Box = rec item opt ref Node
+fn main = {
+  var n = Node { next = None }
+  var box = Box { Some (ref n) }
+  let held = Some ({ copy (ref box.item), Node { next = None } })
+  let _, x = select { default => try held }
+  let _ = encode x
+}"""),
+                ("copy_reference_root", """fn main xs arr opt link int = {
+  var y = xs
+  var h = Some (ref y)
+  let p = if true then ref y else try (copy ref h)
+  let _ = encode (copy p)
+}"""),
+                ("copy_diverge", 'fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else panic "a")) }'),
+                ("copy_none_block", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else { None }; if let p = r then { let _ = encode (copy p) } }"),
+                ("copy_match", "fn main x arr opt link int = { var y = x; let r = if true then ref y else (match 0 { 0 => ref y; _ => ref y }); let _ = encode (copy r) }"),
+                ("copy_select", "fn main x arr opt link int = { var y = x; let r = if true then ref y else (select { default => ref y }); let _ = encode (copy r) }"),
+                ("copy_none", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else None; if let p = r then { let _ = encode (copy p) } }"),
+                ("copy_alias", "fn main x arr opt link int = { var y = x; let r = ref y; var s = r; let _ = encode (copy (if true then r else s)) }"),
+                ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
+                ("projected_root", """type Box = rec data arr 2 byte, xs arr opt link int
+fn main x arr opt link int = {
+  var y = Box { arr 2 byte, x }
+  let r, _ = { ref y, (if true then "a" else y.data) }
+  let _ = encode (copy (if true then ref y else r))
+  let s, _ = { ref y, (copy ref y.data)[0..1] }
+  let _ = encode (copy (if true then ref y else s))
+}"""),
+                ("indexed_root", """fn main x arr opt link int = {
+  var y = x
+  let r, _ = { ref y, y[0] }
+  let _ = encode (copy (if true then ref y else r))
+}"""),
+                ("tuple_same_root", """const WORD str = "a"
+type List = rec item view opt link int
+fn main x arr opt link int = {
+  var y = x
+  let r, _ = { ref y, 1 }
+  let p = if true then ref y else r
+  let _ = encode (copy p)
+  let _, s = { WORD, ref y }
+  let q = if true then ref y else s
+  let _ = encode (copy q)
+  let u, _ = { ref y, List { item = (if true then y else y[0..1]) } }
+  let v, _ = { ref y, List { item = y[0..y.len] } }
+  let _ = encode (copy (if true then ref y else v))
+  let _ = encode (copy (if true then ref y else u))
+}"""),
+                ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
+                ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
                 ("fresh_reference_field", """type Node = rec next opt link int
 type Box = rec item opt opt ref Node
 type Wrap = rec box Box

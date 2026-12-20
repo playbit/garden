@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8
 
 type Use = rec
   statement u32,
@@ -575,6 +575,8 @@ type Access = rec
   origin Origin,
   part bool,
   unwrapped_place bool,
+  root u16,
+  storage u16,
   pins u32
 
 -- Projecting a field or element does not copy it. Borrowing
@@ -709,6 +711,8 @@ type Frame = rec
   blank bool,
   deadline bool,
   pattern_origin Origin,
+  pattern_root u16,
+  static_data bool,
   subject u32,
   heads int,
   arg u32,
@@ -1026,6 +1030,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
       if lex.same (types.spelling tree n) name then {
         access.place = true
         access.origin = owner t tree base access.origin
+        access.storage = borrow_root t base (copy access) | PARTIAL
         if n.flags & 2 != 0 then access.deprecated = true
         if n.b != 0 then access.made = true
         var other = body.a
@@ -1035,6 +1040,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           other = f.next
         }
         let field = read_type t (field_type t tree n x.b)
+        access.root = part_root t tree field (copy access)
         access.part = copied_part t tree field
         return field, position
       }
@@ -1744,11 +1750,23 @@ fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t 
 
 type Binding = enum#byte Let#0 | Var#1 | BlockParam#2
 
--- bound vertex, or the declared type for a block parameter
+-- A reference can be retargeted within the same local. Its
+-- root still matters when joining two references, even when it
+-- no longer reaches the whole value. Slots use 1..resolve.LOCALS.
+const PARTIAL u16 = 0x8000
+
+-- Zero means storage we cannot identify. None and divergent
+-- arms contribute no storage and cannot widen another root.
+const ABSENT u16 = 0xffff
+
+const STATIC u16 = 0xfffe
+
+-- Target is the bound vertex for a function, a declared type
+-- for a block parameter, or a root slot for a reference.
 type Local = rec
   ty u32,
   token u32,
-  block u16,
+  target u16,
   binding Binding,
   origin Origin,
   unused u32
@@ -1829,6 +1847,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
       if pinned_result || access.part && contains t tree item AnyLinks then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
     }
+    if reference t item then locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
     if t.error.len != 0 then return count
     count = count + 1
     name = tree.nodes[int name].next
@@ -1837,7 +1856,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7
 
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
@@ -1854,6 +1873,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
     types.Object => return part == Objects
+    types.Ref | types.View => return part == Roots
     types.Link => return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
@@ -1889,7 +1909,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       }
       types.Object => { if part == Objects then return true }
       types.Link => { if links then return true }
-      types.Ref | types.View => { if indirect then return true }
+      types.Ref | types.View => { if indirect || part == Roots then return true }
       types.Array | types.Buffer | types.Packed => { if sized_part then return true }
       types.Slice => { if sized_part && depth != 0 then return true }
       _ => { }
@@ -1898,7 +1918,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
-      types.Tuple => if !sized_part then types.signature t work lex.MAX x.a
+      types.Tuple => if !sized_part && part != Roots then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
@@ -1953,11 +1973,12 @@ fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Or
 -- Some preserves the payload's storage. A block or choice copies
 -- a fixed-size part to a temporary, except for results kept by address.
 fn temporary_value access Access -> Access = {
-  Access { origin = access.origin, part = access.part, pins = access.pins }
+  Access { origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins }
 }
 
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
+  if result.storage != 0 && !contains t tree value VariableSize then result.storage = 0
   if !access.part || !t.recording_body then return result
   if reference t value then result.part = false else if (outer t value).kind != types.Tuple && !contains t tree value VariableSize && !contains t tree value Mapping then {
     result.origin = Component
@@ -2277,15 +2298,53 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
   if compare then types.intern t types.Bool 0 0 else result
 }
 
+-- Fresh results carry their joined roots through options and
+-- constructions. A stored record with borrowed fields is itself
+-- a possible root. A stored tuple header owns its parts instead.
+fn result_root t ref types.Table, tree ref types.Source, value u32, access Access -> u16 = {
+  if access.root != 0 then return access.root
+  if reference t value || contains t tree value Roots then return 0
+  var x = outer t value
+  while x.kind == types.Optional { x = outer t x.a }
+  if x.kind == types.Tuple && !access.place && !access.unwrapped_place then 0 else ABSENT
+}
+
+-- A choice and a tuple keep the one common root, if any.
+-- An additional result cannot promise a whole borrow.
+fn join_root prior u16, root u16 -> u16 = {
+  if prior == ABSENT then return root | PARTIAL
+  if root != ABSENT && prior | PARTIAL != root | PARTIAL then return 0
+  prior
+}
+
 -- A divergent arm supplies no value. A literal can take the
 -- nominal type of a producing arm with the same representation.
 -- The first arm needs storage even if a later arm determines
 -- its type. Select moves later operands before all the bodies.
+-- An if starts with its then value. Match and select accumulate
+-- possible roots without promising a whole referent.
+-- Whichever arm supplies the view type, convert the array
+-- arm to a borrow before joining their possible roots.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
   if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
   frame.access.part = frame.access.part || access.part
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
+  var root = if t.items[int value].kind == types.Never then ABSENT else access.root
+  if prior == 0 then frame.access.root = ABSENT else if t.items[int prior].kind != types.Never && t.items[int value].kind != types.Never then {
+    if reference t prior && !reference t value then root = access.storage | PARTIAL
+    if !reference t prior && reference t value then frame.access.root = frame.access.storage | PARTIAL
+    if (outer t prior).kind == types.Slice || (outer t value).kind == types.Slice then {
+      if frame.access.root == STATIC then frame.access.root = root
+      if root == STATIC then root = frame.access.root
+    }
+  }
+  frame.access.root = join_root frame.access.root root
+  if prior == 0 || t.items[int prior].kind == types.Never then {
+    frame.access.storage = access.storage
+  } else if t.items[int value].kind != types.Never then {
+    frame.access.storage = join_root frame.access.storage access.storage
+  }
   if prior == 0 then frame.first_arm = u32 t.uses.len - frame.use_start
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.fields = value
@@ -2469,6 +2528,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
         let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
+        if reference t subject.a then locals[count].target = frame.pattern_root | PARTIAL
         end = count + 1
       }
     } else if subject.kind == types.Named && !frame.blank then {
@@ -2544,7 +2604,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
       }
       blocks = blocks + 1
       if (outer t t.items[int written].a).kind == types.Function then {
-        locals[count].block = fnc.blocks[bound]
+        locals[count].target = fnc.blocks[bound]
         bound = bound + 1
       }
     }
@@ -2683,6 +2743,8 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return 0
   }
   frame.access = access
+  frame.access.storage = borrow_root t value access | PARTIAL
+  if range then frame.access.root = frame.access.storage
   frame.access.place = !range
   frame.access.origin = owner t tree value access.origin
   frame.access.part = false
@@ -2702,11 +2764,43 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return n.b
   } else {
     frame.param = read_type t base.a
+    frame.access.root = part_root t tree frame.param frame.access
     frame.access.part = copied_part t tree frame.param
     return n.b
   }
 }
 
+-- A link or reference in stored data may reach any part of its
+-- owner. A fresh construction still carries the original borrow.
+fn part_root t ref types.Table, tree ref types.Source, ty u32, access Access -> u16 = {
+  if !reference t ty && !contains t tree ty Roots then return 0
+  if access.storage == PARTIAL then access.root | PARTIAL else access.storage
+}
+
+-- A place and a reference stored in it need not have the same
+-- root. A range or implicit view borrows the former for an array.
+fn borrow_root t ref types.Table, value u32, access Access -> u16 = {
+  if reference t value then access.root else access.storage
+}
+
+-- A slice field copies its elements. A view keeps a borrow of
+-- the original array even if there is no explicit ref expression.
+fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
+  var actual = access
+  actual.place = false
+  if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value actual then {
+    types.fail t "incompatible field"
+    return
+  }
+  let target = subst t frame.call frame.param
+  if (outer t target).kind == types.Slice then return
+  var root = result_root t tree value access
+  if reference t target && !reference t value then { root = access.storage }
+  frame.access.root = join_root frame.access.root root
+}
+
+-- Copying a stored address preserves its existing pin. It does
+-- not copy the referent. A pinned whole pins each result on use.
 fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, access Access -> u32, Access = {
   let operand = outer t value
   let temporary = Access { }
@@ -2721,18 +2815,30 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     if !access.writable then types.reject t 14 "element is read-only"
     if access.deprecated then types.reject t 37 "deprecated field"
     if access.made then types.fail t "field only set at construction"
+    let target = borrow_root t value access
     let holds = t.recording_body && pinned t tree value access.origin
-    return types.intern t types.Ref value 0, Access { origin = (if holds then Component else Whole) }
+    return types.intern t types.Ref value 0, Access { root = target, origin = (if holds then Component else Whole) }
   }
   if op == lex.Try then {
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
-    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
+    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, storage = access.storage, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
-  if operand.kind == types.Ref then return operand.a, temporary
-  if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, temporary
+  if operand.kind == types.Ref then {
+    let whole = access.root != 0 && access.root & PARTIAL == 0
+    let links = if whole then DirectLinks else AnyLinks
+    var result = Access { }
+    if reference t operand.a || contains t tree operand.a Roots then result.root = access.root | PARTIAL
+    if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL
+    if t.recording_body && (pinned t tree value access.origin || contains t tree operand.a links) then {
+      result.origin = Component
+      result.pins = 0xffffffff
+    }
+    return operand.a, result
+  }
+  if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { origin = Component }
   types.reject t 8 "copy needs a reference, view or slice"
   return 0, temporary
 }
@@ -2748,16 +2854,16 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     types.reject t 8 "expected a function parameter"
     return
   }
-  if ty != scope[index].ty || scope[index].binding != BlockParam && scope[index].block == 0 then {
+  if ty != scope[index].ty || scope[index].binding != BlockParam && scope[index].target == 0 then {
     types.reject t 15 "a function-typed value has no block to call"
     return
   }
   scope[index].unused = 0
   frame.local_call = true
   if scope[index].binding == BlockParam then {
-    frame.fields = unnamed t (u32 scope[index].block)
+    frame.fields = unnamed t (u32 scope[index].target)
     frame.subject = t.items[int frame.fields].a
-  } else frame.call.vertex = u32 scope[index].block
+  } else frame.call.vertex = u32 scope[index].target
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -3085,7 +3191,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
-    scope[end].block = u16 t.items[int declared].a
+    scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
     scope[end].origin = BoundValue
     end = end + 1
@@ -3147,6 +3253,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if slot == 0 then {
     let word = types.spelling tree n
     if lex.same word "None" then {
+      access.root = ABSENT
       if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
       return context
     }
@@ -3179,6 +3286,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
+    access.root = STATIC
     return string_type t tree data
   }
   construct t tree frame n context
@@ -3221,11 +3329,16 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
 -- Keep one pin per result until the matching let. A nested
 -- tuple can pin its containing result, never a sibling at the
 -- same position. The whole tuple carries any of its pins.
+-- A string literal beside a read-only result adds no alternative
+-- root. Decide only once every member of the tuple is known.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
   lend t t.items[int frame.param].a value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
+    if index == 0 then frame.access.root = ABSENT
+    let root = result_root t tree value (copy access)
+    if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value (copied (copy access)) then {
       frame.access.origin = Component
       frame.access.pins = frame.access.pins | u32 1 << u32 index
@@ -3252,6 +3365,16 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return end, 0
   }
   let items = values[frame.mark..end]
+  if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC else if frame.static_data then {
+    for ty in items {
+      let x = outer t ty
+      let part = if x.kind == types.Ref then x.a else ty
+      if (outer t part).kind != types.Slice && (reference t part || contains t tree part Roots) then {
+        frame.access.root = join_root frame.access.root STATIC
+        break
+      }
+    }
+  }
   for ty in items {
     if t.items[int ty].kind == types.Unit || t.items[int ty].kind == types.Never then types.reject t 8 "tuple element has no value"
   }
@@ -3335,6 +3458,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[at_slot].unused = 0
             access.place = true
             access.origin = locals[at_slot].origin
+            if locals[at_slot].binding == Var && access.origin != Component then access.storage = u16 (at_slot + 1)
+            if locals[at_slot].binding != BlockParam then access.root = locals[at_slot].target
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
             if t.recording_body then {
@@ -3389,6 +3514,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.String => {
+          access.root = STATIC
           let elem = types.intern t types.Byte 0 0
           value = types.intern t types.Slice elem 0
         }
@@ -3491,6 +3617,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Construct => {
           construct t tree frame n context
+          frame.access.root = ABSENT
           depth = save stack depth frame
           value = 0
         }
@@ -3666,7 +3793,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Try then place_output t tree stack[0..depth] frame value global_init body_result
         let result, place_access = prefix t tree op value access
-        if op == lex.Copy then { let _ = reserve_value t result (int frame.use_start) }
+        if op == lex.Copy && t.recording_body && result != 0 then {
+          let _ = reserve_value t result (int frame.use_start)
+          push t.uses Use { t.statement, u16 result, ExplicitCopy, false }
+        }
         value = result
         access = place_access
       }
@@ -3717,6 +3847,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             let _ = reserve_value t value t.uses.len
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             locals[count].origin = bound_origin access
+            if reference t condition.a then locals[count].target = access.root
             count = count + 1
           } else {
             narrowed = narrow t tree n value place access count facts narrowed
@@ -3752,6 +3883,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             id = frame.arg
             frame.arg = 0
             join_arm t frame value all_literal access
+            if t.items[int value].kind != types.Never then frame.access.root = access.root
             context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
@@ -3799,6 +3931,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          frame.pattern_root = access.root
           frame.subject = match_subject t tree n.a value frame.use_start
           frame.pattern_origin = if (outer t frame.subject).kind == types.Named then owner t tree value access.origin else bound_origin access
           if t.error.len != 0 then return
@@ -3969,11 +4102,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Construct => {
         if value != 0 then {
-          access.place = false
-          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
-            types.fail t "incompatible field"
-            return
-          }
+          accept_field t tree frame value access
+          if t.error.len != 0 then return
           if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }
@@ -3985,7 +4115,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           context = if t.items[int frame.expected].variable then u32 0 else frame.expected
           depth = save stack depth frame
         } else {
-          access = Access { }
+          access = Access { root = frame.access.root }
           value = constructed q t tree frame calls
           if t.recording_body && t.error.len == 0 then {
             let first = range_count - frame.mark
