@@ -10,6 +10,9 @@ fn pass n i32 -> i8, i32, byte = {
 fn main = {
   let a, b = pack 9 (-300) 255
   let x, y, z = pass 70000
+  let packed = Some ({ a, b })
+  let left, right = try packed
+  assert left.x == 9 && left.y == -300 && right == 255
   print b " " a.y " " a.x "\n"
   print x " " y " " z "\n"
   exit 0

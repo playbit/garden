@@ -764,8 +764,10 @@ static bool tuple_layout(
     struct checker*     ck = w->ck;
     const struct type*  ty = &ck->types[t];
     const struct tinfo* info = tinfo_get(w->st, t, 0);
-    bool                opt = ty->kind == TY_OPT && info->tuple_parts;
-    if (ty->kind != TY_TUPLE && !opt) {
+    uint32_t            payload = t;
+    while (ck->types[payload].kind == TY_OPT)
+        payload = ck->types[payload].a;
+    if (ck->types[payload].kind != TY_TUPLE) {
         if (info->shape == SH_FIXED) {
             *size = info->size;
             *alignment = info->align;
@@ -780,6 +782,7 @@ static bool tuple_layout(
     }
     *size = 0;
     *alignment = 1;
+    bool     opt = ty->kind == TY_OPT;
     uint32_t index = 0;
     uint32_t l = ty->a;
     while (opt ? index < 2 : l != 0) {
@@ -829,12 +832,17 @@ static bool layout(struct writer* w) {
             case TY_REF:    id = 8; break;
             default:        return false;
         }
-        if (ty->kind == TY_TUPLE || info->tuple_parts) {
+        /* Even a tuple with no data stacks needs its real byte layout
+         * under every option tag. tuple_parts counts only the stacks. */
+        uint32_t payload = t;
+        while (ck->types[payload].kind == TY_OPT)
+            payload = ck->types[payload].a;
+        if (ck->types[payload].kind == TY_TUPLE) {
             uint64_t size;
             uint32_t align;
             if (info->tuple_parts)
                 id = ty->kind == TY_OPT ? 12 : 11;
-            else
+            else if (ty->kind == TY_TUPLE)
                 for (uint32_t l = ty->a; l; l = ck->types[l].b)
                     if (ck->types[ck->types[l].a].kind == TY_SLICE)
                         id = 10;
