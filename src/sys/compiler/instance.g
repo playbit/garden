@@ -2535,7 +2535,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    if access.loan != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
+    let source = if reference t value then stored_loan t value access else access.loan
+    if source != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = source }
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
     frame.access.temporary = frame.access.temporary || access.temporary

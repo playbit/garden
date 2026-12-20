@@ -3350,6 +3350,10 @@ def bad_bindings(peer):
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
     compare_order(b"fn id s view int -> view int = s",
+                  b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
+                  b"  v = if true then b[0..1] else p\n  v\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    compare_order(b"fn id s view int -> view int = s",
                   b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  @id (if true then a[0..2] else p)\n}",
                   b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
     compare_order(b"fn id s view int -> view int = s",
@@ -5479,6 +5483,9 @@ fn main = { var a = arr 2 int; let _ = take a }"""),
 fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
 fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
 fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_literal_cursor", """fn id s str -> str = s
+fn relay p str -> str = { var a = arr 2 byte; var v = id a; v = if true then id "xyz" else id a; let _ = v.len; p }
+fn main = { let _ = relay "ok" }"""),
                 ("borrow_cursor", """fn id s view int -> view int = s
 fn relay p view int -> view int = { var a = arr 2 int; var v = id a; v = a[0..1]; v = id a; let _ = v.len; p }
 fn main = { var a = arr 2 int; let _ = relay a }"""),
