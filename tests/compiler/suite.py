@@ -460,7 +460,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         starts = (2, 5, 6, 7, 8) if control else (17, 10, 11, 22, 23)
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
-    if expected[0] == "lend: ok":
+    lend = expected[0] == "lend: ok"
+    if lend:
         starts = (2, 4, 8, 9, 11, 14) if control else (15, 17, 21, 22, 24, 27)
         child_ends = ("0", "0", "0", "0", "0", "fault")
         expected = ["duplicate:4 clone failed", *expected]
@@ -509,7 +510,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         # and log its exit afterwards. Check the same ID and status
         # in either order. Keep the parent's output boundary intact.
         late = (line for line in rest.splitlines(keepends=True)
-                if re.match(r"bedrock: cell [1-9]\d*: exit ", line))
+                if re.match(r"bedrock: cell [1-9]\d*: exit ", line)
+                or (lend and re.fullmatch(r"bedrock: cell [1-9]\d*: stopped\n", line)))
         for line in chain(text.splitlines(keepends=True), late):
             child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*(?:#(\d+)|\.([a-z_0-9]+)), \d+ bytes at "
                                  r"0x[0-9a-f]+, \d+ shared, spawned by cell (\d+)\n", line)
@@ -530,7 +532,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             elif end:
                 assert end[1] in live, line
                 i = live.pop(end[1])
-                if expected[0] == "duplicate:4 clone failed" and i in (0, 1, 3, 4):
+                if lend and i in (0, 1, 3, 4):
                     # paint, ordered and forward return their loans before exit.
                     # release_reader_sender only drops its writer. The parent can
                     # finish its pixel or FIFO checks and release these children first.
