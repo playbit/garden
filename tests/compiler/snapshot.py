@@ -1605,6 +1605,9 @@ def bad_bindings(peer):
     compare_order(b"fn main x packed cap Unknown = { }")
     compare_order(b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag",
                   b"fn helper x arr 1 packed @Bit = { }", b"fn main y arr 1 @Flag = @helper y")
+    compare_order(b"type Px = int", b"type Flag T = enum#byte Off#0 | On#1",
+                  b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
+                  b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
     tags = (b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag", b"type Bits = packed @Bit")
     for op in (b"<", b"<=", b"-"):
         compare_order(*tags, b"fn main x @Bits = { let _ = x " + op + b" x }")

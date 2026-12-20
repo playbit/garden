@@ -360,10 +360,12 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
   }
 }
 
+-- Follow outer names only. A packed tag can lead to another
+-- name, but its enum arguments retain their nominal types.
 fn unnamed t ref types.Table, ty u32 -> u32 = {
-  let x = t.items[int ty]
-  if x.kind != types.Alias then return ty
-  if t.items[int x.first].kind == types.Alias then x.plain else x.first
+  var id = ty
+  while t.items[int id].kind == types.Alias && t.error.len == 0 { id = t.items[int id].first }
+  id
 }
 
 fn outer t ref types.Table, ty u32 -> types.Type = t.items[int (unnamed t ty)]
