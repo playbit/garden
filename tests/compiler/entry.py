@@ -146,6 +146,19 @@ def main():
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("sequence_stop", '{ var a = copy "AB"; print a (if true then return else return) }'),
+        ("build_move", Path("lang/test/build_move.g").read_text()),
+        ("buffer_record", "type R = rec tag byte, x int\n"
+                          "fn main = { var a = buffer R; push a R { 1, 42 }; push a R { }; "
+                          "a[1] = a[0]; a[0].x = 7; let r = a[1]; var b = a; trim a; "
+                          "assert r.x == 42 && b[0].x == 7 && b[1].tag == 1 && b[1].x == 42 }"),
+        ("record_iterator", "type R = rec x int\n"
+                            "fn main = { var b = buffer R; push b R { 42 }; "
+                            "for p in b { b[0].x = 9; assert p.x == 42 }; assert b[0].x == 9 }"),
+        ("record_buffer_call", "type R = rec x int\n"
+                               "fn set a ref buffer R = { a[0].x = 9 }\n"
+                               "fn produce a buffer R -> buffer R = { var b = a; set b; b }\n"
+                               "fn main = { var b = buffer R; push b R { 42 }; "
+                               "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
@@ -608,7 +621,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_forward", "trim_after_print", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -845,6 +858,7 @@ def main():
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_forward": b"AB2",
                           "trim_after_print": b"A1",
+                          "build_move": b"3 0 1 2 6 0",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
