@@ -98,14 +98,17 @@ type Loan = rec
   wide bool,
   local u16
 
-fn returns_borrow t ref types.Table, signature u32 -> bool = {
+-- Results share one root. A reference inside an owned result
+-- must survive storage even if the caller discards that result.
+fn result_loans t ref types.Table, tree ref types.Source, signature u32 -> bool, bool = {
   var list = t.items[int signature].b
+  var borrowed = false
   while list != 0 {
     let item = t.items[int list]
-    if borrows t item.a then return true
+    if borrows t item.a then borrowed = true else if contains t tree item.a Roots then return true, true
     list = item.b
   }
-  false
+  borrowed, false
 }
 
 fn loan t ref types.Table, item Loan -> u32 = {
@@ -2154,10 +2157,10 @@ fn copy_use t ref types.Table, value u32, destination u32, access Access = {
 -- global. Callback results have the same restriction because
 -- their caller only tracks roots supplied by the callback inputs.
 -- A slice copied into storage owns its elements.
-fn stored_use t ref types.Table, value u32, target u32, access Access = {
+fn stored_use t ref types.Table, tree ref types.Source, value u32, target u32, access Access = {
   copy_use t value target access
   if !t.recording_body || access.loan == 0 then return
-  if !borrows t target && (outer t target).kind != types.Tuple then return
+  if !borrows t target && (outer t target).kind != types.Tuple && !contains t tree target Roots then return
   let site = loan t { source = access.loan, statement = t.statement, stored = true }
   push t.uses Use { site, u16 value, LoanCheck, false }
 }
@@ -2328,7 +2331,7 @@ fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, t
 }
 
 -- Retargeting a local cursor keeps any pin it has acquired.
-fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
+fn assign t ref types.Table, tree ref types.Source, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -2360,7 +2363,7 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
     locals[slot - 1].loan = join_loan t prior.loan rhs
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
-  } else if (outer t place).kind != types.Slice then stored_use t value place access
+  } else if (outer t place).kind != types.Slice then stored_use t tree value place access
 }
 
 -- Check the type and binding here. Movement, the lifetime of a
@@ -3103,8 +3106,8 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     copy_use t value target access
     return
   }
-  stored_use t value target access
-  if borrows t target then frame.access.loan = join_loan t frame.access.loan access.loan
+  stored_use t tree value target access
+  if borrows t target || contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan access.loan
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
   if reference t target && !reference t value then { root = access.storage }
@@ -3213,7 +3216,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     returned.place = false
     if t.items[int output].kind != types.Unit then {
       if !argument t frame.call output value returned then types.reject t 8 "wrong block result"
-      stored_use t value (subst t frame.call output) access
+      stored_use t tree value (subst t frame.call output) access
     }
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -3224,7 +3227,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t value access
-    } else if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    } else if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && (borrows t (subst t frame.call item.a) || contains t tree (subst t frame.call item.a) Roots) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t value access
       input.prior = frame.access.loan
@@ -3506,13 +3509,18 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
-    if frame.access.loan == 0 && t.recording_body && returns_borrow t sig then frame.access.loan = loan t { }
+    var stored = false
+    if t.recording_body then {
+      let borrowed, aggregate = result_loans t tree sig
+      if frame.access.loan == 0 && borrowed then frame.access.loan = loan t { }
+      stored = aggregate
+    }
     var arg = frame.access.loan
     if arg != 0 then {
       t.loans[int arg - 1].complete = true
       t.loans[int arg - 1].writable = writable_result t tree value
-      if t.loans[int arg - 1].prior != 0 then {
-        let site = loan t { source = arg, statement = t.statement, joining = true }
+      if stored || t.loans[int arg - 1].prior != 0 then {
+        let site = loan t { source = arg, statement = t.statement, joining = true, stored = stored }
         push t.uses Use { site, u16 value, LoanCheck, false }
       }
     }
@@ -3593,10 +3601,10 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- Keep pin diagnostics ahead of lifetime checks at the same return.
 -- A call forwards its results as a unit. Lending one of its
 -- owned parts borrows the temporary, even under option tags.
-fn function_result t ref types.Table, value u32, target u32, access Access = {
+fn function_result t ref types.Table, tree ref types.Source, value u32, target u32, access Access = {
   copy_use t value target access
   if !t.recording_body then return
-  if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple) then {
+  if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple || contains t tree target Roots) then {
     let site = loan t { source = access.loan, static_data = access.root == STATIC, statement = t.statement }
     push t.uses Use { site, u16 value, LoanCheck, false }
   }
@@ -3625,7 +3633,7 @@ fn call_access t ref types.Table, value u32, inputs u32 -> Access = {
   Access { temporary = true, expires = true }
 }
 
-fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
+fn check_return t ref types.Table, tree ref types.Source, stack view Frame, frame ref Frame, value u32, access Access = {
   if frame.mark != 0 then {
     let target = ref stack[frame.mark - 1]
     let pattern = block_result t target.param
@@ -3633,11 +3641,11 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     returned.place = false
     if !argument t target.call pattern value returned then types.reject t 8 "wrong return type"
     target.subject = subst t target.call pattern
-    stored_use t value target.subject access
+    stored_use t tree value target.subject access
   } else {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "wrong return type"
-    function_result t value frame.param access
+    function_result t tree value frame.param access
   }
 }
 
@@ -3722,9 +3730,9 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
       let _ = reserve_value t value t.uses.len
     }
     let _ = join_use t expected t.uses.len
-    if t.items[int expected].kind != types.Unit then function_result t value expected access
+    if t.items[int expected].kind != types.Unit then function_result t tree value expected access
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
-    stored_use t value expected access
+    stored_use t tree value expected access
     if reference t expected then close_loan t expected (stored_loan t value access) 0 false
   }
   if t.items[int value].kind == types.Never then return
@@ -3839,7 +3847,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
     let root = result_root t tree value (copy access)
-    if access.loan != 0 && (borrows t value || borrows t target) || t.recording_body && root == STATIC then {
+    if access.loan != 0 && (borrows t value || borrows t target || contains t tree target Roots) || t.recording_body && root == STATIC then {
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, static_data = root == STATIC }
     }
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
@@ -4504,7 +4512,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Return => {
         let _ = reserve_value t value t.uses.len
         let _ = join_use t value t.uses.len
-        check_return t stack[0..depth] frame value access
+        check_return t tree stack[0..depth] frame value access
         access = Access { }
         value = types.intern t types.Never 0 0
       }
@@ -4595,7 +4603,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
-          assign t locals frame.mark frame.param value access
+          assign t tree locals frame.mark frame.param value access
           access = Access { }
           value = types.intern t types.Unit 0 0
         }
@@ -4704,7 +4712,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t frame.param value access
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               let result = push_result t tree frame value
-              if (outer t frame.param).kind != types.Slice then stored_use t value frame.param access
+              if (outer t frame.param).kind != types.Slice then stored_use t tree value frame.param access
               value = result
             }
             access = frame.access

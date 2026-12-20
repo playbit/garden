@@ -3360,6 +3360,15 @@ def bad_bindings(peer):
                   b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
     compare_order(b"global g buffer int", b"type H = rec r view int",
                   b"fn main = { let _ = @H { @g[0..0] } }")
+    compare_order(b"type H = rec r opt view int", b"global g buffer @H",
+                  b"global h buffer @H = @g", b"fn main = { let _ = @h }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn build x view int -> @H = @H { x }",
+                  b"fn main = { let _ = @build @g[0..0] }")
+    for body in (b"@g", b"return @g"):
+        compare_order(b"type H = rec r opt view int", b"global g buffer @H",
+                      b"fn useb f (fn -> buffer @H) = { let _ = f () }",
+                      b"fn main = @useb { " + body + b" }")
     for body in (b"@g[0..0]", b"return @g[0..0]"):
         compare_order(b"global g buffer int", b"fn useb f (fn -> view int) = { let _ = f () }",
                       b"fn main = @useb { " + body + b" }")
