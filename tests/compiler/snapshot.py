@@ -5248,6 +5248,9 @@ fn main = { let _ = run 1; let _ = run true }"""),
                 ("start_cycle", "fn main = { let _ = spawn cell main }"),
                 ("select_recv", """fn main rx rchan byte = { let _ = select { recv rx v => try v; default => 0 } }"""),
                 ("select_send", """fn main tx wchan byte = { let _ = select { send tx 255 ok => ok; default => false } }"""),
+                ("select_payload", """fn main rx rchan int = {
+  let _ = select { recv rx a => a; until 0 => return }
+}"""),
                 ("select_ordered", """fn main = { let tx, rx = channel byte; let n = select { send tx 1 ok => if ok then 1 else 0; recv rx value => int (try value); default => 2 }; assert n == 1 }"""),
                 ("select_cell", """fn watch c opt cell -> int = select { await c v => try v; default => 0 }
 fn main = { let _ = watch None }"""),

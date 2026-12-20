@@ -3009,6 +3009,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
+      frame.use_split = u32 t.uses.len
     }
     if arm.a == 0 then frame.blank = true else {
       frame.expected = 0
