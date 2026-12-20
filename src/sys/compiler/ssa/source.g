@@ -15,9 +15,23 @@ fn schedule stack ref buffer Step, depth int, node u32, count int, statement boo
 fn scalar kind types.Kind -> int = match kind {
   types.Int => INT
   types.Byte => BYTE
+  types.I8 => input.I8
+  types.I16 => input.I16
+  types.I32 => input.I32
+  types.U16 => input.U16
+  types.U32 => input.U32
+  types.U64 => input.U64
   types.Bool => BOOL
   types.Unit | types.Never => input.UNIT
   _ => -1
+}
+
+-- An SSA constant carries the low 64 bits in a signed word.
+-- Form the minimum signed value without overflowing its magnitude.
+fn literal_bits bits u64, negative bool -> int = {
+  if negative && bits != 0 then return -1 - int (bits - 1)
+  if bits > 0x7fffffffffffffff then return -1 - int (0xffffffffffffffff - bits)
+  int bits
 }
 
 -- G evaluates a store value first, then the index and
@@ -114,7 +128,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           } else {
             let operand = take s
             if negate then {
-              if ty != INT then return "unsupported application negation"
+              if !input.signed ty then return "unsupported application negation"
               let zero = emit f s { op = CONST, ty = ty }
               checked_integer f s SUB ty zero operand
             } else put s (emit f s { op = NOT, ty = BOOL, a = operand })
@@ -122,19 +136,32 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           }
           continue
         }
-        if ty != INT && ty != BYTE then return "invalid runtime literal"
+        if !input.integer ty then return "invalid runtime literal"
         var value = 0
         if n.kind != parse.Unary && atom.a != 0 then {
           let _, v = instance.quantity t tree atom
           if t.error.len != 0 then return "invalid runtime unit"
-          value = if v.negative != 0 then -1 - int (v.magnitude - 1) else int v.magnitude
+          value = literal_bits v.magnitude (v.negative != 0)
         } else {
           if atom.kind != parse.Integer || atom.a != 0 then return "unsupported runtime negation"
-          let bits, ok = parse.unsigned (types.spelling tree atom) 0x8000000000000000
+          let bits, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
           if !ok then return "invalid runtime literal"
-          value = if negative && bits != 0 then -1 - int (bits - 1) else int bits
+          value = literal_bits bits negative
         }
         put s (emit f s { op = CONST, ty = ty, imm = value })
+      }
+      parse.Call => {
+        if entry != 0 then return "unsupported runtime expression"
+        let head = tree.nodes[int n.a]
+        if head.kind != parse.Name || tree.refs[int head.token] != 0 || !input.integer ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call"
+        if phase == 0 then {
+          if !input.integer (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.b, 0 }
+        } else {
+          let operand = take s
+          convert f s ty operand
+        }
       }
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
       parse.Field => {
@@ -197,13 +224,18 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           let op = EQ + int (byte token.kind) - int (byte lex.Eq)
           if op >= EQ && op <= GE then put s (emit f s { op = op, ty = BOOL, a = left, b = right }) else {
             if entry != 0 then return "unsupported runtime arithmetic"
-            if ty != INT && ty != BYTE then return "unsupported application arithmetic"
+            if !input.integer ty then return "unsupported application arithmetic"
             let kind = match token.kind {
               lex.Plus => ADD
               lex.Minus => SUB
               lex.Star => MUL
               lex.Slash => DIV
               lex.Percent => REM
+              lex.Amp => BITAND
+              lex.Bar => BITOR
+              lex.Caret => BITXOR
+              lex.Shl => SHL
+              lex.Shr => SHR
               _ => 0
             }
             if kind == 0 then return "unsupported application arithmetic"

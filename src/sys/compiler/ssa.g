@@ -597,6 +597,12 @@ fn checked_integer f ref Func, s ref Builder, k int, ty int, a int, b int = {
   put s v
 }
 
+fn convert f ref Func, s ref Builder, ty int, operand int = {
+  let v = emit f s { op = CONVERT, ty = ty, a = operand }
+  if input.integer ty then overflow f s v (4 + 256 * ty)
+  put s v
+}
+
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   if id == input.CLIPBOARD_OPEN then {
@@ -945,11 +951,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s (if op.id == 1 then x else s.extra[s.count])
     } else if k == input.INTEXT then {
       let a = take s
-      if p.general then {
-        let v = emit f s { op = CONVERT, ty = op.ty, a = a }
-        if input.integer op.ty then overflow f s v (4 + 256 * op.ty)
-        put s v
-      } else put s (emit f s { op = EXTEND, ty = INT, a = a })
+      if p.general then convert f s op.ty a else put s (emit f s { op = EXTEND, ty = INT, a = a })
     } else if k == input.ROOT_START then {
       put s boot
       put s (aggregate.literal f s p.direction)
