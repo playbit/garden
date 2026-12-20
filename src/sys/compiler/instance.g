@@ -3718,14 +3718,8 @@ type Initializer = rec member u32, cursor int, end int
 -- active (1), completed (2) and queued (3) initializers.
 -- Reuse a checked global's reads at its first reference.
 -- Its calls already have their own selected instances.
--- An on-demand unit or count can fail with its numeric walk
--- still active. The ordered check starts a fresh walk there.
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body = {
-  for index in reads {
-    let item = ref t.values[int index]
-    item.next = 0
-    if item.state == fold.EVALUATING then item.state = fold.VISITED
-  }
+  for index in reads { t.values[int index].next = 0 }
   q.checking_data = true
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len

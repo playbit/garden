@@ -1401,6 +1401,10 @@ def bad_bindings(peer):
     for use in (b"@X", b"binary @X"):
         compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
     compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
+    compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = @N\n", "division by zero",
+                 dependency=b"const N int = 1 / 0\n")
+    compare_site(b"fn main = { let _ = @X }", b"const X bool = 1@pair == 1\n", "division by zero",
+                 dependency=b"const pair int = 1 / 0\n")
     for value in (b"opt int = None", b"arr 3 int = arr 3 int"):
         compare_order(b"const X " + value, b"fn main = { let _ = @X }")
     compare_order(b"const EARLY bool = !1", b"fn first -> bool = @EARLY", b"fn second -> bool = 1",

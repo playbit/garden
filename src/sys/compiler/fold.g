@@ -4,10 +4,9 @@
 type Number = rec magnitude u64, negative u32
 
 const NEW u16 = 0
-const EVALUATING u16 = 1
-const FOLDED u16 = 2
-const VISITED u16 = 3
-const SIGNATURE u16 = 4
+const FOLDED u16 = 1
+const VISITED u16 = 2
+const SIGNATURE u16 = 3
 
 -- The snapshot holds at most 65535 definitions. A one-based link for
 -- pending declarations keeps each mapped entry at 16 bytes.
@@ -231,12 +230,15 @@ type Frame = rec
 -- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
+-- Keep the active chain local. A failed probe for a unit or
+-- count cannot leave an unfinished cycle in the ordered check.
 -- A lowercase constant can only follow a number. Check its use
 -- before reusing a value folded at another site.
 fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expected types.Kind, operand bool -> Number = {
   var stack = buffer Frame
   var depth = 0
   var active = enclosing
+  var chain = arr 64 u16
   var id = start
   var kind = expected
   var result = Number { }
@@ -303,19 +305,25 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
             types.fail t "incompatible constant initializer"
             return Number { }
           }
-          if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
+          if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
             kind = declared
             if maximum kind == 0 && !floating kind then {
               if n.kind == parse.Constant then return Number { }
               types.fail t "expected an integer constant"
               return Number { }
             }
-            if active == 64 then {
+            for i in enclosing..active {
+              if chain[i] == u16 index then {
+                types.fail t "constant contains itself"
+                return Number { }
+              }
+            }
+            if active == chain.len then {
               types.reject t 4 "definitions nest deeper than 64"
               return Number { }
             }
+            chain[active] = u16 index
             active = active + 1
-            t.values[index].state = EVALUATING
             frame.member = index
             id = decl.b
           }
@@ -576,9 +584,6 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
               if t.error.len != 0 then {
                 if !defer_errors || t.code != 0 then return
                 trim t.error
-                for j in 0..s.definitions.len {
-                  if t.values[j].state == EVALUATING then t.values[j].state = NEW
-                }
               }
               t.statement = 0
             }
