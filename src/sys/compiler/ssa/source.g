@@ -88,22 +88,30 @@ fn float_bits value float, ty int -> u64 = {
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
--- Index and slice operands run before their base. Discovery
--- order need not match the token order used by loop headers.
+-- Compare stores and headers in evaluation order, since the index
+-- and slice bounds run before the base. Negative stack entries mark
+-- a position after an assignment RHS or after both for bounds.
 fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
-  var stack = buffer u32
-  var depth = instance.save stack 0 body
+  var stack = buffer int
+  var depth = instance.save stack 0 (int body)
+  var position = u32 0
   while depth > 0 {
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
-    let n = tree.nodes[int id]
+    if id < 0 then {
+      position = position + 1
+      writes[-id] = position
+      continue
+    }
+    let n = tree.nodes[id]
+    if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
         let first = depth
         var arg = n.b
         while arg != 0 {
-          depth = instance.save stack depth arg
+          depth = instance.save stack depth (int arg)
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
         }
@@ -114,16 +122,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
         }
         if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
         if arg != 0 then {
-          targets[int id] = 0
+          targets[id] = 0
           continue
         }
-        let target = int targets[int id] - 1
+        let target = int targets[id] - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
         }
-        targets[int id] = symbols[target]
+        targets[id] = symbols[target]
         push callees (u16 symbols[target])
       }
       parse.Let | parse.Assign => {
@@ -135,24 +143,25 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
           }
           let source = tree.refs[tree.input.tokens.len + int place.token]
           if source == 0 || int source >= writes.len then return "unsupported local assignment"
-          if n.token > writes[int source] then writes[int source] = n.token
+          depth = instance.save stack depth (0 - int source)
         }
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.b)
       }
       parse.Arm => {
-        depth = instance.save stack depth n.next
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.next)
+        depth = instance.save stack depth (int n.b)
       }
       parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
-        if n.kind == parse.If then depth = instance.save stack depth n.c
-        depth = instance.save stack depth n.b
-        depth = instance.save stack depth n.a
+        if n.kind == parse.If then depth = instance.save stack depth (int n.c)
+        depth = instance.save stack depth (int n.b)
+        if n.kind == parse.For then depth = instance.save stack depth (0 - id)
+        depth = instance.save stack depth (int n.a)
       }
       parse.Index => {
-        depth = instance.save stack depth n.a
-        depth = instance.save stack depth n.b
+        depth = instance.save stack depth (int n.a)
+        depth = instance.save stack depth (int n.b)
       }
-      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth n.a
+      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
       parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
@@ -482,7 +491,7 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           s.top = instance.save s.frames s.top Frame { }
-          loophead f s s.frames[s.top - 1] 0 lastset (int n.token)
+          loophead f s s.frames[s.top - 1] 0 lastset (int writes[int step.node])
           depth = instance.save stack depth Step { step.node, 3 }
           depth = instance.save stack depth Step { step.node, 2 }
           if n.kind == parse.Loop then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = instance.save stack depth Step { n.a, 0 }
@@ -509,7 +518,7 @@ fn lower f ref Func, pool ref Pool, tree ref types.Source, t ref types.Table, in
           s.top = instance.save s.frames s.top Frame { }
           let hi = take s
           s.path.slots[locals] = take s
-          loophead f s s.frames[s.top - 1] locals lastset (int tree.nodes[int n.b].token)
+          loophead f s s.frames[s.top - 1] locals lastset (if entry == 0 then int writes[int step.node] else int tree.nodes[int n.b].token)
           let cond = emit f s { op = LT, ty = BOOL, a = s.path.slots[locals], b = hi }
           looptest f s s.frames[s.top - 1] cond
           depth = instance.save stack depth Step { step.node, 2 }

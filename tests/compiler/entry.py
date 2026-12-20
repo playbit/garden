@@ -35,6 +35,8 @@ def main():
     base = '({ n = 0; "a" })'
     cases = {}
     for name, body in [
+        # The index runs first. The base loops need no phis for these writes.
+        ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
