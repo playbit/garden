@@ -3349,6 +3349,13 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    for arg in (b"arr 2 byte", b"buffer 1 byte"):
+        compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
+    compare_order(b"fn id x str -> str = x",
+                  b"fn main = {\n  var a = buffer 1 byte\n  let v = @id (if true then a else a)\n  let _ = v.len\n}")
+    compare_order(b"fn choose x view int, y view int -> view int = if true then x else y",
+                  b"fn main = {\n  var a = arr 2 int\n  let v = {\n    var b = arr 2 int\n"
+                  b"    @choose a b\n  }\n  let _ = v.len\n}")
     for choice in (b"b", b"b[0..1]"):
         compare_order(b"fn id s view int -> view int = s",
                       b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
