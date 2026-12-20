@@ -1960,6 +1960,17 @@ fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> boo
   contains t tree (referent t ty) AnyLinks
 }
 
+-- Storing a value can move links outside their original storage.
+-- A view borrows its backing part without copying the elements.
+fn copy_use t ref types.Table, value u32, destination u32, access Access = {
+  if !t.recording_body then return
+  let origin = if destination != 0 && reference t destination then access.origin else copied access
+  if origin == Whole then return
+  let kind = if origin == Component then PartCopy else BoundCopy
+  let target = if kind == PartCopy then referent t value else value
+  push t.uses Use { t.statement, u16 target, kind, false }
+}
+
 -- A reference field points into storage. Reading the field
 -- does not copy the value reached by that reference.
 fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Origin = {
@@ -2114,6 +2125,7 @@ fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, t
   value_first t frame.use_start frame.use_split
 }
 
+-- Retargeting a local cursor keeps any pin it has acquired.
 fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
   var place = target
   var expected = place
@@ -2134,6 +2146,9 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
   }
   lend t expected value access
   if !fits t place value true then types.reject t 8 "incompatible assignment"
+  if slot != 0 && reference t target && reference t value then {
+    if access.origin == Component then locals[slot - 1].origin = Component
+  } else if (outer t place).kind != types.Slice then copy_use t value place access
 }
 
 -- Check the type and binding here. Movement, the lifetime of a
@@ -2826,11 +2841,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if frame.serialize && item.b == 0 && copied access != Whole && t.recording_body then {
-      let kind = if copied access == Component then PartCopy else BoundCopy
-      let target = if kind == PartCopy then referent t value else value
-      push t.uses Use { t.statement, u16 target, kind, false }
-    }
+    if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
     } else if frame.bytes_last then {
@@ -4012,6 +4023,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             types.fail t "incompatible field"
             return
           }
+          copy_use t value frame.param access
           if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }
@@ -4067,7 +4079,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             } else {
               lend t frame.param value access
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
-              value = push_result t tree frame value
+              let result = push_result t tree frame value
+              if (outer t frame.param).kind != types.Slice then copy_use t value frame.param access
+              value = result
             }
             access = frame.access
             continue

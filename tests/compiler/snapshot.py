@@ -1804,6 +1804,10 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"type Box = rec item @Node", b"fn main xs arr @Node = { let _ = @Box { xs[0] } }")
+    compare_order(node, b'fn main xs arr @Node = {\n  var b = buffer @Node\n  push b xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  var b = arr 2 @Node\n  b[0] = xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  var n = @Node { next = None }\n  let r = ref n\n  r = xs[0]\n}')
     compare_order(b'fn main xs arr 2 opt link int = {\n  var k = 1\n  let _ = xs[{\n    let _ = encode (ref k)\n    0\n  }]\n}')
     compare_site(b"fn main x @Choice = {\n  match x {\n    @A y => { let _ = y }\n    @B => { }\n  }\n}",
                  b"type Choice = enum A x opt link int | B\n")
@@ -4305,6 +4309,15 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("whole_stores", """type Node = rec next opt link int
+type Box = rec item Node
+fn main = {
+  let n = Node { next = None }
+  var b = buffer Node
+  push b n
+  b[0] = n
+  let _ = Box { n }
+}"""),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int
