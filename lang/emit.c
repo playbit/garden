@@ -993,9 +993,7 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
             strcat(buf, "*");
             return buf;
         case TY_OPT:
-            if (ty(em, x->a)->kind == TY_REF || ty(em, x->a)->kind == TY_VIEW
-                || ty(em, x->a)->kind == TY_LINK)
-            {
+            if (ref_payload(em, x->a) || ty(em, x->a)->kind == TY_LINK) {
                 return ctype(em, x->a, buf);
             }
             break;
@@ -1204,9 +1202,24 @@ struct ebind* bind_block(struct emitter* em, uint32_t tok, uint32_t type, uint32
     return b;
 }
 
+/* Only the innermost option can use a null pointer for None.
+ * A surrounding option needs its own tag, even for Some None. */
+int ref_payload(const struct emitter* em, uint32_t t) {
+    return ty(em, t)->kind == TY_REF || ty(em, t)->kind == TY_VIEW;
+}
+
 void bind_narrow(struct emitter* em, uint32_t b, uint32_t type) {
-    struct ebind* n = bind_new(em, EB_NARROW, em->binds[b].tok, em->binds[b].word, type);
-    n->node = b;
+    const struct ebind* base = &em->binds[b];
+    struct ebind*       n = bind_new(em, EB_NARROW, base->tok, base->word, type);
+    /* Keep the original owner for consume, but project one more level
+     * from the current expression after each successful test. */
+    n->node = base->kind == EB_NARROW ? base->node : b;
+    if (ref_payload(em, type))
+        snprintf(n->cname, CX_MAX, "%s", base->cname);
+    else if (varsize(em, type))
+        snprintf(n->cname, CX_MAX, "(&%s->v)", base->cname);
+    else
+        snprintf(n->cname, CX_MAX, "%s.v", base->cname);
 }
 
 /* Whether a binding made in frame id is visible from the current frame:

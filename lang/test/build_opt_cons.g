@@ -24,13 +24,16 @@ fn missing -> opt int = None
 fn main = {
   -- Some adds a tag even when the payload already has one.
   let both = Some (Some 17)
-  assert try (try both) == 17
+  assert both
+  assert both
+  assert both == 17
   let outer = Some (missing ())
   if let _ = try outer then panic "inner option was present"
   var n = 12
   let pointer = Some (ref n)
   let wrapped = Some pointer
   if let inner = wrapped then assert copy (try inner) == 12 else panic "missing outer tag"
+  if wrapped then { assert wrapped; assert copy wrapped == 12 }
   var h = Holder { }
   h.m = TapMark { 1, 2 }
   h.a[1] = TapMark { 5, 6 }

@@ -53,12 +53,6 @@ static int is_ref_type(const struct emitter* em, uint32_t t) {
     return type_is_reference(em->ck, t);
 }
 
-/* Only the innermost option can use a null pointer for None.
- * A surrounding option needs its own tag, even for Some None. */
-static int ref_payload(const struct emitter* em, uint32_t t) {
-    return ty(em, t)->kind == TY_REF || ty(em, t)->kind == TY_VIEW;
-}
-
 /* Whether v, an opt of the reference type inner, is Some (or None): the
  * pointer, or the offset of a link, against zero; a view is a pair, and
  * its data pointer is what None leaves null (lang/emit.c, ctype). */
@@ -417,17 +411,6 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     uint32_t b = bind_find(em, tok);
     if (b != 0) {
         const struct ebind* eb = &em->binds[b];
-        if (eb->kind == EB_NARROW) {
-            const struct ebind* base = &em->binds[eb->node];
-            if (ref_payload(em, eb->type)) {
-                snprintf(out, CX_MAX, "%s", base->cname);
-            } else if (varsize(em, eb->type)) {
-                snprintf(out, CX_MAX, "(&%s->v)", base->cname);
-            } else {
-                snprintf(out, CX_MAX, "%s.v", base->cname);
-            }
-            return;
-        }
         snprintf(out, CX_MAX, "%s", eb->cname);
         return;
     }
@@ -1939,7 +1922,7 @@ static uint32_t emit_cond(struct emitter* em, uint32_t n, char* test) {
         return 0;
     }
     uint32_t b = bind_find(em, at(em, n)->tok);
-    if (b == 0 || em->binds[b].kind != EB_LOCAL || em->binds[b].mutable) {
+    if (b == 0 || em->binds[b].kind == EB_BLOCK || em->binds[b].mutable) {
         return 0;
     }
     return b;

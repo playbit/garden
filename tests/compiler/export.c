@@ -1172,7 +1172,20 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
     enum kind decl = w->declared[id];
     if (op == LOCAL && decl != type && decl >= AGGREGATE && decl != UNSUPPORTED
         && w->ck->types[w->types[decl]].kind == TY_OPT)
-        return record(w, e, LOCAL, decl, id, 0) && record(w, e, FIELD, type, 2, decl);
+    {
+        if (!record(w, e, LOCAL, decl, id, 0))
+            return false;
+        while (decl != type) {
+            if (decl < AGGREGATE || decl == UNSUPPORTED
+                || w->ck->types[w->types[decl]].kind != TY_OPT)
+                return false;
+            enum kind inner = wire_type(w, w->ck->types[w->types[decl]].a);
+            if (inner == UNSUPPORTED || !record(w, e, FIELD, inner, 2, decl))
+                return false;
+            decl = inner;
+        }
+        return true;
+    }
     return record(w, e, op, type, id, 0);
 }
 
