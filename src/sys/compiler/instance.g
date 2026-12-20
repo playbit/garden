@@ -3253,7 +3253,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].unused = 0
   frame.local_call = true
-  if t.recording_body && index < 32 then frame.access.loan = loan t { sources = u32 1 << u32 index }
+  if t.recording_body then frame.access.loan = loan t { local = u16 (index + 1) }
   if scope[index].binding == BlockParam then {
     frame.fields = unnamed t (u32 scope[index].target)
     frame.subject = t.items[int frame.fields].a
