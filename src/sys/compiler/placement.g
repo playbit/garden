@@ -652,6 +652,21 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
+fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
+  var id = head
+  while id != 0 {
+    let item = t.loans[int id - 1]
+    if item.receiver != 0 && item.receiver <= check.shrink then break
+    if id != check.source && item.receiver != check.receiver then {
+      if check.through_parameter then {
+        if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
+      } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
+    }
+    id = item.live
+  }
+  false
+}
+
 -- An initializer joins its global before entering statement one.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
@@ -665,8 +680,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.shrink != 0 then {
-          let overlap = if loan.through_parameter then loan.sources & u32 1 << u32 (loan.shrink - 1) != 0 || loan.wide else loan.local == loan.shrink || loan.wide && loan.last_local > loan.outer_count
-          if overlap then types.reject t 22 "shrink under live reference"
+          if overlaps t loan loan.live || overlaps t loan loan.held then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end then loan.last_fixed else loan.last_local
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
@@ -737,8 +751,13 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.shrink != 0 then {
-      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then continue
+      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
+        t.loans[i].live = 0
+        t.loans[i].held = 0
+        continue
+      }
       if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
+      continue
     }
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
