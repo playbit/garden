@@ -200,7 +200,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   s.count = start
   var arg = first
   for i in start..start + count {
-    let item = instance.outer t inferred[int arg]
+    let item = instance.through t inferred[int arg]
     let kind = if (inline_array item.kind || instance.stack_sequence item.kind) && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     if imports.printers[kind] == 0 then return "unsupported prelude printer"
@@ -373,6 +373,12 @@ type Scope = rec
 -- the statement. Its stack belongs to no local binding.
 const TEMPORARY u32 = 0xffffffff
 
+-- Among uses of a sequence name, distinguish the address
+-- of its header from a projection to data and length.
+const SEQUENCE_HEADER u32 = 1
+
+const SEQUENCE_DATA u32 = 2
+
 fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u32 = {
   var mask = u64 1
   for i in 0..input.STACKS {
@@ -397,12 +403,12 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 fn array_argument tree ref types.Source, targets view u32, id u32 -> bool = {
   var name = id
   while tree.nodes[int name].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int name].token].kind == lex.Ref {
-    targets[int name] = 1
+    targets[int name] = SEQUENCE_HEADER
     name = tree.nodes[int name].a
   }
   let actual = tree.nodes[int name]
   if actual.kind != parse.Name || tree.refs[int actual.token] <= 0x80000000 then return false
-  targets[int name] = 1
+  targets[int name] = SEQUENCE_HEADER
   true
 }
 
@@ -411,7 +417,7 @@ fn array_argument tree ref types.Source, targets view u32, id u32 -> bool = {
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, id u32 -> bool = {
   let actual = tree.nodes[int id]
   if actual.kind == parse.Name && tree.refs[int actual.token] > 0x80000000 then {
-    targets[int id] = 1
+    targets[int id] = SEQUENCE_HEADER
   } else if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Copy && representation t inferred[int actual.a] == input.STR then {
     targets[int id] = TEMPORARY
   } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int actual.a]) "buffer" then {
@@ -520,9 +526,11 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "arr" || lex.same word "buffer" then continue
         }
+        let op = if n.kind == parse.Call && !direct then service (types.spelling tree tree.nodes[int n.a]) else 0
         let first = depth
         var arg = n.b
         while arg != 0 {
+          if (op == input.PRINT || op == input.OUT) && tree.nodes[int arg].kind == parse.Name && instance.stack_sequence (instance.through t inferred[int arg]).kind then targets[int arg] = SEQUENCE_DATA
           depth = instance.save stack depth (int arg)
           if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
@@ -542,7 +550,9 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         while operand != arg && param != 0 {
           let item = t.items[int param]
           let formal = instance.outer t item.a
-          if array_ref t formal then {
+          if (formal.kind == types.Slice || formal.kind == types.View) && tree.nodes[int operand].kind == parse.Name && instance.stack_sequence (instance.through t inferred[int operand]).kind then {
+            targets[int operand] = SEQUENCE_DATA
+          } else if array_ref t formal then {
             if !array_argument tree targets operand then unsupported = true
           } else if instance.stack_sequence formal.kind then {
             if !sequence_source tree t inferred targets operand then unsupported = true
@@ -792,26 +802,6 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
--- A print can have more operands waiting above the call.
--- Skip only its remaining arguments, in evaluation order.
-fn output_argument tree ref types.Source, stack slice Step, id u32 -> bool = {
-  var depth = stack.len
-  var next = tree.nodes[int id].next
-  while next != 0 && depth > 0 && stack[depth - 1].node == next && stack[depth - 1].phase == 0 {
-    next = tree.nodes[int next].next
-    depth = depth - 1
-  }
-  if depth == 0 || stack[depth - 1].phase != 1 then return false
-  let call = tree.nodes[int stack[depth - 1].node]
-  if call.kind != parse.Call then return false
-  let head = tree.nodes[int call.a]
-  if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
-  let op = service (types.spelling tree head)
-  op == input.OUT || op == input.PRINT
-}
-
--- An interrupted print discards earlier values without
--- projecting them into bytes.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32 -> str = {
   let n = types.operand tree id
   let ty = representation t value
@@ -821,7 +811,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let item = instance.outer t value
     if instance.stack_sequence item.kind || array_ref t item then {
       let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
-      if targets[int id] != 0 || discarded then {
+      if targets[int id] == SEQUENCE_HEADER || discarded then {
         put s s.path.slots[local]
         return ""
       }
@@ -831,7 +821,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if parent.kind == parse.For && parent.a == id then put s header else {
         let storing = parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index && tree.nodes[int parent.a].a == id
         let decoding = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int parent.a]) "decode"
-        if parent.kind != parse.Index && !storing && parent.kind != parse.Field && !decoding && !output_argument tree stack id then return "unsupported buffer use"
+        if parent.kind != parse.Index && !storing && parent.kind != parse.Field && !decoding && targets[int id] != SEQUENCE_DATA then return "unsupported buffer use"
         let base, length = aggregate.counted f s header
         putwide s base length
       }
