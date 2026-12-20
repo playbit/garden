@@ -102,6 +102,8 @@ static uint32_t tinfo_fields(
         info->has_handle |= fi->has_handle;
         info->has_obj |= fi->has_obj;
         info->has_mapping |= fi->has_mapping;
+        info->has_address |= fi->has_address;
+        info->has_open |= fi->has_open;
         info->has_slice |= fi->has_slice;
         if (fi->tuple_storage) {
             info->tuple_storage = TUPLE_INDIRECT;
@@ -168,6 +170,8 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_handle |= vi.has_handle;
         info->has_obj |= vi.has_obj;
         info->has_mapping |= vi.has_mapping;
+        info->has_address |= vi.has_address;
+        info->has_open |= vi.has_open;
         info->has_slice |= vi.has_slice;
         info->tuple_storage |= vi.tuple_storage;
         if (vi.shape > info->shape) {
@@ -239,6 +243,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_OPEN:
             tinfo_scalar(info, 8);
             info->has_handle = 1;
+            info->has_open = 1;
             info->has_mapping = 1; /* objref borrows this handle's mapping */
             break;
         case TY_TASK:
@@ -249,12 +254,14 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 8);
             info->has_ref = 1;
             info->has_root = 1;
+            info->has_address = 1;
             break;
         case TY_VIEW:
             tinfo_scalar(info, 8);
             info->size = 16;
             info->has_ref = 1;
             info->has_root = 1;
+            info->has_address = 1;
             break;
         case TY_SLICE:
             /* 16 bytes (lang.md 3, "Slices"). A local's is a borrow, which
@@ -331,6 +338,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                 info->has_chan |= in->has_chan;
                 info->has_obj |= in->has_obj;
                 info->has_mapping |= in->has_mapping;
+                info->has_address |= in->has_address;
+                info->has_open |= in->has_open;
             }
             info->tuple_parts = parts > STACKS_MAX ? STACKS_MAX + 1 : (uint8_t)parts;
             break;
@@ -382,6 +391,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_handle = in->has_handle;
             info->has_obj = in->has_obj;
             info->has_mapping = in->has_mapping;
+            info->has_address = in->has_address;
+            info->has_open = in->has_open;
             info->has_slice = in->has_slice;
             info->tuple_storage = in->tuple_storage;
             info->any_link = in->any_link; /* links between its elements, or out of them */
@@ -626,7 +637,10 @@ static void desc_walk(
     const struct type*  x = ty(st, t);
     const struct tinfo* info = tinfo_get(st, t, 0);
     char                buf[TYPE_STR_MAX];
-    if (!info->has_cap || depth > TINFO_DEPTH_MAX) {
+    if (!info->has_cap)
+        return;
+    if (depth > TINFO_DEPTH_MAX) {
+        check_error(st->ck, 4, "Limit", "types nest deeper than %u", TINFO_DEPTH_MAX);
         return;
     }
     switch (x->kind) {
@@ -695,7 +709,8 @@ void msg_check(struct stacks* st, uint32_t t) {
     if (t == TY_ERR || st->msg_seen[t]) {
         return;
     }
-    if (tinfo_get(st, t, 0)->has_obj || type_contains(st->ck, t, TY_OPEN)) {
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    if (info->has_obj || info->has_open) {
         check_error(
             st->ck,
             E_NOTFLAT,
@@ -720,6 +735,12 @@ void msg_check(struct stacks* st, uint32_t t) {
             "%s holds %s",
             type_str(st->ck, t, x),
             type_str(st->ck, r, y));
+        return;
+    }
+    /* Leaf-first layout can cache a deeper type than first_part can
+     * name. Its flags still cover the whole value. */
+    if (info->has_address || (!slice_message(st, t) && info->has_ref)) {
+        check_error(st->ck, E_NOTFLAT, "NotFlat", "message holds a reference");
         return;
     }
     if (st->msg_count == MSGS_MAX) {

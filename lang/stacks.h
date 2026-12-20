@@ -73,8 +73,10 @@ struct tinfo {
     uint8_t  has_slice;   /* a slice at any depth: a holder keeps its elements (lang.md 3) */
     uint8_t  tuple_parts; /* stacks owned by sized fields in a tuple or optional tuple */
     uint8_t  tuple_storage; /* enum tuple_storage: only pointers carried by a tuple */
+    uint8_t  has_address;   /* ref or view, excluding owned slice elements */
+    uint8_t  has_open;      /* an opened object handle at any depth */
+    uint8_t  align;         /* natural alignment, at most 8 bytes */
     uint32_t size;          /* bytes, SH_FIXED only; the layout A4's C must reproduce */
-    uint32_t align;
 };
 
 /* ---- roots -------------------------------------------------------------- */

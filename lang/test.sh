@@ -474,6 +474,17 @@ builds deep-owner "$OUT/deep-owner.g" "E025 Packet:0 Schema slice Level67 has el
 sed 's/leaf obj int/leaf int/' "$OUT/deep-owner.g" > "$OUT/deep-scalar.g"
 clean deep-scalar "$OUT/deep-scalar.g"
 
+# The descriptor walk must account for every attachment. At this
+# depth the cached flags still decide whether a message is flat.
+sed 's/slice Level67/wchan Level67/' "$OUT/deep-scalar.g" > "$OUT/deep-channel.g"
+clean deep-channel "$OUT/deep-channel.g"
+sed 's/leaf int/leaf cap Memory/' "$OUT/deep-channel.g" > "$OUT/deep-cap.g"
+builds deep-cap "$OUT/deep-cap.g" "E004 Packet:0 Limit types nest deeper than 64"
+sed 's/leaf int/leaf ref int/' "$OUT/deep-channel.g" > "$OUT/deep-ref.g"
+builds deep-ref "$OUT/deep-ref.g" "E024 Packet:0 NotFlat message holds a reference"
+sed 's/leaf int/leaf opened int/' "$OUT/deep-channel.g" > "$OUT/deep-open.g"
+builds deep-open "$OUT/deep-open.g" "E024 Packet:0 NotFlat object ownership and open handles are local to their table"
+
 # A call through a block parameter contributes one edge per
 # instance, even when later passes refresh the expression types.
 awk 'BEGIN {
