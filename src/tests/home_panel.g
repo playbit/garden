@@ -271,19 +271,20 @@ fn main = {
 -- A trial's running revision can itself be customized. Even an
 -- unchanged copy must compare against the other window, never itself.
 fn nestedtrial = {
-  use sys.home.launch sys.home sys.home.frame std.ui
+  use sys.home.launch sys.home std.ui
   ui.winw = 1280
   ui.winh = 800
-  frame.count = 0
   launch.base = sha256 "South Pier"
   launch.windows[1].scene = 2
   launch.windows[1].hash = launch.base
   launch.windows[1].branch = home.look.words "private-south"
   launch.windows[0].scene = 3
   launch.windows[0].branch = home.look.words "private-harbor"
-  frame.bring (frame.APP - 1)
-  frame.bring frame.APP
   for i in 0..2 {
+    use sys.home.frame
+    frame.count = 0
+    frame.bring (frame.APP - 1)
+    frame.bring frame.APP
     launch.windows[0].hash = if i == 0 then sha256 "Harbor" else launch.base
     launch.arrange = frame.APP
     launch.compare ()
