@@ -71,6 +71,15 @@ def main():
         ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
         ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
+        ("constants", "const A int = -7\nconst B int = A * 2\nconst C bool = true\n"
+                      "fn read -> int = probe.B\nfn main = { assert C && read () == -14 }"),
+        ("limits", "const Min int = -9223372036854775808\nconst Max u64 = 18446744073709551615\n"
+                   "fn main = { assert Min < 0; assert Max >> 63 == 1 }"),
+        # A named constant folds at binary64 before the use narrows it.
+        # The same decimal used directly in "round" rounds up at binary32.
+        ("folded", "const X f32 = 1.00000005960464477539062500001\nconst Y float = -0.0\n"
+                   "fn main = { assert X == 1.0; assert 1.0 / Y < 0.0 }"),
+        ("units", "const scale f32 = 2.5\nfn main = { assert 2scale == 5.0 }"),
         ("real", "fn half x float -> float = -x / 2.0\nfn main = { assert half 1.5 == -0.75 }"),
         ("single", "fn scale x f32 -> f32 = x * 3.0 - 1\nfn main = { assert scale 2.5 == 6.5 }"),
         ("round", "fn above -> f32 = 1.00000005960464477539062500001\n"
@@ -95,7 +104,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            text = body if body.startswith("fn ") else f"fn main = {body}"
+            text = body if body.startswith(("fn ", "const ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"

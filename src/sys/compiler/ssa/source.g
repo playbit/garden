@@ -175,7 +175,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       }
       continue
     }
-    let n = tree.nodes[int step.node]
+    let n = types.operand tree step.node
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
     let ty = scalar (instance.outer t inferred[int step.node]).kind
@@ -201,8 +201,17 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       }
       parse.Name => {
         let slot = tree.refs[int n.token]
-        if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "runtime needs a local"
-        put s s.path.slots[int (slot - 0x80000000)]
+        if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
+          put s s.path.slots[int (slot - 0x80000000)]
+        } else {
+          if entry != 0 then return "runtime needs a local"
+          let member = compiler.fold.declaration tree n
+          if member < 0 || tree.nodes[int tree.definitions[member].node].kind != parse.Constant || ty != BOOL && !input.numeric ty then return "expected a scalar constant"
+          let v = t.values[member]
+          if v.state != compiler.fold.FOLDED then return "unchecked constant"
+          let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
+          put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
+        }
       }
       parse.Integer | parse.Decimal | parse.Unary => {
         let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
