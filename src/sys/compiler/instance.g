@@ -843,6 +843,17 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
+-- The explicit field joins its storage even for None. Fixed
+-- fields are evaluated before the variable tail of a constructor.
+fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame = {
+  if !t.recording_body then return
+  let ty = subst t frame.call frame.param
+  let _ = join_use t ty (int frame.use_split)
+  if int frame.use_split == t.uses.len || contains t tree ty VariableSize then return
+  value_first t frame.use_start frame.use_split
+  frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
+}
+
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
   let ty = subst t frame.call frame.call.signature
   if t.items[int ty].variable then {
@@ -1048,7 +1059,7 @@ fn discard t ref types.Table, tree ref types.Source, value u32 = {
   loop {
     let item = if list == 0 then value else t.items[int list].a
     let k = (outer t item).kind
-    if k == types.Bool || k == types.Optional || contains t tree item false then types.reject t 13 "discarded result"
+    if k == types.Bool || k == types.Optional || contains t tree item Handles then types.reject t 13 "discarded result"
     if list == 0 then break
     list = t.items[int list].b
     if list == 0 then break
@@ -1651,15 +1662,17 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2
+
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
 -- at depth 64 counts. Stop before expanding any deeper fields.
-fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> bool = {
+fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   match (outer t root).kind {
-    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return !objects
-    types.Object => return objects
+    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
+    types.Object => return part == Objects
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
@@ -1682,9 +1695,11 @@ fn contains t ref types.Table, tree ref types.Source, root u32, objects bool -> 
     let x = outer t (u32 id)
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-        if !objects then return true
+        if part == Handles then return true
       }
-      types.Object => { if objects then return true }
+      types.Object => { if part == Objects then return true }
+      types.Array | types.Buffer | types.Packed => { if part == VariableSize then return true }
+      types.Slice => { if part == VariableSize && depth != 0 then return true }
       _ => { }
     }
     if depth == 64 then continue
@@ -1798,6 +1813,23 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   return n.b, expected
 }
 
+-- An indexed holder is built in place. A handle-bearing global
+-- instead needs the new value aside before dropping the old one.
+fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, target u32 = {
+  if frame.use_start >= frame.use_split || int frame.use_split == t.uses.len then return
+  var node = tree.nodes[int target]
+  var indexed = false
+  while node.kind == parse.Field || node.kind == parse.Index {
+    if node.kind == parse.Index then indexed = true
+    node = tree.nodes[int node.a]
+  }
+  if indexed && contains t tree frame.param VariableSize then {
+    let owner = fold.declaration tree node
+    if owner < 0 || tree.nodes[int tree.definitions[owner].node].kind != parse.Global || !contains t tree frame.param Handles then return
+  }
+  value_first t frame.use_start frame.use_split
+}
+
 fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
   var place = target
   var expected = place
@@ -1851,7 +1883,7 @@ fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, wor
     if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.reject t 19 "lend needs a Memory or Display binding"
     return value
   }
-  if !contains t tree value false then types.reject t 8 "drop needs a handle" else if !owns then types.reject t 19 "drop needs a local owner"
+  if !contains t tree value Handles then types.reject t 8 "drop needs a handle" else if !owns then types.reject t 19 "drop needs a local owner"
   types.intern t types.Unit 0 0
 }
 
@@ -2185,7 +2217,7 @@ fn narrow t ref types.Table, tree ref types.Source, n parse.Node, value u32, pla
     return narrowed
   }
   let test = tree.nodes[int n.a]
-  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree value false then {
+  if condition.kind == types.Optional && place == Temporary && !access.writable && contains t tree value Handles then {
     types.reject t 13 "discarded temporary handle"
     return narrowed
   }
@@ -3068,7 +3100,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
     }
     if t.error.len != 0 then return
-    if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value true then {
+    if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value Objects then {
       types.reject t 19 "cannot copy an owned object"
       return
     }
@@ -3358,7 +3390,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = n.b
           context = value
         } else {
-          value_first t frame.use_start frame.use_split
+          order_assignment t tree frame n.a
           assign t locals frame.mark frame.param value access
           access = Access { }
           value = types.intern t types.Unit 0 0
@@ -3430,9 +3462,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             types.fail t "incompatible field"
             return
           }
+          field_uses t tree frame
           frame.arg = tree.nodes[int frame.arg].next
         }
         if frame.arg != 0 then {
+          frame.use_split = u32 t.uses.len
           id = next_field t tree frame calls
           let wanted = subst t frame.call frame.param
           reading = (outer t wanted).kind == types.Slice
@@ -4282,5 +4316,5 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   scrub q t tree graph[0..graph.len] functions[0..functions.len]
   if pins.len != 0 then select_pins s b
-  shape.finish t tree fields values
+  shape.finish t
 }

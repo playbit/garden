@@ -1619,6 +1619,12 @@ def bad_bindings(peer):
     compare_order(linked, bad, b"global xs arr 2 int",
                   b"fn main = { let _ = (if @doc then @xs else @xs)[if @bad then 0 else 1] }")
 
+    compare_order(linked, bad, b"type Holder = rec s str", b"persist xs arr 2 @Holder", b"persist v @Holder",
+                  b"fn main = { @xs[if @doc then 0 else 1] = if @bad then @v else @v }")
+    record = b"type Doc = rec bad opt link arr arr int"
+    compare_order(record, b"persist doc @Doc", b"fn main = { @doc = @Doc { bad = None } }")
+    compare_order(record, b"global doc @Doc = @Doc { bad = None }", b"fn main = { let _ = @doc }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):
@@ -2163,6 +2169,17 @@ def bad_bindings(peer):
         target = group(member(b"probe.doc", doc, (name, digest(record))))
         root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
         data = digest(root) + lex.unit(root, main, target, doc, record, hidden, elem, leaf)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if valid else "E004 probe.doc:0 ")
+
+    # Stored arrays have an eight-byte header, including the last
+    # field of a record with a variable-size tail.
+    for count, valid in ((4294967280, True), (4294967281, False)):
+        tail = f"\x01type Doc = rec head arr {count} byte, tail arr byte\n".encode()
+        record = group(member(name, tail))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, tail)
         for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if valid else "E004 probe.doc:0 ")
 
