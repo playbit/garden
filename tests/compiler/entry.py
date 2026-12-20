@@ -141,6 +141,10 @@ def main():
                              "trim a; assert v[0] == 42 }\n"
                              "fn main = { var x = buffer int; var y = buffer int; push x 1; push y 42; "
                              "clear x y; assert x.len == 0 && y.len == 1 }"),
+        ("trim_then_push", "fn refill a ref buffer int, b ref buffer int = { let v = b[0..1]; "
+                           "trim a; push a v[0] }\n"
+                           "fn main = { var x = buffer int; var y = buffer int; push x 1; push y 42; "
+                           "refill x y; assert x.len == 1 && x[0] == 42 }"),
         ("trim_other_view", "fn clear a ref buffer 2 byte, v view byte = { trim a; assert v[0] == 42 }\n"
                             "fn main = { var x = buffer 2 byte; var y = buffer 2 byte; push x 1; push y 42; "
                             "clear x y[0..1]; assert x.len == 0 }"),
