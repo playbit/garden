@@ -4115,10 +4115,15 @@ fn arm_places t ref types.Table, frame ref Frame, held int, last bool -> int = {
 
 -- A projection of a temporary has no binding to supply its
 -- storage. Unless built into a destination, it stays live
--- through the remaining operands of this statement.
+-- through the remaining operands of this statement. A try
+-- preserves storage even though it cannot narrow a guard.
 fn hold_projection t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32, held int -> int = {
-  let kind = tree.nodes[int node].kind
-  if !t.recording_body || kind != parse.Field && kind != parse.Index || !contains t tree value VariableSize then return held
+  var base = tree.nodes[int node]
+  if !t.recording_body || base.kind != parse.Field && base.kind != parse.Index || !contains t tree value VariableSize then return held
+  while base.kind == parse.Field || base.kind == parse.Index && tree.nodes[int base.b].kind != parse.Range || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Try {
+    base = tree.nodes[int base.a]
+  }
+  if base.kind == parse.Name || base.kind == parse.At then return held
   let sink, _ = destination t tree stack node value global_init result_type
   if sink then return held
   let _ = open_binding t value t.uses.len
@@ -4572,7 +4577,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if value != 0 then {
       join_result t tree.nodes[int completed].kind value
-      if place == Temporary then held = hold_projection t tree stack[0..depth] completed value global_init body_result held
+      held = hold_projection t tree stack[0..depth] completed value global_init body_result held
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
@@ -4587,7 +4592,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     completed = frame.node
     let n = tree.nodes[int frame.node]
     let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
-    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index && !(n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try) then place = Temporary
+    if n.kind != parse.Field && n.kind != parse.If && n.kind != parse.Assert && n.kind != parse.Index then place = Temporary
     if n.kind != parse.Unary && n.kind != parse.Binary && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match && n.kind != parse.Select && n.kind != parse.Block then all_literal = false
     match if start then parse.Call else n.kind {
       parse.Index => {

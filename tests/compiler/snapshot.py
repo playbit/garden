@@ -3396,6 +3396,8 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n" + stacks * 62 + b"  let a = @R { }\n  let _ = { a }.a\n" + stacks + b"}", row)
     compare_site(b"fn main = {\n" + stacks * 61 + b"  let _ = {\n    let a = @R { }\n"
                  b"    let b = @R { }\n    (if true then a else b).a.len\n  } + {\n" + place + b"  }\n}", row)
+    compare_site(b"fn main x opt opt cap Memory = { assert try x }")
+    compare_site(b"fn main x opt @R = { assert (try x).a }", b"type R = rec a opt cap Memory\n")
     compare_site(b"fn main x opt @R = {\n" + stacks * 63 + b"  let _ = (try x).a.len\n" + stacks + b"}", row)
     compare_site(b"fn main x opt @R = {\n" + stacks * 63 + b"  let _ = (try { x }).a.len\n" + stacks + b"}", row)
     compare_site(b"fn main = {\n" + stacks * 63 + b"  let a = buffer arr 1 str\n"
