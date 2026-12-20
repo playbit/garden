@@ -1697,7 +1697,18 @@ def bad_bindings(peer):
 
     generic = b"type Inner T = rec tx wchan T"
     compare_order(generic, b"fn main x @Inner str = { }")
+    for ty in (b"str", b"view int"):
+        compare_order(generic, b"fn create x T -> @Inner T = { loop { } }", b"fn take x @Inner T = { }",
+                      b"fn main x " + ty + b" = @take (@create x)")
     compare_order(generic, b"fn main x wchan @Inner str = { }")
+    create = b"fn create x T -> @Inner T = { loop { } }"
+    take = b"fn take x @Inner T = { }"
+    other = b"fn other x @Inner str = { }"
+    compare_order(generic, create, other, b"fn main x str = {\n  let a = @create x\n  @other a\n}")
+    compare_order(generic, create, other, b"fn main x str = @other (@create x)")
+    compare_order(generic, b"fn child x @Inner str = { }", b"fn main = { let _ = prog @child }")
+    compare_order(generic, create, take, b'fn child = @take (@create "a")', b'fn helper = @take (@create "a")',
+                  b"fn main = {\n  let _ = prog @child\n  @helper ()\n}")
     compare_order(b"type Inner T = rec x arr T", b"fn helper x @Inner (arr int) = { }",
                   b"fn main x @Inner (arr int) = @helper x")
     compare_order(b"fn pair -> wchan str, arr arr int = { loop { } }", b"fn take x T = { }",
@@ -3378,6 +3389,14 @@ def requirements(peer):
         compare_rows("hello", None, "")
         compare_rows("field_wrapped_alias", "type Count = int\ntype Box = rec x opt Count\n"
                      "fn main a Box = { }", "")
+        compare_rows("child_specialization", """type Inner T = rec tx wchan T
+fn create x T -> Inner T = { loop { } }
+fn take x Inner T = { }
+fn wrap x T = take (create x)
+fn child = wrap "x"
+fn main = { let _ = prog child; wrap 1 }""", "P")
+        compare_rows("tuple_slice", "fn pair -> view int, bool = { loop { } }\nfn show ys slice T = { }\n"
+                     "fn relay x T = show (buffer T)\nfn main = relay (pair ())", "")
         # An implicit printer signature reads N between two bodies of helper.
         prelude = tree / "prelude.g"
         prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"

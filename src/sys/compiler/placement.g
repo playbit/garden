@@ -13,6 +13,10 @@ const SLICE byte = 8
 const OBJECT byte = 16
 const CAPABILITY byte = 32
 
+-- Tuple storage can carry an address into a message without
+-- making the tuple itself a reference for slice element checks.
+const ADDRESS byte = 64
+
 type Value = rec
   size u32,
   alignment byte,
@@ -121,12 +125,12 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     types.Opened => out.flags = HANDLE | OBJECT
     types.Link => out.flags = LINK
     types.Ref => {
-      out.flags = REFERENCE
+      out.flags = REFERENCE | ADDRESS
       if t.items[int ty.a].kind == types.Slice then types.reject t 25 "reference to a slice"
     }
     types.View => {
       out.size = 16
-      out.flags = REFERENCE
+      out.flags = REFERENCE | ADDRESS
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
@@ -142,7 +146,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         out = item
         if out.shape < SIZED then out.shape = SIZED
       } else if k == types.Slice then {
-        if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
+        if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags & (REFERENCE | SLICE | HANDLE | LINK | OBJECT) != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
         out.size = 16
         out.flags = SLICE
       } else if k == types.Fixed || k == types.Bound then {
@@ -153,7 +157,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
-        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY)
+        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
         out.shape = if k == types.Buffer then GROW else SIZED
       }
     }
@@ -200,7 +204,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
             child = entry
             break
           }
-          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT | REFERENCE)
+          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS)
           part.cursor = part.cursor + 1
         }
       }
@@ -287,7 +291,7 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
   if t.error.len != 0 then return
   let item = values[int message]
   let held = item.shape == HELD && t.items[int message].kind == types.Named
-  if item.flags & (REFERENCE | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
+  if item.flags & (ADDRESS | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
     types.reject t 24 "message holds a reference or owned object"
     return
   }
@@ -305,6 +309,12 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
 type Step = enum#byte VisitType#0 | Declaration#1 | Finish#2
 
 type Instance = rec id u32, member u16, step Step
+
+type Concrete = rec
+  id u16,
+  member u16,
+  statement u32,
+  owner u16
 
 const VIA_ALIAS byte = 1
 const DIRECT byte = 2
@@ -341,7 +351,7 @@ fn pattern t ref types.Table, tree ref types.Source, node u32, stack ref buffer 
 -- before claiming the first use of the declaration body.
 -- Only the declaration breaks recursion. Its fields can name
 -- the same concrete type before the enclosing use finishes.
-fn instances t ref types.Table, tree ref types.Source, first Instance, queued ref buffer byte, pending ref buffer Instance = {
+fn instances t ref types.Table, tree ref types.Source, first Instance, queued ref buffer byte, pending ref buffer Concrete = {
   var stack = buffer Instance
   var depth = instance.save stack 0 first
   while depth != 0 && t.error.len == 0 {
@@ -363,7 +373,8 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
       queued[i] = queued[i] | mask
       if ty.kind == types.Named && ty.b != 0 && !ty.variable && queued[i] & QUEUED == 0 then {
         queued[i] = queued[i] | QUEUED
-        push pending Instance { ty.plain, current.member, Finish }
+        let statement = if u32 current.member == t.member then t.statement else u32 0
+        push pending Concrete { u16 ty.plain, current.member, statement, 0 }
       }
       continue
     }
@@ -379,7 +390,7 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
   }
 }
 
-fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, queued ref buffer byte, pending ref buffer Instance, id u32 = {
+fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, queued ref buffer byte, pending ref buffer Concrete, id u32 = {
   let aggregate_type = t.items[int id]
   for j in 0..int aggregate_type.count {
     let field = fields[int aggregate_type.first + j]
@@ -417,25 +428,27 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- hash edge reaches it.
 -- A concrete record in a signature is first named at the
 -- declaration, even if its callee receives the same type.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
+-- Signatures and declarations have first claim. Substitution
+-- can also make a field concrete for the first time at a call.
+fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
   var queued = buffer byte
-  var pending = buffer Instance
+  var pending = buffer Concrete
   let count = if executable.len == 0 then tree.program.len else executable.len
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
     let d = tree.definitions[int member]
     if d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
+    t.member = member
+    t.statement = 0
     if n.kind == parse.Function then {
       let signature = t.values[int member].placement
-      if signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
+      if member == q.functions[0].member && signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
       if t.error.len != 0 then return
       continue
     }
     if n.kind != parse.Global && n.kind != parse.Persist && n.kind != parse.Type then continue
-    t.member = member
-    t.statement = 0
     if n.kind == parse.Type && n.b != 0 then {
       instances t tree Instance { d.node, u16 member, Declaration } queued pending
       if t.error.len != 0 then return
@@ -459,14 +472,31 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     }
     if t.error.len != 0 then return
   }
+  for site in t.concrete {
+    if site.owner != 0 then {
+      if !q.functions[int site.owner - 1].live then continue
+    } else if tree.definitions[int site.member].roles & resolve.LIVE == 0 then continue
+    let i = int site.id
+    while queued.len <= i { push queued 0 }
+    if queued[i] & QUEUED != 0 then continue
+    queued[i] = queued[i] | QUEUED
+    push pending Concrete { u16 t.items[i].plain, site.member, site.statement, 0 }
+  }
+  for i in 0..count {
+    let member = if executable.len == 0 then tree.program[i] else executable[i]
+    let d = tree.definitions[int member]
+    if d.roles & resolve.LIVE == 0 || tree.nodes[int d.node].kind != parse.Function then continue
+    let signature = t.values[int member].placement
+    if signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
+  }
   var cursor = 0
   while cursor < pending.len && t.error.len == 0 {
     let item = pending[cursor]
     cursor = cursor + 1
     t.member = u32 item.member
-    t.statement = 0
-    layout t tree fields values item.id
-    if t.error.len == 0 then messages t tree fields values seen queued pending item.id
+    t.statement = item.statement
+    layout t tree fields values (u32 item.id)
+    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id)
   }
 }
 

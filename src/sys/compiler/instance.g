@@ -1582,8 +1582,13 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   }
   if lex.same word "prog" then {
     let start = t.items.len
+    let first = t.concrete.len
     let boot = types.argument t tree node
     types.normalize t tree start
+    for i in first..t.concrete.len {
+      t.concrete[i].member = u16 index
+      t.concrete[i].statement = 0
+    }
     if t.error.len != 0 then return 0
     if !compiler.boot.transferable (outer t boot).kind then {
       types.fail t "invalid program argument"
@@ -3672,11 +3677,6 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
   let signature = types.declared t tree decl
   types.normalize t tree 1
   if t.error.len != 0 then return
-  let params = t.items[int t.items[int signature].plain].a
-  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
-    types.fail t "a program needs a body, no result and at most one transferable argument"
-    return
-  }
   t.values[root].placement = u16 signature
   if t.items[int signature].variable then {
     types.fail t "generic entry"
@@ -4334,7 +4334,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.read_cursor = begin
     t.recording_body = true
     let first_use = t.uses.len
+    t.owner = u16 (i + 1)
     body q graph t tree f b s sites calls pins None
+    t.owner = 0
     q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
@@ -4360,13 +4362,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.excess_store then return
   var values = buffer placement.Value
   var messages = buffer 256 u32
-  if t.error.len == 0 then placement.definitions t tree fields executable schemas values messages
+  if t.error.len != 0 then return
+  select_live q s sites[0..sites.len]
+  placement.definitions q t tree fields executable schemas values messages
   if t.error.len == 0 && schemas.len != 0 then {
     let ns = s.spaces[s.definitions[s.root].ns]
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
   }
   if t.error.len != 0 then return
-  select_live q s sites[0..sites.len]
   var functions = buffer u16
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
@@ -4384,5 +4387,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   scrub q t tree graph[0..graph.len] functions[0..functions.len]
   if pins.len != 0 then select_pins s b
+  if t.error.len != 0 then return
+  let root = q.functions[0]
+  let params = t.items[int t.items[int root.signature].plain].a
+  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
+    t.member = root.member
+    t.statement = 0
+    types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   shape.finish t
 }

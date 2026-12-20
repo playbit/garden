@@ -32,8 +32,10 @@ type Table = rec
   conflict bool,
   reads ref buffer u32,
   uses ref buffer instance.Use,
+  concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,
+  owner u16,
   excess_store bool,
   store_limit u32,
   member u32,
@@ -79,13 +81,30 @@ fn diagnostic t ref Table, s ref Source -> buffer byte = {
   out
 }
 
+-- A child can intern a type before its parent uses it. Retain
+-- one demand per body even on a cache hit. Declaration reads
+-- acquire their own diagnostic site when the signature closes.
+fn concrete t ref Table, id u32 = {
+  if !t.recording_body then return
+  let ty = t.items[int id]
+  if ty.b == 0 || ty.variable then return
+  if t.concrete.len != 0 then {
+    let last = t.concrete[t.concrete.len - 1]
+    if u32 last.id == id && last.owner == t.owner && u32 last.member == t.member && last.statement == t.statement then return
+  }
+  push t.concrete placement.Concrete { u16 id, u16 t.member, t.statement, t.owner }
+}
+
 fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
   if kind == Invalid || t.error.len != 0 then return 0
   let slot = (int a * 4051 + int b * 67211 + int (byte kind) * 1399) % 4096
   var id = t.buckets[slot]
   while id != 0 {
     let x = t.items[int id]
-    if x.kind == kind && x.a == a && x.b == b then return id
+    if x.kind == kind && x.a == a && x.b == b then {
+      if kind == Named then concrete t id
+      return id
+    }
     id = x.next
   }
   if t.items.len == 65536 then {
@@ -101,6 +120,7 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
   }
   push t.items Type { kind = kind, variable = generic, a = a, b = b, next = t.buckets[slot] }
   t.buckets[slot] = id
+  if kind == Named then concrete t id
   id
 }
 
@@ -761,10 +781,18 @@ fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
 
 fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
   let start = t.items.len
+  let first = t.concrete.len
   t.pattern = true
   let sig = pattern_type t s decl
   t.pattern = false
   normalize t s start
+  if first < t.concrete.len then {
+    let owner = u16 (member s.definitions decl.token)
+    for i in first..t.concrete.len {
+      t.concrete[i].member = owner
+      t.concrete[i].statement = 0
+    }
+  }
   sig
 }
 
