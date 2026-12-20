@@ -530,9 +530,10 @@ def output(log, expected, main_bounds=None, *, control=False):
             elif end:
                 assert end[1] in live, line
                 i = live.pop(end[1])
-                if expected[0] == "duplicate:4 clone failed" and i in (0, 1, 3):
-                    # paint, ordered and forward return their last loans before exit.
-                    # The lender checks the writes and can release the child first.
+                if expected[0] == "duplicate:4 clone failed" and i in (0, 1, 3, 4):
+                    # paint, ordered and forward return their loans before exit.
+                    # release_reader_sender only drops its writer. The parent can
+                    # finish its pixel or FIFO checks and release these children first.
                     assert end[2] in ("0", None), text
                 elif expected[0].startswith("spawn_bench:") and i < 20:
                     # idle returns normally. Its last writer drops before exit,
