@@ -664,7 +664,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.retarget != 0 then {
+        if loan.first_closed != 0 then {
+          if loan.last_local >= loan.first_closed then types.reject t 21 "reference outlives its block"
+        } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
         } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
@@ -723,6 +725,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- partial argument list nor that later join is the call.
 -- A wide static return affects the forwarded result.
 -- Only a wide parameter return borrows every argument.
+-- Retargeting needs the chosen root. A binding must also
+-- outlive every other local that contributed to the join.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
@@ -735,9 +739,13 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
         item.source = 0
       }
     }
+    item.last_local = item.local
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
-      if source.local != 0 then item.local = source.local
+      if source.local != 0 then {
+        item.local = source.local
+        item.last_local = source.last_local
+      }
       item.sources = source.sources
       item.definition = source.definition
       item.static_data = item.static_data || source.static_data
@@ -745,6 +753,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.last_local > item.last_local then item.last_local = prior.last_local
       if prior.local != 0 then {
         if item.local != 0 && item.local != prior.local then item.wide = true
         item.local = prior.local
@@ -764,7 +773,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if !item.static_data && item.definition == 0 && item.local == 0 && item.sources == 0 then item.wide = false
     if item.local != 0 && item.sources != 0 then item.wide = true
-    if (item.static_data || item.definition != 0) && item.sources != 0 then {
+    if (item.static_data || item.definition != 0) && (item.sources != 0 || item.local != 0) then {
       if item.callee != 0 || item.writable || item.definition != 0 then item.wide = true
       item.definition = 0
       item.static_data = false
@@ -783,7 +792,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       }
     }
     t.loans[i] = item
-    if item.statement != 0 && item.retarget == 0 then {
+    if item.statement != 0 && item.retarget == 0 && item.first_closed == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       if item.definition != 0 then q.functions[index].definition = item.definition
