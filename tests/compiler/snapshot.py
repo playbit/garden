@@ -1599,6 +1599,10 @@ def bad_bindings(peer):
         compare_order(root, b"fn read = { let _ = @doc }", b"fn main = {\n  commit @doc\n  @read ()\n}")
         compare_order(root, b"global init int = {\n  let _ = @doc\n  1\n}", b"fn main = { let _ = @init }")
 
+    # The generic printer is reachable but never instantiated.
+    # The join belongs to the initializer before its first statement.
+    compare_order(b"global doc opt link arr arr int = None", b"fn printflush = { }",
+                  b"fn printint x T = { let _ = @doc }", b'fn main = print "hello"')
     linked = b"persist doc opt link arr arr int"
     compare_order(linked, b"fn take x T = { let _ = x }", b"fn main = @take @doc")
     compare_order(linked, b"persist bad opt link obj str", b"fn take a int, b opt link obj str = { }",
