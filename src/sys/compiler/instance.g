@@ -121,66 +121,30 @@ type Body = rec
   read u32,
   stop u32
 
--- A reference checks its global immediately, but calls queue their
--- bodies. Interleave reads with the already selected calls to recover
--- creation order without rechecking bodies or changing code identities.
--- Before linking incoming calls, last indexes a function's body and
--- a global's mark indexes its initializer. Consume each exactly once.
--- An unused printer may have no incoming call. Drain each
--- declaration before the next, then cover child-only vertices.
-fn discovery graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, program slice u32, edges slice Call, bodies slice Body, reads ref buffer u32, order ref buffer u16, t ref types.Table = {
-  var stack = buffer Body
-  var head = 0
-  for i in 0..program.len + graph.len {
-    var body_id = u32 0
-    var vertex_id = u32 0
-    if i < program.len then {
-      let member = int program[i]
-      let d = s.definitions[member]
-      let kind = nodes[int d.node].kind
-      if kind == parse.Global && d.mark != 0 && t.values[member].next == 0 then {
-        body_id = d.mark
-        t.values[member].next = 3
-        push reads (u32 member)
-      } else if kind == parse.Function && !d.deferred then vertex_id = d.reverse
-    } else vertex_id = u32 (i - program.len + 1)
-    if vertex_id != 0 && graph[int vertex_id - 1].color == 0 then {
-      graph[int vertex_id - 1].color = 1
-      push order (u16 (vertex_id - 1))
-    }
-    while body_id != 0 || head < order.len {
-      if body_id == 0 then {
-        let root = int order[head]
-        head = head + 1
-        body_id = graph[root].last
-        if body_id == 0 then continue
-        graph[root].last = 0
-      }
-      var depth = save stack 0 bodies[int body_id - 1]
-      body_id = 0
-      while depth != 0 {
-        let v = stack[depth - 1]
-        if v.read < v.stop && (v.edge == v.end || v.read < edges[int v.edge].before) then {
-          let member = int reads[int v.read]
-          stack[depth - 1].read = v.read + 1
-          if t.values[member].next != 0 then continue
-          t.values[member].next = 3
-          push reads (u32 member)
-          let mark = s.definitions[member].mark
-          if mark == 0 then continue
-          depth = save stack depth bodies[int mark - 1]
-        } else if v.edge < v.end then {
-          let edge = edges[int v.edge]
-          stack[depth - 1].edge = v.edge + 1
-          let dest = int edge.destination - 1
-          if graph[dest].color != 0 then continue
-          graph[dest].color = 1
-          push order (u16 dest)
-        } else depth = depth - 1
-      }
-    }
+-- A read checks the global immediately. Calls queue their bodies.
+-- Pause the enclosing body at each new global, then resume after
+-- the initializer has queued its own calls. Edges of a literal
+-- belong to its enclosing syntax, even when it is never called.
+fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, reads slice u32, order ref buffer u16 -> int, u32 = {
+  var depth = count
+  while depth != 0 {
+    let v = stack[depth - 1]
+    if v.read < v.stop && (v.edge == v.end || v.read < edges[int v.edge].before) then {
+      let member = reads[int v.read]
+      stack[depth - 1].read = v.read + 1
+      let d = s.definitions[int member]
+      if d.mark == 0 && nodes[int d.node].kind == parse.Global then return depth, member + 1
+    } else if v.edge < v.end then {
+      let edge = edges[int v.edge]
+      stack[depth - 1].edge = v.edge + 1
+      let dest = int edge.destination - 1
+      if graph[dest].color != 0 then continue
+      graph[dest].color = 1
+      if edge.target != 0 then graph[dest].parent = u16 edge.target
+      push order (u16 dest)
+    } else depth = depth - 1
   }
-  for i in 0..graph.len { graph[i].color = 0 }
+  return 0, 0
 }
 
 -- The checker visits the last call first and reserves half the
@@ -192,6 +156,10 @@ type Visit = rec index u32, end u32
 -- After discovery the read cursor can hold the preceding edge.
 fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, order slice u16 = {
   var stack = buffer Visit
+  for i in 0..graph.len {
+    graph[i].color = 0
+    graph[i].last = 0
+  }
   for i in 0..edges.len {
     let edge = edges[i]
     if edge.caller != 0 then {
@@ -863,7 +831,7 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
     let node = tree.definitions[index].node
     let decl = tree.nodes[int node]
     if decl.kind == parse.Constant then {
-      if t.values[index].state == fold.NEW then { let _ = fold.count t tree node 0 }
+      if t.values[index].state != fold.FOLDED then { let _ = fold.count t tree node 0 }
       let unit = t.values[index]
       if unit.state == fold.FOLDED then {
         let ty = field_type t tree decl 0
@@ -1916,6 +1884,9 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
       bits = v
     } else {
       let index = fold.declaration tree n
+      if index >= 0 && t.values[index].state != fold.FOLDED then {
+        let _ = fold.count t tree tree.definitions[index].node 0
+      }
       if index < 0 || t.values[index].state != fold.FOLDED then {
         types.fail t "expected an integer constant"
         return top
@@ -2573,6 +2544,13 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
+  if decl.kind == parse.Constant then {
+    let ty = outer t body_result
+    if ty.kind != types.Bool && !numeric ty.kind && !(ty.kind == types.Named && tree.nodes[int tree.nodes[int ty.a].a].kind == parse.Record) && !(ty.kind == types.Slice && t.items[int ty.a].kind == types.Byte) then {
+      types.reject t 8 "a constant needs a scalar, string or record type"
+      return
+    }
+  }
   var completed = id
   var stack = buffer Frame
   var depth = 0
@@ -3426,12 +3404,13 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 -- Discovery order selects the final instance after name erasure.
 -- Hashing needs the full program before separating named children.
 -- Only the executable instance probe filters by the final live set.
-fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int, bodies ref buffer Body, reads ref buffer u32 -> bool = {
-  while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
+fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, with_code bool -> u32 = {
+  let count = q.functions.len
+  while count == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
     let d = tree.definitions[int member]
-    if member == q.functions[0].member || calls.len == 0 && !d.deferred && d.roles & resolve.LIVE == 0 then continue
+    if member == q.functions[0].member || !with_code && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
       let ty = field_type t tree n 0
@@ -3440,24 +3419,9 @@ fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref typ
     }
     if n.kind == parse.Global then {
       if n.c != 0 then types.fail t "placed global requires raw code"
-      if n.b == 0 then {
-        global_zero t tree member (field_type t tree n 0)
-      } else {
-        let first = sites.len
-        let begin = reads.len
-        q.read_cursor = u32 begin
-        body q graph t tree { member = member } b s sites calls pins None reads
-        if t.error.len != 0 then return false
-        for data in reads[begin..reads.len] { t.values[int data].next = 0 }
-        push bodies Body { u32 first, u32 sites.len, u32 begin, u32 reads.len }
-        s.definitions[int member].mark = u32 bodies.len
-        while graph.len < q.count { push graph Vertex { } }
-        for edge in sites[first..sites.len] {
-          if edge.target == 0 then continue
-          if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
-          if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
-        }
-      }
+      if n.b != 0 then {
+        if s.definitions[int member].mark == 0 then return member + 1
+      } else global_zero t tree member (field_type t tree n 0)
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue
@@ -3466,7 +3430,26 @@ fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref typ
       let _ = require q t { member = member, signature = sig }
     }
   }
-  index < q.functions.len && t.error.len == 0
+  0
+}
+
+fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, reads ref buffer u32 = {
+  let d = tree.definitions[int member]
+  if tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
+  let first = sites.len
+  let begin = reads.len
+  q.read_cursor = u32 begin
+  body q graph t tree { member = member } b s sites calls pins None reads
+  if t.error.len != 0 then return
+  for data in reads[begin..reads.len] { t.values[int data].next = 0 }
+  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 reads.len }
+  s.definitions[int member].mark = u32 bodies.len
+  while graph.len < q.count { push graph Vertex { } }
+  for edge in sites[first..sites.len] {
+    if edge.target == 0 then continue
+    if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
+    if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target
+  }
 }
 
 -- Only an instance in this executable selects a binary pin. A
@@ -3731,7 +3714,7 @@ type Initializer = rec member u32, cursor int, end int
 -- active (1), completed (2) and queued (3) initializers.
 -- Reuse a checked global's reads at its first reference.
 -- Its calls already have their own selected instances.
-fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body, first int = {
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body = {
   for index in reads { t.values[int index].next = 0 }
   q.checking_data = true
   if t.error.len == 0 then {
@@ -3743,7 +3726,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     }
   }
   var stack = buffer Initializer
-  var depth = save stack 0 Initializer { cursor = first, end = reads.len }
+  var depth = save stack 0 Initializer { end = reads.len }
   var message = t.error
   var code = t.code
   var member = t.member
@@ -3804,8 +3787,8 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   t.statement = statement
 }
 
--- Keep each body's original read span. Append the first references
--- in discovery order, or check just the prefix before a failure.
+-- Instance identities stay stable. Their work queue follows the
+-- first call, including calls made in nested initializers.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   let start = t.items.len
   q.clock = clock_type t tree b s
@@ -3835,24 +3818,56 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   var bodies = buffer Body
   var graph = buffer Vertex
   q.used = calls.len
-  var i = 0
+  var order = buffer u16
+  var head = 0
+  var next = 0
   var cursor = 0
+  var stack = buffer Body
+  var depth = 0
   while t.error.len == 0 {
-    if !pending q graph t tree b s sites calls pins i bodies reads then {
-      if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
-      let d = s.definitions[cursor]
-      if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then { let _ = program q t tree s cursor }
-      cursor = cursor + 1
+    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] reads[0..reads.len] order
+    depth = remaining
+    var global_id = demand
+    if global_id == 0 && head == order.len then {
+      while next < q.functions.len {
+        let vertex_id = int q.functions[next].vertex - 1
+        next = next + 1
+        while graph.len < q.count { push graph Vertex { } }
+        if graph[vertex_id].color != 0 then continue
+        graph[vertex_id].color = 1
+        graph[vertex_id].parent = u16 next
+        push order (u16 vertex_id)
+        break
+      }
+      if head == order.len then {
+        global_id = pending q t tree s (calls.len != 0)
+        if global_id == 0 then {
+          if next < q.functions.len then continue
+          if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
+          let d = s.definitions[cursor]
+          if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
+            let _ = program q t tree s cursor
+          }
+          cursor = cursor + 1
+          continue
+        }
+      }
+    }
+    if global_id != 0 then {
+      initializer q graph t tree b s sites calls pins (global_id - 1) bodies reads
+      if t.error.len == 0 then depth = save stack depth bodies[bodies.len - 1]
       continue
     }
+    let v = graph[int order[head]]
+    head = head + 1
+    if v.site != 0 then continue
+    let i = int v.parent - 1
     let f = q.functions[i]
     if tree.definitions[int f.member].unresolved then {
       types.fail t "unresolved source name"
       return
     }
     q.active = f.vertex
-    while graph.len < int f.vertex { push graph Vertex { } }
-    graph[int f.vertex - 1].parent = u16 (i + 1)
     q.functions[i].first = sites.len
     let start_slot = q.used
     let first_vertex = s.definitions[int f.member].reverse
@@ -3868,15 +3883,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     q.active = 0
     q.functions[i].end = sites.len
     selections q calls (int tree.definitions[int f.member].node) i start_slot
-    i = i + 1
+    while graph.len < q.count { push graph Vertex { } }
+    depth = save stack depth bodies[bodies.len - 1]
   }
-  var order = buffer u16
-  var first = 0
-  if t.error.len == 0 then {
-    first = reads.len
-    discovery graph[0..graph.len] s tree.nodes tree.program sites[0..sites.len] bodies[0..bodies.len] reads order t
-  }
-  constants q graph t tree b s sites calls pins reads bodies[0..bodies.len] first
+  constants q graph t tree b s sites calls pins reads bodies[0..bodies.len]
+  for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] order[0..order.len]
   trim t.variables
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]

@@ -216,7 +216,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       return
     }
     scope.with_children = executable.len != 0
-    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
@@ -236,7 +236,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       }
       scope.with_children = false
       tree.program = executable[0..executable.len]
-      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
       compiler.types.validate types tree
     }
     if types.error.len != 0 then {

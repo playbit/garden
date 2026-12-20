@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -1397,6 +1398,13 @@ def bad_bindings(peer):
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
+    for value in (b"opt int = None", b"arr 3 int = arr 3 int"):
+        compare_order(b"const X " + value, b"fn main = { let _ = @X }")
+    compare_order(b"const EARLY bool = !1", b"fn first -> bool = @EARLY", b"fn second -> bool = 1",
+                  b"global key bool = @first ()", b"fn main = {\n  let _ = @key\n  let _ = @second ()\n}")
+    for first, second in ((b"@BAD", b"@NUM"), (b"@NUM", b"@BAD")):
+        compare_order(b"const BAD bool = !1", b"const NUM int = 1 / 0",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
     for bad in (b"!1", b"1 / 0 == 0"):
         for first, second in ((b"@key", b"@second ()"), (b"@second ()", b"@key")):
             compare_order(b"const EARLY bool = " + bad, b"const LATE bool = 1 / 0 == 0",

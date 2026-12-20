@@ -504,7 +504,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- A replacement printer may call the same declaration with
 -- another type. Only a repeated forwarding site along the
 -- continuous argument path closes the cycle.
-fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
+fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call, defer_values bool = {
   var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -569,7 +569,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             if instance.byte_constant s n then {
               require t s n.a depth
               let _ = instance.string_type t s n
-            } else {
+            } else if !defer_values then {
               let _ = count t s d.node job.depth
             }
             if t.values[index].state == FOLDED then continue
@@ -713,7 +713,12 @@ fn operands t ref types.Table, s ref types.Source, expr parse.Node -> types.Kind
 -- Boolean expressions are checked before folding. A comparison
 -- changes the result kind, keeping arithmetic in the operand type.
 fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
-  if t.error.len != 0 || t.values[int t.member].state == FOLDED || scalar t s decl.a 0 false != types.Bool then return
+  if t.error.len != 0 || t.values[int t.member].state == FOLDED then return
+  if scalar t s decl.a 0 false != types.Bool then {
+    let _ = count t s s.definitions[int t.member].node 0
+    if t.error.len != 0 && t.code == 0 then t.code = 10
+    return
+  }
   var stack = buffer Frame
   var depth = 0
   var id = decl.b
