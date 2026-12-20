@@ -4328,6 +4328,23 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("borrowed_choice", """type Node = rec next opt link int
+type Wrap = rec xs arr Node
+type Box = rec item view Node
+fn main xs arr Node = {
+  let w = Wrap { xs }
+  let _ = Box { (if true then w.xs else w.xs[0..1]) }
+  var b = buffer view Node
+  push b (match 0 { 0 => w.xs[0..1]; _ => w.xs })
+}"""),
+                ("tuple_address", """type Box T = rec item T
+fn main = {
+  var n = 1
+  let w = Box { Some ({ ref n, 1 }) }
+  let _ = Box { w.item }
+  let v = w.item
+  let _ = Box { v }
+}"""),
                 ("whole_stores", """type Node = rec next opt link int
 type Box = rec item Node
 fn main = {
