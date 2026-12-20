@@ -3620,6 +3620,23 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.mark, types.intern t types.Tuple (types.list_of t items) 0
 }
 
+-- Do not lower trim beside a possible buffer borrow until
+-- placement checks shrink. Check all operands here, including
+-- those after a divergent argument. Direct buffer iteration
+-- reads the current count without holding a view.
+fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack slice Frame, id u32, value u32, trims bool, borrowed ref bool = {
+  if value != 0 then {
+    result_types[int id] = value
+    let form = tree.nodes[int id]
+    if form.kind == parse.Index && tree.nodes[int form.b].kind == parse.Range || form.kind == parse.If && borrows t value then borrowed = true
+    if stack.len > 0 then {
+      let parent = tree.nodes[int stack[stack.len - 1].node]
+      if parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] != 0 && ((outer t value).kind == types.Bound || borrows t value) then borrowed = true
+    }
+  }
+  if stack.len == 0 && trims && copy borrowed then types.fail t "unsupported trim with buffer borrow"
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -3635,6 +3652,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
+  var trims = false
+  var borrowed = false
   let inputs = parameters t tree fnc decl locals ordinals
   var count = inputs
   if t.error.len != 0 then return
@@ -3987,7 +4006,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
-    if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
+    if let result_types = inferred then infer t tree result_types stack[0..depth] completed value trims borrowed
     if depth == 0 then {
       check_result t tree decl completed body_result value access
       return
@@ -4412,6 +4431,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
                 depth = save stack depth frame
                 continue
               }
+              trims = true
               value = types.intern t types.Unit 0 0
             } else {
               lend t frame.param value access

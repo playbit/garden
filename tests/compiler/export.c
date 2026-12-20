@@ -3169,8 +3169,10 @@ static bool body(struct writer* w, uint32_t n, bool discard) {
         }
     }
     /* A discarded integer block may end in a batched nop, which
-     * leaves no result for a DROP outside the block. */
-    if (discard && e->kind == N_BLOCK && ck->ntype[n] == TY_INT)
+     * leaves no result for a DROP outside the block. Likewise a
+     * discarded final push need not produce its reference. */
+    if (discard && e->kind == N_BLOCK
+        && (ck->ntype[n] == TY_INT || (w->program && ck->types[ck->ntype[n]].kind == TY_REF)))
         return block(w, n, TY_UNIT, 0);
     if (!expression(w, n))
         return false;

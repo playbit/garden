@@ -355,10 +355,6 @@ fn float_bits value float, ty int -> u64 = {
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
--- Until placement checks shrink, keep trim separate from
--- possible buffer borrows in the function. A call can hold
--- an argument even after its last use in SSA. Iterating over
--- a buffer directly reads its current length on each trip.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
@@ -370,8 +366,6 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     }
   }
   var position = u32 0
-  var trims = false
-  var borrowed = false
   while depth > 0 {
     depth = depth - 1
     let id = stack[depth]
@@ -382,21 +376,17 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       continue
     }
     let n = tree.nodes[id]
-    if n.kind == parse.Index && tree.nodes[int n.b].kind == parse.Range && (instance.outer t inferred[int n.a]).kind == types.Bound then borrowed = true
-    if n.kind == parse.If && instance.borrows t inferred[id] then borrowed = true
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
-        if n.kind == parse.Call && !direct then {
+        if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
           let word = types.spelling tree tree.nodes[int n.a]
-          if lex.same word "trim" then trims = true
-          if inline_array (instance.outer t inferred[id]).kind && (lex.same word "arr" || lex.same word "buffer") then continue
+          if lex.same word "arr" || lex.same word "buffer" then continue
         }
         let first = depth
         var arg = n.b
         while arg != 0 {
-          if direct && ((instance.outer t inferred[int arg]).kind == types.Bound || instance.borrows t inferred[int arg]) then borrowed = true
           depth = instance.save stack depth (int arg)
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
@@ -456,7 +446,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
   }
-  if trims && borrowed then "unsupported trim with buffer borrow" else ""
+  ""
 }
 
 -- The caller owns the return slot and passes it after the ordinary
