@@ -3,18 +3,18 @@
 -- The declaration type determines which representation to use.
 type Number = rec magnitude u64, negative u32
 
-const NEW u16 = 0
-const EVALUATING u16 = 1
-const FOLDED u16 = 2
-const VISITED u16 = 3
-const SIGNATURE u16 = 4
+const NEW byte = 0
+const FOLDED byte = 1
+const VISITED byte = 2
+const SIGNATURE byte = 3
 
 -- The snapshot holds at most 65535 definitions. A one-based link for
 -- pending declarations keeps each mapped entry at 16 bytes.
 type Entry = rec
   magnitude u64,
   negative u32,
-  state u16,
+  state byte,
+  mark byte,
   next u16
 
 fn maximum kind types.Kind -> u64 = match kind {
@@ -231,14 +231,17 @@ type Frame = rec
 -- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
+-- Keep the active chain local. A failed probe for a unit or
+-- count cannot leave an unfinished cycle in the ordered check.
 -- A lowercase constant can only follow a number. Check its use
 -- before reusing a value folded at another site.
-fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
+fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expected types.Kind, operand bool -> Number = {
   var stack = buffer Frame
   var depth = 0
   var active = enclosing
+  var chain = arr 64 u16
   var id = start
-  var kind = types.U32
+  var kind = expected
   var result = Number { }
   while t.error.len == 0 {
     if id != 0 then {
@@ -269,45 +272,63 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner
-          } else if n.a != 0 && depth != 0 && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
+          } else if n.a != 0 && (operand || depth != 0) && (n.kind == parse.Integer || n.kind == parse.Decimal) then id = n.a else types.fail t "expected an integer constant"
         }
         parse.Name | parse.Constant => {
           if n.kind == parse.Name && s.input.tokens[int n.token].kind != lex.Upper then {
             let parent = if depth == 0 then parse.Node { } else s.nodes[int stack[depth - 1].id]
             if parent.kind != parse.Integer && parent.kind != parse.Decimal || parent.a != frame.id then {
               types.fail t "a unit must follow a number"
-              return 0
+              return Number { }
             }
           }
           let index = if n.kind == parse.Constant then types.member s.definitions n.token else declaration s n
           if index < 0 then {
             types.fail t "expected an integer constant"
-            return 0
+            return Number { }
           }
           let item = t.values[index]
           let decl = s.nodes[int s.definitions[index].node]
           if decl.kind != parse.Constant then {
             types.fail t "expected an integer constant"
-            return 0
+            return Number { }
           }
           let declared = scalar t s decl.a (active + 1) false
+          if declared == types.Bool then {
+            let value = s.nodes[int decl.b]
+            if n.kind == parse.Name then types.fail t "expected an integer constant" else if value.kind == parse.Boolean then {
+              let yes = s.input.tokens[int value.token].kind == lex.True
+              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED, mark = item.mark }
+            }
+            return Number { }
+          }
           if n.kind == parse.Name && floating declared != floating kind then {
             types.fail t "incompatible constant initializer"
-            return 0
+            return Number { }
           }
-          if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
+          if item.state == FOLDED then result = Number { item.magnitude, item.negative } else {
             kind = declared
             if maximum kind == 0 && !floating kind then {
-              if n.kind == parse.Constant then return 0
+              if n.kind == parse.Constant then return Number { }
               types.fail t "expected an integer constant"
-              return 0
+              return Number { }
             }
-            if active == 64 then {
-              types.fail t "definitions nest deeper than 64"
-              return 0
+            for i in enclosing..active {
+              if chain[i] == u16 index then {
+                types.fail t "constant contains itself"
+                return Number { }
+              }
             }
+            if active >= chain.len then {
+              if active > enclosing then {
+                t.member = u32 chain[active - 1]
+                t.statement = 1
+              }
+              types.reject t 4 "definitions nest deeper than 64"
+              return Number { }
+            }
+            chain[active] = u16 index
             active = active + 1
-            t.values[index].state = EVALUATING
             frame.member = index
             id = decl.b
           }
@@ -321,24 +342,18 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
         continue
       }
     }
-    if t.error.len != 0 then return 0
-    if depth == 0 then {
-      if s.nodes[int start].kind == parse.Constant then return 0
-      if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
-      if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
-      types.fail t "expected a positive count"
-      return 0
-    }
+    if t.error.len != 0 then return Number { }
+    if depth == 0 then return result
     depth = depth - 1
     let frame = stack[depth]
     let n = s.nodes[int frame.id]
     if n.kind == parse.Name || n.kind == parse.Constant then {
       if !valid result kind then {
         types.fail t "integer constant overflow"
-        return 0
+        return Number { }
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, 0 }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark, 0 }
       kind = frame.kind
       continue
     }
@@ -346,10 +361,10 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
       let index = declaration s s.nodes[int n.a]
       if index < 0 then {
         types.fail t "expected a unit constant"
-        return 0
+        return Number { }
       }
       let unit = scalar t s s.nodes[int s.definitions[index].node].a active true
-      if t.error.len != 0 then return 0
+      if t.error.len != 0 then return Number { }
       result = scale t (types.spelling s n) result unit
       if !valid result unit || !valid result kind then types.fail t "integer constant overflow"
       continue
@@ -374,6 +389,15 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
     result = combine t kind s.input.tokens[int n.token].kind frame.left result
     if !valid result kind then types.fail t "integer constant overflow"
   }
+  Number { }
+}
+
+fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
+  let result = numeric t s start enclosing types.U32 false
+  if t.error.len != 0 || s.nodes[int start].kind == parse.Constant then return 0
+  if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
+  if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10
+  types.fail t "expected a positive count"
   0
 }
 
@@ -394,7 +418,11 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
 
 -- A record behind a named constructor waits for its own turn in
 -- program order. Ordinary type arguments are needed immediately.
-fn require t ref types.Table, s ref types.Source, node u32, depth int = {
+fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_type t s node depth false
+
+-- Replay the same demand order when checking initializer reads.
+-- Binding order names a constructor before its arguments.
+fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
   if node == 0 then return
   var stack = buffer Visit
   push stack Visit { node, depth, false, false }
@@ -406,9 +434,15 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner then {
       let target = declaration s n
-      if target < 0 || t.values[target].state == VISITED then continue
+      if target < 0 || !reads && t.values[target].state == VISITED then continue
       next.node = s.definitions[target].node
-      if s.nodes[int next.node].kind != parse.Type then continue
+      let d = s.nodes[int next.node]
+      if d.kind != parse.Type then continue
+      if reads then {
+        let body = s.nodes[int d.a]
+        if !v.alias || body.kind != parse.Record && body.kind != parse.Enumeration then instance.read_index t target
+        continue
+      }
     } else {
       if n.next != 0 && n.kind != parse.Type then {
         top = enqueue stack top Visit { n.next, v.depth, v.alias, false }
@@ -422,12 +456,14 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          let index = types.member s.definitions n.token
-          if nominal then {
-            t.values[index].next = t.pending
-            t.pending = u16 (index + 1)
-          } else check_alias t s n body
-          t.values[index].state = VISITED
+          if !reads then {
+            let index = types.member s.definitions n.token
+            if nominal then {
+              t.values[index].next = t.pending
+              t.pending = u16 (index + 1)
+            } else check_alias t s n body
+            t.values[index].state = VISITED
+          }
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
@@ -436,7 +472,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
           next.node = if n.kind == parse.NamedType then n.b else n.a
         }
         parse.Fixed => {
-          let _ = count t s n.a v.depth
+          if reads then {
+            let length = s.nodes[int n.a]
+            if length.kind == parse.Name then instance.read_data t s length true
+          } else {
+            let _ = count t s n.a v.depth
+          }
           next.node = n.b
         }
         parse.Constructor => {
@@ -493,7 +534,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- A replacement printer may call the same declaration with
 -- another type. Only a repeated forwarding site along the
 -- continuous argument path closes the cycle.
-fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
+fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call, defer_errors bool = {
   var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -546,7 +587,12 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
-          types.fail t "definitions nest deeper than 64"
+          if defer_errors && job.action == Check && (n.kind == parse.Constant || n.kind == parse.Global || n.kind == parse.Persist) then continue
+          if job.action == Check && job.parent != 0 then {
+            t.member = job.parent - 1
+            t.statement = 1
+            types.reject t 4 "definitions nest deeper than 64"
+          } else types.fail t "definitions nest deeper than 64"
           return
         }
         match n.kind {
@@ -559,7 +605,15 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
               require t s n.a depth
               let _ = instance.string_type t s n
             } else {
+              t.member = u32 index
+              t.statement = 1
               let _ = count t s d.node job.depth
+              if t.error.len != 0 then {
+                if !defer_errors then return
+                trim t.error
+                t.code = 0
+              }
+              t.statement = 0
             }
             if t.values[index].state == FOLDED then continue
             t.values[index].state = VISITED
@@ -638,10 +692,143 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let kind = s.nodes[int s.definitions[int edge.target].node].kind
         if kind == parse.Function && edge.roles & (resolve.CALLED | resolve.PROGRAM) == 0 then continue
         if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
-        let job = Demand { member = edge.target, depth = depth, action = (if kind == parse.Function then Signature else Check) }
+        let declaring = if s.nodes[int parent.node].kind == parse.Constant then u32 (index + 1) else u32 0
+        let job = Demand { member = edge.target, depth = depth, action = (if kind == parse.Function then Signature else Check), parent = declaring }
         if top == work.len then push work job else work[top] = job
         top = top + 1
       }
+    }
+  }
+}
+
+fn truth yes bool -> Number = Number { magnitude = (if yes then 1 else 0) }
+
+fn compare op lex.Kind, a Number, b Number, kind types.Kind -> bool = {
+  var less = false
+  var equal = false
+  if floating kind then {
+    let x = decimal.value a.magnitude
+    let y = decimal.value b.magnitude
+    less = x < y
+    equal = x == y
+  } else {
+    equal = a.negative == b.negative && a.magnitude == b.magnitude
+    less = if a.negative != b.negative then a.negative != 0 else if a.negative == 0 then a.magnitude < b.magnitude else a.magnitude > b.magnitude
+  }
+  match op {
+    lex.Eq => equal
+    lex.Ne => !equal
+    lex.Lt => less
+    lex.Le => less || equal
+    lex.Gt => !less && !equal
+    _ => !less
+  }
+}
+
+-- Follow the same first operand as the checker. A literal on the
+-- left takes its type from a nonliteral on the right. Every numeric
+-- operation in a comparison operand uses that scalar representation.
+fn operands t ref types.Table, s ref types.Source, expr parse.Node -> types.Kind = {
+  var n = expr
+  loop {
+    var id = n.a
+    if resolve.literal s.nodes s.input id && !resolve.literal s.nodes s.input n.b then id = n.b
+    n = s.nodes[int id]
+    while n.kind == parse.Unary {
+      if s.input.tokens[int n.token].kind == lex.Bang then return types.Bool
+      n = s.nodes[int n.a]
+    }
+    if n.kind == parse.Binary then {
+      let op = s.input.tokens[int n.token].kind
+      if instance.comparison op || op == lex.And || op == lex.Or then return types.Bool
+      continue
+    }
+    if n.kind == parse.Integer || n.kind == parse.Decimal then {
+      if n.a == 0 then return if n.kind == parse.Decimal then types.Float else types.Int
+      n = s.nodes[int n.a]
+    }
+    if n.kind != parse.Name then return types.Bool
+    let index = declaration s n
+    if index < 0 then return types.Bool
+    return scalar t s s.nodes[int s.definitions[index].node].a 0 false
+  }
+}
+
+-- Boolean expressions are checked before folding. A comparison
+-- changes the result kind, keeping arithmetic in the operand type.
+fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
+  if t.error.len != 0 || t.values[int t.member].state == FOLDED then return
+  if scalar t s decl.a 0 false != types.Bool then {
+    let _ = count t s s.definitions[int t.member].node 0
+    if t.error.len != 0 && t.code == 0 then t.code = 10
+    return
+  }
+  var stack = buffer Frame
+  var depth = 0
+  var id = decl.b
+  var value = Number { }
+  while t.error.len == 0 {
+    if id != 0 then {
+      let n = s.nodes[int id]
+      let node = id
+      id = 0
+      match n.kind {
+        parse.Name => {
+          let i = declaration s n
+          if i < 0 || s.nodes[int s.definitions[i].node].kind != parse.Constant then {
+            types.reject t 10 "expected a constant"
+            return
+          }
+          let item = t.values[i]
+          if item.state != FOLDED then {
+            types.reject t 10 "expected a scalar constant"
+            return
+          }
+          value = Number { item.magnitude, item.negative }
+        }
+        parse.Boolean => value = truth (s.input.tokens[int n.token].kind == lex.True)
+        parse.Unary | parse.Binary => {
+          let op = s.input.tokens[int n.token].kind
+          if instance.comparison op then {
+            let kind = operands t s n
+            if kind != types.Bool then {
+              let left = numeric t s n.a 0 kind true
+              let right = numeric t s n.b 0 kind true
+              if t.error.len != 0 then {
+                t.code = 10
+                return
+              }
+              value = truth (compare op left right kind)
+              continue
+            }
+          }
+          depth = instance.save stack depth Frame { id = node }
+          id = n.a
+          continue
+        }
+        _ => {
+          types.reject t 10 "expected a constant expression"
+          return
+        }
+      }
+    }
+    if depth == 0 then {
+      t.values[int t.member] = Entry { magnitude = value.magnitude, state = FOLDED }
+      return
+    }
+    depth = depth - 1
+    let frame = stack[depth]
+    let n = s.nodes[int frame.id]
+    let op = s.input.tokens[int n.token].kind
+    if n.kind == parse.Unary then {
+      value = truth (value.magnitude == 0)
+    } else if !frame.right then {
+      stack[depth].left = value
+      stack[depth].right = true
+      depth = depth + 1
+      id = n.b
+    } else if op == lex.And then value = truth (frame.left.magnitude != 0 && value.magnitude != 0) else if op == lex.Or then value = truth (frame.left.magnitude != 0 || value.magnitude != 0) else {
+      value = truth (compare op frame.left value types.Bool)
     }
   }
 }

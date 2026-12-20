@@ -134,15 +134,15 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, op u32, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.reach sys.compiler.snapshot
-  var s = snapshot.create ()
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.fold sys.compiler.reach
+  var s = compiler.snapshot.create ()
   let runtime = op == 0xfffffff9
   let data = input[32..(if runtime then input.len - 34 else input.len)]
-  var why = snapshot.read s data input[0..32]
+  var why = compiler.snapshot.read s data input[0..32]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
   var parser = parse.Parser { }
-  if why.len == 0 then why = snapshot.syntax s data u parser
+  if why.len == 0 then why = compiler.snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
     var source = parse.Input { data, u.tokens[0..u.tokens.len] }
     let message = parse.diagnostic parser source
@@ -164,7 +164,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var issue = bind.read bindings s source parser
   var args = buffer bind.Argument
   var sites = buffer bind.Call
-  var types = compiler.types.create s.definitions.len
+  var reads = buffer u32
+  let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
+  let values = try map fold.Entry storage
+  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads }
+  push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb
   if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser source
@@ -201,7 +205,6 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var declared = buffer byte
   let calls = op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa
   if op != 0xffffffff then {
-    use sys.compiler.fold
     var order = buffer u32
     var executable = buffer u32
     issue = reach.mark s bindings parser scope source args[0..args.len] order executable
@@ -216,7 +219,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       return
     }
     scope.with_children = executable.len != 0
-    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
@@ -236,7 +239,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       }
       scope.with_children = false
       tree.program = executable[0..executable.len]
-      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len]
+      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
       compiler.types.validate types tree
     }
     if types.error.len != 0 then {

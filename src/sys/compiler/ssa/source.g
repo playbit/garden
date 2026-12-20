@@ -226,7 +226,8 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
     if q.functions.len != 0 then return 0, "runtime needs a leaf"
     entries[entry - 1] = tree.definitions[int member].node
   }
-  instance.constants q graph t tree b snapshot_data sites calls pins
+  var globals = buffer instance.Body
+  instance.constants q graph t tree b snapshot_data sites calls pins globals[0..0]
   if t.error.len != 0 then return 0, "invalid runtime constant"
   var page = arm64.Buffer { bytes = dst }
   if !arm64.begin page target then return 0, "invalid runtime target"

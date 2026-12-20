@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -1346,25 +1347,128 @@ def bad_bindings(peer):
 
     # G and C can use different wording. Compare the first diagnostic
     # code, definition and outer statement on identical source.
-    def compare_site(source, helper=b"", reason=None):
+    def compare_site(source, helper=b"", reason=None, dependency=b""):
         name = helper.split()[1] if helper else b""
-        plain = source.replace(b"@" + name, name) if helper else source
+        target = dependency.split()[1] if dependency else b""
+        # A variant names its owner in the edge, itself in the text.
+        plain = (helper + source).replace(b"@", b"") if helper else source
         control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
-                                 input=helper + plain + b"\n", capture_output=True)
+                                 input=dependency + plain + b"\n", capture_output=True)
         assert control.returncode == 1 and control.stderr.startswith(b"E"), (source, control.stderr)
         site = b" ".join(control.stderr.split()[:2]) + b" "
         text = b"\x01" + source + b"\n"
         if helper:
             decl = b"\x01" + helper
-            callee = group(member(name, decl))
+            extra, edges = (), ()
+            if dependency:
+                body = b"\x01" + dependency
+                leaf = group(member(target, body))
+                extra, edges = (leaf, body), ((target, digest(leaf)),)
+            callee = group(member(name, decl, *edges))
             root = group(member(b"main", text, (name, digest(callee))))
-            data = lex.unit(root, text, callee, decl)
+            data = lex.unit(root, text, callee, decl, *extra)
         else:
             root = group(member(b"main", text))
             data = lex.unit(root, text)
         packet = struct.pack("<I", 0xfffffffc) + digest(root) + data
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
+
+    # Dependencies precede users. Check that neither a child program
+    # nor the hash walk changes which initializer fails first.
+    def compare_order(*decls, ops=(0xfffffffc, 0xfffffffb, 0xfffffffa)):
+        groups, objects = {}, []
+        for line in decls:
+            name = line.removeprefix(b"scrub ").split()[1]
+            keys = set(re.findall(rb"@(\w+)", line))
+            if b"print " in line and b"printflush" in groups:
+                keys.update((b"printint", b"printflush"))
+            edges = [(key, digest(groups[key])) for key in sorted(keys)]
+            text = b"\x01" + line + b"\n"
+            groups[name] = group(member(name, text, *edges))
+            objects.extend((groups[name], text))
+        plain = b"\n".join(decls).replace(b"@", b"") + b"\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "prelude.g").write_bytes(plain)
+            control = subprocess.run(["_build/lang", "check", tmp, "main"], capture_output=True)
+        assert control.returncode == 1 and control.stderr.startswith(b"E"), control.stderr
+        site = b" ".join(control.stderr.split()[:2]) + b" "
+        data = digest(groups[b"main"]) + lex.unit(*objects[-2:], *objects[:-2])
+        for op in ops:
+            actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
+            assert actual.startswith(site), (decls, actual, control.stderr)
+
+    for kind, initial in (("int", "1"), ("bool", "true")):
+        chain = [f"const N0 {kind} = {initial}".encode()]
+        chain.extend(f"const N{i} {kind} = @N{i-1}".encode() for i in range(1, 65))
+        compare_order(*chain, b"fn main = { let _ = @N64 }")
+        if kind == "int":
+            compare_order(*chain, b"fn main = {\n  let _ = arr @N0 byte\n  let _ = @N64\n  let _ = !1\n}")
+            compare_order(*chain, b"fn main x arr @N0 byte = {\n  let _ = @N64\n  let _ = !1\n}")
+            compare_order(*chain, b"type One = rec field arr @N0 byte",
+                          b"fn main x @One = {\n  let _ = @N64\n  let _ = !1\n}")
+        for first, second in ((b"@BAD", b"@N64"), (b"@N64", b"@BAD")):
+            compare_order(*chain, b"const BAD bool = !1",
+                          b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    for use in (b"@Outer { }", b"arr 1 @Outer"):
+        compare_order(b"const Q byte = 1", b"const BADARG int = @Q", b"const BADBOX int = @Q",
+                      b"type Arg = rec xs arr @BADARG byte", b"type Box T = rec xs arr @BADBOX byte, val T",
+                      b"type Outer = rec x @Box @Arg", b"fn main = { let _ = " + use + b" }")
+    globals_ = [b"global g0 bool = true"]
+    globals_.extend(f"global g{i} bool = @g{i-1}".encode() for i in range(1, 65))
+    for first, second in ((b"@BAD", b"@g64"), (b"@g64", b"@BAD")):
+        compare_order(*globals_, b"const BAD bool = !1",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    compare_order(b"global g0 bool", *globals_[1:], b"fn main = { let _ = @g64 }")
+    compare_order(b'const S str = "x"', b"global g1 str = @S",
+                  *(f"global g{i} str = @g{i-1}".encode() for i in range(2, 65)),
+                  b"fn main = { let _ = @g64 }")
+    compare_order(b"const Q byte = 1", b"const BAD int = @Q", b"type One = rec field arr @BAD byte",
+                  b"fn main = {\n  let _ = @One { }\n  let _ = binary print\n}")
+    compare_order(b"const LEN int = 4", b"type Row = arr @LEN byte", b"fn main = { let _ = arr @Row }")
+    compare_order(b"const LEN int = 4", b"fn main = { let _ = arr 1 (arr @LEN byte) }")
+    for body in (b"arr @LEN byte", b"rec data arr @LEN byte"):
+        compare_order(b"const LEN int = 4", b"type Row = " + body,
+                      b"fn sink x T = {\n  let _ = x\n  let _ = arr 1 @Row\n}",
+                      b"fn later = { let _ = !1 }", b"fn main = {\n  @sink 1\n  @sink true\n  @later ()\n}")
+    for bad in (b"1 / 0", b"true"):
+        compare_order(b"const BAD int = " + bad, b"fn main x int = { let _ = arr @BAD byte }")
+        compare_order(b"const BAD int = " + bad,
+                      b"fn main x int = {\n  match x {\n    @BAD => { }\n    _ => { }\n  }\n}")
+    compare_order(b"const BAD int = 1 / 0",
+                  b"global key int = {\n  let _ = arr @BAD byte\n  1\n}",
+                  b"fn main = { let _ = binary @key }")
+    compare_order(b"const Q byte = 1", b"const BAD int = @Q",
+                  b"fn main = {\n  let _ = arr @BAD byte\n  let _ = binary print\n}")
+    compare_order(b"const N int = 2", b"const M int = 3", b"type One = rec field arr @N byte",
+                  b"type Two = rec field arr @M byte", b"global a @One", b"global b @Two",
+                  b"fn check x T = { let _ = x.field }", b"fn later = { let _ = !1 }",
+                  b"fn main = {\n  @check @a\n  @check @b\n  @later ()\n}")
+    for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
+        compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
+                      b"fn later -> bool = {\n  let _ = binary print\n  true\n}",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}",
+                      ops=(0xfffffffb, 0xfffffffa))
+    for use in (b"@X", b"binary @X"):
+        compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
+    compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
+    compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = @N\n", "division by zero",
+                 dependency=b"const N int = 1 / 0\n")
+    compare_site(b"fn main = { let _ = @X }", b"const X bool = 1@pair == 1\n", "division by zero",
+                 dependency=b"const pair int = 1 / 0\n")
+    for value in (b"opt int = None", b"arr 3 int = arr 3 int"):
+        compare_order(b"const X " + value, b"fn main = { let _ = @X }")
+    compare_order(b"const EARLY bool = !1", b"fn first -> bool = @EARLY", b"fn second -> bool = 1",
+                  b"global key bool = @first ()", b"fn main = {\n  let _ = @key\n  let _ = @second ()\n}")
+    for first, second in ((b"@BAD", b"@NUM"), (b"@NUM", b"@BAD")):
+        compare_order(b"const BAD bool = !1", b"const NUM int = 1 / 0",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    for bad in (b"!1", b"1 / 0 == 0"):
+        for first, second in ((b"@key", b"@second ()"), (b"@second ()", b"@key")):
+            compare_order(b"const EARLY bool = " + bad, b"const LATE bool = 1 / 0 == 0",
+                          b"fn first -> bool = @EARLY", b"fn second -> bool = @LATE",
+                          b"global key bool = @first ()",
+                          b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
 
     for source in (
             b"fn main = { true }",
@@ -1421,7 +1525,86 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = bool 1 }")
     compare_site(b"fn main = { let _ = str 1 }")
     compare_site(b"fn main = { let _ = binary None }")
-    compare_site(b"fn main = { let _ = binary memsize }")
+    for name in (b"memsize", b"print", b"drop", b"byte", b"arr", b"prog", b"bool", b"Some"):
+        compare_site(b"fn main = { let _ = binary " + name + b" }")
+        compare_site(b"fn main = { let _ = " + name + b" }")
+    compare_site(b"fn main = { let _ = binary @On }", b"type Mode = enum Off | On v int\n")
+    compare_site(b"fn main = { let _ = binary @Off }", b"type Mode T = enum Off | On v T\n")
+    compare_site(b"fn main = { let _ = binary @Off }", b"type Mode = enum Off | On v int\n")
+    compare_site(b"fn main = { let _ = binary @helper }", b"fn helper = { }\n")
+    compare_site(b"fn main = { let _ = binary @Bag }", b"type Bag = rec n int\n")
+    for decl in (b"global key int = true", b"global key bool = 1", b"global key int = 1"):
+        compare_site(b"fn main = { let _ = binary @key }", decl + b"\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key cap prog0\n")
+    compare_site(b"fn main = {\n  let _ = 0\n  let _ = binary @key\n}", b"global key int = 1\n")
+    compare_site(b"fn main = {\n  let x = 1\n  let _ = x\n  let _ = binary @key\n}",
+                 b"global key int = {\n  let x = 1\n  x\n}\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = { return 1 }\n")
+    for first in (b"print", b"0"):
+        compare_site(b"fn main = { let _ = binary @key }",
+                     b"global key int = {\n  let _ = " + first + b"\n  @val\n}\n",
+                     dependency=b"global val int = true\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = @a\n",
+                 dependency=b"global a int = true\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int = 1 + true + @a\n",
+                 dependency=b"global a int = true\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @foo\n",
+                 dependency=b"global foo bool = true\n")
+    for value in (b"true", b"!false", b"1 == 1", b"1 / 0 == 1", b"1"):
+        compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = " + value + b"\n")
+    for expr in (b"1 / 0 == 0", b"1 % 0 == 0", b"9223372036854775807 + 1 == 0",
+                 b"-(-9223372036854775807 - 1) == 0"):
+        compare_site(b"fn main = { let _ = @FLAG }", b"const FLAG bool = " + expr + b"\n")
+    compare_site(b"fn main = { let _ = @PIN }", b"const PIN bool = @Z == -1\n",
+                 dependency=b"const Z byte = 0\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @Z == 255 + 1\n",
+                 dependency=b"const Z byte = 0\n")
+    compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = -@Z == 0\n",
+                 dependency=b"const Z i8 = -128\n")
+    compare_site(b"fn main = {\n  let _ = @PIN\n  let _ = binary print\n}",
+                 b"const PIN bool = !1\n")
+    compare_site(b"fn main = {\n  let _ = @key\n  let _ = binary print\n}",
+                 b"global key int = true\n")
+    compare_site(b"fn main = { let _ = binary @FLAG }", b"const FLAG bool = 128@pair == 1\n",
+                 dependency=b"const pair byte = 2\n")
+    for prefix in (b"", b"binary "):
+        compare_site(b"fn main = { let _ = " + prefix + b"@pin }", b"const pin bool = 1 / 0 == 0\n")
+    compare_site(b"fn main = { let _ = 1@pin }", b"global pin bool = 1\n")
+    first = b"\x01const A bool = 1 / 0 == 0\n"
+    second = b"\x01const B bool = !1\n"
+    ag, bg = group(member(b"A", first)), group(member(b"B", second))
+    key = b"\x01global key bool = @B\n"
+    kg = group(member(b"key", key, (b"B", digest(bg))))
+    for tail in (b"", b"  let _ = binary print\n"):
+        source = b"\x01fn main = {\n  let _ = @key\n  let _ = @A\n" + tail + b"}\n"
+        root = group(member(b"main", source, (b"A", digest(ag)), (b"key", digest(kg))))
+        data = lex.unit(root, source, ag, first, kg, key, bg, second)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E008 B:1 ")
+    for prefix in (b"", b"binary "):
+        compare_site(b"fn main = { let _ = " + prefix + b"@PIN }", b'const PIN bool = { panic "x" }\n')
+        compare_site(b"fn main = { let _ = " + prefix + b"@A }", b"const A bool = @B\n",
+                     dependency=b"const B bool = !1\n")
+    for expr in (b"!false", b"1 == 1", b"1 / 0 == 0"):
+        compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = " + expr + b"\n")
+    a, b = b"\x01const A bool = @B\n", b"\x01const B bool = @A\n"
+    pair = group(member(b"A", a, (b"B", bytes(32))), member(b"B", b, (b"A", bytes(32))))
+    for index, key in enumerate((b"A", b"B")):
+        selector = b"\x05" + digest(pair) + struct.pack("<I", index)
+        for prefix in (b"", b"binary "):
+            source = b"\x01fn main = { let _ = " + prefix + b"@" + key + b" }\n"
+            root = group(member(b"main", source, (key, digest(selector))))
+            data = lex.unit(root, source, selector, pair, a, b)
+            for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+                test.exchange(peer, struct.pack("<I", op) + digest(root) + data, 0, b"E017 " + key + b":1 ")
+    cycle = b"\x01const PIN bool = @PIN\n"
+    callee = group(member(b"PIN", cycle, (b"PIN", bytes(32))))
+    source = b"\x01fn main = { let _ = binary @PIN }\n"
+    root = group(member(b"main", source, (b"PIN", digest(callee))))
+    data = lex.unit(root, source, callee, cycle)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E017 PIN:1 ")
+    compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = false\n")
+    compare_site(b"fn main = { let _ = binary @key }", b"global key int\n")
+    compare_site(b"fn main = { let _ = @helper }", b"fn helper = { }\n")
     compare_site(b"fn main x str = { let _ = binary x.len }")
     compare_site(b"fn main x str = { let _ = binary x.memsize }")
     compare_site(b"fn main x str = { let _ = binary x }")
@@ -2367,10 +2550,13 @@ def bad_bindings(peer):
             (b"child", b"fn child x ref int = { }", b"prog", "invalid program argument"),
             (b"child", b"fn child -> int = 1", b"prog", "no result"),
             (b"PIN", b"const PIN int = 1", b"sourceof", "sourceof needs a function or type"),
-            (b"pin", b'const pin str = "' + b"1" * 64 + b'"', b"binary", "binary needs a named string"),
+            (b"pin", b'const pin str = "' + b"1" * 64 + b'"', b"binary", "expected a string constant"),
             (b"PIN", b"const PIN int = 1", b"binary", "binary needs a named string"),
             (b"PIN", b'const PIN str = "' + b"0" * 64 + b'"', b"binary", "invalid binary digest"),
             (b"PIN", b'const PIN str = "' + b"F" * 64 + b'"', b"binary", "invalid binary digest")):
+        if op == b"binary":
+            compare_site(b"fn main = { let _ = binary @" + name + b" }", decl + b"\n", reason)
+            continue
         text = b"\x01" + decl + b"\n"
         target = group(member(name, text))
         source = b"\x01fn main = { let _ = " + op + b" @" + name + b" }\n"
@@ -2570,12 +2756,7 @@ def bad_bindings(peer):
     packet = lex.unit(entry, source, bad, init, binding, unit)
     test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0, "incompatible constant initializer")
     for literal, reason in ((b"0.1", "unit literal is not whole"), (b"128", "integer constant overflow")):
-        unit = b"\x01const pair byte = 2\n"
-        binding = group(member(b"pair", unit))
-        source = b"\x01fn main = { let _ = " + literal + b"@pair }\n"
-        entry = group(member(b"main", source, (b"pair", digest(binding))))
-        packet = lex.unit(entry, source, binding, unit)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(b"fn main = { let _ = " + literal + b"@pair }", b"const pair byte = 2\n", reason)
     unit = b"\x01const pair int = 2\n"
     binding = group(member(b"pair", unit))
     for expr in (b"arr @pair byte", b"buffer @pair byte", b"arr 2 arr @pair byte"):
@@ -2766,6 +2947,19 @@ def requirements(peer):
             return code, rows
 
         compare_rows("hello", None, "")
+        # An implicit printer signature reads N between two bodies of helper.
+        prelude = tree / "prelude.g"
+        prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"
+                           "fn printbool x arr N byte = helper true\n"
+                           'fn main = { helper 1; print "hi" }\n')
+        data = subprocess.check_output([test.BUILD / "snapshot", tree, "main", "--requirements"])
+        compare_requirements(peer, "printer_signature_read", data)
+        prelude.unlink()
+        for label, declaration, use in (
+                ("unit", "const pair int = 2", "let _ = 1pair + 2pair"),
+                ("count", "const X int = 2", "let _ = X; let _ = arr X byte; let _ = X")):
+            compare_rows("repeat_" + label, declaration + "\nfn check x T = { let _ = x; " + use
+                         + " }\nfn main = { check 1; check true }", "")
         (tree / "std").mkdir()
         (tree / "std/instance.g").write_bytes(Path("src/std/instance.g").read_bytes())
         compare_rows("received_start", """type Job = rec instance cap Instance, program cap prog byte, heap opt cap Space, data opt cap Space, input opt byte
@@ -3500,6 +3694,12 @@ fn main = { var bytes = arr 8 byte; store bytes 0 (u32 3); write (save true); wr
 const us Duration = 1000
 const ms Duration = 1000us
 fn main = { let t = 5ms; let _ = t / 1ms }"""),
+                ("bool_logic", "const X bool = !false && 1 + 2 == 3\nfn main = { let _ = X }"),
+                ("bool_unit", "const pair int = 2\nconst X bool = 1pair == 2\nfn main = { let _ = X }"),
+                ("bool_half", "const HALF float = 0.5\nconst X bool = HALF == 1 / 2\nfn main = { let _ = X }"),
+                ("bool_chain", "const Y bool = 1 > 2\nconst X bool = Y || 2.5 < 1.5\nfn main = { let _ = X }"),
+                ("bool_true", "const X bool = true\nfn main = { let _ = X }"),
+                ("bool_false", "const X bool = false\nfn main = { let _ = X }"),
                 ("real_int", "const X f32 = 16777217\nfn main = { let _ = X }"),
                 ("real_exact", "const X f32 = 16777217.0\nfn main = { let _ = X }"),
                 ("real_narrow", "const X f32 = 16777216.0\nfn main = { let _ = X }"),
@@ -4392,7 +4592,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                 prelude.write_text(text)
             elif prelude.exists():
                 prelude.unlink()
-            compare_code = label.startswith("callback_") or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
+            compare_code = label.startswith(("callback_", "bool_")) or label in ("block_siblings", "block_reuse", "block_local", "block_enclosing", "block_self",
                                      "ignored_block", "named_block", "block_alias", "block_from", "block_bind", "block_it", "block_word", "block_names", "block_unused_it",
                                      "block_capture", "block_nested", "block_return", "block_first", "block_pair",
                                      "erased_limit", "mixed_alias", "forward_alias", "direct_alias",
