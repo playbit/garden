@@ -1721,6 +1721,15 @@ def bad_bindings(peer):
     compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  if @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0) then { }\n}')
     compare_order(b"fn take -> opt str = loop { }", b'fn main = {\n  let _ = (try @take ()).len\n  let _, _ = channel str 1\n}')
     compare_order(b"fn take -> opt arr arr int = loop { }", b'fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}')
+    for ty in (b"str", b"arr 2 str", b"arr 17 cap Memory", b"arr cap Memory"):
+        work = b"fn work x " + ty + b" = { }"
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn prog @work x }")
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn cell @work x }")
+    compare_order(b"fn work x view int = { }", b"fn main x view int = { let _ = spawn prog @work x }")
+    compare_order(b"fn main p cap prog str = { let _ = spawn prog p (loop { }) }")
+    compare_order(b"fn work x T = { }", b"fn main x arr byte = { let _ = spawn cell @work x }")
+    compare_order(b"fn work a int, x arr byte = { }",
+                  b"fn main x arr byte = { let _ = spawn cell @work 0 x }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
                b"arr 17 cap Memory", b"arr 2 str"):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")

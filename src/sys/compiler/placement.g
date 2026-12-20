@@ -613,11 +613,13 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     match site.kind {
       instance.Layout => layout t tree fields values id
       instance.Message => check_message t tree fields values seen id
-      instance.Encoded | instance.Stored => {
+      instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len != 0 then return
         let item = values[int id]
-        if item.flags & HANDLE != 0 then types.reject t 25 "bytes cannot carry a handle" else if site.kind == instance.Stored && item.shape != FIXED then types.reject t 26 "store needs a fixed-size value"
+        if site.kind == instance.Spawned then {
+          if item.shape != FIXED then types.reject t 26 "a cell's first message is fixed-size"
+        } else if item.flags & HANDLE != 0 then types.reject t 25 "bytes cannot carry a handle" else if site.kind == instance.Stored && item.shape != FIXED then types.reject t 26 "store needs a fixed-size value"
       }
     }
     if site.last || t.error.len != 0 then return

@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4
 
 type Use = rec
   statement u32,
@@ -1657,7 +1657,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     types.declared_at t boot index
     if t.error.len != 0 then return 0
     if !compiler.boot.transferable (outer t boot).kind then {
-      types.fail t "invalid program argument"
+      types.reject t 8 "invalid program argument"
       return 0
     }
     return types.intern t types.Prog boot 0
@@ -2890,6 +2890,14 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
+      if t.recording_body then {
+        var param = t.items[int sig].a
+        while param != 0 {
+          let item = t.items[int param]
+          push t.uses Use { t.statement, u16 item.a, Spawned, false }
+          param = item.b
+        }
+      }
       value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
     }
   }
@@ -3438,6 +3446,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else {
             lend t frame.param value access
             if !fits t frame.param value true then types.fail t "incompatible program argument"
+            if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
           access = Access { }
