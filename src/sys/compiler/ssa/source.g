@@ -95,6 +95,19 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
   ""
 }
 
+-- Globals without a valid all-zero value have a ready byte
+-- immediately after their storage. Even taking the address
+-- before initialization faults at the access site.
+type Global = rec offset u32, ready u32, name u32
+
+fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, int = {
+  let base = emit f s { op = GLOBAL, ty = PTR, imm = int g.offset - 1 }
+  if g.ready == 0 then return base, 0
+  let flag = emit f s { op = GLOBAL, ty = PTR, imm = int g.ready }
+  if !initializing then guard f s (aggregate.read f s flag BOOL) true (13 + 256 * int g.name)
+  base, flag
+}
+
 type Imports = rec
   quit int,
   clear int,
@@ -105,7 +118,7 @@ type Imports = rec
   local_printers arr resolve.PRINTERS int,
   signatures slice u32,
   fields slice u32,
-  offsets slice u32
+  offsets slice Global
 
 -- Enum values have aggregate storage even when only the tag is present.
 fn enum_tag tree ref types.Source, item types.Type -> int = {
@@ -994,9 +1007,9 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let constant = tree.nodes[int tree.definitions[member].node]
     if constant.kind == parse.Type then return construct f s imports tree t (instance.outer t value) targets n
     if constant.kind == parse.Global then {
-      let offset = int imports.offsets[member]
-      if offset == 0 then return "unsupported application global"
-      let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
+      let g = imports.offsets[member]
+      if g.offset == 0 then return "unsupported application global"
+      let base, _ = global_place f s g false
       let item = instance.outer t value
       if inline_value item then {
         let why = inline_result f s imports targets tree stack t item base false
@@ -1277,12 +1290,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Global => {
         if s.path.current != 0 then {
-          let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
+          let base, flag = global_place f s imports.offsets[phase - 1] true
           let item = instance.outer t inferred[int step.node]
           let value = take s
           if inline_value item then {
             if !aggregate.transfer_bytes f s base value (inline_size imports tree t item) imports.clear imports.move then return "array initializer capacity"
           } else aggregate.store_value f s base value
+          if flag != 0 then aggregate.store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
         }
         let length = (fault_name tree n).len
         for block in first_initializer..f.nb + 1 {
@@ -1409,8 +1423,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               base = s.path.slots[local]
             } else {
               let member = compiler.fold.declaration tree place
-              if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
-              base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
+              if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
+              let addr, _ = global_place f s imports.offsets[member] false
+              base = addr
             }
             if inline_value item then {
               if !aggregate.transfer_bytes f s base value (inline_size imports tree t item) imports.clear imports.move then return "array store capacity"

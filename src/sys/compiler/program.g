@@ -251,7 +251,7 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 -- Bind SDK printers only when their prelude closures match.
 -- The initializer can have the payload type of an option.
 -- Keep its declared destination alongside the expression types.
-fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32, inferred view u32 -> str = {
+fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
   for member in tree.program {
@@ -283,7 +283,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         size = if fixed then int item.b * alignment else alignment
       }
       if size == 0 then return "unsupported application global"
+      let global_slot = ref offsets[int member]
       if decl.b != 0 then {
+        global_slot.name = u32 pool.n
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
         ssa.extend pool word.len
@@ -293,8 +295,14 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       }
       obj.bss = layout.round obj.bss alignment
       if size > linker.MAX - obj.bss then return "global storage capacity"
-      offsets[int member] = u32 (obj.bss + 1)
+      global_slot.offset = u32 (obj.bss + 1)
       obj.bss = obj.bss + size
+      if !instance.has_zero t tree inferred[int d.node] true then {
+        if decl.b == 0 || t.error.len != 0 then return "missing global initializer"
+        if obj.bss == linker.MAX then return "global storage capacity"
+        global_slot.ready = u32 obj.bss
+        obj.bss = obj.bss + 1
+      }
     } else if !imports.source_print && d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
@@ -590,8 +598,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
-  var offsets = buffer u32
-  for _ in tree.definitions { push offsets 0 }
+  var offsets = buffer source.Global
+  for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"

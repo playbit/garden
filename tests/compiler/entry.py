@@ -296,6 +296,9 @@ def main():
                       "fn pick k Key -> Key = match k { Zero | Small => Big; Big => Small }\n"
                       "fn main = { assert (u64 key) == 0xffffffffffffffff; key = pick key; "
                       "assert key == Small && (pick Zero) != Zero }"),
+        ("enum_init", "type Shape = enum#u32 Circle#100 | Rect#512\n"
+                      "global early Shape = current ()\nglobal later Shape = Rect\n"
+                      "fn current -> Shape = later\nfn main = { let _ = early }"),
         ("enum_order", "type Kind = enum NoneHere | First | Second\n"
                        "fn main = { var k = First; k = Second; "
                        "assert (match k { NoneHere => 0; First => 1; Second => 2 }) == 2 }"),
@@ -517,7 +520,8 @@ def main():
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
-                faults = {"global_fault": b"assert failed", "global_panic": b"stopped",
+                faults = {"enum_init": b"global later used before initialization",
+                          "global_fault": b"assert failed", "global_panic": b"stopped",
                           "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
@@ -537,7 +541,8 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
-                        prefix = {"global_fault": b"init:1 ", "global_panic": b"",
+                        prefix = {"enum_init": b"current:1 ",
+                                  "global_fault": b"init:1 ", "global_panic": b"",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
                                   "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
