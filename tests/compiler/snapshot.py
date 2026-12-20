@@ -1590,6 +1590,13 @@ def bad_bindings(peer):
 
     for params in (b"x @Pair, y arr 0 byte", b"y arr 0 byte, x @Pair"):
         compare_order(b"type Pair = rec x int, x int", b"fn f " + params + b" = { }", b"fn main = @f 1 2")
+    compare_order(b"type Span = int", b"type Doc = packed @Span", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = packed int", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = rec x packed int", b"fn main x @Doc = { }")
+    compare_order(b"fn helper x packed int = { }", b"fn main = @helper (loop { })")
+    compare_order(b"const ZERO int = 0", b"fn main = {\n  let _ = 1\n  let _ = arr @ZERO byte\n}")
+    compare_order(b"fn main = { let _, _ = channel arr 0 int 1 }")
+    compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode buffer 0 int "x"\n}')
     compare_order(b"type Row = arr 0 int", b"fn main a @Row = { }")
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn main a @Row = { }")
 

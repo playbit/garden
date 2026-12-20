@@ -304,6 +304,19 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
 -- Packing only changes an enum that has payloads or implicit tags.
 fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0 t.pattern
 
+-- Written types belong to a declaration. A type read from
+-- expression words keeps the enclosing statement. A failing
+-- constant may already have supplied its own diagnostic site.
+fn type_error t ref Table, s ref Source, id u32, code byte = {
+  if t.error.len == 0 || t.code != 0 then return
+  let n = s.nodes[int id]
+  if n.kind == parse.Fixed || n.kind == parse.Constructor then {
+    t.member = u32 (member s.definitions n.token)
+    t.statement = 0
+  }
+  t.code = code
+}
+
 -- Reads belong to the written signature, value or operand.
 -- Looking up a field of a specialization does not reread its count.
 fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, counts bool -> u32 = {
@@ -393,11 +406,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
           f.kind = if lex.same word "arr" then Fixed else Bound
           if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern then 0 else 1)
-          if t.error.len != 0 && t.code == 0 && s.nodes[int f.node].kind == parse.Fixed then {
-            t.member = u32 (member s.definitions n.token)
-            t.statement = 0
-            t.code = 10
-          }
+          type_error t s f.node 10
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -445,8 +454,14 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         depth = depth + 1
         id = f.child
       }
-    } else if f.kind == Packed && t.items[int result].kind == Named then {
-      result = packed_type t s result
+    } else if f.kind == Packed then {
+      if t.items[int result].kind == Alias then {
+        result = intern t Packed result 0
+        if result != 0 && t.items[int result].plain == 0 && t.items[int result].first == 0 then t.items[int result].first = f.node
+      } else {
+        result = packed_type t s result
+        type_error t s f.node 8
+      }
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -662,6 +677,9 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- alias operand was interned before the start of this walk.
 fn normalize t ref Table, s ref Source, start int = normalize_range t s start t.items.len
 
+-- A named type can erase to a tag-only enum. Until the
+-- operand is plain, a packed wrapper keeps its source node
+-- in first. Field expansion reuses first after normalization.
 -- A single field can precede a failed alias in a later parameter.
 -- Visit its dependencies without retrying that unrelated alias.
 fn normalize_range t ref Table, s ref Source, start int, end int = {
@@ -694,8 +712,9 @@ fn normalize_range t ref Table, s ref Source, start int, end int = {
         continue
       }
       var plain = id
-      if x.kind == Alias then plain = a else if x.kind == Packed then {
+      if x.kind == Alias then plain = a else if x.kind == Packed && t.items[int left].kind == Alias then {
         plain = packed_type t s a
+        type_error t s x.first 8
       } else if a != left || b != right then {
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
       }
