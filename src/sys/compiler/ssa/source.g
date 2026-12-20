@@ -28,6 +28,8 @@ fn scalar kind types.Kind -> int = match kind {
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
 -- Both range bounds run once before entering the header.
+-- The condition can itself leave the loop. Always close
+-- the frame, even if the test has no fallthrough path.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -225,6 +227,29 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         } else {
           s.top = s.top - 1
           join f s s.frames[s.top]
+        }
+      }
+      parse.Break | parse.Continue => {
+        if entry != 0 then return "unsupported runtime expression"
+        if !escape f s (if n.kind == parse.Break then input.BREAK else input.CONTINUE) then return "missing loop"
+      }
+      parse.Loop | parse.While => {
+        if entry != 0 then return "unsupported runtime expression"
+        if phase == 0 then {
+          s.top = instance.save s.frames s.top Frame { }
+          loophead f s s.frames[s.top - 1] 0 lastset (int n.token)
+          depth = instance.save stack depth Step { step.node, 3 }
+          depth = instance.save stack depth Step { step.node, 2 }
+          if n.kind == parse.Loop then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = instance.save stack depth Step { n.a, 0 }
+        } else if phase == 2 then {
+          if s.path.current != 0 then {
+            let cond = take s
+            looptest f s s.frames[s.top - 1] cond
+            depth = schedule stack depth (if n.kind == parse.Loop then n.a else n.b) s.count true
+          }
+        } else {
+          s.top = s.top - 1
+          endfor f s s.frames[s.top]
         }
       }
       parse.For => {
