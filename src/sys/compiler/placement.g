@@ -278,11 +278,59 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
   if item.flags & CAPABILITY != 0 then attachments t tree fields[0..fields.len] values[0..values.len] message
 }
 
+-- Each concrete record or enum gets the site of its first use.
+-- A reference ends inline layout but still names its target. A type
+-- argument can itself be an instance even if no field uses it.
+type Instance = rec id u32, member u32
+
+fn instances t ref types.Table, id u32, queued ref buffer byte, pending ref buffer Instance = {
+  var stack = buffer u32
+  var depth = 0
+  var current = id
+  while current != 0 || depth != 0 {
+    if current == 0 then {
+      depth = depth - 1
+      current = stack[depth]
+    }
+    let i = int current
+    let ty = t.items[i]
+    if ty.kind == types.Named && ty.b != 0 then {
+      while queued.len <= i { push queued 0 }
+      if queued[i] == 0 then {
+        queued[i] = 1
+        depth = instance.save stack depth current
+        current = ty.b
+        continue
+      }
+      if queued[i] == 1 then {
+        queued[i] = 2
+        push pending Instance { current, t.member }
+      }
+      current = 0
+    } else if ty.kind == types.Named || ty.kind == types.Cap || ty.kind == types.Variable then current = 0 else {
+      if (ty.kind == types.List || ty.kind == types.Function) && ty.b != 0 then depth = instance.save stack depth ty.b
+      current = ty.a
+    }
+  }
+}
+
+fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, queued ref buffer byte, pending ref buffer Instance, id u32 = {
+  let aggregate_type = t.items[int id]
+  for j in 0..int aggregate_type.count {
+    let field = fields[int aggregate_type.first + j]
+    instances t field queued pending
+    channel t tree fields values seen field
+    if t.error.len != 0 then return
+  }
+}
+
 -- A shared declaration may occur earlier in a named child.
 -- Placement belongs to the executable whose cells will run it.
 fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32 = {
   var values = buffer Value
   var seen = buffer 256 u32
+  var queued = buffer byte
+  var pending = buffer Instance
   let count = if executable.len == 0 then tree.program.len else executable.len
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
@@ -310,14 +358,19 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
       }
     }
     let id = t.items[int ty].plain
-    if n.kind == parse.Global then channel t tree fields values seen id else if k == parse.Record || k == parse.Enumeration then {
-      let aggregate_type = t.items[int id]
-      for j in 0..int aggregate_type.count {
-        let field = fields[int aggregate_type.first + j]
-        channel t tree fields values seen field
-        if t.error.len != 0 then return
-      }
+    if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
+      instances t id queued pending
+      if n.kind == parse.Global then channel t tree fields values seen id
     }
     if t.error.len != 0 then return
+  }
+  var cursor = 0
+  while cursor < pending.len && t.error.len == 0 {
+    let item = pending[cursor]
+    cursor = cursor + 1
+    t.member = item.member
+    t.statement = 0
+    layout t tree fields values item.id
+    if t.error.len == 0 then messages t tree fields values seen queued pending item.id
   }
 }
