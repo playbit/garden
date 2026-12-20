@@ -68,6 +68,10 @@ def main():
         ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
         ("fullprint", '{ print ' + ' '.join(str(i) for i in range(32)) + ' }'),
+        ("global_loop", "global counter int\nfn bump = { counter = counter + 1 }\n"
+                        "fn main = { assert counter == 0; for _ in 0..3 { bump () }; assert counter == 3 }"),
+        ("global_fields", "global a byte\nglobal b int\nglobal c bool\nglobal d f32\n"
+                          "fn main = { c = true; b = 42; a = 255; d = 1.25; assert a == 255 && b == 42 && c && d == 1.25 }"),
         ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
         ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
                     "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
@@ -154,7 +158,7 @@ def main():
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            text = body if body.startswith(("fn ", "const ")) else f"fn main = {body}"
+            text = body if body.startswith(("fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"

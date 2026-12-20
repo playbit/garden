@@ -86,7 +86,11 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
   ""
 }
 
-type Imports = rec quit int, builtin arr input.BUILTINS int, printers arr 15 int
+type Imports = rec
+  quit int,
+  builtin arr input.BUILTINS int,
+  printers arr 15 int,
+  offsets slice u32
 
 -- All arguments have finished evaluating, including nested prints.
 -- Reuse the first consumed slot for each call, in source order.
@@ -258,14 +262,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u
       }
       parse.Let | parse.Assign => {
         if n.kind == parse.Assign then {
-          let place = tree.nodes[int n.a]
+          let place = types.operand tree n.a
           if place.kind != parse.Name then {
             if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          let source = tree.refs[tree.input.tokens.len + int place.token]
-          if source == 0 || int source >= writes.len then return "unsupported local assignment"
-          depth = instance.save stack depth (0 - int source)
+          if compiler.fold.declaration tree place < 0 then {
+            let source = tree.refs[tree.input.tokens.len + int place.token]
+            if source == 0 || int source >= writes.len then return "unsupported local assignment"
+            depth = instance.save stack depth (0 - int source)
+          }
         }
         depth = instance.save stack depth (int n.b)
       }
@@ -353,6 +359,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var stack = buffer Step
   var depth = schedule stack 0 decl.c 0 (f.result == input.UNIT)
   while depth > 0 {
+    use compiler.fold
     depth = depth - 1
     let step = stack[depth]
     if step.node == 0 then {
@@ -415,17 +422,21 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
         } else {
           if entry != 0 then return "runtime needs a local"
-          let member = compiler.fold.declaration tree n
+          let member = fold.declaration tree n
           if member < 0 then return "expected a constant"
           let constant = tree.nodes[int tree.definitions[member].node]
-          if constant.kind != parse.Constant then return "expected a constant"
-          if ty == input.STR then {
+          if constant.kind == parse.Global then {
+            let offset = int imports.offsets[member]
+            if offset == 0 then return "unsupported application global"
+            let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
+            put s (aggregate.read f s base ty)
+          } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
             let why = text f s pool tree constant.b false
             if why.len != 0 then return why
           } else {
             if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
             let v = t.values[member]
-            if v.state != compiler.fold.FOLDED then return "unchecked constant"
+            if v.state != fold.FOLDED then return "unchecked constant"
             let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
             put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
           }
@@ -567,17 +578,23 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Index | parse.Assign => {
         let store_byte = n.kind == parse.Assign
-        let place = if store_byte then tree.nodes[int n.a] else n
+        let place = if store_byte then types.operand tree n.a else n
         if entry == 0 && store_byte && place.kind == parse.Name then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.b, 0 }
           } else {
             let slot = tree.refs[int place.token]
-            if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local destination"
-            let local = int (slot - 0x80000000)
-            s.path.slots[local] = take s
-            s.path.slots[local + input.LOCALS] = s.extra[s.count]
+            if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
+              let local = int (slot - 0x80000000)
+              s.path.slots[local] = take s
+              s.path.slots[local + input.LOCALS] = s.extra[s.count]
+            } else {
+              let member = fold.declaration tree place
+              if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
+              let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
+              aggregate.store_value f s base (take s)
+            }
           }
         } else if phase == 0 then {
           if place.kind != parse.Index then return "expected byte index"
