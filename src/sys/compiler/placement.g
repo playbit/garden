@@ -32,6 +32,13 @@ fn aligned size int, a byte -> int = {
   (size + int a - 1) / int a * int a
 }
 
+-- Saturate before converting the unsigned product to int.
+fn array_bytes ty types.Type, size u32 -> int = {
+  let bytes = u64 size * u64 ty.b
+  if bytes > 0xffffffff then return 0x100000000
+  if ty.kind == types.Fixed then int bytes else aligned (8 + int bytes) 8
+}
+
 fn extent t ref types.Table, size int -> u32 = {
   if size > 0xffffffff then {
     types.reject t 4 "layout exceeds 4294967295 bytes"
@@ -137,11 +144,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
       } else if k == types.Fixed || k == types.Bound then {
         out = item
         if k == types.Bound && item.shape != FIXED then types.reject t 25 "element has no inline size"
-        let bytes = u64 item.size * u64 ty.b
-        if bytes > 0xffffffff then types.reject t 4 "layout exceeds 4294967295 bytes" else if k == types.Fixed then out.size = u32 bytes else {
-          out.alignment = 8
-          out.size = extent t (aligned (8 + int bytes) 8)
-        }
+        out.size = extent t (array_bytes ty item.size)
+        if k == types.Bound then out.alignment = 8
         if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
@@ -368,10 +372,34 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
   }
 }
 
+-- An entry holds the schema, padded to a word, and the fixed value.
+-- Subtract the KVT header and root header from KV_VALUE_MAX.
+const ROOT_BYTES int = 1048576 - 41 - 40
+
+fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer arr 32 byte = {
+  if item.flags & (REFERENCE | HANDLE) != 0 then {
+    types.reject t 24 "persistent root holds a reference or handle"
+    return
+  }
+  if !instance.has_zero t tree id false then {
+    types.reject t 33 "persistent root has no zero value"
+    return
+  }
+  var w = shape.Writer { }
+  if let digest = shape.digest w t tree id true then {
+    if item.shape >= SIZED then {
+      if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
+    } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
+    push schemas digest
+  }
+}
+
 -- A shared declaration may occur earlier in a named child.
 -- Placement belongs to the executable whose cells will run it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32 = {
-  var values = buffer Value
+-- For a root, placement indexes its checked schema even if no
+-- hash edge reaches it.
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer arr 32 byte, values ref buffer Value = {
+  var objects = 0
   var seen = buffer 256 u32
   var queued = buffer byte
   var pending = buffer Instance
@@ -396,20 +424,14 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     instances t tree Instance { ty, u16 member, VisitType } queued pending
     layout t tree fields values ty
     if t.error.len != 0 then return
-    if n.kind == parse.Persist then {
-      let item = values[int t.items[int ty].plain]
-      if item.flags & (REFERENCE | HANDLE) != 0 then {
-        types.reject t 24 "persistent root holds a reference or handle"
-        return
-      }
-      if !instance.has_zero t tree ty false then {
-        types.reject t 33 "persistent root has no zero value"
-        return
-      }
-    }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
-      if n.kind == parse.Global then channel t tree fields values seen id
+      if n.kind == parse.Persist then {
+        let item = values[int id]
+        persistent t tree id item objects schemas
+        if item.shape >= SIZED then objects = objects + 1
+        t.values[int member].placement = u16 schemas.len
+      } else if n.kind == parse.Global then channel t tree fields values seen id
     }
     if t.error.len != 0 then return
   }
@@ -421,5 +443,41 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     t.statement = 0
     layout t tree fields values item.id
     if t.error.len == 0 then messages t tree fields values seen queued pending item.id
+  }
+}
+
+-- A link ends inline storage. Joining a use to its declaration
+-- still needs the layout reached through the wrappers, as in
+-- lang/placement.c tracked. Only a link, view or reference can
+-- leave that layout unchecked after placing the declaration.
+-- Reading a linked field yields a reference. A slice
+-- must be passed directly, never through that reference.
+fn tracked t ref types.Table, ty u32 -> u32 = {
+  var id = ty
+  var indirect = false
+  loop {
+    id = instance.unnamed t id
+    let x = t.items[int id]
+    match x.kind {
+      types.Ref => {
+        if !indirect && (instance.outer t x.a).kind == types.Slice then return id
+        indirect = true
+      }
+      types.Link | types.View => indirect = true
+      types.Optional | types.Slice => { }
+      _ => return if indirect then id else 0
+    }
+    id = x.a
+  }
+}
+
+-- An initializer joins its global before entering statement one.
+fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, member u32, first u32 = {
+  for i in int first - 1..t.uses.len {
+    let site = t.uses[i]
+    t.statement = site.statement
+    if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
+    layout t tree fields values (u32 site.ty)
+    if site.last || t.error.len != 0 then return
   }
 }

@@ -31,6 +31,7 @@ type Table = rec
   code byte,
   conflict bool,
   reads ref buffer u32,
+  uses ref buffer instance.Use,
   read_cursor u32,
   recording_body bool,
   member u32,
@@ -41,6 +42,7 @@ type Table = rec
   letters arr 26 u32,
   pending ref buffer u32,
   checked int,
+  invalid_schema u16,
   items buffer Type
 
 fn fail t ref Table, message str = {
@@ -54,15 +56,19 @@ fn reject t ref Table, code byte, message str = {
   fail t message
 }
 
+const NO_MEMBER u32 = 0xffffffff
+
 fn diagnostic t ref Table, s ref Source -> buffer byte = {
   var out = buffer byte
   if t.code != 0 then {
-    let d = s.definitions[int t.member]
     parse.put out "E0"
     if t.code < 10 then push out 48
     parse.decimal out (int t.code)
     push out 32
-    parse.put out s.input.source[d.name..d.end]
+    if t.member == NO_MEMBER then push out 63 else {
+      let d = s.definitions[int t.member]
+      parse.put out s.input.source[d.name..d.end]
+    }
     push out 58
     parse.decimal out (int t.statement)
     push out 32

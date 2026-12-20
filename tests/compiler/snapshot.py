@@ -1592,6 +1592,66 @@ def bad_bindings(peer):
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn f x @Row = { }",
                   b"fn main = { let _ = prog @f }")
 
+    for payload in (b"arr arr byte", b"obj str", b"arr 4294967295 int"):
+        root = b"persist doc opt link " + payload
+        compare_order(root, b"fn main = { commit @doc }")
+        compare_order(root, b"fn main = {\n  let _ = 1\n  let _ = @doc\n}")
+        compare_order(root, b"fn read = { let _ = @doc }", b"fn main = {\n  commit @doc\n  @read ()\n}")
+        compare_order(root, b"global init int = {\n  let _ = @doc\n  1\n}", b"fn main = { let _ = @init }")
+
+    # The generic printer is reachable but never instantiated.
+    # The join belongs to the initializer before its first statement.
+    compare_order(b"global doc opt link arr arr int = None", b"fn printflush = { }",
+                  b"fn printint x T = { let _ = @doc }", b'fn main = print "hello"')
+    linked = b"persist doc opt link arr arr int"
+    compare_order(linked, b"fn take x T = { let _ = x }", b"fn main = @take @doc")
+    compare_order(linked, b"persist bad opt link obj str", b"fn take a int, b opt link obj str = { }",
+                  b"fn main = @take (if @doc then 1 else 0) @bad")
+    for kind in (b"persist ", b"global "):
+        for payload in (b"arr arr int", b"obj str", b"slice link int"):
+            compare_order(b"type Doc = rec bad opt link " + payload, kind + b"doc @Doc",
+                          b"fn main = { let _ = @doc.bad }")
+        compare_order(kind + b"doc arr 2 opt link arr arr int", b"fn main = { let _ = @doc[0] }")
+
+    compare_order(b"fn give -> opt link arr arr int = None", b"fn main = { let _ = @give () }")
+    bad = b"persist bad opt link obj str"
+    compare_order(linked, bad, b"fn main = { @doc = if @bad then None else None }")
+    compare_order(linked, bad, b"global xs arr 2 int",
+                  b"fn main = { let _ = (if @doc then @xs else @xs)[if @bad then 0 else 1] }")
+
+    compare_order(linked, bad, b"type Holder = rec s str", b"persist xs arr 2 @Holder", b"persist v @Holder",
+                  b"fn main = { @xs[if @doc then 0 else 1] = if @bad then @v else @v }")
+    for kind in (b"persist ", b"global "):
+        compare_order(kind + b"xs buffer opt link arr arr int", b"fn main = { let _ = push @xs None }")
+    compare_order(linked, bad, b"global xs arr 2 buffer 2 int",
+                  b"fn main = { let _ = push @xs[if @doc then 0 else 1] (if @bad then 0 else 1) }")
+    compare_order(b"fn give -> opt link arr arr int, int = None, 0", b"fn main = { let _, _ = @give () }")
+    compare_order(b"fn take cb (fn opt link arr arr int) = cb None", b"fn main = @take { }")
+    compare_order(b"fn take cb (fn int -> opt link arr arr int) = { let _ = cb 0 }",
+                  b"fn main = @take { None }")
+    compare_order(b'fn give x bool -> opt link arr arr int = {\n  if x then return None\n  None\n}',
+                  b"fn main = { let _ = @give true }")
+    compare_order(bad, b"persist xs arr 2 buffer 2 opt link arr arr int",
+                  b"fn main = { let _ = push @xs[if @bad then 0 else 1] (if true then None else None) }")
+    compare_order(bad, b"persist xs arr 2 opt link arr arr int",
+                  b"fn main = { @xs[if @bad then 0 else 1] = { None } }")
+    compare_order(b"fn take cb (fn opt link arr arr int) = cb (loop { })", b"fn main = @take { let _ = it }")
+    compare_order(b'fn main = {\n  let tx, _ = channel opt link arr arr int\n  try send tx None\n}')
+    compare_order(b'fn main = {\n  let _, rx = channel opt link arr arr int\n  select { recv rx _ => { } }\n}')
+    compare_order(b'fn main = {\n  let _, rx = channel opt link arr arr int\n  for _ in rx { }\n}')
+    owned = b"type Doc = rec field obj opt link arr arr int"
+    compare_order(owned, b"persist doc @Doc", b"fn main = { newobj @doc.field None }")
+    compare_order(owned, b"persist doc @Doc",
+                  b'fn main = {\n  if let h = openobj @doc.field then {\n    objref h\n    drop h\n  }\n}')
+    compare_order(b'fn main = { if decode opt link arr arr int "" then { } }')
+    compare_order(linked, bad,
+                  b'fn main = {\n  let tx, _ = channel int\n  select {\n    default => { let _ = @doc }\n    send tx (if @bad then 0 else 1) _ => { }\n  }\n}')
+    compare_order(b'fn give -> opt link arr arr int = {\n  let _, rx = channel opt link obj str\n  select {\n    default => None\n    recv rx _ => None\n  }\n}',
+                  b"fn main = { let _ = @give () }")
+    record = b"type Doc = rec bad opt link arr arr int"
+    compare_order(record, b"persist doc @Doc", b"fn main = { @doc = @Doc { bad = None } }")
+    compare_order(record, b"global doc @Doc = @Doc { bad = None }", b"fn main = { let _ = @doc }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):
@@ -2031,7 +2091,17 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
                       "commit takes persistent roots by name")
 
-    compare_order(b"persist doc cap prog0", b"fn main = { let _ = @doc }")
+    read = b"fn main = { let _ = @doc }"
+    for ty in (b"cap prog0", b"ref int", b"view int", b"arr 1 cap Memory", b"opened int",
+               b"link int", b"arr 1048488 byte"):
+        compare_order(b"persist doc " + ty, read)
+    for body in (b"enum#byte Ready#0", b"enum#u32 Ready#1", b"rec data arr 1048480 byte",
+                 b"rec field " + b"opt " * 63 + b"int"):
+        compare_order(b"type Doc = " + body, b"persist doc @Doc", read)
+    names = [f"v{i:02}".encode() for i in range(33)]
+    compare_order(*(b"persist " + name + b" arr byte" for name in names),
+                  b"fn main = {\n" + b"".join(b"  let _ = @" + name + b"\n" for name in names) + b"}")
+
     doc = b"\x01persist doc int in " + b"a" * 65 + b"\n"
     declaration = group(member(b"doc", doc))
     main = b"\x01fn main = { let _ = @doc }\n"
@@ -2091,7 +2161,65 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
         pack = lex.unit(root, main, target, doc, entry, *objects)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0,
-                      "persistent back reference needs a link")
+                      "E004 probe.doc:0 ")
+    # The inline back edge fails when the emitter parses the schema.
+    # Earlier placement failures take precedence over that late check.
+    big = b"\x01persist big arr 1048488 byte\n"
+    large = group(member(b"probe.big", big))
+    both = b"\x01fn main = {\n  let _ = @probe.doc\n  let _ = @probe.big\n}\n"
+    together = group(member(b"probe.main", both, (b"probe.big", digest(large)), (b"probe.doc", digest(target))))
+    combined = lex.unit(together, both, target, doc, selector, pair, linked, back, large, big)
+    invalid = b"\x01persist doc opt link slice link int\n"
+    bad = group(member(b"probe.doc", invalid))
+    user = group(member(b"probe.main", main, (b"probe.doc", digest(bad))))
+    for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+        query = struct.pack("<I", op)
+        test.exchange(peer, query + digest(root) + pack, 0, "E004 probe.doc:0 ")
+        test.exchange(peer, query + digest(together) + combined, 0, "E033 probe.big:0 ")
+        test.exchange(peer, query + digest(user) + lex.unit(user, main, bad, invalid), 0, "E004 probe.doc:0 ")
+
+    # Reading the whole record never joins its linked field.
+    for payload in (b"arr arr int", b"obj str", b"arr 4294967295 int", b"opt arr 4294967295 byte"):
+        hidden = b"\x01type Doc = rec bad opt link " + payload + b"\n"
+        record = group(member(name, hidden))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        pack = lex.unit(root, main, target, doc, record, hidden)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0, "E004 probe.doc:0 ")
+
+    leaf = b"\x01type Leaf = rec n int\n"
+    elem = group(member(b"probe.Leaf", leaf))
+    for count, valid in ((536870911, True), (536870912, False)):
+        hidden = f"\x01type Doc = rec bad opt link arr {count} @probe.Leaf\n".encode()
+        record = group(member(name, hidden, (b"probe.Leaf", digest(elem))))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, hidden, elem, leaf)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if valid else "E004 probe.doc:0 ")
+
+    # Stored arrays have an eight-byte header, including the last
+    # field of a record with a variable-size tail.
+    for count, valid in ((4294967280, True), (4294967281, False)):
+        tail = f"\x01type Doc = rec head arr {count} byte, tail arr byte\n".encode()
+        record = group(member(name, tail))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, tail)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if valid else "E004 probe.doc:0 ")
+
+    # Empty tagged variants skip the schema reader's field frame.
+    for form, depth, ok in ((b"enum V", 62, True), (b"enum V", 63, False), (b"enum#u32 V#0", 63, True)):
+        text = b"\x01type Doc = " + form + b"\n"
+        record = group(member(name, text))
+        doc = b"\x01persist doc " + b"opt " * depth + b"@probe.Doc\n"
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc, record, text)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 1 << 20, None if ok else "E004 probe.doc:0 ")
 
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
@@ -3190,6 +3318,11 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("persist_fits", "persist doc arr 1048487 byte\nfn main = { let _ = doc }", "")
+        resized = "".join(f"persist v{i} arr byte\n" for i in range(33))
+        uses = "".join(f"let _ = v{i}; " for i in range(32))
+        compare_rows("resized_split", resized + "fn child = { let _ = v32 }\n"
+                     + "fn main = { " + uses + "let _ = prog child }", "P")
         compare_rows("persist_split", names + "fn child = { let _ = v31 }\n"
                      + "fn main = { " + reads + "let _ = prog child }", "P")
         for label, kind in (("zero", "enum#u32 Ready#1"), ("tag", "enum#byte Ready#0")):
@@ -3416,6 +3549,10 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("block_unbound", """fn ignore cb (fn (fn opt link arr arr int)) = { }
+fn main = ignore { it None }"""),
+                ("block_never", """fn take cb (fn opt link arr arr int) = cb (loop { })
+fn main = take { }"""),
                 ("block_siblings", """fn second a (fn), b (fn) = b ()
 fn again f (fn) = second { again { main () } } { f () }
 fn main = again { }"""),

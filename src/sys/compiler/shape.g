@@ -1,6 +1,6 @@
 -- Persistent values use the stored representation in lib/schema.h.
 -- Field and variant names survive. Declaration names do not.
-type Writer = rec bytes buffer 4096 byte, failed bool
+type Writer = rec bytes buffer 4096 byte, failed bool, invalid bool
 
 fn put w ref Writer, value byte = {
   if w.bytes.len == 4096 then w.failed = true else push w.bytes value
@@ -51,19 +51,88 @@ fn code kind types.Kind -> byte = match kind {
   _ => 0
 }
 
+-- The stored prefix differs from the inline value. An array
+-- contributes its eight-byte header even when its tail is variable.
+-- Compute the reader's extent while closing each writer frame.
 type Frame = rec
   id u32,
   variant u32,
   field u32,
-  tagged bool,
-  link_parent bool
+  wrapper u32,
+  tag byte,
+  variants byte,
+  row placement.Value,
+  payload placement.Value
+
+fn extent w ref Writer, bytes int -> u32 = {
+  if bytes > 0xffffffff then {
+    w.invalid = true
+    return 0
+  }
+  u32 bytes
+}
+
+fn wrap w ref Writer, t ref types.Table, id u32, child placement.Value -> placement.Value = {
+  let ty = t.items[int id]
+  var out = child
+  match ty.kind {
+    types.Link => return placement.Value { size = 4, alignment = 4, flags = placement.LINK }
+    types.Object => {
+      if child.flags & placement.SLICE != 0 then w.invalid = true
+      return placement.Value { size = 16, alignment = 8, flags = placement.OBJECT }
+    }
+    types.Optional => {
+      if t.items[int ty.a].kind != types.Link then out.size = extent w (int child.size + int child.alignment)
+    }
+    types.Packed => out.shape = placement.SIZED
+    types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice => {
+      if child.shape != placement.FIXED || child.size == 0 then w.invalid = true
+      if ty.kind == types.Slice then {
+        if child.flags != 0 then w.invalid = true
+        return placement.Value { size = 16, alignment = 8, flags = placement.SLICE }
+      }
+      if ty.kind == types.Array || ty.kind == types.Buffer then {
+        out.size = 8
+        out.alignment = 8
+        out.shape = placement.SIZED
+      } else {
+        out.size = extent w (placement.array_bytes ty child.size)
+        if ty.kind == types.Bound then out.alignment = 8
+      }
+    }
+    _ => w.invalid = true
+  }
+  out
+}
+
+fn append w ref Writer, row ref placement.Value, item placement.Value = {
+  if row.shape != placement.FIXED then w.invalid = true
+  row.size = extent w (placement.aligned (int row.size) item.alignment + int item.size)
+  if item.alignment > row.alignment then row.alignment = item.alignment
+  row.flags = row.flags | item.flags
+  row.shape = item.shape
+}
+
+-- Each variant contributes one aligned row to the payload union.
+fn close_row w ref Writer, f ref Frame = {
+  let row = f.row
+  let bytes = extent w (placement.aligned (int row.size) row.alignment)
+  if bytes > f.payload.size then f.payload.size = bytes
+  if row.alignment > f.payload.alignment then f.payload.alignment = row.alignment
+  f.payload.flags = f.payload.flags | row.flags
+  if row.shape != placement.FIXED then f.payload.shape = row.shape
+  f.row = placement.Value { }
+}
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
+-- The schema reader also opens a frame per enclosing variant except
+-- for empty tagged variants. A scalar or back edge opens no frame.
 fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
   var id = root
+  var child = placement.Value { }
   while !w.failed && t.error.len == 0 {
     if id != 0 then {
       if depth == stack.len then {
@@ -71,21 +140,25 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         return
       }
       let ty = t.items[int id]
+      let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
       if ty.kind != types.Named then {
         let tag = code ty.kind
         if tag == 0 then {
           w.failed = true
-          if required then types.fail t "type has no persistent schema"
+          if required then types.reject t 33 "type has no persistent schema"
           return
         }
         put w tag
         if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
         if ty.kind != types.Prog && ty.a != 0 then {
-          stack[depth] = Frame { link_parent = ty.kind == types.Link }
+          if depth + int variants >= stack.len then w.invalid = true
+          stack[depth] = Frame { wrapper = id, variants = variants }
           depth = depth + 1
           id = ty.a
           continue
         }
+        let width = placement.width ty.kind
+        child = if ty.kind == types.Prog then placement.Value { size = 32, alignment = 1 } else placement.Value { size = u32 width, alignment = width }
         id = 0
       } else {
         var distance = u32 0
@@ -93,10 +166,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
-            if required && !stack[depth - 1].link_parent then {
-              types.fail t "persistent back reference needs a link"
-              return
-            }
+            if t.items[int stack[depth - 1].wrapper].kind != types.Link then w.invalid = true
             put w 26
             short w distance
             id = 0
@@ -108,19 +178,21 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
           let index = types.member s.definitions s.nodes[int ty.a].token
           if t.values[index].state != fold.VISITED then fold.require t s ty.a 0
           let body = s.nodes[int s.nodes[int ty.a].a]
-          var frame = Frame { id = id }
+          if depth + int variants >= stack.len then w.invalid = true
+          var frame = Frame { id = id, variants = variants }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
           } else {
-            frame.tagged = body.b != 0
-            if frame.tagged && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
+            frame.tag = if body.b == 0 then byte 1 else byte 4
+            if frame.tag == 4 && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
               w.failed = true
-              if required then types.fail t "only u32 enum tags can persist"
+              if required then types.reject t 33 "only u32 enum tags can persist"
               return
             }
-            put w (if frame.tagged then 27 else 17)
+            put w (if frame.tag == 4 then 27 else 17)
             frame.variant = body.a
+            frame.variants = variants + 1
           }
           short w (boot.count s body.a)
           stack[depth] = frame
@@ -131,25 +203,48 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
     }
     if depth == 0 then return
     let top = depth - 1
-    let frame = stack[top]
+    let frame = ref stack[top]
+    if frame.wrapper != 0 then {
+      child = wrap w t frame.wrapper child
+      depth = top
+      continue
+    }
+    if child.alignment != 0 then {
+      append w frame.row child
+      child = placement.Value { }
+    }
     if frame.field != 0 then {
       let field = s.nodes[int frame.field]
       name w (types.spelling s field)
       let value = instance.field_type t s field t.items[int frame.id].b
       id = t.items[int value].plain
-      stack[top].field = field.next
+      frame.field = field.next
     } else if frame.variant != 0 then {
+      close_row w frame
       let v = s.nodes[int frame.variant]
-      if frame.tagged && v.a != 0 then put w 0
+      if frame.tag == 4 && v.a != 0 then put w 0
       name w (types.spelling s v)
-      if frame.tagged then {
+      if frame.tag == 4 then {
         let tag, ok = parse.unsigned (types.spelling s s.nodes[int v.b]) 0xffffffff
         if !ok then types.fail t "invalid enum tag" else word w (u32 tag)
       }
-      if !frame.tagged || v.a != 0 then short w (boot.count s v.a)
-      stack[top].field = v.a
-      stack[top].variant = v.next
-    } else depth = top
+      if frame.tag != 4 || v.a != 0 then {
+        if depth + int frame.variants > stack.len then w.invalid = true
+        short w (boot.count s v.a)
+      }
+      frame.field = v.a
+      frame.variant = v.next
+    } else {
+      close_row w frame
+      child = frame.payload
+      if child.alignment == 0 then child.alignment = 1
+      if frame.tag != 0 then {
+        let offset = placement.aligned (int frame.tag) child.alignment
+        if frame.tag > child.alignment then child.alignment = frame.tag
+        child.size = extent w (placement.aligned (offset + int child.size) child.alignment)
+      } else if child.size == 0 then child.size = 1
+      depth = top
+    }
   }
 }
 
@@ -159,12 +254,21 @@ type Root = rec member u32, digest arr 32 byte
 -- to the schema, independently of any boot interface for the same type.
 -- A named child contributes its code identity before its own
 -- storage is checked. A refused schema contributes no digest there.
-fn digest t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
-  var w = Writer { }
+fn digest w ref Writer, t ref types.Table, s ref types.Source, ty u32, required bool -> opt arr 32 byte = {
   write w t s t.items[int ty].plain required
-  if required && w.failed then types.fail t "schema past 4096 bytes or 64 levels"
+  if required && w.invalid && t.invalid_schema == 0 then t.invalid_schema = u16 (t.member + 1)
+  if required && w.failed then types.reject t 33 "schema past 4096 bytes or 64 levels"
   if w.failed || t.error.len != 0 then return None
   Some (sha256 w.bytes[0..w.bytes.len])
+}
+
+-- The emitter checks stored extents only after body placement.
+fn finish t ref types.Table = {
+  if t.error.len == 0 && t.invalid_schema != 0 then {
+    t.member = u32 t.invalid_schema - 1
+    t.statement = 0
+    types.reject t 4 "invalid persistent schema"
+  }
 }
 
 fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
@@ -174,6 +278,10 @@ fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
     let n = s.nodes[int d.node]
     if d.roles & resolve.LIVE == 0 || n.kind != parse.Persist then continue
     let ty = instance.field_type t s n 0
-    if let hash = digest t s ty true then push roots Root { member, hash } else return
+    t.member = member
+    t.statement = 0
+    var w = Writer { }
+    if let hash = digest w t s ty true then push roots Root { member, hash } else return
   }
+  finish t
 }
