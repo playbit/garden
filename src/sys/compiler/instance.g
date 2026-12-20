@@ -144,10 +144,10 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 
 -- An array can be lent after leaving this block. Move its
 -- local place onto the statement stack before the conversion.
-fn leave_scope t ref types.Table, value u32, access Access, mark int -> Access = {
+fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int -> Access = {
   var out = access
   out.loan = close_loan t value access.loan mark true
-  if access.expires && !reference t value && int (access.storage & PARTIAL - 1) > mark then {
+  if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
     out.storage = 0
     out.temporary = true
   }
@@ -2954,7 +2954,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if statement then discard t tree value
       for i in frame.mark..count { check_used t locals[i] "unused binding" }
       if !statement then {
-        join_arm t tree frame value literal (leave_scope t value access frame.mark)
+        join_arm t tree frame value literal (leave_scope t tree value access frame.mark)
       }
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
@@ -4357,7 +4357,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
-          if !statement then access = leave_scope t value access count
+          if !statement then access = leave_scope t tree value access count
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -4423,7 +4423,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
           if !statement then {
-            access = leave_scope t value access count
+            access = leave_scope t tree value access count
             join_arm t tree frame value all_literal access
           }
           frame.arg = tree.nodes[int frame.arg].next
@@ -4554,7 +4554,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 || global_init then access = leave_scope t value access frame.mark
+            if depth != 0 || global_init then access = leave_scope t tree value access frame.mark
           }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
