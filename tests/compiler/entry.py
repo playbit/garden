@@ -351,7 +351,7 @@ def main():
         (None, b"  var a = buffer 2 int\n  return\n  let r = push a 66\n  trim a\n  r = 0\n",
          "E022 main:4 "),
         (None, b"  var a = buffer 2 byte\n  push a 65\n  print (push a 66) {\n    trim a\n    loop { return }\n  }\n",
-         "unsupported trim with buffer borrow"),
+         "E022 main:3 "),
         (None, b"  var a = buffer 1 int\n  push a 7\n  let v = a[0..1]\n  trim a\n  assert v[0] == 7\n",
          "E022 main:4 "),
         (None, b"  var a = buffer 1 int\n  push a 7\n  for x in a[0..1] {\n    trim a\n    assert x == 7\n  }\n",

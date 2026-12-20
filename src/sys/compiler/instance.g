@@ -1741,7 +1741,14 @@ fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bi
   let _ = call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
 }
 
-fn printable t ref types.Table, value u32 -> types.Kind = {
+-- Print evaluates all arguments before invoking the first
+-- printer. Earlier references and variable-size sequences
+-- must still be readable after evaluating the last argument.
+fn printable t ref types.Table, frame ref Frame, value u32, access Access -> types.Kind = {
+  let kind = (outer t value).kind
+  if t.recording_body && (reference t value || kind == types.Array || kind == types.Buffer) then {
+    frame.held = loan t { source = stored_loan t value access, live = frame.held }
+  }
   let x = through t value
   if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
   x.kind
@@ -4865,7 +4872,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if value != 0 then {
             let arg = tree.nodes[int frame.arg]
             if arg.kind != parse.String && !string_constant tree arg then frame.param = 1
-            top = save targets top (printable t value)
+            top = save targets top (printable t frame value access)
             frame.arg = arg.next
           }
           if frame.arg != 0 then {
