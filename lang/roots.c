@@ -943,13 +943,17 @@ static uint32_t bind_new(
         wb->rtop = v != NULL ? v->rtop : 1;
         wb->wide = v != NULL ? v->wide : 0;
         wb->far = v != NULL ? v->far : 0;
-        wb->pinned = v != NULL && v->pinned;
+        wb->pinned = v != NULL && v->pinned && holds_links(st, type);
         wb->lost = v != NULL ? v->lost : root_of(R_NONE, 0);
         return b;
     }
     if (v != NULL) {
-        wb->pinned = ((v->pinned || v->part) && has_any_link(st, type))
-                  || (v->is_place && has_link(st, type));
+        /* A tuple can carry a reference into a pinned copy without
+         * storing a link itself. Check its referent on extraction. */
+        const struct tinfo* info = tinfo_get(st, type, 0);
+        wb->pinned = ((v->pinned || v->part) && info->any_link)
+                  || (v->pinned && info->tuple_storage == TUPLE_INDIRECT && info->has_address)
+                  || (v->is_place && info->has_link);
     } else if (kind == WB_PARAM_VAL) {
         wb->pinned = has_link(st, type);
     }
