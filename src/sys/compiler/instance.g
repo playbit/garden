@@ -82,6 +82,7 @@ type Loan = rec
   retarget u32,
   first_closed u16,
   shrink u16,
+  outer_count u16,
   last_local u16,
   last_fixed u16,
   scope_end bool,
@@ -1923,6 +1924,7 @@ type Local = rec
   origin Origin,
   lent bool,
   trimmed bool,
+  outer_count u16,
   unused u32
 
 -- The opening brace is the binding site for an implicit parameter.
@@ -1970,7 +1972,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, (if implicit then u32 0 else t.statement) }
+  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, u16 scope.len, (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -1981,7 +1983,7 @@ fn check_used t ref types.Table, local Local, message str = {
   }
 }
 
-fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32, access Access -> int = {
+fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
     types.reject t 8 "binding has no value"
@@ -2003,6 +2005,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     let item = if list == 0 then value else t.items[int list].a
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
+    if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then locals[count].outer_count = u16 stack[stack.len - 1].mark
     if list == 0 then locals[count].origin = bound_origin access else {
       let index = count - start
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
@@ -2877,6 +2880,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     let item = t.items[int param]
     let p = tree.nodes[int formal]
     locals[count] = declare t tree locals[0..count] 0 p.token item.a false
+    locals[count].outer_count = 0
     locals[count].origin = BoundValue
     if borrows t item.a then {
       locals[count].target = u16 (count + 1) | PARTIAL
@@ -3847,11 +3851,13 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
 
 -- A local can only be borrowed by a later binding. Resolve
 -- calls in the loan before comparing the two storage slots.
+-- A joined reference protects the whole lifetime, including
+-- siblings declared later in the same block.
 fn shrink t ref types.Table, locals slice Local, slot int = {
   if !t.recording_body || slot == 0 then return
   for local in locals[slot..locals.len] {
     if local.loan == 0 || !reference t local.ty then continue
-    let site = loan t { source = local.loan, shrink = u16 slot, statement = t.statement }
+    let site = loan t { source = local.loan, shrink = u16 slot, outer_count = locals[slot - 1].outer_count, statement = t.statement }
     push t.uses Use { site, u16 local.ty, LoanCheck, false }
   }
 }
@@ -3942,7 +3948,9 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.param = buffer_element t value access
   if !pushing then {
     let receiver = (outer t value).kind
-    if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || receiver != types.Bound && receiver != types.Buffer then trims = true else shrink t locals (int (access.storage & PARTIAL - 1))
+    if dst.kind == parse.Name && tree.refs[int dst.token] > 0x80000000 && (receiver == types.Bound || receiver == types.Buffer) then {
+      shrink t locals (int (access.storage & PARTIAL - 1))
+    } else trims = true
     return types.intern t types.Unit 0 0
   }
   frame.access.origin = owner t tree value access.origin
@@ -4692,7 +4700,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
-        count = bind_results t tree locals[0..locals.len] count narrowed n value access
+        count = bind_results t tree locals[0..locals.len] count narrowed stack[0..depth] n value access
         if let _ = inferred then buffer_binding t tree stack[0..depth] calls frame.node value count
         access = Access { }
         value = types.intern t types.Unit 0 0

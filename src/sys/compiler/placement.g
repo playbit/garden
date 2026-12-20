@@ -665,7 +665,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.shrink != 0 then {
-          if loan.local == loan.shrink || loan.wide && loan.shrink <= loan.last_local then types.reject t 22 "shrink under live reference"
+          if loan.local == loan.shrink || loan.wide && loan.last_local > loan.outer_count then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end then loan.last_fixed else loan.last_local
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
