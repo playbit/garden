@@ -539,14 +539,89 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes i
   true
 }
 
+-- The runtime optimizer compares signed constant words.
+-- Only the application path accepts the wider literal types.
+fn number f ref Func, s ref Builder, t ref types.Table, tree ref types.Source, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int -> str = {
+  let entry = f.entry
+  let phase = step.phase
+  let token = tree.input.tokens[int n.token]
+  let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
+  let negate = entry == 0 && token.kind == lex.Minus && (atom.kind != parse.Integer && atom.kind != parse.Decimal || atom.a != 0)
+  if token.kind == lex.Bang || negate then {
+    if phase == 0 then {
+      depth = instance.save stack (copy depth) Step { step.node, 1 }
+      depth = instance.save stack (copy depth) Step { n.a, 0 }
+    } else {
+      let operand = take s
+      if negate && input.floating ty then put s (emit f s { op = FNEG, ty = ty, a = operand }) else if negate then {
+        if !input.signed ty then return "unsupported application negation"
+        let zero = emit f s { op = CONST, ty = ty }
+        checked_integer f s SUB ty zero operand
+      } else put s (emit f s { op = NOT, ty = BOOL, a = operand })
+      if s.failed != 0 then return "runtime SSA capacity"
+    }
+    return ""
+  }
+  if !input.numeric ty || entry != 0 && ty != INT && ty != BYTE then return "invalid runtime literal"
+  var value = 0
+  if n.kind != parse.Unary && atom.a != 0 then {
+    let _, v = instance.quantity t tree atom
+    if t.error.len != 0 then return "invalid runtime unit"
+    value = if input.floating ty then literal_bits (float_bits (decimal.value v.magnitude) ty) false else literal_bits v.magnitude (v.negative != 0)
+  } else if input.floating ty then {
+    var bits = u64 0
+    if atom.kind == parse.Decimal then bits = decimal.read (types.spelling tree atom) (ty == input.F32) else {
+      let magnitude, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
+      if !ok then return "invalid integer literal"
+      bits = float_bits (float magnitude) ty
+    }
+    if negative then bits = bits | u64 1 << (if ty == input.F32 then 31 else 63)
+    value = literal_bits bits false
+  } else {
+    if atom.kind != parse.Integer || atom.a != 0 then return "unsupported runtime negation"
+    let bits, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
+    if !ok then return "invalid runtime literal"
+    value = literal_bits bits negative
+  }
+  put s (emit f s { op = CONST, ty = ty, imm = value })
+  ""
+}
+
+fn binary f ref Func, s ref Builder, operator lex.Kind, ty int -> str = {
+  let right = take s
+  let left = take s
+  let op = EQ + int (byte operator) - int (byte lex.Eq)
+  if op >= EQ && op <= GE then put s (emit f s { op = op, ty = BOOL, a = left, b = right }) else {
+    if f.entry != 0 then return "unsupported runtime arithmetic"
+    if !input.numeric ty then return "unsupported application arithmetic"
+    let kind = match operator {
+      lex.Plus => ADD
+      lex.Minus => SUB
+      lex.Star => MUL
+      lex.Slash => DIV
+      lex.Percent => REM
+      lex.Amp => BITAND
+      lex.Bar => BITOR
+      lex.Caret => BITXOR
+      lex.Shl => SHL
+      lex.Shr => SHR
+      _ => 0
+    }
+    if kind == 0 then return "unsupported application arithmetic"
+    if input.floating ty then {
+      if kind != ADD && kind != SUB && kind != MUL && kind != DIV then return "unsupported floating operation"
+      put s (emit f s { op = kind, ty = ty, a = left, b = right })
+    } else checked_integer f s kind ty left right
+  }
+  ""
+}
+
 -- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
 -- Both range bounds run once before entering the header.
 -- The condition can itself leave the loop. Always close
 -- the frame, even if the test has no fallthrough path.
--- The runtime optimizer compares signed constant words.
--- Only the application path accepts the wider literal types.
 -- The discard, if present, sits below the scope restore.
 -- A pushed nop produces no value to discard.
 -- Execute in program order before reporting entry readiness.
@@ -744,45 +819,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Integer | parse.Decimal | parse.Unary => {
-        let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
-        let negate = entry == 0 && token.kind == lex.Minus && (atom.kind != parse.Integer && atom.kind != parse.Decimal || atom.a != 0)
-        if token.kind == lex.Bang || negate then {
-          if phase == 0 then {
-            depth = instance.save stack depth Step { step.node, 1 }
-            depth = instance.save stack depth Step { n.a, 0 }
-          } else {
-            let operand = take s
-            if negate && input.floating ty then put s (emit f s { op = FNEG, ty = ty, a = operand }) else if negate then {
-              if !input.signed ty then return "unsupported application negation"
-              let zero = emit f s { op = CONST, ty = ty }
-              checked_integer f s SUB ty zero operand
-            } else put s (emit f s { op = NOT, ty = BOOL, a = operand })
-            if s.failed != 0 then return "runtime SSA capacity"
-          }
-          continue
-        }
-        if !input.numeric ty || entry != 0 && ty != INT && ty != BYTE then return "invalid runtime literal"
-        var value = 0
-        if n.kind != parse.Unary && atom.a != 0 then {
-          let _, v = instance.quantity t tree atom
-          if t.error.len != 0 then return "invalid runtime unit"
-          value = if input.floating ty then literal_bits (float_bits (decimal.value v.magnitude) ty) false else literal_bits v.magnitude (v.negative != 0)
-        } else if input.floating ty then {
-          var bits = u64 0
-          if atom.kind == parse.Decimal then bits = decimal.read (types.spelling tree atom) (ty == input.F32) else {
-            let magnitude, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
-            if !ok then return "invalid integer literal"
-            bits = float_bits (float magnitude) ty
-          }
-          if negative then bits = bits | u64 1 << (if ty == input.F32 then 31 else 63)
-          value = literal_bits bits false
-        } else {
-          if atom.kind != parse.Integer || atom.a != 0 then return "unsupported runtime negation"
-          let bits, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
-          if !ok then return "invalid runtime literal"
-          value = literal_bits bits negative
-        }
-        put s (emit f s { op = CONST, ty = ty, imm = value })
+        let why = number f s t tree stack depth step n ty
+        if why.len != 0 then return why
       }
       parse.Call => {
         if entry != 0 then return "unsupported runtime expression"
@@ -1000,31 +1038,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if n.kind == parse.Binary && !logical then depth = instance.save stack depth Step { n.b, 0 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if n.kind == parse.Binary && !logical then {
-          let right = take s
-          let left = take s
-          let op = EQ + int (byte token.kind) - int (byte lex.Eq)
-          if op >= EQ && op <= GE then put s (emit f s { op = op, ty = BOOL, a = left, b = right }) else {
-            if entry != 0 then return "unsupported runtime arithmetic"
-            if !input.numeric ty then return "unsupported application arithmetic"
-            let kind = match token.kind {
-              lex.Plus => ADD
-              lex.Minus => SUB
-              lex.Star => MUL
-              lex.Slash => DIV
-              lex.Percent => REM
-              lex.Amp => BITAND
-              lex.Bar => BITOR
-              lex.Caret => BITXOR
-              lex.Shl => SHL
-              lex.Shr => SHR
-              _ => 0
-            }
-            if kind == 0 then return "unsupported application arithmetic"
-            if input.floating ty then {
-              if kind != ADD && kind != SUB && kind != MUL && kind != DIV then return "unsupported floating operation"
-              put s (emit f s { op = kind, ty = ty, a = left, b = right })
-            } else checked_integer f s kind ty left right
-          }
+          let why = binary f s token.kind ty
+          if why.len != 0 then return why
         } else if phase == 1 then {
           let fixed = entry == 0 && inline_value (instance.outer t inferred[int step.node])
           if ty < 0 && !fixed then return "unsupported runtime branch result"
