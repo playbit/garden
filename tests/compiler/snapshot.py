@@ -3375,6 +3375,11 @@ def bad_bindings(peer):
     compare_site(b"fn main x buffer int = {\n  let _ = x.len\n  let _ = @y\n}",
                  b"global y int = @deep ()\n", dependency=b"fn deep -> int = {\n" + stacks * 64 + b"  1\n}\n")
     compare_site(b"fn main = {\n" + stacks * 65 + b"}")
+    # The two arms yield different slots. Either may be read
+    # after the last operand allocates its own buffer.
+    place = b"    var a = buffer int\n    push a 42\n    a[0]\n"
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  assert (if true then {\n" + place +
+                 b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  } == 42\n}")
     compare_site(b"fn main = {\n" + stacks * 63 +
                  b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")
     compare_site(b"fn main = {\n" + stacks * 60 + b"  @deep ()\n}",

@@ -333,7 +333,7 @@ def main():
     refusals = []
     for value, main, why in [
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
-                      b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "data stack capacity"),
+                      b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "E026 main:127 "),
         (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
         (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),

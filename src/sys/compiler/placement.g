@@ -673,7 +673,11 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
 
 -- An initializer joins its global before entering statement one.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32, peak ref int = {
-  var live = copy peak
+  var used = if copy peak == input.STACKS then u64 0xffffffffffffffff else (u64 1 << u64 (copy peak)) - 1
+  var slots = arr input.STACKS u64
+  var depth = 0
+  var pending = buffer u64
+  var held = 0
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
@@ -681,18 +685,39 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
-      instance.BindingStack | instance.ReleaseStack => {
+      instance.BindingStack | instance.ReleaseStack | instance.HoldStack => {
         layout t tree fields values id
         if t.error.len != 0 then return
         let item = values[int id]
         let count = if item.shape == FIXED then int item.parts else 1
-        if count != 0 then {
-          if site.kind == instance.ReleaseStack then live = live - count else {
-            live = live + count
-            if live > input.STACKS then types.reject t 26 "more than 64 data stacks live at once"
-            if live > copy peak then peak = live
+        for _ in 0..count {
+          if site.kind == instance.BindingStack then {
+            if used == u64 0xffffffffffffffff then {
+              types.reject t 26 "more than 64 data stacks live at once"
+              return
+            }
+            var bit = u64 1
+            var limit = 1
+            while used & bit != 0 {
+              bit = bit << 1
+              limit = limit + 1
+            }
+            used = used | bit
+            slots[depth] = bit
+            depth = depth + 1
+            if limit > copy peak then peak = limit
+          } else {
+            depth = depth - 1
+            if site.kind == instance.HoldStack then held = instance.save pending held slots[depth] else used = used ^ slots[depth]
           }
         }
+      }
+      instance.NextArm | instance.JoinArms | instance.EndStatement => {
+        let mark = held - int site.statement
+        var mask = u64 0
+        for j in mark..held { mask = mask | pending[j] }
+        if site.kind == instance.JoinArms then used = used | mask else used = used ^ used & mask
+        held = if site.kind == instance.EndStatement then mark else instance.save pending mark mask
       }
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]

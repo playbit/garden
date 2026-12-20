@@ -67,10 +67,11 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | BindingStack#12 | ReleaseStack#13
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | BindingStack#12 | ReleaseStack#13 | HoldStack#14 | NextArm#15 | JoinArms#16 | EndStatement#17
 
 -- For LoanCheck the statement indexes the loan that carries
--- the actual statement. Keep this check in order with other uses.
+-- the actual statement. For NextArm, JoinArms and EndStatement
+-- it counts pending places contributed by this expression.
 type Use = rec
   statement u32,
   ty u16,
@@ -814,6 +815,7 @@ type Frame = rec
   use_start u32,
   use_split u32,
   first_arm u32,
+  before_arm int,
   access Access,
   read bool,
   broke bool,
@@ -2007,15 +2009,16 @@ fn open_binding t ref types.Table, ty u32, cursor int -> int = {
   layout_use t ty cursor BindingStack
 }
 
-fn close_bindings t ref types.Table, locals slice Local, message str = {
-  for local in locals {
-    check_used t local message
-    if t.recording_body && stack_binding t local.ty then push t.uses Use { t.statement, u16 local.ty, ReleaseStack, false }
+fn close_bindings t ref types.Table, locals slice Local, message str, keep int = {
+  for local in locals { check_used t local message }
+  if !t.recording_body then return
+  for i in 0..locals.len {
+    let j = locals.len - i - 1
+    let ty = locals[j].ty
+    if stack_binding t ty then push t.uses Use { t.statement, u16 ty, (if keep == j then HoldStack else ReleaseStack), false }
   }
 }
 
--- A tuple gets its backing stacks when the finished value
--- is bound, after temporaries in its initializer are gone.
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, first int -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
@@ -2867,7 +2870,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
-    close_bindings t locals[count..end] "unused binding"
+    close_bindings t locals[count..end] "unused binding" (-1)
     frame.arg = arm.next
   }
   if frame.arg == 0 then {
@@ -3001,7 +3004,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if !frame.read || !access.range then lend t frame.expected value access
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
-      close_bindings t locals[frame.mark..count] "unused binding"
+      close_bindings t locals[frame.mark..count] "unused binding" (-1)
       if !statement then {
         close_loan t value access.loan frame.mark true
         join_arm t tree frame value literal access
@@ -4017,6 +4020,51 @@ fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack 
   }
 }
 
+fn binary_input t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, expected u32 -> u32, u32 = {
+  var context = expected
+  let op = tree.input.tokens[int n.token].kind
+  match op {
+    lex.Eq | lex.Ne | lex.Lt | lex.Le | lex.Gt | lex.Ge => context = 0
+    lex.And | lex.Or => context = types.intern t types.Bool 0 0
+    _ => {
+      frame.expected = hint t context
+      context = beside t op frame.expected
+    }
+  }
+  let reverse = op != lex.And && op != lex.Or && resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
+  let id = if reverse then n.b else n.a
+  frame.arg = if reverse then n.a else n.b
+  id, context
+}
+
+-- A block can yield a scalar place such as a[0] or a.len.
+-- Its backing stack stays live while later operands run, even
+-- though the binding itself is out of scope. Nested statements
+-- release only the places they acquired.
+fn close_block t ref types.Table, frame ref Frame, locals slice Local, value u32, access Access, held int -> int = {
+  let slot = int (borrow_root t value access & PARTIAL - 1)
+  var keep = -1
+  if t.recording_body && t.items[int frame.param].kind != types.Unit && slot > frame.mark && slot <= locals.len then {
+    let kind = (outer t locals[slot - 1].ty).kind
+    if kind == types.Buffer || kind == types.Array then keep = slot - 1 - frame.mark
+  }
+  close_bindings t locals[frame.mark..locals.len] "unused binding" keep
+  held + (if keep < 0 then 0 else 1)
+}
+
+-- Earlier arms release their stacks for the next arm. Keep the
+-- union of all their places until the enclosing statement ends.
+fn arm_places t ref types.Table, frame ref Frame, held int, last bool -> int = {
+  if held == frame.before_arm then return held
+  push t.uses Use { u32 (held - frame.before_arm), 0, (if last then JoinArms else NextArm), false }
+  frame.before_arm + 1
+}
+
+fn end_statement t ref types.Table, mark int, held int -> int = {
+  if held > mark then push t.uses Use { u32 (held - mark), 0, EndStatement, false }
+  mark
+}
+
 -- A block can deliver a view or a scalar place that still
 -- needs a local data stack. Record the loan before closing
 -- the scope. Callee results resolve before stack placement.
@@ -4111,6 +4159,7 @@ fn select_message t ref types.Table, tree ref types.Source, frame ref Frame, val
 -- directly to the result. A nested block has its own place.
 -- Replacing a growable buffer shrinks its storage, just like trim.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
+  var held = 0
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -4297,18 +4346,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           all_literal = true
         }
         parse.Binary => {
-          let op = tree.input.tokens[int n.token].kind
-          match op {
-            lex.Eq | lex.Ne | lex.Lt | lex.Le | lex.Gt | lex.Ge => context = 0
-            lex.And | lex.Or => context = types.intern t types.Bool 0 0
-            _ => {
-              frame.expected = hint t context
-              context = beside t op frame.expected
-            }
-          }
-          let reverse = op != lex.And && op != lex.Or && resolve.literal tree.nodes tree.input n.a && !resolve.literal tree.nodes tree.input n.b
-          id = if reverse then n.b else n.a
-          frame.arg = if reverse then n.a else n.b
+          let operand_id, wanted = binary_input t tree frame n context
+          id = operand_id
+          context = wanted
           depth = save stack depth frame
           continue
         }
@@ -4399,6 +4439,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Block => {
+          frame.heads = held
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
@@ -4568,6 +4609,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = n.c == 0 || t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          frame.before_arm = held
           frame.mark = count + 1
           if n.kind == parse.IfLet then {
             option_binding t tree n value access locals[0..locals.len] count narrowed
@@ -4586,7 +4628,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = if reverse then n.c else n.b
           frame.arg = if reverse then n.b else n.c
           if reverse then {
-            if n.kind == parse.IfLet then close_bindings t locals[count - 1..count] "unused binding"
+            if n.kind == parse.IfLet then close_bindings t locals[count - 1..count] "unused binding" (-1)
             count = frame.mark - 1
             narrowed = frame.narrowed
           }
@@ -4601,9 +4643,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
-          close_bindings t locals[frame.mark - 1..count] "unused binding"
+          close_bindings t locals[frame.mark - 1..count] "unused binding" (-1)
           count = frame.mark - 1
           if !statement then close_loan t value access.loan count true
+          held = arm_places t frame held (frame.arg == 0)
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -4651,6 +4694,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          frame.before_arm = held
           frame.subject = match_subject t tree frame n.a value access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
@@ -4661,7 +4705,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.expected value access
           if statement then discard t tree value
           narrowed = frame.narrowed
-          close_bindings t locals[frame.mark - 1..count] "unused binding"
+          close_bindings t locals[frame.mark - 1..count] "unused binding" (-1)
           count = frame.mark - 1
           if !statement then {
             close_loan t value access.loan count true
@@ -4671,6 +4715,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         access = Access { }
         let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
+        if frame.fields != 0 || statement then held = arm_places t frame held (frame.arg == 0)
         heads = used_heads
         count = bindings_end
         if frame.arg != 0 then {
@@ -4749,7 +4794,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           discard t tree value
           let source = outer t frame.param
           let _ = join_use t (if source.kind == types.Receive then source.a else frame.param) t.uses.len
-          close_bindings t locals[frame.mark..count] "unused loop variable"
+          close_bindings t locals[frame.mark..count] "unused loop variable" (-1)
           count = frame.mark
           narrowed = frame.narrowed
           value = types.intern t types.Unit 0 0
@@ -4784,7 +4829,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             place_output t tree stack[0..depth] frame value global_init body_result
             if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
-          close_bindings t locals[frame.mark..count] "unused binding"
+          held = close_block t frame locals[0..count] value access held
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access
@@ -4792,6 +4837,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           lend t 0 value access
           discard t tree value
           if t.error.len != 0 then return
+          held = end_statement t frame.heads held
           if depth == 0 && !global_init then t.statement = t.statement + 1
           depth = save stack depth frame
           id = frame.arg
