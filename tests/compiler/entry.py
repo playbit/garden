@@ -115,6 +115,8 @@ def main():
         ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("mixedprint", r'{ print "int " (-17) " byte " (byte 7) " flag " true " float " (f32 1.25) "\n" }'),
         ("literal_comment", '{ print "ok" }'),
+        ("custom_print", "{ print 42 }"),
+        ("dead_print", "{ print true; return; let _ = printlen }"),
         ("custom_call", "{ printint 42 }"),
         ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
@@ -288,11 +290,11 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
-            if name in ("custom_call", "custom_literal"):
+            if name in ("custom_print", "custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             text = body if body.startswith(("type ", "fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
@@ -303,7 +305,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy"):
+    for name in ("hello", "entropy", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -382,11 +384,6 @@ def main():
         root, pack, _, _ = snapshot.freeze(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported prelude printer"))
 
-        (tree / "probe.g").write_text("fn main = { print true; return; let _ = printlen }\n")
-        (tree / "prelude.g").write_text(prelude)
-        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
-        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported application global"))
-
     expected = {}
 
     def control(peer):
@@ -430,7 +427,8 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
-                          "array_print": b"1AB2",
+                          "array_print": b"1AB2", "dead_print": b"true",
+                          "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",

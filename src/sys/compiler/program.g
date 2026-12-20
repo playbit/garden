@@ -206,12 +206,48 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   }
 }
 
--- Bind only SDK printers whose prelude closure matches. Literal writes
--- and ordinary calls to G functions do not use these substitutions.
--- An explicit printer reference shares the G buffer with print.
--- Do not elide that storage, even for a reference in a dead tail.
+-- An explicit reference to a prelude printer shares its G buffer
+-- with print. Even a dead tail counts. A custom prelude without a
+-- buffer supplies its own printers too.
+fn source_print tree ref types.Source -> bool = {
+  var flush = false
+  var storage = false
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if d.ns != 1 then continue
+    let name = tree.input.source[d.name..d.end]
+    if lex.same name "printbuf" then storage = true
+    if lex.same name "printflush" then flush = true
+  }
+  if flush && !storage then return true
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if d.ns == 1 then continue
+    let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
+    for i in d.token..end {
+      let target = tree.refs[i]
+      if target == 0 || target >= 0x80000000 then continue
+      let refd = tree.definitions[types.member tree.definitions (target - 1)]
+      if refd.ns != 1 then continue
+      let word = tree.input.source[refd.name..refd.end]
+      if word.len > 5 && lex.same word[0..5] "print" then return true
+    }
+  }
+  false
+}
+
+-- Keep function indices until discovery has numbered every call.
+fn printer_functions tree ref types.Source, functions slice instance.Function, printers view int = {
+  for i in 1..functions.len {
+    let d = tree.definitions[int functions[i].member]
+    if d.ns != 1 then continue
+    let name = tree.input.source[d.name..d.end]
+    for j in 0..printers.len { if lex.same name (resolve.printer_name j) then printers[j] = i }
+  }
+}
+
+-- Bind SDK printers only when their prelude closures match.
 fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32 -> str = {
-  var buffer_used = false
   var signed = 0
   var unsigned = 0
   for member in tree.program {
@@ -219,9 +255,8 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
     if decl.kind == parse.Global then {
-      if d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
+      if !imports.source_print && d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
         if decl.b != 0 then return "unsupported application global"
-        buffer_used = true
         continue
       }
       let item = instance.outer t (instance.field_type t tree decl 0)
@@ -252,7 +287,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if size > linker.MAX - obj.bss then return "global storage capacity"
       offsets[int member] = u32 (obj.bss + 1)
       obj.bss = obj.bss + size
-    } else if d.ns == 1 && decl.kind == parse.Function then {
+    } else if !imports.source_print && d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
       if lex.same name "printbytes" && lex.same d.hash (sourceof printbytes) then imports.printers[input.STR] = object.symbol obj "app_print_bytes"
@@ -260,19 +295,6 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if lex.same name "printfloat" && lex.same d.hash (sourceof printfloat) then imports.printers[input.F64] = object.symbol obj "app_print_float"
       if lex.same name "printint" && lex.same d.hash (sourceof printint) then signed = object.symbol obj "app_print_int"
       if lex.same name "printuint" && lex.same d.hash (sourceof printuint) then unsigned = object.symbol obj "app_print_uint"
-    }
-  }
-  if buffer_used then {
-    for member in tree.program {
-      let d = tree.definitions[int member]
-      if d.ns == 1 then continue
-      let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
-      for i in d.token..end {
-        let target = tree.refs[i]
-        if target == 0 || target >= 0x80000000 then continue
-        let word = parse.spelling tree.input i
-        if word.len > 5 && lex.same word[0..5] "print" && tree.definitions[types.member tree.definitions (target - 1)].ns == 1 then return "unsupported application global"
-      }
     }
   }
   imports.printers[input.F32] = imports.printers[input.F64]
@@ -530,6 +552,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for item in functions {
     if !item.live || item.started || item.blocks[0] != 0 then return "expected ordinary scalar functions"
   }
+  var printers = arr resolve.PRINTERS int
+  let local_print = source_print tree
+  if local_print then printer_functions tree functions printers[0..printers.len]
   var order = buffer int
   var writes = buffer u32
   for _ in tree.nodes { push writes 0 }
@@ -548,7 +573,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
@@ -571,6 +596,12 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
   imports.fields = fields
+  if local_print then {
+    imports.source_print = true
+    for i in 0..printers.len {
+      if printers[i] != 0 then imports.local_printers[i] = int symbols[printers[i]]
+    }
+  }
   let issue = globals obj pool tree t imports offsets
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]

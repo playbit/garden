@@ -101,6 +101,8 @@ type Imports = rec
   move int,
   builtin arr input.BUILTINS int,
   printers arr 15 int,
+  source_print bool,
+  local_printers arr resolve.PRINTERS int,
   signatures slice u32,
   fields slice u32,
   offsets slice u32
@@ -228,12 +230,21 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   ""
 }
 
+-- Resolve the implicit printer edges after visiting all operands,
+-- in the same order as the calls that consume them.
+fn printer t ref types.Table, id u32 -> int = {
+  if id == 0 then return resolve.PRINTERS - 1
+  let name = resolve.printer (instance.through t id).kind
+  for i in 0..resolve.PRINTERS - 1 { if lex.same (resolve.printer_name i) name then return i }
+  -1
+}
+
 -- All arguments have finished evaluating, including nested prints.
 -- Reuse the first consumed slot for each call, in source order.
 fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> str = {
   let count = int (boot.count tree first)
   if count > s.count then return "missing print arguments"
-  if imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
+  if !imports.source_print && imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
   let start = s.count - count
   s.count = start
   var arg = first
@@ -241,13 +252,30 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     let item = instance.outer t inferred[int arg]
     let kind = if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
-    if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
-    if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
-    if !invoke f s imports.printers[kind] 1 input.UNIT then return "call capacity"
+    var dest = imports.printers[kind]
+    if imports.source_print then {
+      let index = printer t inferred[int arg]
+      if index < 0 then return "unsupported print argument"
+      dest = imports.local_printers[index]
+      if dest <= 1 || dest > imports.signatures.len then return "missing prelude printer"
+      let signature = t.items[int imports.signatures[dest - 1]]
+      let param = signature.a
+      if param == 0 || t.items[int param].b != 0 || signature.b != 0 then return "unsupported printer signature"
+      let want = representation t t.items[int param].a
+      if want == kind then putwide s value s.extra[i] else if input.numeric kind && input.numeric want then convert f s want value else return "unsupported printer parameter"
+    } else if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
+    if dest == 0 then return "unsupported prelude printer"
+    if !invoke f s dest 1 input.UNIT then return "call capacity"
     arg = tree.nodes[int arg].next
   }
-  if !invoke f s imports.builtin[input.ENDPRINT] 0 input.UNIT then return "call capacity"
+  let flush = if imports.source_print then imports.local_printers[resolve.PRINTERS - 1] else imports.builtin[input.ENDPRINT]
+  if imports.source_print then {
+    if flush <= 1 || flush > imports.signatures.len then return "missing prelude printer"
+    let signature = t.items[int imports.signatures[flush - 1]]
+    if signature.a != 0 || signature.b != 0 then return "unsupported printer signature"
+  }
+  if flush == 0 || !invoke f s flush 0 input.UNIT then return "call capacity"
   ""
 }
 
@@ -392,7 +420,8 @@ fn float_bits value float, ty int -> u64 = {
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
-fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
+-- A print offset by the node count follows its arguments.
+fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, printers slice int -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
   if root then {
@@ -412,12 +441,32 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       writes[-id] = position
       continue
     }
+    if id >= tree.nodes.len then {
+      let call = tree.nodes[id - tree.nodes.len]
+      var arg = call.b
+      loop {
+        let index = printer t (if arg == 0 then u32 0 else inferred[int arg])
+        if index < 0 then return "unsupported print argument"
+        let target = printers[index]
+        if target == 0 then return "missing prelude printer"
+        if symbols[target] == 0 then {
+          push order target
+          symbols[target] = u32 order.len
+        }
+        push callees (u16 symbols[target])
+        if arg == 0 then break
+        arg = tree.nodes[int arg].next
+      }
+      continue
+    }
     let n = tree.nodes[id]
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call | parse.Construct | parse.Multi => {
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
+        let printing = printers.len != 0 && n.kind == parse.Call && !direct && lex.same (types.spelling tree tree.nodes[int n.a]) "print" && pushable tree (u32 id) false == 0
+        if printing then depth = instance.save stack depth (tree.nodes.len + id)
         let first = depth
         var arg = if n.kind == parse.Construct || n.kind == parse.Multi then n.a else n.b
         while arg != 0 {
@@ -432,6 +481,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           stack[first + j] = stack[depth - 1 - j]
           stack[depth - 1 - j] = tmp
         }
+        if printing && arg != 0 then stack[first - 1] = 0
         if !direct then continue
         if arg != 0 then {
           targets[id] = 0
