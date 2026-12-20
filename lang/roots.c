@@ -3417,6 +3417,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 v.pinned || has_link(st, out->type) || (!whole && has_any_link(st, out->type));
             if (has_root(st, out->type)) {
                 out->root = v.root;
+                /* Copying a reference keeps all its possible roots. For a
+                 * value selected from two places only the read is wide. */
+                out->wide = is_ref_type(st, out->type) && v.wide;
             }
             if (!is_varsize(st, out->type)) {
                 /* the emitter reads a fixed-size copy where the referent
