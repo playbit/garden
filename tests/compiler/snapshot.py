@@ -1832,6 +1832,9 @@ def bad_bindings(peer):
                   b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
     compare_order(b"fn pick -> opt opt ref int = {\n  var n = 1\n  Some (Some (ref n))\n}",
                   b"fn main = { let _ = @pick () }")
+    compare_order(b"type Box = rec p opt slice int",
+                  b"fn pick -> slice int = {\n  var n = arr 2 int\n  try @Box { p = Some n[0..1] }.p\n}",
+                  b"fn main = { let _ = @pick () }")
     compare_order(b"type Box = rec p opt opt ref int",
                   b"fn pick -> ref int = {\n  var n = 1\n  try try @Box { p = Some (Some (ref n)) }.p\n}",
                   b"fn main = { let _ = @pick () }")

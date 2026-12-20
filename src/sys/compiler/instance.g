@@ -2888,7 +2888,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
   var actual = access
   actual.place = false
   if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value actual then {
-    types.fail t "incompatible field"
+    types.reject t 8 "incompatible field"
     return
   }
   let target = subst t frame.call frame.param
