@@ -608,6 +608,11 @@ fn reference t ref types.Table, ty u32 -> bool = {
   x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
 }
 
+fn borrows t ref types.Table, ty u32 -> bool = {
+  let kind = payload_kind t ty
+  kind == types.Ref || kind == types.View || kind == types.Slice
+}
+
 fn payload_kind t ref types.Table, ty u32 -> types.Kind = {
   var x = outer t ty
   while x.kind == types.Optional { x = outer t x.a }
@@ -2166,10 +2171,10 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
     return 0, 0
   }
   frame.mark = slot + 1
-  frame.param = locals[slot].ty
+  frame.param = refined tree facts n.a locals[slot].ty
   if let result_types = inferred then result_types[int n.a] = frame.param
   var expected = frame.param
-  if (outer t (refined tree facts n.a frame.param)).kind == types.Function then types.reject t 15 "a function is not a value"
+  if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0
@@ -2262,7 +2267,7 @@ fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, wor
   }
   let node = tree.nodes[int arg]
   let slot = if node.kind == parse.Name then local_slot tree scope node else -1
-  let owns = slot >= 0 && !reference t scope[slot].ty
+  let owns = slot >= 0 && !borrows t scope[slot].ty
   if lex.same word "lend" then {
     if !owns || scope[slot].ty != value || !(memory || x.kind == types.Cap && x.a == types.capability "Display") then types.reject t 19 "lend needs a Memory or Display binding"
     return value
@@ -2713,7 +2718,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     let p = tree.nodes[int formal]
     locals[count] = declare t tree locals[0..count] 0 p.token item.a false
     locals[count].origin = BoundValue
-    if reference t item.a then locals[count].target = u16 (count + 1) | PARTIAL
+    if borrows t item.a then locals[count].target = u16 (count + 1) | PARTIAL
     if (outer t item.a).kind == types.Function then {
       if blocks == fnc.blocks.len then {
         types.fail t "more than 4 block parameters"
@@ -3011,6 +3016,8 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- A synchronous call can pin this parameter in place.
 -- The first such part copied to a cell fails at transfer,
 -- after evaluating every argument.
+-- Until result masks are available, a returned tagged loan
+-- can come from any borrowing parameter.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -3028,13 +3035,14 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
+    if access.expires && borrows t (subst t frame.call item.a) then frame.access.borrowed_local = true
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
       frame.call.first_use = u32 (next + 1)
     }
     if frame.local_call && frame.subject != 0 then {
       let formal = t.items[int frame.subject]
-      if !reference t formal.a then { let _ = reserve_value t value t.uses.len }
+      if !borrows t formal.a then { let _ = reserve_value t value t.uses.len }
       frame.subject = formal.b
     }
     if frame.send && item.b == 0 then {
@@ -3212,7 +3220,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
       }
       parse.Prefix => {
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
-        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !borrows t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
         let operand = outer t implied
         if operand.kind == types.Optional then implied = operand.a
@@ -3227,7 +3235,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
-          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
+          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !borrows t t.items[int param].a
           return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
@@ -3368,11 +3376,33 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- A reference can leave its function only if the referenced storage
 -- survives it. Converting an array to a view also borrows its storage.
 -- Keep pin diagnostics ahead of lifetime checks at the same return.
+-- A call forwards its results as a unit. Lending one of its
+-- owned parts borrows the temporary, even under option tags.
 fn function_result t ref types.Table, value u32, target u32, access Access = {
   copy_use t value target access
-  if !t.recording_body || !access.expires then return
+  if !t.recording_body then return
+  if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
+    var dst = t.items[int target].a
+    var src = t.items[int value].a
+    while dst != 0 && src != 0 {
+      if borrows t t.items[int dst].a && (access.expires || access.temporary && !borrows t t.items[int src].a) then {
+        push t.uses Use { t.statement, u16 value, EscapingResult, false }
+        return
+      }
+      dst = t.items[int dst].b
+      src = t.items[int src].b
+    }
+    return
+  }
+  if !access.expires then return
   let kind = payload_kind t target
   if kind == types.Ref || kind == types.View || reference t target then push t.uses Use { t.statement, u16 value, EscapingResult, false }
+}
+
+fn call_access t ref types.Table, value u32, local bool -> Access = {
+  if value == 0 || reference t value then return Access { }
+  if borrows t value then return Access { temporary = true, expires = local, borrowed_local = local }
+  Access { temporary = true, expires = (outer t value).kind != types.Tuple }
 }
 
 fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
@@ -3515,7 +3545,7 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
   var parts = access.parts
   var index = u32 0
   while parts != 0 {
-    if parts & 1 != 0 && (list == 0 || !reference t t.items[int list].a) then {
+    if parts & 1 != 0 && (list == 0 || !borrows t t.items[int list].a) then {
       access.origin = Component
       access.pins = access.pins | u32 1 << index
     }
@@ -3539,7 +3569,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   var item = value
   if n.kind == parse.Multi then {
     if index == 0 then frame.access.root = ABSENT
-    if reference t value then {
+    if reference t value || borrows t t.items[int frame.param].a && !borrows t value then {
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
@@ -3594,6 +3624,8 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
 -- directly to the result. A nested block has its own place.
+-- Tagged parameters keep the caller's loan. A local
+-- tagged value has storage of its own.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -3603,7 +3635,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
-  var count = parameters t tree fnc decl locals ordinals
+  let inputs = parameters t tree fnc decl locals ordinals
+  var count = inputs
   if t.error.len != 0 then return
   t.statement = 1
   var all_literal = false
@@ -3668,7 +3701,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[at_slot].unused = 0
             access.place = true
             access.origin = locals[at_slot].origin
-            access.expires = !reference t value || locals[at_slot].expires
+            access.expires = if at_slot < inputs then !borrows t value else !reference t locals[at_slot].ty || locals[at_slot].expires
             access.storage = u16 (at_slot + 1)
             if locals[at_slot].binding != Var || access.origin == Component then access.storage = access.storage | PARTIAL
             if locals[at_slot].binding != BlockParam then access.root = locals[at_slot].target
@@ -4470,11 +4503,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               selection q t tree calls n.a t.items[int ty].plain
             }
           }
-          access = Access { }
-          if value != 0 && !reference t value && (outer t value).kind != types.Tuple then {
-            access.expires = true
-            access.temporary = true
-          }
+          access = call_access t value frame.access.borrowed_local
         }
       }
       _ => types.fail t "invalid expression frame"

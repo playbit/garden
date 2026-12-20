@@ -411,17 +411,6 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     uint32_t b = bind_find(em, tok);
     if (b != 0) {
         const struct ebind* eb = &em->binds[b];
-        if (eb->kind == EB_NARROW) {
-            const struct ebind* base = &em->binds[eb->node];
-            if (is_ref_type(em, eb->type)) {
-                snprintf(out, CX_MAX, "%s", base->cname);
-            } else if (varsize(em, eb->type)) {
-                snprintf(out, CX_MAX, "(&%s->v)", base->cname);
-            } else {
-                snprintf(out, CX_MAX, "%s.v", base->cname);
-            }
-            return;
-        }
         snprintf(out, CX_MAX, "%s", eb->cname);
         return;
     }
@@ -811,11 +800,13 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 eline(em, "%s.v = %s.v;", out, tmp);
                 return;
             }
-            if (ty(em, from)->kind == TY_OPT || ty(em, t->a)->kind == TY_LINK) {
+            /* Some of an option adds an outer tag. Only pass an
+             * existing option through when it is not the payload. */
+            if ((ty(em, from)->kind == TY_OPT && from != t->a) || ty(em, t->a)->kind == TY_LINK) {
                 strcpy(out, tmp);
                 return;
             }
-            if (is_ref_type(em, t->a)) {
+            if (ref_payload(em, t->a)) {
                 /* a reference is its own opt, 0 for None: Some is the
                  * reference, so a sized value becomes its view and a place
                  * its ref as where the reference itself is wanted */
@@ -1276,7 +1267,7 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
         strcpy(out, "0");
         return;
     }
-    if (is_ref_type(em, ty(em, vt)->a)) {
+    if (ref_payload(em, ty(em, vt)->a)) {
         char none[CX_MAX];
         ref_test(em, ty(em, vt)->a, s, 0, none);
         eline(em, "if (%s) {", none);
@@ -1291,14 +1282,14 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
         em->indent++;
         try_fail(em, v);
         eclose(em);
-        snprintf(out, CX_MAX, "(&%s->v)", s);
+        option_part(em, vt, s, out);
         return;
     }
     eline(em, "if (!%s.tag) {", s);
     em->indent++;
     try_fail(em, v);
     eclose(em);
-    snprintf(out, CX_MAX, "%s.v", s);
+    option_part(em, vt, s, out);
 }
 
 static void xprefix(struct emitter* em, uint32_t n, char* out) {
@@ -1375,7 +1366,7 @@ void xas(struct emitter* em, uint32_t n, uint32_t want, char* out) {
         return;
     }
     uint32_t via = indirect(em, n);
-    if (via && (!want || !type_is_reference(em->ck, want)))
+    if (via && (!want || !type_borrows(em->ck, want)))
         mapped_read(em, from, out);
     if (!want || !out[0] || is_unit(from))
         return;
@@ -1675,7 +1666,9 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     uint32_t           decl = ntype(em, e->a);
     char               p[CX_MAX];
     char               v[CX_MAX];
-    if (b != 0 && em->binds[b].kind == EB_LOCAL && is_ref_type(em, em->binds[b].type)) {
+    if (b != 0 && (em->binds[b].kind == EB_LOCAL || em->binds[b].kind == EB_NARROW)
+        && is_ref_type(em, em->binds[b].type))
+    {
         const struct ebind* eb = &em->binds[b];
         uint32_t            vt = ntype(em, e->b);
         uint32_t target = ty(em, eb->type)->kind == TY_REF ? ty(em, eb->type)->a : TY_ERR;
@@ -1920,7 +1913,7 @@ static uint32_t emit_cond(struct emitter* em, uint32_t n, char* test) {
         snprintf(test, CX_MAX, "%s", c);
         return 0;
     }
-    if (is_ref_type(em, ty(em, t)->a)) {
+    if (ref_payload(em, ty(em, t)->a)) {
         ref_test(em, ty(em, t)->a, c, 1, test);
     } else if (varsize(em, t)) {
         snprintf(test, CX_MAX, "%s->tag", c);
@@ -1931,7 +1924,7 @@ static uint32_t emit_cond(struct emitter* em, uint32_t n, char* test) {
         return 0;
     }
     uint32_t b = bind_find(em, at(em, n)->tok);
-    if (b == 0 || em->binds[b].kind != EB_LOCAL || em->binds[b].mutable) {
+    if (b == 0 || em->binds[b].kind == EB_BLOCK || em->binds[b].mutable) {
         return 0;
     }
     return b;
@@ -1947,15 +1940,12 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         uint32_t inner = ty(em, vt)->kind == TY_OPT ? ty(em, vt)->a : TY_ERR;
         char     v[CX_MAX];
         xemit(em, e->a, v);
-        if (is_ref_type(em, inner)) {
+        if (ref_payload(em, inner)) {
             ref_test(em, inner, v, 1, test);
             snprintf(part, sizeof part, "%s", v);
-        } else if (varsize(em, vt)) {
-            snprintf(test, sizeof test, "%s->tag", v);
-            snprintf(part, sizeof part, "(&%s->v)", v);
         } else {
-            snprintf(test, sizeof test, "%s.tag", v);
-            snprintf(part, sizeof part, "%s.v", v);
+            snprintf(test, sizeof test, varsize(em, vt) ? "%s->tag" : "%s.tag", v);
+            option_part(em, vt, v, part);
         }
         eline(em, "if (%s) {", test);
         em->indent++;
@@ -2004,7 +1994,7 @@ static void bind_arm(
             snprintf(
                 part,
                 sizeof part,
-                is_ref_type(em, opt_elem) ? "%s"
+                ref_payload(em, opt_elem) ? "%s"
                 : varsize(em, opt_elem)
                     ? "(&%s.v)"
                     : "%s.v",
@@ -2056,7 +2046,7 @@ static void head_test(
         snprintf(out, CX_MAX, "%s == %s", s, v);
     } else if (opt_elem != 0) {
         int some = tok_is(em->ck, at(em, h)->tok, "Some");
-        if (is_ref_type(em, opt_elem)) {
+        if (ref_payload(em, opt_elem)) {
             ref_test(em, opt_elem, s, some, out);
         } else {
             snprintf(out, CX_MAX, "%s%s.tag", some ? "" : "!", s);

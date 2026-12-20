@@ -254,6 +254,14 @@ int type_is_reference(const struct checker* ck, uint32_t t) {
     return ty->kind == TY_REF || ty->kind == TY_VIEW || ty->kind == TY_SLICE;
 }
 
+/* Extra option tags change representation, but passing the value
+ * still borrows its referent and preserves the original owner. */
+int type_borrows(const struct checker* ck, uint32_t t) {
+    while (ck->types[t].kind == TY_OPT)
+        t = ck->types[t].a;
+    return type_is_reference(ck, t);
+}
+
 int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
     return ck->types[t].kind == TY_BOOL || ck->types[t].kind == TY_OPT;
 }

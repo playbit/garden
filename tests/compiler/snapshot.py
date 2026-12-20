@@ -3316,7 +3316,8 @@ def bad_bindings(peer):
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true && x)\n}", "incompatible argument"),
             (b"x ref int = { x = x }", b" = {\n  var n = 0\n  @take n\n}", "immutable binding"),
             (b"x ref int = { x = true }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
-            (b"x opt ref int = { if x then x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
+            (b"x opt opt ref int = {\n  assert x\n  assert x\n  x = x\n}", b" = {\n  var n = 0\n  @take n\n}", "immutable binding"),
+            (b"x opt ref int = { x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
             (b"x view byte = { x = 1 }", b" = {\n  var n = arr 1 byte\n  @take n\n}", "incompatible assignment"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "immutable binding"),
@@ -3325,6 +3326,16 @@ def bad_bindings(peer):
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         compare_site(b"fn main" + main, b"fn take " + signature + b"\n", reason)
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> ref int = {\n  var n = 1\n  let p = Some (Some (ref n))\n  assert p\n  assert p\n  p\n}\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> opt opt ref int = {\n  var n = 1\n  @relay n\n}\n",
+                 dependency=b"fn relay x opt opt ref int -> opt opt ref int = x\n")
+    for result in (b"str", b"opt opt view byte"):
+        main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
+        head = b"fn take -> " + result + b", int = "
+        compare_site(main, head + b'{\n  var a = copy "abc"\n  a, 1\n}\n')
+        compare_site(main, head + b"@pairs ()\n", dependency=b'fn pairs -> arr byte, int = {\n  let a = copy "abc"\n  a, 1\n}\n')
     # A generic parameter may acquire a function type at specialization.
     fake = b"\x01fn fake -> (fn) = loop { }\n"
     factory = group(member(b"fake", fake))
@@ -5245,7 +5256,9 @@ fn main x opt opt int = {
 }"""),
                 ("assert_store", """fn edit dst opt view byte = { assert dst; dst[0] = 1 }
 fn write_if dst opt view byte = { if dst then dst[0] = 2 }
-fn main = { var buf = arr 1 byte; edit buf; write_if buf }"""),
+fn write r opt ref int = { if r then r = 1 }
+fn nested r opt opt ref int = { assert r; assert r; r = 2 }
+fn main = { var buf = arr 1 byte; edit buf; write_if buf; var n = 0; write n; nested n }"""),
                 ("assert_field", """type Info = rec x opt int, y opt int
 fn take v T = { }
 fn main info Info = { assert info.x; take info.x; take info.y }"""),
@@ -5379,7 +5392,21 @@ fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
-fn main = { var y = 1; take y; edit y }"""),
+fn relay p opt opt ref int -> opt opt ref int = p
+fn forward p opt opt ref int -> opt opt ref int = relay p
+fn pair p opt opt ref int -> opt opt ref int, int = p, 1
+fn replace p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
+fn main = {
+  var y = 1
+  take y
+  edit y
+  let p, _ = pair (forward y)
+  edit p
+  var m = try memcreate 4096
+  replace m
+  let v = try map m
+  store v 0 (u32 1)
+}"""),
                 ("block_projection", """type Item = rec x arr 3 byte
 type Bag = rec old Item deprecated
 fn fill x view byte = { }

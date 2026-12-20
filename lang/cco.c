@@ -336,7 +336,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
             }
         }
-        if (!type_is_reference(ck, pts[k])) {
+        if (!type_borrows(ck, pts[k])) {
             consume(em, a); /* the coroutine holds it now */
         }
     }

@@ -666,6 +666,7 @@ int      type_is_float(uint32_t t);
 int      type_is_numeric(uint32_t t);
 int      type_is_sized(const struct checker* ck, uint32_t t);
 int      type_is_reference(const struct checker* ck, uint32_t t);
+int      type_borrows(const struct checker* ck, uint32_t t);
 int      type_is_bool_or_opt(const struct checker* ck, uint32_t t);
 int      type_is_handle(const struct checker* ck, uint32_t t); /* wchan, rchan, task, cap, cell */
 int      type_contains(struct checker* ck, uint32_t t, uint8_t kind);

@@ -56,7 +56,7 @@ static uint32_t args_emit(
                 local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
             }
             eline(em, "(void)%s;", args[count]); /* a parameter the body never reads */
-            if (pt != 0 && !type_is_reference(em->ck, pt)) {
+            if (pt != 0 && !type_borrows(em->ck, pt)) {
                 consume(em, a);
             }
         }
