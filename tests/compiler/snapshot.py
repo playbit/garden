@@ -3349,6 +3349,25 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  let v = @relay (buffer 1 byte)\n  v.len\n}",
+                  b"fn main = { assert @g == 0 }")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
+                  b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
+                  b"fn main = { assert @g == 1 }")
+    for expr in (b"if true then @g[0..0] else x", b"{\n  if true then return x\n  @g[0..0]\n}",
+                 b"{\n  if true then return @g[0..0]\n  x\n}"):
+        compare_order(b"global g buffer int", b"fn relay x view int -> view int = " + expr,
+                      b"fn main = {\n  var b = arr 2 int\n  let _ = @relay b\n}")
+    compare_order(b"global g arr 2 int", b"persist h arr 2 int",
+                  b"fn pick -> view int = {\n  if true then return @g[0..0]\n  @h[0..0]\n}",
+                  b"fn main = {\n  var x = @pick ()\n  x = @h[0..0]\n  let _ = x.len\n}")
+    for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
+        compare_order(b"fn id x view int -> view int = x",
+                      b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = { let _ = (if true then @id (arr 2 int) else @id (arr 2 int))[0] }")
     for arg in (b"arr 2 byte", b"buffer 1 byte"):
         compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
     compare_order(b"fn id x str -> str = x",
@@ -5541,6 +5560,10 @@ fn main = { var a = arr 2 int; let _ = relay a }"""),
                 ("borrow_retarget", """fn choose a str, b str -> str = a
 fn relay x str -> str = { var s = x; s = choose x "b"; s }
 fn main = { let _ = relay "a" }"""),
+                ("borrow_persistent_order", """global g arr 2 int
+persist h arr 2 int
+fn pick -> view int = { if true then return g[0..0]; h[0..0] }
+fn main = { var x = pick (); x = g[0..0]; let _ = x.len }"""),
                 ("borrow_literal_first", """global g arr 2 byte
 fn pick -> str = if true then "abc" else g[0..2]
 fn relay x str, y str -> str = if true then x else pick ()
