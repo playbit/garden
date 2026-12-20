@@ -859,12 +859,16 @@ fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool =
   if index < 0 then return
   let d = tree.nodes[int tree.definitions[index].node]
   if d.b == 0 || !(!unit && d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
+  read_index t index
+}
+
+fn read_index t ref types.Table, index int = {
   if t.checking_data then {
-    if t.values[index].next != 2 then push t.reads (u32 index)
+    if t.values[index].mark != 2 then push t.reads (u32 index)
     return
   }
-  if t.values[index].next != 0 then return
-  t.values[index].next = 3
+  if t.values[index].mark != 0 then return
+  t.values[index].mark = 3
   if int t.read_cursor == t.reads.len then push t.reads (u32 index) else if t.reads[int t.read_cursor] != u32 index then {
     types.fail t "inconsistent initializer reads"
     return
@@ -3458,7 +3462,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   t.read_cursor = u32 begin
   body q graph t tree { member = member } b s sites calls pins None
   if t.error.len != 0 then return
-  for data in t.reads[begin..t.reads.len] { t.values[int data].next = 0 }
+  for data in t.reads[begin..t.reads.len] { t.values[int data].mark = 0 }
   push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len }
   s.definitions[int member].mark = u32 bodies.len
   while graph.len < q.count { push graph Vertex { } }
@@ -3727,12 +3731,13 @@ type Initializer = rec member u32, cursor int, end int
 -- reads in program order, including reads before a bad unit or
 -- binary operand. An earlier dependency failure wins over the
 -- saved error. The runtime leaf walk has no program list.
--- Only type declarations have a pending link. Here it marks
--- active (1), completed (2) and queued (3) initializers.
+-- The read mark tracks active (1), completed (2) and queued (3) declarations.
 -- Reuse a checked global's reads at its first reference.
 -- Its calls already have their own selected instances.
+-- A type demands its counts when first named. Follow the bound
+-- declaration, never the expanded fields of a specialization.
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, bodies slice Body = {
-  for index in t.reads { t.values[int index].next = 0 }
+  for index in t.reads { t.values[int index].mark = 0 }
   t.checking_data = true
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
@@ -3759,7 +3764,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
           fold.constant t tree decl
           if t.error.len != 0 then return
         }
-        t.values[int item.member].next = 2
+        t.values[int item.member].mark = 2
       }
       depth = depth - 1
       continue
@@ -3767,7 +3772,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     stack[depth - 1].cursor = item.cursor + 1
     let index = t.reads[item.cursor]
     let data = tree.nodes[int tree.definitions[int index].node]
-    let state = t.values[int index].next
+    let state = t.values[int index].mark
     if state != 0 then {
       if state == 1 && data.kind == parse.Constant then {
         trim t.error
@@ -3785,9 +3790,28 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       types.reject t 4 "definitions nest deeper than 64"
       return
     }
-    t.values[int index].next = 1
+    t.values[int index].mark = 1
     trim t.error
     t.code = 0
+    if data.kind == parse.Type then {
+      let d = tree.definitions[int index]
+      let start = t.reads.len
+      let k = tree.nodes[int data.a].kind
+      let alias = k != parse.Record && k != parse.Enumeration
+      for i in 0..d.count {
+        let slot = b.edges[int d.edge + i]
+        let edge = b.edges[int d.edge + int slot.written]
+        if edge.roles & resolve.LIVE == 0 then continue
+        let target = tree.nodes[int tree.definitions[int edge.target].node]
+        if target.kind == parse.Type && alias then {
+          let kind = tree.nodes[int target.a].kind
+          if kind == parse.Record || kind == parse.Enumeration then continue
+        }
+        if target.kind == parse.Constant || target.kind == parse.Type then push t.reads edge.target
+      }
+      depth = save stack depth Initializer { index, start, t.reads.len }
+      continue
+    }
     let cached = s.definitions[int index].mark
     if data.kind == parse.Global && cached != 0 then {
       let body_info = bodies[int cached - 1]
@@ -3899,7 +3923,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.read_cursor = begin
     body q graph t tree f b s sites calls pins None
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
-    for data in t.reads[int begin..int t.read_cursor] { t.values[int data].next = 0 }
+    for data in t.reads[int begin..int t.read_cursor] { t.values[int data].mark = 0 }
     push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor }
     if prior == 0 then s.definitions[int f.member].reverse = f.vertex
     graph[int f.vertex - 1].last = u32 bodies.len

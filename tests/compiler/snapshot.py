@@ -1405,9 +1405,20 @@ def bad_bindings(peer):
         if kind == "int":
             compare_order(*chain, b"fn main = {\n  let _ = arr @N0 byte\n  let _ = @N64\n  let _ = !1\n}")
             compare_order(*chain, b"fn main x arr @N0 byte = {\n  let _ = @N64\n  let _ = !1\n}")
+            compare_order(*chain, b"type One = rec field arr @N0 byte",
+                          b"fn main x @One = {\n  let _ = @N64\n  let _ = !1\n}")
         for first, second in ((b"@BAD", b"@N64"), (b"@N64", b"@BAD")):
             compare_order(*chain, b"const BAD bool = !1",
                           b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    globals_ = [b"global g0 bool = true"]
+    globals_.extend(f"global g{i} bool = @g{i-1}".encode() for i in range(1, 65))
+    for first, second in ((b"@BAD", b"@g64"), (b"@g64", b"@BAD")):
+        compare_order(*globals_, b"const BAD bool = !1",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    for body in (b"arr @LEN byte", b"rec data arr @LEN byte"):
+        compare_order(b"const LEN int = 4", b"type Row = " + body,
+                      b"fn sink x T = {\n  let _ = x\n  let _ = arr 1 @Row\n}",
+                      b"fn later = { let _ = !1 }", b"fn main = {\n  @sink 1\n  @sink true\n  @later ()\n}")
     for bad in (b"1 / 0", b"true"):
         compare_order(b"const BAD int = " + bad, b"fn main x int = { let _ = arr @BAD byte }")
         compare_order(b"const BAD int = " + bad,

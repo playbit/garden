@@ -3,17 +3,18 @@
 -- The declaration type determines which representation to use.
 type Number = rec magnitude u64, negative u32
 
-const NEW u16 = 0
-const FOLDED u16 = 1
-const VISITED u16 = 2
-const SIGNATURE u16 = 3
+const NEW byte = 0
+const FOLDED byte = 1
+const VISITED byte = 2
+const SIGNATURE byte = 3
 
 -- The snapshot holds at most 65535 definitions. A one-based link for
 -- pending declarations keeps each mapped entry at 16 bytes.
 type Entry = rec
   magnitude u64,
   negative u32,
-  state u16,
+  state byte,
+  mark byte,
   next u16
 
 fn maximum kind types.Kind -> u64 = match kind {
@@ -297,7 +298,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
             let value = s.nodes[int decl.b]
             if n.kind == parse.Name then types.fail t "expected an integer constant" else if value.kind == parse.Boolean then {
               let yes = s.input.tokens[int value.token].kind == lex.True
-              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED, next = item.next }
+              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED, mark = item.mark }
             }
             return Number { }
           }
@@ -352,7 +353,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
         return Number { }
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].next }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark, 0 }
       kind = frame.kind
       continue
     }
@@ -569,7 +570,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
-          if defer_errors && job.action == Check && job.parent != 0 && n.kind == parse.Constant then continue
+          if defer_errors && job.action == Check && (n.kind == parse.Constant || n.kind == parse.Global) then continue
           if job.action == Check && job.parent != 0 then {
             t.member = job.parent - 1
             t.statement = 1

@@ -195,7 +195,7 @@ fn list_of t ref Table, args slice u32 -> u32 = {
 
 -- Reading an alias can name a record whose fields are still
 -- deferred. A signature needs only its name and type arguments.
-fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
+fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
   let n = s.nodes[int frame.node]
   let target = s.refs[int n.token]
   if target == 0 || target >= 0x80000000 then {
@@ -219,6 +219,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
+  if counts && s.definitions[index].count != 0 then instance.read_index t index
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -320,7 +321,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               result = t.items[int list].a
               if t.items[int result].kind == Unbound then fail t "unbound type argument"
             }
-          } else if n.b == 0 then result = named t s f else {
+          } else if n.b == 0 then result = named t s f counts else {
             f.kind = Named
             f.child = n.b
           }
@@ -395,7 +396,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
       f.count = f.count + 1
       f.child = s.nodes[int f.child].next
       if f.child == 0 then {
-        if f.kind == Named then result = named t s f else if f.results then {
+        if f.kind == Named then result = named t s f counts else if f.results then {
           let outputs = list_of t f.args[0..f.count]
           result = intern t Function f.size outputs
         } else {
