@@ -1812,6 +1812,19 @@ def bad_bindings(peer):
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     compare_order(b"fn pick -> ref int = {\n  var n = 1\n  let p = ref n\n  return p\n}",
                   b"fn main = { let _ = @pick () }")
+    for body in (b"var b = buffer 3 int\n  push b 1",
+                 b"var n = 1\n  let o = Some (ref n)\n  match o {\n    Some y => y\n    None => panic \"a\"\n  }",
+                 b"let y = {\n    var a = 1\n    ref a\n  }\n  y"):
+        compare_order(b"fn pick -> ref int = {\n  " + body + b"\n}",
+                      b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref int -> ref int = {\n  var y = x\n  var a = 1\n  y = ref a\n  y\n}",
+                  b"fn main = {\n  var n = 2\n  let _ = @pick n\n}")
+    compare_order(b"fn make -> arr 2 int = arr 2 int", b"fn pick -> view int = (@make ())[0..1]",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick -> view int = {\n  var a = arr 3 int\n  let r = ref a\n  copy r\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = if true then x.xs else x.xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
     compare_order(b"fn pick -> slice int = arr 2 int", b"fn main = { let _ = @pick () }")
     compare_order(b"type Wrap = rec xs arr 3 int", b"fn pick w @Wrap -> view int = w.xs",
                   b"fn main w @Wrap = { let _ = @pick w }")
@@ -4467,6 +4480,10 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("caller_storage", """type Text = rec text str
+type TextRef = rec target ref Text
+fn borrowtext t ref Text -> str = (TextRef { target = t }).target.text
+fn main = { var t = Text { text = "a" }; let _ = borrowtext t }"""),
                 ("fresh_initializer", """type Node = rec next opt link int
 type Doc = rec child obj Node
 persist doc Doc
