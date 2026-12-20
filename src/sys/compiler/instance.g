@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5
 
 type Use = rec
   statement u32,
@@ -1223,7 +1223,9 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
     push args (types.intern t types.Cap (types.capability "Memory") 0)
-    if (outer t ty).kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
+    let element = outer t ty
+    if t.recording_body then push t.uses Use { t.statement, u16 ty, Mapped, false }
+    if element.kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
   } else {
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
     if lex.same word "load" then {
@@ -1459,7 +1461,13 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     } else if parse.primitive word || parse.constructor word then {
       types.reject t 7 "unresolved function"
       return
-    } else frame.call.signature = system_signature t q.clock word
+    } else {
+      frame.call.signature = system_signature t q.clock word
+      if t.recording_body && lex.same word "map" then {
+        let element = types.intern t types.Byte 0 0
+        push t.uses Use { t.statement, u16 element, Mapped, false }
+      }
+    }
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
