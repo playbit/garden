@@ -243,12 +243,12 @@ fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
     arity = arity + 1
     arg = s.nodes[int arg].next
   }
+  if counts && (arity != 0 || frame.count == 0) then instance.read_index t index
   if arity != frame.count then {
     fail t "wrong number of type arguments"
     type_error t s frame.node 9
     return 0
   }
-  if counts then instance.read_index t index
   let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
@@ -371,6 +371,17 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
             result = named t s f (counts && aliases == 0)
             let x = t.items[int result]
             if x.kind == Alias && x.first == 0 then {
+              var parent = base
+              while parent != 0 {
+                let alias = frames[parent - 1]
+                if alias.size == result then {
+                  t.member = u32 (member s.definitions n.token)
+                  t.statement = 0
+                  reject t 25 "type contains itself"
+                  return 0
+                }
+                parent = alias.count
+              }
               if aliases == 64 then {
                 fail t "definitions nest deeper than 64"
                 return 0
@@ -484,7 +495,6 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
       aliases = aliases - 1
       base = f.count
     } else if f.kind == Packed then {
-      if t.items[int result].kind == Alias then result = t.items[int result].first
       result = packed_type t s result
       type_error t s f.node 8
     } else if f.kind != Invalid then result = intern t f.kind result f.size
@@ -680,8 +690,11 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
   }
 }
 
+-- Validate the representation. If packing has no effect, preserve
+-- the original name for invariant positions such as array elements.
 fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
-  let elem = t.items[int id]
+  var elem = t.items[int id]
+  while elem.kind == Alias { elem = t.items[int elem.first] }
   if elem.kind == Named then {
     let body = s.nodes[int s.nodes[int elem.a].a]
     if body.kind == parse.Enumeration then {
