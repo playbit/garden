@@ -1915,6 +1915,19 @@ def bad_bindings(peer):
         compare_order(b"type Inner = rec y " + layers + leaf,
                       b"type Box = rec mid @Inner, tx wchan " + layers + b"@Inner", entry)
 
+    # Blame the repeated declaration, whichever side was reached first.
+    for form in (b"packed", b"opt"):
+        one = b"\x01type One = " + form + b" @Two\n"
+        two = b"\x01type Two = " + form + b" @One\n"
+        cycle = group(member(b"One", one, (b"Two", bytes(32))), member(b"Two", two, (b"One", bytes(32))))
+        for index, name in enumerate((b"One", b"Two")):
+            selector = b"\x05" + digest(cycle) + struct.pack("<I", index)
+            main = b"\x01fn main x @" + name + b" = { }\n"
+            root = group(member(b"main", main, (name, digest(selector))))
+            packet = lex.unit(root, main, selector, cycle, one, two)
+            for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+                test.exchange(peer, struct.pack("<I", op) + digest(root) + packet, 0, "E025 " + name.decode() + ":0 ")
+
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
     main = b"\x01fn main x @Bad = { }\n"

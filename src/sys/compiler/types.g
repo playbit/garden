@@ -375,7 +375,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               while parent != 0 {
                 let alias = frames[parent - 1]
                 if alias.size == result then {
-                  t.member = u32 (member s.definitions n.token)
+                  t.member = u32 (member s.definitions (slot - 1))
                   t.statement = 0
                   reject t 25 "type contains itself"
                   return 0
