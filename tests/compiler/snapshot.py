@@ -4080,6 +4080,9 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("global_scalar_arm", """type Event = enum Idle | Count n int | Offer m cap Memory
+global g Event = Idle
+fn main = { match g { Count n => { let _ = n }; _ => { } } }""", "")
         compare_rows("owned_mapping", """type M = rec mem cap Memory, bytes view byte in mem
 fn make -> M = {
   let mem = try memcreate 64

@@ -2801,6 +2801,23 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
 -- The binding keeps the option element type.
+-- A match takes a named place only when an arm binds a
+-- handle. An option unwrap preserves the underlying place.
+fn matched_place tree ref types.Source, node u32 -> parse.Node = {
+  var subject = tree.nodes[int node]
+  while subject.kind == parse.Prefix && tree.input.tokens[int subject.token].kind == lex.Try {
+    subject = tree.nodes[int subject.a]
+  }
+  subject
+}
+
+fn matched_bindings t ref types.Table, tree ref types.Source, node u32, bindings slice Local = {
+  if !t.recording_body || bindings.len == 0 then return
+  let subject = matched_place tree node
+  if subject.kind != parse.Name || fold.declaration tree subject < 0 then return
+  for item in bindings { push t.uses Use { t.statement, u16 item.ty, GlobalMove, false } }
+}
+
 fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
@@ -3438,16 +3455,8 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
       parse.If | parse.IfLet | parse.Match => {
         if child == parent.a then {
           if parent.kind == parse.Match then {
-            var subject = tree.nodes[int child]
-            while subject.kind == parse.Prefix && tree.input.tokens[int subject.token].kind == lex.Try {
-              subject = tree.nodes[int subject.a]
-            }
+            let subject = matched_place tree child
             if subject.kind != parse.Name && subject.kind != parse.Field && subject.kind != parse.Index then return wrapped, Move
-            var arm = parent.b
-            while arm != 0 {
-              if tree.nodes[int arm].a != 0 then return wrapped, Move
-              arm = tree.nodes[int arm].next
-            }
           }
           return wrapped, if parent.kind == parse.IfLet then Move else Read
         }
@@ -3476,6 +3485,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
           if stack[depth].device then {
+            if stack[depth].send then return wrapped, if child == parent.b then Read else Move
             let d = tree.definitions[int stack[depth].call.member]
             let name = tree.input.source[d.name..d.end]
             if !belongs name "std.mailbox." && !belongs name "std.replica." && !belongs name "std.kvts." then return wrapped, Read
@@ -4549,6 +4559,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = Access { }
         let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
         heads = used_heads
+        if t.error.len == 0 then matched_bindings t tree n.a locals[count..bindings_end]
         count = bindings_end
         if frame.arg != 0 then {
           id = tree.nodes[int frame.arg].b
