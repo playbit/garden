@@ -146,6 +146,7 @@ def main():
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("sequence_stop", '{ var a = copy "AB"; print a (if true then return else return) }'),
+        ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
                           "fn show x ref arr byte = { check x 2; print x x.len }\n"
@@ -561,7 +562,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_forward", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_forward", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -797,6 +798,7 @@ def main():
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_forward": b"AB2",
+                          "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
