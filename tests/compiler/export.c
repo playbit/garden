@@ -3323,6 +3323,8 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
  * address into a fixed array rather than copying the whole array. */
 static bool read_iterable(
     struct writer* w, const struct node* e, enum kind t, uint32_t base, enum kind ptr) {
+    if (!base)
+        return read_base(w, e->a);
     if (ptr == UNIT)
         return record(w, e, LOCAL, t, base, 0);
     return record(w, e, LOCAL, ptr, base, 0) && record(w, e, DEREF, t, 0, ptr);
@@ -3355,7 +3357,13 @@ static bool iterate(struct writer* w, const struct node* e) {
         if (!record(w, e, LET, ptr, base, 0))
             return false;
     }
-    if (!base) {
+    /* A named global slice can change address and length in the loop.
+     * Leave base zero to reload the descriptor at each use. */
+    uint32_t def =
+        !base && iterable->kind == N_NAME && ck->types[t].kind == TY_SLICE
+            ? names_lookup(ck, iterable->tok)
+            : 0;
+    if (!base && (!def || ck->defs[def].kind != D_GLOBAL)) {
         if (!read_base(w, e->a))
             return false;
         if (ck->types[t].kind == TY_FIX) {

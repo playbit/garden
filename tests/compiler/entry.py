@@ -82,6 +82,10 @@ def main():
         ("global_init", "global count int\nfn next -> int = { count = count + 1; count }\n"
                         "global first int = next ()\nglobal second int = next ()\n"
                         "fn main = { assert first == 1 && second == 2 && count == 2 }"),
+        ("shorter_global", 'global name str = "abc"\nfn main = { var n = 0; '
+                           'for _ in name { name = "x"; n = n + 1 }; assert n == 1 }'),
+        ("rebound_global", 'global name str = "abc"\nfn main = { var n = 0; '
+                           'for c in name { name = "xyz"; n = n + int c }; assert n == 97 + 121 + 122 }'),
         ("asset_global", f'const A str = blob "{shader}"\nglobal shader str = A\n'
                          'global first byte = shader[0]\nglobal saved str = shader\n'
                          'fn main = { assert shader.len > 1; shader = "x"; assert shader.len == 1; '
