@@ -479,6 +479,9 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes i
 -- The initializer can end in nested blocks. Only scope restores
 -- may intervene between the zero value and its final store.
 -- Do not extend borrowed returns until calls track result roots.
+-- Until placement checks shrink, a live sequence may
+-- borrow this buffer. A for over the buffer itself
+-- instead reads its current length each iteration.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -764,7 +767,20 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let seq = instance.outer t inferred[int n.b]
             if dst.kind != parse.Name || slot <= 0x80000000 || slot > 0x80000000 + u32 locals || seq.kind != types.Bound then return "expected local counted buffer"
             let header = s.path.slots[int (slot - 0x80000000)]
-            if dst.next == 0 then aggregate.store_value f s header (aggregate.literal f s 0) else if phase == 0 then {
+            if dst.next == 0 then {
+              for i in 1..locals + 1 {
+                if s.path.slots[i + input.LOCALS] != 0 then return "unsupported trim with live sequence"
+              }
+              for i in 0..s.count {
+                if s.extra[i] != 0 then return "unsupported trim with live sequence"
+              }
+              for pending in stack[0..depth] {
+                if pending.node == 0 || pending.phase < 2 then continue
+                let form = tree.nodes[int pending.node]
+                if form.kind == parse.For && representation t inferred[int form.a] == input.STR then return "unsupported trim with live sequence"
+              }
+              aggregate.store_value f s header (aggregate.literal f s 0)
+            } else if phase == 0 then {
               depth = instance.save stack depth Step { step.node, 1 }
               depth = instance.save stack depth Step { dst.next, 0 }
             } else {
