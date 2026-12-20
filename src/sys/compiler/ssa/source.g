@@ -111,7 +111,9 @@ fn array_size t ref types.Table, item types.Type -> int = {
 -- Globals accept a direct zero. The shared copy pass redirects
 -- temporary clears once it can see every use, including joins.
 -- Other arguments may still be scheduled above their call.
-fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int -> str = {
+-- A fixed choice owns its borrowed bytes until the statement
+-- ends. A direct borrow of a named array keeps its address.
+fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   var next = stack.len
   while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
     next = next - 1
@@ -140,6 +142,10 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       parse.If => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Call | parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
+    }
+    if wide && choice then {
+      base = aggregate.slot f s bytes
+      if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
     }
     if wide then putwide s base (aggregate.literal f s (int item.b)) else put s base
   }
@@ -548,7 +554,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let local = int (slot - 0x80000000)
           let item = instance.outer t inferred[int step.node]
           if item.kind == types.Fixed then {
-            let why = array_value f s imports tree stack[0..depth] t item s.path.slots[local]
+            let why = array_value f s imports tree stack[0..depth] t item s.path.slots[local] false
             if why.len != 0 then return why
           } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
         } else {
@@ -562,7 +568,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
             let item = instance.outer t inferred[int step.node]
             if item.kind == types.Fixed then {
-              let why = array_value f s imports tree stack[0..depth] t item base
+              let why = array_value f s imports tree stack[0..depth] t item base false
               if why.len != 0 then return why
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
@@ -623,7 +629,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let head = tree.nodes[int n.a]
         let direct = tree.refs[int head.token] != 0
         if !direct && (instance.outer t inferred[int step.node]).kind == types.Fixed && lex.same (types.spelling tree head) "arr" then {
-          let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0
+          let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0 false
           if why.len != 0 then return why
           continue
         }
@@ -660,7 +666,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             put s (aggregate.slot f s bytes)
             if !invoke f s target (int (boot.count tree n.b) + 1) layout.FIRST then return "call capacity"
             let base = take s
-            let why = array_value f s imports tree stack[0..depth] t item base
+            let why = array_value f s imports tree stack[0..depth] t item base false
             if why.len != 0 then return why
           } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
         } else {
@@ -852,7 +858,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
             let base = take s
-            let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) base
+            let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) base true
             if why.len != 0 then return why
           }
         }

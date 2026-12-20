@@ -97,6 +97,9 @@ def main():
         ("array_early", "fn f s str, i int -> arr 3 byte = { if i == 0 then return arr 3 byte; "
                         "var a = arr 3 byte; a[i] = s[0]; a }\n"
                         'fn main = { assert (f "a" 1)[1] == 97; assert (f "b" 0)[0] == 0 }'),
+        ("array_choice_view", "fn set v view byte = { v[0] = 9 }\n"
+                              "fn main = { var a = arr 2 byte; var b = arr 2 byte; let _ = b; "
+                              "set (if true then a else b); assert a[0] == 0; set a; assert a[0] == 9 }"),
         ("array_choice", "global a arr 2 int\nglobal b arr 2 int\n"
                          "fn pick choose bool -> arr 2 int = if choose then a else b\n"
                          "fn main = { a[0] = 7; b[0] = 42; let x = pick true; a[0] = 0; "

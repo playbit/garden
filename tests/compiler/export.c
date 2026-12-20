@@ -1202,6 +1202,15 @@ static bool read_base(struct writer* w, uint32_t n) {
     uint32_t        t = ck->ntype[n];
     if (!expression(w, n))
         return false;
+    /* A borrowed fixed choice has its own statement temporary.
+     * A direct name still borrows the original array. */
+    if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
+        const struct node* e = &ck->u->nodes[n];
+        if (e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH || e->kind == N_SELECT) {
+            enum kind type = wire_type(w, t);
+            return record(w, e, COPY, type, 0, type);
+        }
+    }
     if (!w->program || ck->types[t].kind != TY_REF)
         return true;
     return record(w, &ck->u->nodes[n], DEREF, wire_type(w, ck->types[t].a), 0, wire_type(w, t));
