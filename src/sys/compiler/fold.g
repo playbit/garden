@@ -391,14 +391,8 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
   Number { }
 }
 
--- A count in a type operand may be the last read before a body
--- fails. Check its initializer after all earlier reads.
 fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
   let result = numeric t s start enclosing types.U32 false
-  if t.error.len != 0 && s.nodes[int start].kind == parse.Name then {
-    let index = declaration s s.nodes[int start]
-    if index >= 0 && s.nodes[int s.definitions[index].node].kind == parse.Constant then t.failed_count = u32 (index + 1)
-  }
   if t.error.len != 0 || s.nodes[int start].kind == parse.Constant then return 0
   if result.negative == 0 && result.magnitude > 0 && result.magnitude <= 0xffffffff then return u32 result.magnitude
   if enclosing == 0 && !t.pattern && t.statement != 0 then t.code = 10

@@ -37,8 +37,6 @@ type Queue = rec
   edge_count int,
   used int,
   cursor int,
-  checking_data bool,
-  read_cursor u32,
   buckets arr BUCKETS u32,
   literals arr BUCKETS u16,
   functions buffer Function
@@ -107,7 +105,7 @@ fn connect q ref Queue, t ref types.Table, edges ref buffer Call, node u32, targ
     }
     q.edge_count = q.edge_count + 1
   }
-  push edges Call { node, target, u16 destination, u16 q.active, q.read_cursor }
+  push edges Call { node, target, u16 destination, u16 q.active, t.read_cursor }
 }
 
 fn call q ref Queue, t ref types.Table, edges ref buffer Call, node u32, f Function = {
@@ -855,27 +853,27 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
 -- Retain first uses until the body check succeeds. A later
 -- diagnostic must not hide an earlier initializer failure.
 -- During initializer traversal, keep each body's own reads.
-fn read_data q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32, unit bool = {
+fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool = {
   if t.error.len != 0 then return
   let index = fold.declaration tree n
   if index < 0 then return
   let d = tree.nodes[int tree.definitions[index].node]
   if d.b == 0 || !(!unit && d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
-  if q.checking_data then {
-    push reads (u32 index)
+  if t.checking_data then {
+    if t.values[index].next != 2 then push t.reads (u32 index)
     return
   }
   if t.values[index].next != 0 then return
   t.values[index].next = 3
-  if int q.read_cursor == reads.len then push reads (u32 index) else if reads[int q.read_cursor] != u32 index then {
+  if int t.read_cursor == t.reads.len then push t.reads (u32 index) else if t.reads[int t.read_cursor] != u32 index then {
     types.fail t "inconsistent initializer reads"
     return
   }
-  q.read_cursor = q.read_cursor + 1
+  t.read_cursor = t.read_cursor + 1
 }
 
-fn unit_type q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32 -> u32 = {
-  read_data q t tree tree.nodes[int n.a] reads true
+fn unit_type t ref types.Table, tree ref types.Source, n parse.Node -> u32 = {
+  read_data t tree tree.nodes[int n.a] true
   let ty, _ = quantity t tree n
   if t.error.len != 0 && t.code == 0 then t.code = 10
   ty
@@ -1007,6 +1005,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
         types.reject t 10 "channel capacity needs a literal or constant"
         return 0
       }
+      if capacity.kind == parse.Name then read_data t tree capacity true
       let count = fold.count t tree rest 0
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
       frame.arg = tree.nodes[int rest].next
@@ -1361,7 +1360,7 @@ fn program_site q ref Queue, t ref types.Table, tree ref types.Source, s ref sna
   while graph.len < int dest { push graph Vertex { } }
   if graph[int dest - 1].color != 0 then return
   graph[int dest - 1].parent = u16 target
-  push edges Call { destination = u16 dest, before = q.read_cursor }
+  push edges Call { destination = u16 dest, before = t.read_cursor }
 }
 
 -- A foundation digest belongs to the first statement of a program.
@@ -1882,7 +1881,7 @@ fn arm_order tree ref types.Source, start u32 -> ArmOrder = {
   InOrder
 }
 
-fn number_heads q ref Queue, reads ref buffer u32, t ref types.Table, tree ref types.Source, frame ref Frame, seen ref buffer u64, count int -> int = {
+fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen ref buffer u64, count int -> int = {
   let ty = frame.subject
   let limit = fold.maximum (outer t ty).kind
   let arm = tree.nodes[int frame.arg]
@@ -1897,7 +1896,7 @@ fn number_heads q ref Queue, reads ref buffer u32, t ref types.Table, tree ref t
       if !ok then types.reject t 10 "integer literal out of range"
       bits = v
     } else {
-      read_data q t tree n reads true
+      read_data t tree n true
       let index = fold.declaration tree n
       if index >= 0 && t.values[index].state != fold.FOLDED then {
         let _ = fold.count t tree tree.definitions[index].node 0
@@ -1984,7 +1983,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 -- Check the heads in source order, even when a leading literal
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
-fn next_arm q ref Queue, reads ref buffer u32, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
+fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
   var heads = start
@@ -2026,7 +2025,7 @@ fn next_arm q ref Queue, reads ref buffer u32, t ref types.Table, tree ref types
       }
     } else if subject.kind == types.Named && !frame.blank then {
       end = enum_heads q t tree frame calls locals
-    } else if !frame.blank then heads = number_heads q reads t tree frame patterns heads
+    } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
     for i in count..end { check_used t locals[i] "unused binding" }
     frame.arg = arm.next
@@ -2536,7 +2535,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
 
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
-fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32, reads ref buffer u32 = {
+fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -2587,7 +2586,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let slot = tree.refs[int n.token]
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
-            read_data q t tree n reads false
+            read_data t tree n false
             if access.place then place = Rooted
           } else {
             let at_slot = local_slot tree locals[0..count] n
@@ -2655,7 +2654,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Boolean => value = types.intern t types.Bool 0 0
         parse.Integer | parse.Decimal => {
           if n.a != 0 then {
-            value = unit_type q t tree n reads
+            value = unit_type t tree n
           } else {
             value = literal t tree n context false
             all_literal = true
@@ -3105,7 +3104,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
-        let used_heads, bindings_end = next_arm q reads t tree frame calls patterns heads locals[0..locals.len]
+        let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
         heads = used_heads
         count = bindings_end
         if frame.arg != 0 then {
@@ -3451,16 +3450,16 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
   0
 }
 
-fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, reads ref buffer u32 = {
+fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body = {
   let d = tree.definitions[int member]
   if tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
   let first = sites.len
-  let begin = reads.len
-  q.read_cursor = u32 begin
-  body q graph t tree { member = member } b s sites calls pins None reads
+  let begin = t.reads.len
+  t.read_cursor = u32 begin
+  body q graph t tree { member = member } b s sites calls pins None
   if t.error.len != 0 then return
-  for data in reads[begin..reads.len] { t.values[int data].next = 0 }
-  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 reads.len }
+  for data in t.reads[begin..t.reads.len] { t.values[int data].next = 0 }
+  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len }
   s.definitions[int member].mark = u32 bodies.len
   while graph.len < q.count { push graph Vertex { } }
   for edge in sites[first..sites.len] {
@@ -3732,20 +3731,19 @@ type Initializer = rec member u32, cursor int, end int
 -- active (1), completed (2) and queued (3) initializers.
 -- Reuse a checked global's reads at its first reference.
 -- Its calls already have their own selected instances.
-fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body = {
-  for index in reads { t.values[int index].next = 0 }
-  q.checking_data = true
-  if t.failed_count != 0 then push reads (t.failed_count - 1)
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, bodies slice Body = {
+  for index in t.reads { t.values[int index].next = 0 }
+  t.checking_data = true
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
     for i in 0..count {
       let index = if tree.program.len == 0 then i else int tree.program[i]
       let d = tree.nodes[int tree.definitions[index].node]
-      if d.kind == parse.Constant && !byte_constant tree d && t.values[index].state != fold.NEW then push reads (u32 index)
+      if d.kind == parse.Constant && !byte_constant tree d && t.values[index].state != fold.NEW then push t.reads (u32 index)
     }
   }
   var stack = buffer Initializer
-  var depth = save stack 0 Initializer { end = reads.len }
+  var depth = save stack 0 Initializer { end = t.reads.len }
   var message = t.error
   var code = t.code
   var member = t.member
@@ -3767,7 +3765,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       continue
     }
     stack[depth - 1].cursor = item.cursor + 1
-    let index = reads[item.cursor]
+    let index = t.reads[item.cursor]
     let data = tree.nodes[int tree.definitions[int index].node]
     let state = t.values[int index].next
     if state != 0 then {
@@ -3796,8 +3794,8 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       depth = save stack depth Initializer { index, int body_info.read, int body_info.stop }
       continue
     }
-    let start = reads.len
-    body q graph t tree { member = index } b s sites calls pins None reads
+    let start = t.reads.len
+    body q graph t tree { member = index } b s sites calls pins None
     if t.error.len != 0 then {
       message = t.error
       code = t.code
@@ -3805,7 +3803,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       statement = t.statement
       depth = 0
     }
-    depth = save stack depth Initializer { index, start, reads.len }
+    depth = save stack depth Initializer { index, start, t.reads.len }
   }
   t.error = message
   t.code = code
@@ -3840,7 +3838,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       return
     }
   }
-  var reads = buffer u32
   var bodies = buffer Body
   var graph = buffer Vertex
   q.used = calls.len
@@ -3851,7 +3848,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   var stack = buffer Body
   var depth = 0
   while t.error.len == 0 {
-    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] reads[0..reads.len] order
+    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] t.reads[0..t.reads.len] order
     depth = remaining
     var global_id = demand
     if global_id == 0 && head == order.len then {
@@ -3880,7 +3877,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       }
     }
     if global_id != 0 then {
-      initializer q graph t tree b s sites calls pins (global_id - 1) bodies reads
+      initializer q graph t tree b s sites calls pins (global_id - 1) bodies
       if t.error.len == 0 then depth = save stack depth bodies[bodies.len - 1]
       continue
     }
@@ -3898,12 +3895,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let start_slot = q.used
     let first_vertex = s.definitions[int f.member].reverse
     let prior = if first_vertex == 0 then u32 0 else graph[int first_vertex - 1].last
-    let begin = if prior == 0 then u32 reads.len else bodies[int prior - 1].read
-    q.read_cursor = begin
-    body q graph t tree f b s sites calls pins None reads
-    if prior != 0 && q.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
-    for data in reads[int begin..int q.read_cursor] { t.values[int data].next = 0 }
-    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, q.read_cursor }
+    let begin = if prior == 0 then u32 t.reads.len else bodies[int prior - 1].read
+    t.read_cursor = begin
+    body q graph t tree f b s sites calls pins None
+    if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
+    for data in t.reads[int begin..int t.read_cursor] { t.values[int data].next = 0 }
+    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor }
     if prior == 0 then s.definitions[int f.member].reverse = f.vertex
     graph[int f.vertex - 1].last = u32 bodies.len
     q.active = 0
@@ -3912,7 +3909,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     while graph.len < q.count { push graph Vertex { } }
     depth = save stack depth bodies[bodies.len - 1]
   }
-  constants q graph t tree b s sites calls pins reads bodies[0..bodies.len]
+  constants q graph t tree b s sites calls pins bodies[0..bodies.len]
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] order[0..order.len]
   trim t.variables

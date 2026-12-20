@@ -1402,6 +1402,9 @@ def bad_bindings(peer):
         chain = [f"const N0 {kind} = {initial}".encode()]
         chain.extend(f"const N{i} {kind} = @N{i-1}".encode() for i in range(1, 65))
         compare_order(*chain, b"fn main = { let _ = @N64 }")
+        if kind == "int":
+            compare_order(*chain, b"fn main = {\n  let _ = arr @N0 byte\n  let _ = @N64\n  let _ = !1\n}")
+            compare_order(*chain, b"fn main x arr @N0 byte = {\n  let _ = @N64\n  let _ = !1\n}")
         for first, second in ((b"@BAD", b"@N64"), (b"@N64", b"@BAD")):
             compare_order(*chain, b"const BAD bool = !1",
                           b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
@@ -1409,9 +1412,14 @@ def bad_bindings(peer):
         compare_order(b"const BAD int = " + bad, b"fn main x int = { let _ = arr @BAD byte }")
         compare_order(b"const BAD int = " + bad,
                       b"fn main x int = {\n  match x {\n    @BAD => { }\n    _ => { }\n  }\n}")
+    compare_order(b"const BAD int = 1 / 0",
+                  b"global key int = {\n  let _ = arr @BAD byte\n  1\n}",
+                  b"fn main = { let _ = binary @key }")
+    compare_order(b"const Q byte = 1", b"const BAD int = @Q",
+                  b"fn main = {\n  let _ = arr @BAD byte\n  let _ = binary print\n}")
     for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
         compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
-                      b"fn later = { let _ = binary print }",
+                      b"fn later -> bool = {\n  let _ = binary print\n  true\n}",
                       b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}",
                       ops=(0xfffffffb, 0xfffffffa))
     for use in (b"@X", b"binary @X"):

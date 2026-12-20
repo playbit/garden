@@ -30,7 +30,9 @@ type Table = rec
   error buffer 128 byte,
   code byte,
   conflict bool,
-  failed_count u32,
+  reads ref buffer u32,
+  read_cursor u32,
+  checking_data bool,
   member u32,
   statement u32,
   variables buffer 8 u32,
@@ -39,14 +41,6 @@ type Table = rec
   letters arr 26 u32,
   pending u16,
   items buffer Type
-
-fn create count int -> Table = {
-  let memory = try memcreate ((count * 16 + 4095) / 4096 * 4096)
-  let values = try map fold.Entry memory
-  var t = Table { memory = memory, values = values }
-  push t.items Type { }
-  t
-}
 
 fn fail t ref Table, message str = {
   if t.error.len == 0 then { for c in message { push t.error c } }
@@ -366,6 +360,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32 -> u32
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
+          if s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern then 0 else 1)
           f.child = n.b
         }
