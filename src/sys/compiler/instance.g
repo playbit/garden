@@ -4027,7 +4027,10 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
       }
       if lex.same name "push" && stack.len >= 2 then {
         let scope = stack[stack.len - 2]
-        if tree.nodes[int scope.node].kind == parse.Block && (parent.next != 0 || t.items[int scope.param].kind == types.Unit) then return
+        let container = tree.nodes[int scope.node]
+        let unit = t.items[int scope.param].kind == types.Unit
+        if container.kind == parse.Block && (parent.next != 0 || unit) then return
+        if (container.kind == parse.If || container.kind == parse.IfLet) && scope.mark != 0 && (container.c == 0 || unit) then return
       }
     }
   }
