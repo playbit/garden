@@ -226,6 +226,13 @@ def main():
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("array_params", "fn sum n int, x arr i16, y arr i16 -> int = n + int x[0] + int y[0]\n"
+                         "fn main = { var b = buffer i16; push b 3; let a = copy b[0..1]; assert sum 36 a a == 42 }"),
+        ("buffer_param", "fn check a buffer int = { var b = a; b[0] = 4; assert b[0] == 4 && a[0] == 3 }\n"
+                         "fn pass a buffer int = check a\n"
+                         "fn main = { var a = buffer int; push a 3; pass a; assert a[0] == 3 }"),
+        ("array_interrupted", "fn f x arr byte, n int = { assert x.len == n }\n"
+                              'fn main = { let a = copy "abc"; f a (if true then return else return) }'),
         ("interrupted", "fn f x int, y int, z int = { assert x + y == z }\nfn g -> int = 3\n"
                         "fn main = f 1 (if true then return else return) (g ())"),
         ("callee", "fn helper x int = { let y = x; assert y == 0 }\nfn main = helper 1"),

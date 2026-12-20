@@ -524,8 +524,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    if bytes && index == 0 then paths[1].need = 1
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
+    var param = t.items[int functions[order[index]].signature].a
+    while param != 0 {
+      let item = t.items[int param]
+      if instance.stack_sequence (instance.outer t item.a).kind then paths[index + 1].need = paths[index + 1].need + 1
+      param = item.b
+    }
+    let error = source.discover tree t functions body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
     if error.len != 0 then return error
     index = index + 1
   }
