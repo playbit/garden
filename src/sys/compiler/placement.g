@@ -21,8 +21,6 @@ const ADDRESS byte = 64
 -- need separate stacks. Only an optional preserves that distinction.
 const COMPLETE byte = 2
 
-const SPLIT byte = 4
-
 -- A variable-size collection owns its elements. Their links
 -- pin a copied part but do not pin the collection as a whole.
 const NESTED_LINKS byte = 8
@@ -37,7 +35,8 @@ type Value = rec
   alignment byte,
   shape byte,
   flags byte,
-  state byte
+  state byte,
+  parts byte
 
 fn width kind types.Kind -> byte = match kind {
   types.Byte | types.Bool | types.I8 => 1
@@ -151,7 +150,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
-      if item.state & SPLIT != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
+      if item.parts != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -162,6 +161,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if inner != types.Ref && inner != types.Link && inner != types.View then out.size = extent t (aligned (int item.size + int item.alignment) item.alignment)
       } else if k == types.Packed then {
         out = item
+        out.parts = 0
         if out.shape < SIZED then out.shape = SIZED
       } else if k == types.Slice then {
         if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags & (REFERENCE | SLICE | HANDLE | LINK | OBJECT) != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
@@ -226,8 +226,9 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
             break
           }
           let item = values[int entry]
-          if item.shape != FIXED then part.value.state = part.value.state | SPLIT
-          part.value.state = part.value.state | item.state & (SPLIT | NESTED_LINKS)
+          let count = int part.value.parts + (if item.shape != FIXED then 1 else int item.parts)
+          part.value.parts = byte (if count > input.STACKS then input.STACKS + 1 else count)
+          part.value.state = part.value.state | item.state & NESTED_LINKS
           part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
@@ -527,9 +528,12 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
       if n.kind == parse.Persist then {
         let item = values[int id]
         persistent t tree id item objects schemas
-        if item.shape >= SIZED then objects = objects + 1
+        if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
-      } else if n.kind == parse.Global then channels t tree fields values seen id
+      } else if n.kind == parse.Global then {
+        if values[int id].shape != FIXED then q.globals = q.globals + 1
+        channels t tree fields values seen id
+      }
     }
     if t.error.len != 0 then return
   }
@@ -652,8 +656,37 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
+fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
+  var id = head
+  while id != 0 {
+    let item = t.loans[int id - 1]
+    if item.receiver != 0 && item.receiver <= check.shrink then break
+    if item.first_closed != 0 && item.first_closed <= check.shrink then break
+    if item.wide && item.alternatives != 0 then {
+      id = item.alternatives
+      continue
+    }
+    if id != check.source && item.receiver != check.receiver then {
+      if check.through_parameter then {
+        if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
+      } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
+    }
+    id = item.live
+  }
+  false
+}
+
 -- An initializer joins its global before entering statement one.
-fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
+-- Only a temporary stack already lasts through the statement.
+-- A named stack cannot be held for an indirect borrow.
+-- An optional reference may be absent after filtering
+-- the inputs of a call. Clearing a link needs no root.
+fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32, peak ref int = {
+  var used = if copy peak == input.STACKS then u64 0xffffffffffffffff else (u64 1 << u64 (copy peak)) - 1
+  var slots = arr input.STACKS u64
+  var depth = 0
+  var pending = buffer u64
+  var held = 0
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
@@ -661,12 +694,79 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
-      instance.EscapingResult => types.reject t 21 "reference outlives its storage"
-      instance.ReadLink => types.reject t 23 "link read from a copy"
-      instance.ExplicitCopy => {
+      instance.BindingStack | instance.ReleaseStack | instance.HoldStack => {
         layout t tree fields values id
         if t.error.len != 0 then return
-        if values[int id].flags & HANDLE != 0 then types.reject t 27 "copy holds a handle"
+        let item = values[int id]
+        let count = if item.shape == FIXED then int item.parts else 1
+        var mask = u64 0
+        for _ in 0..count {
+          if site.kind == instance.BindingStack then {
+            if used == u64 0xffffffffffffffff then {
+              types.reject t 26 "more than 64 data stacks live at once"
+              return
+            }
+            var bit = u64 1
+            var limit = 1
+            while used & bit != 0 {
+              bit = bit << 1
+              limit = limit + 1
+            }
+            used = used | bit
+            slots[depth] = bit
+            depth = depth + 1
+            if limit > copy peak then peak = limit
+          } else {
+            depth = depth - 1
+            mask = mask | slots[depth]
+          }
+        }
+        if site.kind == instance.HoldStack then {
+          var keep = true
+          if site.statement != 0 then {
+            let choice = t.loans[int site.statement - 1]
+            keep = choice.local == choice.receiver || choice.wide && choice.last_local >= choice.first_closed
+          }
+          held = instance.save pending held (if keep then mask else u64 0)
+          if !keep then used = used ^ mask
+        } else used = used ^ mask
+      }
+      instance.NextArm | instance.JoinArms | instance.EndStatement => {
+        let mark = held - int site.statement
+        var mask = u64 0
+        for j in mark..held { mask = mask | pending[j] }
+        if site.kind == instance.JoinArms then used = used | mask else used = used ^ used & mask
+        held = if site.kind == instance.EndStatement then mark else instance.save pending mark mask
+      }
+      instance.LoanCheck => {
+        let loan = t.loans[int site.statement - 1]
+        t.statement = loan.statement
+        if loan.conflict then types.reject t 21 "a shrinkable global needs a single root" else if loan.mapping_owner != 0 then {
+          if loan.wide || loan.local != loan.mapping_owner then types.reject t 21 "mapped view requires its owning handle"
+        } else if loan.stored then {
+          if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
+        } else if loan.shrink != 0 then {
+          if overlaps t loan loan.live || overlaps t loan loan.held then types.reject t 22 "shrink under live reference"
+        } else if loan.first_closed != 0 then {
+          let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
+          if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
+        } else if loan.retarget != 0 then {
+          let original = t.loans[int loan.retarget - 1]
+          let local = loan.local != 0 || loan.sources != 0
+          let absent = !local && !loan.static_data && loan.definition == 0 && !loan.wide
+          if loan.link_store && local && (original.wide || original.far) then {
+            types.reject t 21 "link destination may reach another root"
+          } else if loan.wide || !loan.link_store && loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.last_temp != original.last_temp || loan.definition != original.definition || loan.static_data != original.static_data then {
+            if !loan.link_store then types.reject t 21 "reference changes root" else if !absent then types.reject t 23 "link points outside its storage"
+          }
+        } else if !loan.joining && loan.local != 0 then types.reject t 21 "reference outlives its storage"
+      }
+      instance.EscapingResult => types.reject t 21 "reference outlives its storage"
+      instance.ReadLink => types.reject t 23 "link read from a copy"
+      instance.ExplicitCopy | instance.GlobalMove => {
+        layout t tree fields values id
+        if t.error.len != 0 then return
+        if values[int id].flags & HANDLE != 0 then types.reject t 27 (if site.kind == instance.GlobalMove then "cannot move a handle out of a global" else "copy holds a handle")
       }
       instance.BoundCopy | instance.PartCopy => {
         layout t tree fields values id
@@ -698,16 +798,160 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   }
 }
 
+-- Each source precedes the use that depends on it. Only an
+-- argument that can reach the result contributes to its lifetime.
+-- A single result with distinct possible roots is wide.
+-- It can borrow any reference parameter. Separate returns
+-- contribute their individual masks without widening.
+-- At a call, distinct actual arguments can include a literal.
+-- Direct joins with a read-only literal keep their other root.
+-- Global storage is a distinct root even for a read-only
+-- slice. Equal lifetimes keep the first root in source order.
+-- Even a wide function can receive only absent options.
+-- Keep the first parameter at a join for retarget checks.
+-- A legal assignment keeps the binding's original root.
+-- Finish a call after its last argument. A later assignment
+-- may use that result on either side of a join. Neither a
+-- partial argument list nor that later join is the call.
+-- A wide static return affects the forwarded result.
+-- Shrinks propagate in the same callee-first order. Each bit
+-- names a whole reference parameter. Without that effect a
+-- conditional shrink check has no root to compare.
+-- Only a wide parameter return borrows every argument.
+-- Retargeting needs the chosen root. A binding must also
+-- outlive every other local that contributed to the join.
+-- Initializers also call functions but have no callers of their own.
+-- A shrinkable root takes precedence. Among fixed roots,
+-- keep the first persistent one until a global replaces it.
+fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int = {
+  for i in int f.first_loan..int f.end_loan {
+    var item = t.loans[i]
+    if item.shrink != 0 then {
+      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
+        t.loans[i].live = 0
+        t.loans[i].held = 0
+        continue
+      }
+      if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
+      continue
+    }
+    if item.callee != 0 then {
+      let callee = q.functions[int item.callee - 1]
+      if callee.sources & u32 1 << u32 item.argument == 0 then {
+        item.local = 0
+        item.last_fixed = 0
+        item.last_temp = 0
+        item.static_data = false
+        item.source = 0
+      }
+    }
+    item.last_local = if item.last_temp == 0 then item.local else u16 0
+    if item.source != 0 then {
+      let source = t.loans[int item.source - 1]
+      if source.local != 0 then {
+        item.local = source.local
+        item.last_local = source.last_local
+        item.last_fixed = source.last_fixed
+        item.last_temp = source.last_temp
+        if item.scope_end && source.last_local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
+          item.local = instance.PARTIAL
+          item.last_local = instance.PARTIAL
+        } else item.rank = source.rank
+      }
+      item.far = item.far || source.far
+      item.sources = source.sources
+      item.definition = source.definition
+      item.shrinking = source.shrinking
+      item.conflict = source.conflict
+      item.static_data = item.static_data || source.static_data
+      item.wide = item.wide || source.wide
+    }
+    if item.prior != 0 then {
+      let prior = t.loans[int item.prior - 1]
+      if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
+      if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
+      if prior.last_local > item.last_local then item.last_local = prior.last_local
+      if prior.local != 0 then {
+        if item.local != 0 && item.local != prior.local then item.wide = true
+        if item.local == 0 || prior.rank >= item.rank then {
+          item.local = prior.local
+          item.rank = prior.rank
+        }
+      }
+      item.far = item.far || prior.far
+      if prior.definition != 0 || prior.static_data then {
+        if prior.definition != item.definition && (item.definition != 0 || item.static_data) then {
+          if item.callee != 0 || item.writable || !prior.static_data && !item.static_data then item.wide = true
+        }
+        if prior.shrinking && item.shrinking && prior.definition != item.definition then item.conflict = true
+        if !item.shrinking then {
+          item.static_data = prior.static_data
+          item.definition = prior.definition
+          item.shrinking = prior.shrinking
+        }
+      }
+      item.conflict = item.conflict || prior.conflict
+      item.wide = item.wide || prior.wide
+      if prior.sources != 0 then {
+        if item.sources != 0 && item.sources != prior.sources then item.wide = true
+        item.sources = prior.sources
+      }
+    }
+    if !item.static_data && item.definition == 0 && item.local == 0 && item.sources == 0 then item.wide = false
+    if item.local != 0 && item.sources != 0 then item.wide = true
+    if (item.static_data || item.definition != 0) && (item.sources != 0 || item.local != 0) then {
+      if item.callee != 0 || item.writable || item.definition != 0 then item.wide = true
+      if item.shrinking then item.conflict = true
+      item.definition = 0
+      item.static_data = false
+    }
+    if item.complete then {
+      let callee = q.functions[int item.callee - 1]
+      item.far = item.far || callee.far
+      let actual = item.local != 0 || item.sources != 0 || item.static_data || item.definition != 0
+      var roots = if actual then 1 else 0
+      if callee.wide then roots = roots + 1
+      if callee.definition != 0 then roots = roots + 1
+      if callee.static_data && item.writable then roots = roots + 1
+      if roots > 1 then item.wide = true
+      if !actual then {
+        item.definition = callee.definition
+        item.shrinking = callee.shrinking
+        item.static_data = item.definition == 0 && callee.static_data
+      }
+    }
+    if index >= 0 && item.statement != 0 && !item.joining && !item.stored && item.retarget == 0 && item.first_closed == 0 && item.shrink == 0 then {
+      let mask = item.sources
+      if item.static_data then q.functions[index].static_data = true
+      let prior = q.functions[index]
+      if item.shrinking && (prior.sources != 0 || prior.shrinking && prior.definition != item.definition) || prior.shrinking && mask != 0 then item.conflict = true
+      if item.definition != 0 then {
+        let decl = tree.nodes[int tree.definitions[int item.definition - 1].node]
+        if item.shrinking || !prior.shrinking && (prior.definition == 0 || decl.kind == parse.Global) then {
+          q.functions[index].definition = item.definition
+          q.functions[index].shrinking = item.shrinking
+        }
+      }
+      if item.wide then q.functions[index].wide = true
+      if item.far then q.functions[index].far = true
+      let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
+      q.functions[index].sources = q.functions[index].sources | inputs
+    }
+    t.loans[i] = item
+  }
+}
+
 -- Place the concrete signature of each executable instance in
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
-fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16 = {
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body = {
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
+    var peak = 0
     var param = signature.a
     while param != 0 {
       let item = t.items[int param]
@@ -715,9 +959,47 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       channels t tree fields values seen item.a
       if t.error.len != 0 then return
+      if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
-    if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
+    if index == 0 then q.entry_stacks = peak
+    let body = bodies[int f.body - 1]
+    results q t tree body (int index)
+    if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
+    q.functions[int index].stacks = peak
     if t.error.len != 0 then return
+  }
+}
+
+-- Static calls run above all stacks used by their callers.
+-- The graph limit is diagnosed at the deepest function, after
+-- checking the individual binding sites in every body.
+-- With only global stacks there is no offending function.
+fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
+  var peak = 0
+  var member = types.NO_MEMBER
+  let entry = q.functions[0]
+  let initial = if graph[int entry.vertex - 1].effects & instance.SUSPENDS != 0 then 0 else q.entry_stacks
+  for i in 0..order.len {
+    let index = int order[order.len - 1 - i]
+    let f = q.functions[index]
+    let v = graph[int f.vertex - 1]
+    if f.started || v.effects & instance.SUSPENDS != 0 then continue
+    let base = if v.initializer != 0 && f.base < initial then initial else f.base
+    let top = base + f.stacks
+    if top > peak then {
+      peak = top
+      member = f.member
+    }
+    for edge in sites[f.first..f.end] {
+      if edge.target == 0 || u32 edge.caller != f.vertex || tree.nodes[int edge.node].kind == parse.Prefix then continue
+      let target = ref q.functions[int edge.target - 1]
+      if target.base < top then target.base = top
+    }
+  }
+  if q.globals + peak > input.STACKS then {
+    t.member = member
+    t.statement = 0
+    types.reject t 26 "program needs more than 64 data stacks"
   }
 }

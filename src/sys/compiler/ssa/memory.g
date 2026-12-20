@@ -1,3 +1,10 @@
+fn drop_handle f ref Func, s ref Builder, callee int -> bool = {
+  if !invoke f s callee 1 BOOL then return false
+  let ok = take s
+  guard f s ok true input.CAP_DROP
+  true
+}
+
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   if id == input.INPUT_CARET then return invoke f s p.builtin[id] 7 BOOL
@@ -44,12 +51,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.literal f s (id - input.MEM_MAP))
     return invoke f s p.builtin[input.MEM_MAP] 3 input.STR
   }
-  if id == input.CAP_DROP then {
-    if !invoke f s p.builtin[id] 1 BOOL then return false
-    let ok = take s
-    guard f s ok true id
-    return true
-  }
+  if id == input.CAP_DROP then return drop_handle f s p.builtin[id]
   invoke f s p.builtin[id] op.imm op.ty
 }
 
