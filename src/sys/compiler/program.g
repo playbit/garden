@@ -499,7 +499,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   let bytes = decl.a != 0
   if bytes then {
-    let param = t.items[int t.items[int functions[0].signature].a]
+    let signature = t.items[int t.items[int functions[0].signature].plain]
+    let param = t.items[int signature.a]
     let arg = t.items[int param.a]
     if param.b != 0 || arg.kind != types.Array || t.items[int arg.a].kind != types.Byte then return "unsupported application entry"
   }

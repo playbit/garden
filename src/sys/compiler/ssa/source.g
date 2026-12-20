@@ -1030,7 +1030,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               depth = instance.save stack depth Step { step.node, 1 }
               depth = instance.save stack depth Step { arg, 0 }
             } else {
-              let why = decode_scalar f s imports pool t.items[int result.a].kind
+              let why = decode_scalar f s imports pool (instance.outer t result.a).kind
               if why.len != 0 then return why
             }
           } else if lex.same word "push" || lex.same word "trim" then {
@@ -1228,6 +1228,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let fixed = entry == 0 && inline_array (instance.outer t inferred[int step.node]).kind
           if ty < 0 && !fixed then return "unsupported runtime branch result"
           s.top = instance.save s.frames s.top Frame { }
+          if entry == 0 && n.kind == parse.If && (instance.outer t inferred[int n.a]).kind == types.Optional then put s (aggregate.read f s (take s) BOOL)
           branch f s s.frames[s.top - 1] (if fixed then layout.FIRST else ty)
           depth = instance.save stack depth Step { step.node, 2 }
           if entry == 0 && !logical then depth = instance.save stack depth Step { 0, locals }
@@ -1327,7 +1328,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { n.a, 0 }
         } else {
           let condition = take s
-          guard f s condition true 3
+          let optional = (instance.outer t inferred[int n.a]).kind == types.Optional
+          guard f s (if optional then aggregate.read f s condition BOOL else condition) true 3
         }
       }
       parse.Return => {

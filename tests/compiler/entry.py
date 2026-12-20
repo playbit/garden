@@ -292,6 +292,9 @@ def main():
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
+        ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
+                         'if decode bool "x" then assert false; assert decode byte "*" }'),
         ("decode_scalar", '{ assert try decode byte "*" == 42; assert try decode bool "\\0" == false }'),
         ("fault", "{ assert true; assert false }"),
     ]:
@@ -303,7 +306,7 @@ def main():
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            text = body if body.startswith(("fn ", "const ", "global ")) else f"fn main = {body}"
+            text = body if body.startswith(("fn ", "const ", "global ", "type ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -464,7 +467,7 @@ def main():
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "entry: three workers and empty entry passed" in log and ": fault:" not in log, log[-1800:]
         assert "cell 0: exit 0:" in log, log[-1800:]
-        del cases["entry_bytes"]
+        del cases["entry_bytes"], cases["named_bytes"]
         print("byte entry passed")
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
