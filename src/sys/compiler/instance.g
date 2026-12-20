@@ -719,6 +719,8 @@ type Frame = rec
   access Access,
   read bool,
   broke bool,
+  dropped_before bool,
+  dropped_arm bool,
   device bool,
   explicit bool,
   atomic bool,
@@ -2258,6 +2260,33 @@ fn awaited t ref types.Table, tree ref types.Source, arg u32, single bool, value
   0
 }
 
+-- A callback is a separate body. Its caller may enter it repeatedly.
+fn loop_depth tree ref types.Source, stack slice Frame -> int = {
+  var i = stack.len
+  while i != 0 {
+    let kind = tree.nodes[int stack[i - 1].node].kind
+    if stack[i - 1].callbacks then return -1
+    if kind == parse.Loop || kind == parse.While || kind == parse.For then return i
+    i = i - 1
+  }
+  0
+}
+
+fn drops_peer t ref types.Table, tree ref types.Source, stack slice Frame, word str, arg u32 -> bool = {
+  if !lex.same word "drop" || tree.refs[int tree.nodes[int arg].token] != 0x80000001 then return false
+  var depth = stack.len
+  while depth != 0 {
+    let i = loop_depth tree stack[0..depth]
+    if i == 0 then break
+    if i < 0 || tree.nodes[int stack[i - 1].node].kind != parse.For || stack[i - 1].param != 0 then {
+      types.reject t 27 "entry handle dropped in a repeated body"
+      break
+    }
+    depth = i - 1
+  }
+  true
+}
+
 fn handle_value t ref types.Table, tree ref types.Source, scope slice Local, word str, arg u32, value u32 -> u32 = {
   let x = outer t value
   let memory = x.kind == types.Cap && x.a == types.capability "Memory"
@@ -3620,12 +3649,45 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.mark, types.intern t types.Tuple (types.list_of t items) 0
 }
 
+fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, value u32, access ref Access -> Place = {
+  if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
+  local.unused = 0
+  access.place = true
+  access.origin = local.origin
+  access.expires = if at_slot < inputs then !borrows t value else !reference t local.ty || local.expires
+  access.storage = u16 (at_slot + 1)
+  if local.binding != Var || access.origin == Component then access.storage = access.storage | PARTIAL
+  if local.binding != BlockParam then access.root = local.target
+  access.writable = local.binding == Var || reference t value
+  if t.recording_body then {
+    let target = placement.tracked t value (local.binding == BlockParam)
+    if target != 0 then { let _ = layout_use t target t.uses.len }
+  }
+  if local.binding == Var then Rooted else Immutable
+}
+
+-- Match app_argument. The catalog stores the same direction
+-- in the SYS_RIGHT_SEND and SYS_RIGHT_RECV bit positions.
+fn peer_direction t ref types.Table, signature u32 -> int = {
+  let param = t.items[int signature].a
+  if param == 0 || t.items[int param].b != 0 then return 0
+  let arg = outer t t.items[int param].a
+  match arg.kind {
+    types.Send => 1
+    types.Receive => 2
+    types.Cap => if arg.a == types.capability "Mailbox" then 3 else 0
+    _ => 0
+  }
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
 -- directly to the result. A nested block has its own place.
 -- Tagged parameters keep the caller's loan. A local
 -- tagged value has storage of its own.
+-- Even a returning arm consumes the handle. No
+-- repeated body can take ownership of its outer peer.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -3638,6 +3700,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   let inputs = parameters t tree fnc decl locals ordinals
   var count = inputs
   if t.error.len != 0 then return
+  let peer = int fnc.member == s.root && inputs == 1 && peer_direction t fnc.signature != 0
+  var dropped = false
   t.statement = 1
   var all_literal = false
   var ranges = buffer FieldUse
@@ -3696,21 +3760,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               types.fail t "expected a local"
               return
             }
-            value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
-            if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
-            locals[at_slot].unused = 0
-            access.place = true
-            access.origin = locals[at_slot].origin
-            access.expires = if at_slot < inputs then !borrows t value else !reference t locals[at_slot].ty || locals[at_slot].expires
-            access.storage = u16 (at_slot + 1)
-            if locals[at_slot].binding != Var || access.origin == Component then access.storage = access.storage | PARTIAL
-            if locals[at_slot].binding != BlockParam then access.root = locals[at_slot].target
-            access.writable = locals[at_slot].binding == Var || reference t value
-            place = if locals[at_slot].binding == Var then Rooted else Immutable
-            if t.recording_body then {
-              let target = placement.tracked t value (locals[at_slot].binding == BlockParam)
-              if target != 0 then { let _ = layout_use t target t.uses.len }
+            if dropped && at_slot == 0 then {
+              types.reject t 27 "entry handle already dropped"
+              return
             }
+            value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
+            place = local_access t locals[at_slot] at_slot inputs value access
           }
         }
         parse.Assign => {
@@ -3728,17 +3783,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.Break | parse.Continue => {
-          var i = depth
-          while i != 0 {
-            let kind = tree.nodes[int stack[i - 1].node].kind
-            if stack[i - 1].callbacks then {
-              i = 0
-              break
-            }
-            if kind == parse.Loop || kind == parse.While || kind == parse.For then break
-            i = i - 1
-          }
-          if i == 0 then {
+          let i = loop_depth tree stack[0..depth]
+          if i <= 0 then {
             types.reject t 20 (if n.kind == parse.Break then "break outside a loop" else "continue outside a loop")
             return
           }
@@ -3941,6 +3987,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Select => {
+          frame.dropped_before = dropped
           frame.heads = used
           if n.a == 0 then {
             types.reject t 34 "select has no cases"
@@ -4113,6 +4160,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             value = types.intern t types.Unit 0 0
             continue
           }
+          frame.dropped_before = dropped
           let reverse = !statement && resolve.literal tree.nodes tree.input n.b && !resolve.literal tree.nodes tree.input n.c
           id = if reverse then n.c else n.b
           frame.arg = if reverse then n.b else n.c
@@ -4134,6 +4182,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
+          if frame.arg != 0 then {
+            frame.dropped_arm = dropped
+            dropped = frame.dropped_before
+          } else dropped = dropped || frame.dropped_arm
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -4162,6 +4214,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
           if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values used channel_type.a
         }
+        if frame.subject != 0 && frame.subject == arm.c then {
+          frame.dropped_arm = frame.dropped_arm || dropped
+          dropped = frame.dropped_before
+        } else frame.dropped_before = dropped
         let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal
         count = end
         narrowed = frame.narrowed
@@ -4174,6 +4230,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
         } else {
           let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
+          dropped = dropped || frame.dropped_arm
           select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
           if !frame.blank then suspend q graph t s
@@ -4186,6 +4243,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          frame.dropped_before = dropped
           frame.subject = match_subject t tree frame n.a value access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
@@ -4198,6 +4256,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
+          frame.dropped_arm = frame.dropped_arm || dropped
+          dropped = frame.dropped_before
           if !statement then join_arm t tree frame value all_literal access
           frame.arg = tree.nodes[int frame.arg].next
         }
@@ -4212,6 +4272,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read
           depth = save stack depth frame
         } else {
+          dropped = dropped || frame.dropped_arm
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
           let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
@@ -4448,6 +4509,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !lex.same word "print" then {
             lend t 0 value access
             value = handle_value t tree locals[0..count] word n.b value
+            if peer && drops_peer t tree stack[0..depth] word n.b then dropped = true
             access = Access { }
             continue
           }

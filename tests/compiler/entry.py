@@ -310,6 +310,16 @@ def main():
             large = raw
         else:
             refusals.append((raw, why))
+    for main, site in [
+        (b"  drop p\n  drop p", 2),
+        (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
+        (b"  for _ in 0..2 { drop p }", 1),
+    ]:
+        body = b"{\n" + main + b"\n}" if b"\n" in main else b"{ " + main.strip() + b" }"
+        text = b"\x01fn main p wchan int = " + body + b"\n"
+        group = b"\x04" + struct.pack("<I", 1) + b"main\0" + snapshot.digest(text) + bytes(4)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(lex.unit(group, text))
+        refusals.append((raw, f"E027 main:{site} "))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
