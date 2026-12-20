@@ -21,7 +21,11 @@ const ADDRESS byte = 64
 -- need separate stacks. Only an optional preserves that distinction.
 const COMPLETE byte = 2
 
-const SPLIT byte = 3
+const SPLIT byte = 4
+
+-- A variable-size collection owns its elements. Their links
+-- pin a copied part but do not pin the collection as a whole.
+const NESTED_LINKS byte = 8
 
 -- Only numbers and their fixed arrays and nonempty records
 -- can be read from a raw mapping. One non-plain field excludes
@@ -106,6 +110,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
       if item.shape > v.value.shape then v.value.shape = item.shape
       if item.alignment > v.alignment then v.alignment = item.alignment
       v.value.flags = v.value.flags | item.flags
+      if item.state & NESTED_LINKS != 0 then v.value.state = NESTED_LINKS
       v.size = aligned v.size item.alignment + int item.size
     }
     let bytes = extent t (aligned v.size v.alignment)
@@ -146,7 +151,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
-      if item.state == SPLIT && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
+      if item.state & SPLIT != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -171,6 +176,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
         out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
+        if item.flags & LINK != 0 || item.state & NESTED_LINKS != 0 then out.state = NESTED_LINKS
         out.shape = if k == types.Buffer then GROW else SIZED
       }
     }
@@ -187,7 +193,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     out.size = 0
     out.alignment = 0
   }
-  if out.state != SPLIT || k != types.Tuple && k != types.Optional then out.state = COMPLETE
+  if k != types.Tuple && k != types.Optional then out.state = out.state & NESTED_LINKS
+  out.state = out.state | COMPLETE
   out
 }
 
@@ -219,8 +226,9 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
             break
           }
           let item = values[int entry]
-          if item.shape != FIXED || item.state == SPLIT then part.value.state = SPLIT
-          part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS)
+          if item.shape != FIXED then part.value.state = part.value.state | SPLIT
+          part.value.state = part.value.state | item.state & (SPLIT | NESTED_LINKS)
+          part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
       }
@@ -653,6 +661,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.BoundCopy | instance.PartCopy => {
+        layout t tree fields values id
+        if t.error.len != 0 then return
+        let item = values[int id]
+        var header = t.items[int id]
+        while header.kind == types.Optional { header = t.items[int header.a] }
+        let indirect = header.kind == types.Tuple && item.flags & ADDRESS != 0
+        if item.flags & LINK != 0 || site.kind == instance.PartCopy && (indirect || item.state & NESTED_LINKS != 0) then types.reject t 23 "copy holds links"
+      }
       instance.Mapped => {
         layout t tree fields values id
         if t.error.len != 0 then return

@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7
 
 type Use = rec
   statement u32,
@@ -559,6 +559,11 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
   }
 }
 
+-- Copying a whole value keeps its internal offsets. A binding
+-- can be a copy of a place, and a part may point outside itself.
+-- Placement decides whether its concrete type contains links.
+type Origin = enum#byte Whole#0 | BoundValue#1 | Component#2
+
 type Access = rec
   writable bool,
   deprecated bool,
@@ -566,7 +571,23 @@ type Access = rec
   place bool,
   readonly bool,
   persistent bool,
-  range bool
+  range bool,
+  origin Origin,
+  part bool,
+  unwrapped_place bool,
+  pins u32
+
+-- Projecting a field or element does not copy it. Borrowing
+-- the part keeps the owner's pin. Taking its value can add one.
+fn copied access Access -> Origin = if access.part then Component else access.origin
+
+-- A try on a place keeps the source for a later binding,
+-- without making the unwrapped value assignable.
+fn bound_origin access Access -> Origin = {
+  if access.part then return Component
+  if access.origin == Whole && (access.place || access.unwrapped_place) then return BoundValue
+  access.origin
+}
 
 fn reference t ref types.Table, ty u32 -> bool = {
   var x = outer t ty
@@ -677,6 +698,7 @@ type Frame = rec
   device bool,
   explicit bool,
   atomic bool,
+  serialize bool,
   send bool,
   raw_send bool,
   bytes_last bool,
@@ -686,6 +708,7 @@ type Frame = rec
   order ArmOrder,
   blank bool,
   deadline bool,
+  pattern_origin Origin,
   subject u32,
   heads int,
   arg u32,
@@ -1002,6 +1025,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
       let n = tree.nodes[int id]
       if lex.same (types.spelling tree n) name then {
         access.place = true
+        access.origin = owner t tree base access.origin
         if n.flags & 2 != 0 then access.deprecated = true
         if n.b != 0 then access.made = true
         var other = body.a
@@ -1010,7 +1034,9 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then access.made = true
           other = f.next
         }
-        return read_type t (field_type t tree n x.b), position
+        let field = read_type t (field_type t tree n x.b)
+        access.part = copied_part t tree field
+        return field, position
       }
       id = n.next
       position = position + 1
@@ -1455,6 +1481,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
+    frame.serialize = lex.same word "encode" || lex.same word "store"
     frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
     frame.bytes_last = lex.same word "load" || lex.same word "store"
@@ -1723,6 +1750,7 @@ type Local = rec
   token u32,
   block u16,
   binding Binding,
+  origin Origin,
   unused u32
 
 -- The opening brace is the binding site for an implicit parameter.
@@ -1763,7 +1791,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { ty, token, 0, (if mutable then Var else Let), (if implicit then u32 0 else t.statement) }
+  Local { ty, token, 0, (if mutable then Var else Let), Whole, (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -1774,7 +1802,7 @@ fn check_used t ref types.Table, local Local, message str = {
   }
 }
 
-fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32 -> int = {
+fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32, access Access -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
     types.reject t 8 "binding has no value"
@@ -1796,6 +1824,11 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     let item = if list == 0 then value else t.items[int list].a
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
+    if list == 0 then locals[count].origin = bound_origin access else {
+      let index = count - start
+      let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
+      if pinned_result || access.part && contains t tree item AnyLinks then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
+    }
     if t.error.len != 0 then return count
     count = count + 1
     name = tree.nodes[int name].next
@@ -1804,21 +1837,31 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6
 
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
--- at depth 64 counts. Stop before expanding any deeper fields.
--- A tuple carries sized parts by address in a fixed header.
+-- at depth 64 counts. Cached layouts may admit longer paths,
+-- so pin and address checks visit every reachable type once.
+-- A tuple has a fixed header even for sized parts. It still
+-- carries mappings, which keep a choice of its owner by address.
+-- A pinned tuple can carry its pin through a reference
+-- even when none of the results stores a link inline.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
+  let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
     types.Object => return part == Objects
+    types.Link => return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
+  var header = outer t root
+  while header.kind == types.Optional { header = outer t header.a }
+  let indirect = part == HeldLinks && header.kind == types.Tuple
+  let sized_part = part == VariableSize
   var work = buffer u32
   var seen = arr 1024 u64
   push work root
@@ -1839,16 +1882,23 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
         if part == Handles then return true
+        if part == Mapping then {
+          if x.kind == types.Opened then return true
+          if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true
+        }
       }
       types.Object => { if part == Objects then return true }
-      types.Array | types.Buffer | types.Packed => { if part == VariableSize then return true }
-      types.Slice => { if part == VariableSize && depth != 0 then return true }
+      types.Link => { if links then return true }
+      types.Ref | types.View => { if indirect then return true }
+      types.Array | types.Buffer | types.Packed => { if sized_part then return true }
+      types.Slice => { if sized_part && depth != 0 then return true }
       _ => { }
     }
-    if depth == 64 then continue
+    if depth == 64 && (part == Objects || part == Handles) then continue
+    if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
-      types.Tuple => if part != VariableSize then types.signature t work lex.MAX x.a
+      types.Tuple => if !sized_part then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
@@ -1865,6 +1915,66 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     }
   }
   false
+}
+
+-- Projecting an address preserves any existing pin. A tuple
+-- of references can carry a pin too, but copying it creates
+-- one only when the tuple itself owns links.
+fn copied_part t ref types.Table, tree ref types.Source, ty u32 -> bool = {
+  var x = outer t ty
+  while x.kind == types.Optional { x = outer t x.a }
+  if x.kind == types.Tuple then return contains t tree ty AnyLinks
+  x.kind != types.Ref && x.kind != types.View && x.kind != types.Slice
+}
+
+-- A reference may itself reach a stored optional reference.
+-- Follow each such wrapper to the value that carries the pin.
+fn referent t ref types.Table, ty u32 -> u32 = {
+  var id = ty
+  loop {
+    let x = outer t id
+    if x.kind != types.Optional && x.kind != types.Ref && x.kind != types.View then return id
+    id = x.a
+  }
+}
+
+fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> bool = {
+  if origin == Whole then return false
+  if origin == BoundValue then return contains t tree ty DirectLinks
+  contains t tree (referent t ty) HeldLinks
+}
+
+-- A reference field points into storage. Reading the field
+-- does not copy the value reached by that reference.
+fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Origin = {
+  if t.recording_body && pinned t tree base origin then Component else Whole
+}
+
+-- Some preserves the payload's storage. A block or choice copies
+-- a fixed-size part to a temporary, except for results kept by address.
+fn temporary_value access Access -> Access = {
+  Access { origin = access.origin, part = access.part, pins = access.pins }
+}
+
+fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
+  var result = temporary_value access
+  if !access.part || !t.recording_body then return result
+  if reference t value then result.part = false else if (outer t value).kind != types.Tuple && !contains t tree value VariableSize && !contains t tree value Mapping then {
+    result.origin = Component
+    result.part = false
+  }
+  result
+}
+
+-- A stored tuple has a single owner. Unwrapping it across a
+-- branch can lose its place but must keep the owner's pin on
+-- every link-bearing part. Fresh tuples keep individual pins.
+fn stored_pins t ref types.Table, tree ref types.Source, ty u32, origin Origin -> u32 = {
+  if origin == Whole then return 0
+  var target = outer t ty
+  while target.kind == types.Optional { target = outer t target.a }
+  if target.kind != types.Tuple then return 0
+  if pinned t tree ty origin then 0xffffffff else 0
 }
 
 fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "openobj" || lex.same word "newobj" || lex.same word "moveobj" || lex.same word "objref"
@@ -2171,7 +2281,10 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- nominal type of a producing arm with the same representation.
 -- The first arm needs storage even if a later arm determines
 -- its type. Select moves later operands before all the bodies.
-fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool = {
+fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
+  if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
+  frame.access.part = frame.access.part || access.part
+  frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
   if prior == 0 then frame.first_arm = u32 t.uses.len - frame.use_start
   if prior == 0 || t.items[int prior].kind == types.Never then {
@@ -2303,6 +2416,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
+      locals[end].origin = if copied_part t tree ty then Component else frame.pattern_origin
       end = end + 1
       field = f.next
       name = binding.next
@@ -2354,6 +2468,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       if arm.a != 0 then {
         let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
+        locals[count].origin = frame.pattern_origin
         end = count + 1
       }
     } else if subject.kind == types.Named && !frame.blank then {
@@ -2421,6 +2536,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     let item = t.items[int param]
     let p = tree.nodes[int formal]
     locals[count] = declare t tree locals[0..count] 0 p.token item.a false
+    locals[count].origin = BoundValue
     if (outer t item.a).kind == types.Function then {
       if blocks == fnc.blocks.len then {
         types.fail t "more than 4 block parameters"
@@ -2488,7 +2604,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
       for i in frame.mark..count { check_used t locals[i] "unused binding" }
-      if !statement then join_arm t frame value literal
+      if !statement then join_arm t frame value literal access
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
       arm = tree.nodes[int frame.arg]
@@ -2568,6 +2684,8 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.access = access
   frame.access.place = !range
+  frame.access.origin = owner t tree value access.origin
+  frame.access.part = false
   frame.access.range = range
   if range then frame.access.persistent = false
   let via = base.kind == types.View || (outer t value).kind == types.Ref
@@ -2584,11 +2702,12 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return n.b
   } else {
     frame.param = read_type t base.a
+    frame.access.part = copied_part t tree frame.param
     return n.b
   }
 }
 
-fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Access = {
+fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, access Access -> u32, Access = {
   let operand = outer t value
   let temporary = Access { }
   if op == lex.Ref then {
@@ -2602,12 +2721,13 @@ fn prefix t ref types.Table, op lex.Kind, value u32, access Access -> u32, Acces
     if !access.writable then types.reject t 14 "element is read-only"
     if access.deprecated then types.reject t 37 "deprecated field"
     if access.made then types.fail t "field only set at construction"
-    return types.intern t types.Ref value 0, temporary
+    let holds = t.recording_body && pinned t tree value access.origin
+    return types.intern t types.Ref value 0, Access { origin = (if holds then Component else Whole) }
   }
   if op == lex.Try then {
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
-    if operand.kind == types.Optional then return operand.a, temporary
+    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
@@ -2644,6 +2764,8 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
 }
 
+-- The value is copied before store evaluates its destination.
+-- Keep the check next to that argument when uses are reordered.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2673,6 +2795,11 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if message != value && (outer t message).kind == types.Optional then {
         let _ = reserve_value t message t.uses.len
       }
+    }
+    if frame.serialize && item.b == 0 && copied access != Whole && t.recording_body then {
+      let kind = if copied access == Component then PartCopy else BoundCopy
+      let target = if kind == PartCopy then referent t value else value
+      push t.uses Use { t.statement, u16 target, kind, false }
     }
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
@@ -2920,7 +3047,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     let word = types.spelling tree tree.nodes[int n.a]
     if lex.same word "send" || lex.same word "recv" then {
       let _ = join_use t frame.call.bindings[0] t.uses.len
-    } else if lex.same word "encode" || lex.same word "store" then {
+    } else if frame.serialize then {
       let kind = if lex.same word "store" then Stored else Encoded
       push t.uses Use { t.statement, u16 frame.call.bindings[0], kind, false }
     }
@@ -2960,6 +3087,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     scope[end].binding = BlockParam
     scope[end].block = u16 t.items[int declared].a
     declared = t.items[int declared].b
+    scope[end].origin = BoundValue
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b
@@ -3090,6 +3218,47 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
   }
 }
 
+-- Keep one pin per result until the matching let. A nested
+-- tuple can pin its containing result, never a sibling at the
+-- same position. The whole tuple carries any of its pins.
+fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
+  lend t t.items[int frame.param].a value (copy access)
+  let index = used - frame.mark
+  var item = value
+  if n.kind == parse.Multi then {
+    if t.recording_body && pinned t tree value (copied (copy access)) then {
+      frame.access.origin = Component
+      frame.access.pins = frame.access.pins | u32 1 << u32 index
+    }
+  } else {
+    if index == 32 then {
+      types.reject t 4 "await of more than 32 tasks"
+      return used, 0
+    }
+    let single = tree.nodes[int n.a].next == 0
+    item = awaited t tree frame.arg single value
+    if single then {
+      frame.arg = 0
+      access = Access { }
+      return used, item
+    }
+  }
+  let end = save values used item
+  frame.arg = tree.nodes[int frame.arg].next
+  if frame.arg != 0 then {
+    if n.kind == parse.Multi && index == 31 then types.fail t "more than 32 values"
+    frame.param = t.items[int frame.param].b
+    access = Access { }
+    return end, 0
+  }
+  let items = values[frame.mark..end]
+  for ty in items {
+    if t.items[int ty].kind == types.Unit || t.items[int ty].kind == types.Never then types.reject t 8 "tuple element has no value"
+  }
+  access = frame.access
+  frame.mark, types.intern t types.Tuple (types.list_of t items) 0
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
@@ -3165,6 +3334,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
             locals[at_slot].unused = 0
             access.place = true
+            access.origin = locals[at_slot].origin
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
             if t.recording_body then {
@@ -3435,7 +3605,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       types.reject t 19 "cannot copy an owned object"
       return
     }
-    if value != 0 then join_result t tree.nodes[int completed].kind value
+    if value != 0 then {
+      join_result t tree.nodes[int completed].kind value
+      if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
+    }
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
       check_result t tree decl completed body_result value access
@@ -3492,7 +3665,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Try then place_output t tree stack[0..depth] frame value global_init body_result
-        let result, place_access = prefix t op value access
+        let result, place_access = prefix t tree op value access
         if op == lex.Copy then { let _ = reserve_value t result (int frame.use_start) }
         value = result
         access = place_access
@@ -3543,6 +3716,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             let _ = reserve_value t value t.uses.len
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
+            locals[count].origin = bound_origin access
             count = count + 1
           } else {
             narrowed = narrow t tree n value place access count facts narrowed
@@ -3568,7 +3742,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
         } else {
           if !frame.read || !access.range then lend t frame.expected value access
-          access = Access { }
+          access = temporary_value access
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
@@ -3577,7 +3751,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
-            join_arm t frame value all_literal
+            join_arm t frame value all_literal access
             context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
@@ -3586,9 +3760,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             value = types.intern t types.Unit 0 0
             all_literal = false
           } else {
-            join_arm t frame value all_literal
+            join_arm t frame value all_literal access
             let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
+            access = yielded t tree value frame.access
             all_literal = frame.literal
           }
         }
@@ -3616,6 +3791,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           used = frame.heads
           if !frame.blank then suspend q graph t s
           value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
+          access = yielded t tree value frame.access
           all_literal = frame.literal
         }
       }
@@ -3624,6 +3800,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.mark == 0 then {
           lend t 0 value access
           frame.subject = match_subject t tree n.a value frame.use_start
+          frame.pattern_origin = if (outer t frame.subject).kind == types.Named then owner t tree value access.origin else bound_origin access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
@@ -3635,7 +3812,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
-          if !statement then join_arm t frame value all_literal
+          if !statement then join_arm t frame value all_literal access
           frame.arg = tree.nodes[int frame.arg].next
         }
         access = Access { }
@@ -3652,6 +3829,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
           let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
+          access = yielded t tree value frame.access
           all_literal = !statement && frame.literal
         }
       }
@@ -3714,6 +3892,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.param = value
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
+          if (outer t value).kind != types.Receive then {
+            locals[count].origin = if copied_part t tree ty then Component else owner t tree value access.origin
+          }
           count = count + 1
           depth = save stack depth frame
           id = n.b
@@ -3756,7 +3937,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
-          if depth == 0 || !stack[depth - 1].callbacks then access = Access { }
+          if depth == 0 || !stack[depth - 1].callbacks then access = yielded t tree value access
         } else {
           lend t 0 value access
           discard t tree value
@@ -3770,42 +3951,20 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Multi | parse.Await => {
-        lend t t.items[int frame.param].a value access
-        access = Access { }
-        if n.kind == parse.Await then {
-          if used - frame.mark == 32 then {
-            types.reject t 4 "await of more than 32 tasks"
-            return
-          }
-          let single = tree.nodes[int n.a].next == 0
-          value = awaited t tree frame.arg single value
-          if single then continue
-        }
-        used = save values used value
-        frame.arg = tree.nodes[int frame.arg].next
+        let next, output = tuple_item t tree frame n values used value access
+        used = next
+        value = output
         if frame.arg != 0 then {
-          if n.kind == parse.Multi && used - frame.mark == 32 then {
-            types.fail t "more than 32 values"
-            return
-          }
-          frame.param = t.items[int frame.param].b
           context = t.items[int frame.param].a
           depth = save stack depth frame
           id = frame.arg
-        } else {
-          let items = values[frame.mark..used]
-          for item in items {
-            if t.items[int item].kind == types.Unit || t.items[int item].kind == types.Never then types.reject t 8 "tuple element has no value"
-          }
-          value = types.intern t types.Tuple (types.list_of t items) 0
-          used = frame.mark
         }
       }
       parse.Let => {
         lend t 0 value access
-        access = Access { }
         let _ = reserve_value t value (int frame.use_start)
-        count = bind_results t tree locals[0..locals.len] count narrowed n value
+        count = bind_results t tree locals[0..locals.len] count narrowed n value access
+        access = Access { }
         value = types.intern t types.Unit 0 0
       }
       parse.Construct => {
@@ -3838,7 +3997,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Call => {
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
           lend t frame.param value access
-          access = Access { }
+          access = temporary_value access
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
           place_output t tree stack[0..depth] frame value global_init body_result
@@ -3859,6 +4018,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t 0 value access
               frame.param = buffer_element t value access
               if lex.same word "push" then {
+                frame.access.origin = owner t tree value access.origin
                 frame.use_split = u32 t.uses.len
                 id = tree.nodes[int n.b].next
                 context = frame.param
@@ -3871,7 +4031,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               value = push_result t tree frame value
             }
-            access = Access { }
+            access = frame.access
             continue
           }
           if lex.same word "binary" then {

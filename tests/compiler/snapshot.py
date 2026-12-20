@@ -1792,6 +1792,50 @@ def bad_bindings(peer):
                   b"fn main m cap Memory = {\n  let _ = map " + nested + b"@Leaf m\n}")
     compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
     compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")
+    for ty in (b"opt link int", b"arr 2 opt link int", b"buffer 2 opt link int"):
+        compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
+        compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
+    compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    layers = b"arr 1 " * 32
+    compare_order(b"type Inner = rec y " + layers + b"opt link int",
+                  b"type Box = rec mid @Inner, x " + layers + b"@Inner",
+                  b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
+    node = b"type Node = rec next opt link int"
+    box = b"type Box T = rec item T"
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let c = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let b = c\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main xs arr @Node = {\n  let b = @Box { item = Some ({ xs, 1 }) }\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let b = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let x, _ = { try b.item }\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main = {\n  let b = @Box { item = Some ({ @Node { next = None }, 1 }) }\n  let x, _ = try (if true then b.item else b.item)\n  let _ = encode x\n}')
+    compare_order(box, b'fn main = {\n  var n = 1\n  let b = @Box { item = Some ({ ref n, 1 }) }\n  let _ = encode (Some b.item)\n}')
+    compare_order(node, b"type Box T = rec item ref @Node, spare @Node, x T", b"type Wrap T = rec box T",
+                  b'fn main m cap Memory = {\n  var n = @Node { next = None }\n  let w = @Wrap { @Box { ref n, @Node { next = None }, Some ({ m, 1 }) } }\n  let _ = encode (if true then w.box else w.box).item\n}')
+    for choice in (b"if true then try held else try held", b"select { default => try held }"):
+        compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
+                      b"  let held = Some ({ ref n, @Node { next = None } })\n"
+                      b"  let _, x = " + choice + b"\n  let _ = encode x\n}")
+    compare_order(node, b"fn main seed buffer 2 @Node = {\n  var b = seed\n"
+                  b"  let r = push b @Node { next = None }\n  let _ = encode r\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some (Some (ref n)))\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some ({ ref n, 1 }))\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
+                  b"  let _ = encode (Some ({ ref n, @Node { next = None } }))\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let r = ref n\n  let _ = encode r\n}")
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
+    compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
+    compare_order(node, b"fn main y @Node = { let _ = encode (if true then { y, 1 } else { y, 1 }) }")
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ 1, y })) }")
+    compare_order(node, b"fn main xs arr @Node = { for x in xs { let _ = encode x } }")
+    compare_order(node, b"fn main y opt @Node = { if let x = y then { let _ = encode x } }")
+    compare_order(node, b'fn main y opt @Node = {\n  match y {\n    Some x => { let _ = encode x }\n    None => { }\n  }\n}')
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some y) }")
+    compare_order(node, b'fn main = {\n  let y = Some @Node { next = None }\n  let x = try y\n  let _ = encode x\n}')
+    compare_order(node, b'fn main y @Node = {\n  let x, _ = { y, 1 }\n  let _ = encode x\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  let x, _ = if true then { xs[0], 1 } else { @Node { next = None }, 1 }\n  let _ = encode x\n}')
+    compare_order(b"type Bag = rec xs arr opt link int", b"fn main x @Bag = { let _ = encode x.xs }")
+    compare_order(b"type Node = rec next opt link int", b"fn main xs arr @Node = { let _ = encode xs[0] }")
+    compare_order(b"fn main x opt link int = { let _ = encode (if true then x else x) }")
+    compare_order(b'fn main x opt link int = {\n  let _ = encode (match 0 {\n    0 => x\n    _ => x\n  })\n}')
+    compare_order(b"fn main x opt link int = { let _ = encode (select { default => x }) }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
                b"arr 17 cap Memory", b"arr 2 str"):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
@@ -4208,6 +4252,49 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("nested_sibling", """type Node = rec next opt link int
+fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
+                ("fresh_reference_field", """type Node = rec next opt link int
+type Box = rec item opt opt ref Node
+type Wrap = rec box Box
+fn main = {
+  var n = Node { next = None }
+  let w = Wrap { Box { Some (Some (ref n)) } }
+  let b = w.box
+  let held = Some ({ b.item, Node { next = None } })
+  let _, x = select { default => try held }
+  let _ = encode x
+}"""),
+                ("cached_choice_field", "type Node = rec next opt link int\n"
+                 "type Tail = rec inner " + "opt " * 32 + "buffer int\n"
+                 "type Box = rec item ref Node, node Node, x " + "opt " * 31 + "Tail\n"
+                 "type Wrap = rec box Box\n"
+                 "fn main = { let _ = Tail { }; var n = Node { next = None }; let w = Wrap { box = Box { item = ref n } }; "
+                 "let held = Some ({ (if true then w.box else w.box).item, Node { next = None } }); "
+                 "let _, x = select { default => try held }; let _ = encode x }"),
+                ("fresh_choice_field", """type Node = rec next opt link int
+type Box = rec item ref Node, other buffer Node
+type Wrap = rec box Box
+fn main = {
+  var n = Node { next = None }
+  let w = Wrap { Box { ref n, buffer Node } }
+  let held = Some ({ (if true then w.box else w.box).item, Node { next = None } })
+  let _, x = select { default => try held }
+  let _ = encode x
+}"""),
+                ("fresh_reference", """type Node = rec next opt link int
+fn main = {
+  var n = Node { next = None }
+  let held = Some ({ ref n, Node { next = None } })
+  let _, x = if true then try held else try held
+  let _ = encode x
+}"""),
+                ("whole_pair", """type Node = rec next opt link int
+fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
+                ("whole_try", """type Node = rec next opt link int
+fn main = { let y = Some (Node { next = None }); let _ = encode (try y) }"""),
+                ("whole_link_choice", "fn main x arr opt link int = { let _ = encode (if true then x else x) }"),
+                ("whole_link_array", "fn main x arr opt link int = { let _ = encode x }"),
                 ("map_bytes", "type Leaf = rec a " + "arr 1 " * 32 + "byte\n"
                  "fn main m cap Memory = { let _ = map m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
                 ("map_cached", "type Leaf = rec a " + "arr 1 " * 32 + "int\n"
