@@ -913,8 +913,7 @@ static bool layout(struct writer* w) {
                         return false;
             }
         } else if (ty->kind == TY_OPT) {
-            if (type_is_reference(ck, ty->a) || !part(w, TY_BOOL, &j, &offset)
-                || !part(w, ty->a, &j, &offset))
+            if (nullable(ck, t) || !part(w, TY_BOOL, &j, &offset) || !part(w, ty->a, &j, &offset))
                 return false;
             if (info->shape >= SH_SIZED)
                 put32(w->bytes + 8 + 16 * header + 8, (uint32_t)offset);

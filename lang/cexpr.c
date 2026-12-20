@@ -53,6 +53,12 @@ static int is_ref_type(const struct emitter* em, uint32_t t) {
     return type_is_reference(em->ck, t);
 }
 
+/* Only the innermost option can use a null pointer for None.
+ * A surrounding option needs its own tag, even for Some None. */
+static int ref_payload(const struct emitter* em, uint32_t t) {
+    return ty(em, t)->kind == TY_REF || ty(em, t)->kind == TY_VIEW;
+}
+
 /* Whether v, an opt of the reference type inner, is Some (or None): the
  * pointer, or the offset of a link, against zero; a view is a pair, and
  * its data pointer is what None leaves null (lang/emit.c, ctype). */
@@ -413,7 +419,7 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
         const struct ebind* eb = &em->binds[b];
         if (eb->kind == EB_NARROW) {
             const struct ebind* base = &em->binds[eb->node];
-            if (is_ref_type(em, eb->type)) {
+            if (ref_payload(em, eb->type)) {
                 snprintf(out, CX_MAX, "%s", base->cname);
             } else if (varsize(em, eb->type)) {
                 snprintf(out, CX_MAX, "(&%s->v)", base->cname);
@@ -811,11 +817,13 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 eline(em, "%s.v = %s.v;", out, tmp);
                 return;
             }
-            if (ty(em, from)->kind == TY_OPT || ty(em, t->a)->kind == TY_LINK) {
+            /* Some of an option adds an outer tag. Only pass an
+             * existing option through when it is not the payload. */
+            if ((ty(em, from)->kind == TY_OPT && from != t->a) || ty(em, t->a)->kind == TY_LINK) {
                 strcpy(out, tmp);
                 return;
             }
-            if (is_ref_type(em, t->a)) {
+            if (ref_payload(em, t->a)) {
                 /* a reference is its own opt, 0 for None: Some is the
                  * reference, so a sized value becomes its view and a place
                  * its ref as where the reference itself is wanted */
@@ -1276,7 +1284,7 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
         strcpy(out, "0");
         return;
     }
-    if (is_ref_type(em, ty(em, vt)->a)) {
+    if (ref_payload(em, ty(em, vt)->a)) {
         char none[CX_MAX];
         ref_test(em, ty(em, vt)->a, s, 0, none);
         eline(em, "if (%s) {", none);
@@ -1920,7 +1928,7 @@ static uint32_t emit_cond(struct emitter* em, uint32_t n, char* test) {
         snprintf(test, CX_MAX, "%s", c);
         return 0;
     }
-    if (is_ref_type(em, ty(em, t)->a)) {
+    if (ref_payload(em, ty(em, t)->a)) {
         ref_test(em, ty(em, t)->a, c, 1, test);
     } else if (varsize(em, t)) {
         snprintf(test, CX_MAX, "%s->tag", c);
@@ -1947,7 +1955,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         uint32_t inner = ty(em, vt)->kind == TY_OPT ? ty(em, vt)->a : TY_ERR;
         char     v[CX_MAX];
         xemit(em, e->a, v);
-        if (is_ref_type(em, inner)) {
+        if (ref_payload(em, inner)) {
             ref_test(em, inner, v, 1, test);
             snprintf(part, sizeof part, "%s", v);
         } else if (varsize(em, vt)) {
@@ -2004,7 +2012,7 @@ static void bind_arm(
             snprintf(
                 part,
                 sizeof part,
-                is_ref_type(em, opt_elem) ? "%s"
+                ref_payload(em, opt_elem) ? "%s"
                 : varsize(em, opt_elem)
                     ? "(&%s.v)"
                     : "%s.v",
@@ -2056,7 +2064,7 @@ static void head_test(
         snprintf(out, CX_MAX, "%s == %s", s, v);
     } else if (opt_elem != 0) {
         int some = tok_is(em->ck, at(em, h)->tok, "Some");
-        if (is_ref_type(em, opt_elem)) {
+        if (ref_payload(em, opt_elem)) {
             ref_test(em, opt_elem, s, some, out);
         } else {
             snprintf(out, CX_MAX, "%s%s.tag", some ? "" : "!", s);
