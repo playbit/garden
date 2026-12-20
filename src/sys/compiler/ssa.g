@@ -721,15 +721,8 @@ fn byte_access f ref Func, s ref Builder, base int, idx int, length_limit int, w
   } else put s (emit f s { op = LOAD, ty = BYTE, a = base, b = idx, c = s.path.slots[0] })
 }
 
--- The initializer may stop before storing its result. Its earlier
--- checks still belong to this declaration, even on a closed path.
-fn initializer_origin f ref Func, first int, name int, length int -> int = {
-  for block in first..f.nb + 1 {
-    if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
-  }
-  f.nb + 1
-}
-
+-- Even if the initializer stops before storing, its earlier
+-- checks still belong to this declaration.
 -- Control-flow snapshots can be much larger than the function
 -- itself. Keep them on a data stack, separate from the machine stack.
 -- Only allocate snapshots for actual nesting. The checked stream
@@ -896,7 +889,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.INIT_GLOBAL then {
       if s.path.current != 0 && !aggregate.global_value f s p op then return "global capacity"
       let g = p.globals[op.id]
-      first_initializer = initializer_origin f first_initializer g.name g.length
+      for block in first_initializer..f.nb + 1 {
+        if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
+      }
+      first_initializer = f.nb + 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
       if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {

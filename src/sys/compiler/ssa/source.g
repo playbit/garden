@@ -447,7 +447,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           aggregate.store_value f s base (take s)
         }
         let length = (fault_name tree n).len
-        first_initializer = initializer_origin f first_initializer name length
+        for block in first_initializer..f.nb + 1 {
+          if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
+        }
+        first_initializer = f.nb + 1
         name = name + length + 1
       }
       parse.String => {
