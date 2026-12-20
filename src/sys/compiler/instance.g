@@ -1470,7 +1470,13 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     } else if parse.primitive word || parse.constructor word then {
       types.reject t 7 "unresolved function"
       return
-    } else frame.call.signature = system_signature t q.clock word
+    } else {
+      frame.call.signature = system_signature t q.clock word
+      if t.recording_body && lex.same word "map" then {
+        let element = types.intern t types.Byte 0 0
+        push t.uses Use { t.statement, u16 element, Mapped, false }
+      }
+    }
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
