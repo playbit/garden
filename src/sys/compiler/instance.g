@@ -1991,7 +1991,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8
 
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
@@ -2011,7 +2011,8 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
     types.Object => return part == Objects
-    types.Ref | types.View => return part == Roots
+    types.Ref | types.View => return part == Roots || part == StackResult
+    types.Slice => return part == StackResult
     types.Link => return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
@@ -2047,9 +2048,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       }
       types.Object => { if part == Objects then return true }
       types.Link => { if links then return true }
-      types.Ref | types.View => { if indirect || part == Roots then return true }
-      types.Array | types.Buffer | types.Packed => { if sized_part then return true }
-      types.Slice => { if sized_part && depth != 0 then return true }
+      types.Ref | types.View => {
+        if indirect || part == Roots || part == StackResult then return true
+      }
+      types.Array | types.Buffer | types.Packed => {
+        if sized_part || part == StackResult then return true
+      }
+      types.Slice => { if part == StackResult || sized_part && depth != 0 then return true }
       _ => { }
     }
     if depth == 64 && (part == Objects || part == Handles) then continue
@@ -3693,6 +3698,8 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
 -- to just one result. A copied scalar does not lend its place.
+-- StackResult follows tuple parts too. A fixed header can
+-- point to a result stored on the data stack.
 -- A fixed, unrooted value needs its destination before
 -- evaluation. A borrowed or sized value supplies storage.
 -- All actual layouts precede the operands and their conversions.
@@ -3703,8 +3710,8 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   var item = value
   if n.kind == parse.Multi then {
     if t.recording_body && target != 0 && target != value then {
-      let supplies = borrows t value || contains t tree value VariableSize || contains t tree value Roots
-      let _ = reserve_value t target (if supplies then t.uses.len else int frame.use_split)
+      let supplies = contains t tree value StackResult
+      let _ = layout_use t target (if supplies then t.uses.len else int frame.use_split)
     }
     frame.use_split = u32 t.uses.len
     if index == 0 then frame.access.root = ABSENT
