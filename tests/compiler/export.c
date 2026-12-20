@@ -4244,7 +4244,12 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             }
             return record_binding(w, e, LET, wire_type(w, ck->ntype[e->b]));
         case N_ASSIGN:
-            /* As in lang/cexpr.c, evaluate the value before the place. */
+            /* A fixed-size assignment evaluates the value before the
+             * place. If it never returns, neither the address nor the
+             * store is reached. A growable value may build in place. */
+            if (w->program && ck->ntype[e->b] == TY_NEVER
+                && !is_varsize(w->st, type_through(ck, ck->ntype[e->a])))
+                return expression(w, e->b);
             if (w->program
                 && (has_handle(w->st, ck->ntype[e->a])
                     || (a->kind == N_NAME && ck->types[ck->ntype[e->a]].kind == TY_REF

@@ -281,7 +281,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          if compiler.fold.declaration tree place < 0 then {
+          if compiler.fold.declaration tree place < 0 && (instance.outer t inferred[int n.b]).kind != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int place.token]
             if source == 0 || int source >= writes.len then return "unsupported local assignment"
             depth = instance.save stack depth (0 - int source)
