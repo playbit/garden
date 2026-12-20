@@ -443,9 +443,8 @@ fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
 fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32 = {
   let f = s.nodes[int id]
   let name = spelling s f
-  let start = t.items.len
   let ty = read t s f.a bindings
-  normalize t s start
+  if t.items[int ty].plain == 0 then normalize t s (int ty)
   if t.error.len != 0 then return
   var owner = u32 0
   var duplicate = false
@@ -463,6 +462,7 @@ fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, i
       return
     }
     let handle = read t s s.nodes[int owner].a bindings
+    if t.items[int handle].plain == 0 then normalize t s (int handle)
     let cap_type = t.items[int t.items[int handle].plain]
     if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
       reject t 8 "in needs a view rooted in an earlier Memory field"
