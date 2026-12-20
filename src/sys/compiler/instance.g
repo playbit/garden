@@ -664,6 +664,7 @@ type Frame = rec
   atomic bool,
   send bool,
   raw_send bool,
+  bytes_last bool,
   callbacks bool,
   local_call bool,
   caller u32,
@@ -1418,6 +1419,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   if head.kind == parse.Name && token == 0 then {
     frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
+    frame.bytes_last = lex.same word "load" || lex.same word "store"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
@@ -1446,6 +1448,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if callee.c == 0 then {
       frame.device = true
       frame.atomic = belongs name "std.atomic."
+      frame.bytes_last = frame.atomic
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
@@ -2591,7 +2594,12 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       frame.call.first_use = u32 (next + 1)
     }
     if frame.send && item.b == 0 then { let _ = reserve_value t value t.uses.len }
-    if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    if frame.raw_send then {
+      if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    } else if frame.bytes_last then {
+      frame.use_split = u32 t.uses.len
+      frame.bytes_last = false
+    }
   }
   frame.param = item.b
   frame.arg = tree.nodes[int frame.arg].next
@@ -2713,6 +2721,8 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
 
 -- Inside a literal, its own callback parameter has no bound
 -- vertex. Its declared pattern determines argument storage.
+-- A load or store evaluates the offset and values before
+-- the bytes. A raw send evaluates the channel, gift, then bytes.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2736,6 +2746,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     types.fail t "atomic operation takes an integer"
     return 0
   }
+  value_first t frame.use_start frame.use_split
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
     let declared = if frame.fields == 0 then sig else unnamed t frame.fields

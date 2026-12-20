@@ -1702,6 +1702,13 @@ def bad_bindings(peer):
     for payload in (b"str", b"arr 17 cap Memory", b"arr cap Memory", b"opt arr 2 cap Memory"):
         compare_order(b"fn main = { let _, _ = channel " + payload + b" 1 }")
         compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode ' + payload + b' "x"\n}')
+    compare_order(b'fn main = { let _ = decode link arr arr int "x" }')
+    compare_order(b'fn main = {\n  let _ = decode link arr arr int {\n    let _, _ = channel str 1\n    "x"\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = load int {\n    let _, _ = channel str 1\n    ""\n  } {\n    let _ = decode str ""\n    0\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    "x"\n  }[{\n    let _ = decode str ""\n    0\n  }]\n}')
+    compare_order(b'type Row = rec y int, xs arr byte',
+                  b'fn main data arr byte = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    data\n  }, y = {\n    let _ = decode str "x"\n    1\n  } }\n}')
+    compare_order(b'fn main = {\n  let tx, rx = channel int\n  select {\n    recv rx _ => { let _, _ = channel str 1 }\n    send tx {\n      let _ = decode str "x"\n      1\n    } _ => { }\n  }\n}')
     compare_order(b'fn helper = { let _ = decode str "x" }',
                   b"fn main = {\n  let _, _ = channel str 1\n  @helper ()\n}")
     compare_order(b"fn helper x T = { let _, _ = channel T 1 }", b'fn main = @helper "a"')
