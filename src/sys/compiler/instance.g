@@ -3840,10 +3840,16 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
+-- A whole local copy leaves no loan into its source.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
   let seq = outer t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
+  if seq.kind == types.Buffer && parent.b == id then {
+    if parent.kind == parse.Let then return
+    let frame = stack[stack.len - 1]
+    if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == types.Buffer then return
+  }
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
   if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
     let use_site = tree.nodes[int stack[stack.len - 2].node]
@@ -4016,7 +4022,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
           if t.error.len != 0 then return
-          if frame.mark != 0 && (outer t frame.param).kind == types.Buffer then trims = true
+          if frame.mark != 0 && (outer t frame.param).kind == types.Buffer then {
+            let local = ref locals[frame.mark - 1]
+            local.trimmed = true
+            if local.lent then trims = true
+          }
           depth = save stack depth frame
           id = next
           context = expected

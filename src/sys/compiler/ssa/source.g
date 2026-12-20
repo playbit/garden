@@ -293,7 +293,7 @@ fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Impor
 -- A slice variable can be rebound to a shorter slice in the body.
 fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
   if !input.scalar element then return false
-  let header = take s
+  var header = take s
   var base = header
   var length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
   s.path.slots[index] = aggregate.literal f s 0
@@ -303,6 +303,7 @@ fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, bi
     length = initial
   }
   loophead f s s.frames[s.top - 1] index lastset start
+  if seq.kind == types.Buffer && local != 0 then header = s.path.slots[local]
   let i = s.path.slots[index]
   let cond = emit f s { op = LT, ty = BOOL, a = i, b = length }
   looptest f s s.frames[s.top - 1] cond

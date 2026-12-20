@@ -149,6 +149,11 @@ def main():
                       "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
         ("grow_copy", "{ var a = buffer int; push a 1; var b = a; push b 2; assert a.len == 1; "
                       "a = b; b[0] = 7; assert a.len == 2 && a[0] == 1; a = buffer int; assert a.len == 0 }"),
+        ("grow_copy_trim", "{ var a = buffer int; push a 42; var b = a; var c = buffer int; c = a; let v = b[0..1]; "
+                           "trim a; assert v[0] == 42 && c[0] == 42 && a.len == 0 }"),
+        ("grow_rebind", "{ var a = buffer int; push a 3; push a 4; var b = buffer int; push b 7; "
+                        "let v = b[0..1]; var n = 0; for x in a { n = n + x; a = b }; "
+                        "assert n == 3 && v[0] == 7 && a.len == 1 }"),
         ("grow_replace", "{ var a = buffer byte; push a 7; var b = buffer byte; for _ in 0..3 { b = a; push b 8 }; "
                          "b = b; assert a.len == 1 && b.len == 2 && b[1] == 8 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
