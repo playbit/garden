@@ -1836,6 +1836,8 @@ def bad_bindings(peer):
                   b"fn main = {\n  var a = 1\n  var b = 2\n  let _ = @pick a b\n}")
     compare_order(b"fn pick -> ref int = {\n  let y = {\n    var b = buffer 3 int\n    push b 1\n  }\n  y\n}",
                   b"fn main = { let _ = @pick () }")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = (try { Some (copy x) }).xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
     compare_order(b"fn pick -> slice int = arr 2 int", b"fn main = { let _ = @pick () }")
     compare_order(b"type Wrap = rec xs arr 3 int", b"fn pick w @Wrap -> view int = w.xs",
                   b"fn main w @Wrap = { let _ = @pick w }")
@@ -4491,6 +4493,9 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("caller_variant", """type Wrap = enum Full y ref int | No
+fn pick x ref int -> ref int = match (Full { x }) { Full y => y; No => panic "no" }
+fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_storage", """type Text = rec text str
 type TextRef = rec target ref Text
 fn borrowtext t ref Text -> str = (TextRef { target = t }).target.text

@@ -2028,15 +2028,17 @@ fn temporary_value access Access -> Access = {
 
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
-  let kind = (outer t value).kind
-  if (kind == types.Fixed || kind == types.Bound || kind == types.Named) && !contains t tree value VariableSize then {
+  var payload = outer t value
+  while payload.kind == types.Optional { payload = outer t payload.a }
+  let fixed = !contains t tree value VariableSize
+  if fixed && (payload.kind == types.Fixed || payload.kind == types.Bound || payload.kind == types.Named) then {
     if !access.temporary && access.expires && contains t tree value Roots then result.borrowed_local = true
     result.expires = true
     result.temporary = true
   }
-  if result.storage != 0 && !contains t tree value VariableSize then result.storage = 0
+  if fixed then result.storage = 0
   if !access.part || !t.recording_body then return result
-  if reference t value then result.part = false else if (outer t value).kind != types.Tuple && !contains t tree value VariableSize && !contains t tree value Mapping then {
+  if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple && !contains t tree value Mapping then {
     result.origin = Component
     result.part = false
   }
@@ -2486,13 +2488,17 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
 
 -- A place is taken only by an arm that binds a handle. Other
 -- subjects need a layout up front to decide whether to move.
-fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32, first u32 -> u32 = {
+fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node u32, value u32, access Access -> u32 = {
+  frame.pattern_root = access.root
+  frame.pattern_expires = access.expires
+  frame.pattern_owner = owner t tree value access.origin
+  frame.pattern_origin = bound_origin access
   var source = tree.nodes[int node]
   while source.kind == parse.Prefix && tree.input.tokens[int source.token].kind == lex.Try {
     source = tree.nodes[int source.a]
   }
   if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
-    let _ = reserve_value t value (int first)
+    let _ = reserve_value t value (int frame.use_start)
   }
   var ty = if (outer t value).kind == types.Ref then (outer t value).a else value
   if (outer t ty).kind == types.Packed then ty = (outer t ty).a
@@ -2500,6 +2506,7 @@ fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32, 
   if subject.kind == types.Named then {
     let body = tree.nodes[int tree.nodes[int subject.a].a]
     if body.kind == parse.Enumeration then {
+      if access.temporary then frame.pattern_expires = access.borrowed_local
       if boot.count tree body.a > 256 then types.fail t "more than 256 variants"
       if subject.plain == 0 then types.normalize t tree (int ty)
       return ty
@@ -4106,11 +4113,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          frame.pattern_root = access.root
-          frame.pattern_expires = access.expires
-          frame.subject = match_subject t tree n.a value frame.use_start
-          frame.pattern_owner = owner t tree value access.origin
-          frame.pattern_origin = bound_origin access
+          frame.subject = match_subject t tree frame n.a value access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
