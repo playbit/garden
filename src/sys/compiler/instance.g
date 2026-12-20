@@ -61,7 +61,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12
 
 -- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. Keep this check in order with other uses.
@@ -3476,6 +3476,15 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
   return wrapped || global_init, if global_init || t.items[int result_type].kind != types.Unit then Move else Discard
 }
 
+-- A definition can lend a handle but cannot give up its slot.
+-- Defer the diagnostic until placement, before the result of
+-- a surrounding choice joins its possible roots.
+fn global_use t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 = {
+  if !t.recording_body || !contains t tree value Handles then return
+  let _, usage = destination t tree stack node value global_init result_type
+  if usage == Move then push t.uses Use { t.statement, u16 value, GlobalMove, false }
+}
+
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
   let sink, usage = destination t tree stack frame.node value global_init result_type
@@ -4008,6 +4017,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             if access.place then {
               place = Rooted
               let _ = join_use t value t.uses.len
+              global_use t tree stack[0..depth] frame.node value global_init body_result
             }
           } else {
             let at_slot = local_slot tree locals[0..count] n
