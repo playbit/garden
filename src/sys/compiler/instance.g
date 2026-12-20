@@ -376,13 +376,16 @@ fn through t ref types.Table, ty u32 -> types.Type = {
 fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
 
 -- Across a single outer name, the two types have the same
--- representation. Only a quantity can supply an unnamed number.
+-- representation. A point names its scalar, keeping the span
+-- for arithmetic. A packed enum retains the next inner name.
 fn across t ref types.Table, src u32, dst u32, wanted bool -> bool = {
-  let a = unnamed t src
-  let b = unnamed t dst
-  if a != b || a == src == (b == dst) then return false
-  let k = t.items[int a].kind
-  wanted && src != a || fold.maximum k == 0 && k != types.Float && k != types.F32
+  let source = t.items[int src]
+  let target = t.items[int dst]
+  if source.kind == types.Alias then {
+    let body = if span t src != 0 then source.plain else source.first
+    return body == dst && target.kind != types.Alias && (wanted || !numeric target.kind)
+  }
+  target.kind == types.Alias && target.first == src && !numeric source.kind
 }
 
 type Pair = rec pattern u32, actual u32
@@ -2092,7 +2095,7 @@ fn convertible t ref types.Table, tree ref types.Source, target u32, value u32 -
 
 fn span t ref types.Table, ty u32 -> u32 = {
   let x = t.items[int ty]
-  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias then x.first else u32 0
+  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias && numeric t.items[int x.plain].kind then x.first else u32 0
 }
 
 fn comparison op lex.Kind -> bool = op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge

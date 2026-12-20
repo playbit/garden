@@ -1605,6 +1605,11 @@ def bad_bindings(peer):
     compare_order(b"fn main x packed cap Unknown = { }")
     compare_order(b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag",
                   b"fn helper x arr 1 packed @Bit = { }", b"fn main y arr 1 @Flag = @helper y")
+    tags = (b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag", b"type Bits = packed @Bit")
+    for op in (b"<", b"<=", b"-"):
+        compare_order(*tags, b"fn main x @Bits = { let _ = x " + op + b" x }")
+    for target, source in ((b"Flag", b"Bits"), (b"Bits", b"Flag")):
+        compare_order(*tags, b"fn helper y @" + target + b" = { }", b"fn main x @" + source + b" = @helper x")
     compare_order(b"type Span = int", b"type Doc = packed @Span", b"fn main x @Doc = { }")
     compare_order(b"type Doc = packed int", b"fn main x @Doc = { }")
     compare_order(b"type Doc = rec x packed int", b"fn main x @Doc = { }")
@@ -4233,6 +4238,14 @@ fn main x Size = { let _ = size x; let _ = size "abc" }"""),
 type Pair = rec one Box int, two Box bool
 fn save x T = { }
 fn main x Pair = save x"""),
+                ("packed_comparison", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+type Bits = packed Bit
+fn main x Bits = { let _ = x == x; let _ = x != x }"""),
+                ("packed_single", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn helper y Flag = { }
+fn main y Bit = helper y"""),
                 ("packed_element", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
 type Bits = packed Bit
