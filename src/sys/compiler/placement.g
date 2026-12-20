@@ -11,6 +11,7 @@ const HANDLE byte = 2
 const LINK byte = 4
 const SLICE byte = 8
 const OBJECT byte = 16
+const CAPABILITY byte = 32
 
 type Value = rec
   size u32,
@@ -104,7 +105,9 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     types.Named => out = aggregate_value
     types.Unit | types.Never | types.Function => out = Value { alignment = 1 }
     types.Prog => out = Value { size = 32, alignment = 1 }
-    types.Cell | types.Cap | types.Program | types.Send | types.Receive | types.Task | types.Opened => out.flags = HANDLE
+    types.Cell | types.Cap | types.Program | types.Send | types.Receive => out.flags = HANDLE | CAPABILITY
+    types.Task => out.flags = HANDLE
+    types.Opened => out.flags = HANDLE | OBJECT
     types.Link => out.flags = LINK
     types.Ref => {
       out.flags = REFERENCE
@@ -142,7 +145,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
-        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT)
+        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY)
         out.shape = if k == types.Buffer then GROW else SIZED
       }
     }
@@ -202,10 +205,83 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
   }
 }
 
+-- A channel transfers at most sixteen capabilities. Only a
+-- record or fixed array gives every attachment a fixed offset.
+-- Skip entire subtrees without capabilities, even for large arrays.
+fn attachments t ref types.Table, tree ref types.Source, fields slice u32, values slice Value, root u32 = {
+  var path = arr 65 u32
+  var next = arr 65 u32
+  var depth = 1
+  var count = 0
+  path[0] = root
+  while depth != 0 && t.error.len == 0 {
+    let slot = depth - 1
+    let id = int path[slot]
+    let ty = t.items[id]
+    let i = next[slot]
+    var child = u32 0
+    if values[id].flags & CAPABILITY != 0 then {
+      match ty.kind {
+        types.Cap | types.Program | types.Cell | types.Send | types.Receive => {
+          count = count + 1
+          if count > 16 then types.reject t 4 "more than 16 capabilities in a message"
+        }
+        types.Optional => {
+          match t.items[int ty.a].kind {
+            types.Cap | types.Program | types.Cell | types.Send | types.Receive => {
+              if i == 0 then child = ty.a
+            }
+            _ => types.reject t 25 "message capability has no fixed offset"
+          }
+        }
+        types.Fixed => { if i < ty.b then child = ty.a }
+        types.Named => {
+          if tree.nodes[int tree.nodes[int ty.a].a].kind != parse.Record then types.reject t 25 "message capability has no fixed offset" else if i < ty.count then child = fields[int (ty.first + i)]
+        }
+        _ => types.reject t 25 "message capability has no fixed offset"
+      }
+    }
+    if child == 0 then depth = slot else {
+      if depth == path.len then {
+        types.reject t 4 "types nest deeper than 64"
+        return
+      }
+      next[slot] = i + 1
+      path[depth] = child
+      next[depth] = 0
+      depth = depth + 1
+    }
+  }
+}
+
+-- A slice in a holder record owns its elements. A bare slice,
+-- view, reference or owned object cannot cross a channel.
+fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, id u32 = {
+  let ty = t.items[int id]
+  if ty.kind != types.Send && ty.kind != types.Receive then return
+  let message = ty.a
+  for prior in seen { if prior == message then return }
+  layout t tree fields values message
+  if t.error.len != 0 then return
+  let item = values[int message]
+  let held = item.shape == HELD && t.items[int message].kind == types.Named
+  if item.flags & (REFERENCE | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
+    types.reject t 24 "message holds a reference or owned object"
+    return
+  }
+  if seen.len == 256 then {
+    types.reject t 4 "more than 256 message types"
+    return
+  }
+  push seen message
+  if item.flags & CAPABILITY != 0 then attachments t tree fields[0..fields.len] values[0..values.len] message
+}
+
 -- A shared declaration may occur earlier in a named child.
 -- Placement belongs to the executable whose cells will run it.
 fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32 = {
   var values = buffer Value
+  var seen = buffer 256 u32
   let count = if executable.len == 0 then tree.program.len else executable.len
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
@@ -232,5 +308,15 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
         return
       }
     }
+    let id = t.items[int ty].plain
+    if n.kind == parse.Global then channel t tree fields values seen id else if k == parse.Record || k == parse.Enumeration then {
+      let aggregate_type = t.items[int id]
+      for j in 0..int aggregate_type.count {
+        let field = fields[int aggregate_type.first + j]
+        channel t tree fields values seen field
+        if t.error.len != 0 then return
+      }
+    }
+    if t.error.len != 0 then return
   }
 }

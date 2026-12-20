@@ -1623,6 +1623,13 @@ def bad_bindings(peer):
             b"enum#u32 One#1 xs arr 4294967292 byte | Two#2"):
         compare_site(b"fn main x @Bad = { }", b"type Bad = " + body + b"\n")
 
+    for message in (b"ref int", b"view int", b"str", b"arr 2 str", b"obj int", b"arr ref int",
+                    b"arr 17 cap Memory", b"arr cap Memory", b"buffer 1 cap Memory",
+                    b"opt arr 1 cap Memory"):
+        compare_site(b"fn main x @Bad = { }", b"type Bad = rec tx wchan " + message + b"\n")
+    compare_site(b"fn main = { let _ = @tx }", b"global tx wchan str\n")
+    compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
+
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
     main = b"\x01fn main x @Bad = { }\n"
@@ -4084,6 +4091,9 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("channel_limit", "type Box = rec tx wchan arr 16 cap Memory\nfn main x Box = { }"),
+                ("channel_option", "type Box = rec rx rchan opt cap Memory\nfn main x Box = { }"),
+                ("channel_held", "type Msg = rec s str\ntype Box = rec rx rchan Msg\nfn main x Box = { }"),
                 ("layout_limit", "type Big = rec xs arr 4294967295 byte\nfn main x Big = { }"),
                 ("layout_tail", "type Tail = rec start int, rest buffer byte\nglobal x Tail\nfn main = { let _ = x.start }"),
                 ("layout_link", "type Node = rec next link Node\nfn main x Node = { }"),
