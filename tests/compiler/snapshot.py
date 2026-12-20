@@ -3356,6 +3356,13 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    compare_order(b"global g buffer int", b"fn relay -> view int = @g[0..0]",
+                  b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn main = { let _ = @H { @g[0..0] } }")
+    for body in (b"@g[0..0]", b"return @g[0..0]"):
+        compare_order(b"global g buffer int", b"fn useb f (fn -> view int) = { let _ = f () }",
+                      b"fn main = @useb { " + body + b" }")
     for kind in (b"arr 1 opt cap Memory", b"buffer 2 opt cap Memory"):
         compare_order(b"global g " + kind, b"global h " + kind,
                       b"fn main = { let _ = (if true then @g else @h).len }")

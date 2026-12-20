@@ -85,6 +85,7 @@ type Loan = rec
   scope_end bool,
   conflict bool,
   joining bool,
+  stored bool,
   sources u32,
   definition u32,
   shrinking bool,
@@ -2149,6 +2150,18 @@ fn copy_use t ref types.Table, value u32, destination u32, access Access = {
   push t.uses Use { t.statement, u16 target, kind, false }
 }
 
+-- A stored borrow cannot track later changes to a shrinkable
+-- global. Callback results have the same restriction because
+-- their caller only tracks roots supplied by the callback inputs.
+-- A slice copied into storage owns its elements.
+fn stored_use t ref types.Table, value u32, target u32, access Access = {
+  copy_use t value target access
+  if !t.recording_body || access.loan == 0 then return
+  if !borrows t target && (outer t target).kind != types.Tuple then return
+  let site = loan t { source = access.loan, statement = t.statement, stored = true }
+  push t.uses Use { site, u16 value, LoanCheck, false }
+}
+
 -- A reference field points into storage. Reading the field
 -- does not copy the value reached by that reference.
 fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Origin = {
@@ -2347,7 +2360,7 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
     locals[slot - 1].loan = join_loan t prior.loan rhs
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
-  } else if (outer t place).kind != types.Slice then copy_use t value place access
+  } else if (outer t place).kind != types.Slice then stored_use t value place access
 }
 
 -- Check the type and binding here. Movement, the lifetime of a
@@ -3086,8 +3099,11 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     return
   }
   let target = subst t frame.call frame.param
-  copy_use t value target access
-  if (outer t target).kind == types.Slice then return
+  if (outer t target).kind == types.Slice then {
+    copy_use t value target access
+    return
+  }
+  stored_use t value target access
   if borrows t target then frame.access.loan = join_loan t frame.access.loan access.loan
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
@@ -3197,7 +3213,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     returned.place = false
     if t.items[int output].kind != types.Unit then {
       if !argument t frame.call output value returned then types.reject t 8 "wrong block result"
-      copy_use t value (subst t frame.call output) access
+      stored_use t value (subst t frame.call output) access
     }
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -3617,7 +3633,7 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     returned.place = false
     if !argument t target.call pattern value returned then types.reject t 8 "wrong return type"
     target.subject = subst t target.call pattern
-    copy_use t value target.subject access
+    stored_use t value target.subject access
   } else {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "wrong return type"
@@ -3708,7 +3724,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then function_result t value expected access
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
-    copy_use t value expected access
+    stored_use t value expected access
     if reference t expected then close_loan t expected (stored_loan t value access) 0 false
   }
   if t.items[int value].kind == types.Never then return
@@ -4688,7 +4704,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t frame.param value access
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
               let result = push_result t tree frame value
-              if (outer t frame.param).kind != types.Slice then copy_use t value frame.param access
+              if (outer t frame.param).kind != types.Slice then stored_use t value frame.param access
               value = result
             }
             access = frame.access
