@@ -704,6 +704,7 @@ type Frame = rec
   serialize bool,
   send bool,
   raw_send bool,
+  payload_part u32,
   bytes_last bool,
   callbacks bool,
   local_call bool,
@@ -2687,6 +2688,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
   let previous = frame.subject
   if previous != 0 && previous != arm.c then {
     if previous == arm.b then {
+      copy_use t value 0 access
       let _ = reserve_value t value t.uses.len
       if t.items[int value].kind != types.Never && frame.expected != value then {
         let _ = reserve_value t frame.expected t.uses.len
@@ -2919,6 +2921,9 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- with direct links is pinned on entry. Both still reject
 -- an argument that was already pinned before the call.
 -- A generic parameter has no layout at the declaration.
+-- A synchronous call can pin this parameter in place.
+-- The first such part copied to a cell fails at transfer,
+-- after evaluating every argument.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2952,11 +2957,17 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
-      let part = access.part && !reference t item.a && contains t tree value AnyLinks && !contains t tree item.a DirectLinks
-      if part || pinned t tree value access.origin then copy_use t value item.a access
+    let site = tree.nodes[int frame.node]
+    if (frame.send || frame.serialize) && item.b == 0 then {
+      copy_use t value 0 access
+    } else if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks
+      if pinned t tree value access.origin || part && !contains t tree item.a DirectLinks then {
+        copy_use t value item.a access
+      } else if part && site.kind == parse.Prefix && site.flags == 2 && frame.payload_part == 0 then {
+        frame.payload_part = value
+      }
     }
-    if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
     } else if frame.bytes_last then {
@@ -3212,6 +3223,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
       if t.recording_body then {
+        if frame.payload_part != 0 then copy_use t frame.payload_part 0 { part = true }
         var param = t.items[int sig].a
         while param != 0 {
           let item = t.items[int param]
@@ -3881,6 +3893,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else {
             lend t frame.param value access
             if !fits t frame.param value true then types.reject t 8 "incompatible program argument"
+            copy_use t value 0 access
             if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0

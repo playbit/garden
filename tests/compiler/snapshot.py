@@ -1841,6 +1841,18 @@ def bad_bindings(peer):
     compare_order(node, b"fn take x ref @Node = { }", b'fn main xs arr @Node = {\n  var x = xs[0]\n  @take x\n}')
     compare_order(node, b"type Box = rec items arr @Node", b"fn take x arr @Node = { }",
                   b"fn main b @Box = @take b.items")
+    compare_order(node, b"fn work x ref @Node = { }",
+                  b"fn main = {\n  var xs = arr 1 @Node\n  let _ = spawn cell @work xs[0]\n}")
+    compare_order(node, b"fn work a @Node, b cap Memory = { }",
+                  b"fn main y cap Memory = {\n  var m = y\n  let xs = arr 1 @Node\n  let _ = spawn cell @work xs[0] (copy ref m)\n}")
+    compare_order(b"fn work a arr 1 opt link T, b cap Memory = { }",
+                  b"fn main y cap Memory = {\n  let xs = arr 2 arr 1 opt link int\n  var m = y\n  let _ = spawn cell @work xs[0] (copy ref m)\n}")
+    compare_order(node, b'fn main xs arr @Node = {\n  let tx, _ = channel @Node\n  let _ = send tx xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  let tx, _ = channel @Node\n  select {\n    send tx xs[0] ok => { let _ = ok }\n    default => { }\n  }\n}')
+    for kind in (b"cell", b"prog"):
+        compare_order(node, b"fn work x @Node = { }",
+                      b"fn main xs arr @Node = { let _ = spawn " + kind + b" @work xs[0] }")
+    compare_order(node, b'fn main xs arr @Node = {\n  let _, rx = channel cap prog @Node\n  let p = try recv rx\n  let _ = spawn prog p xs[0]\n}')
     compare_order(node, b"type Box = rec item view @Node",
                   b'fn main xs arr 2 @Node = {\n  var ys = buffer @Node\n  let _ = ys.len\n  let _ = @Box { (if true then xs else ys[0..0]) }\n}')
     compare_order(node, b"type Tail = rec inner " + b"opt " * 32 + b"buffer int",
