@@ -291,6 +291,14 @@ def main():
                                "global y opt i16 = pick ()\nfn main = { x = 7; assert try y == -1 && try x == 7 }"),
         ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
                          "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
+        ("enum_tags", "type Key = enum#u64 Zero#0 | Small#7 | Big#0xffffffffffffffff\n"
+                      "global key Key = Big\n"
+                      "fn pick k Key -> Key = match k { Zero | Small => Big; Big => Small }\n"
+                      "fn main = { assert (u64 key) == 0xffffffffffffffff; key = pick key; "
+                      "assert key == Small && (pick Zero) != Zero }"),
+        ("enum_order", "type Kind = enum NoneHere | First | Second\n"
+                       "fn main = { var k = First; k = Second; "
+                       "assert (match k { NoneHere => 0; First => 1; Second => 2 }) == 2 }"),
         ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
                          "fn main = { let x = match next () { Some v => v; None => 0 }; "
                          "assert x == 1 && count == 1 }"),

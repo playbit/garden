@@ -107,11 +107,35 @@ type Imports = rec
   fields slice u32,
   offsets slice u32
 
+-- Enum values have aggregate storage even when only the tag is present.
+fn enum_tag tree ref types.Source, item types.Type -> int = {
+  if item.kind != types.Named then return 0
+  let body = tree.nodes[int tree.nodes[int item.a].a]
+  if body.kind != parse.Enumeration then return 0
+  if body.b == 0 then BYTE else scalar (types.scalar (types.spelling tree tree.nodes[int body.b]))
+}
+
+fn variant_tag tree ref types.Source, n parse.Node -> int = {
+  let token = tree.refs[int n.token] - 1
+  let decl = tree.nodes[int tree.definitions[types.member tree.definitions token].node]
+  var id = tree.nodes[int decl.a].a
+  while tree.nodes[int id].token != token { id = tree.nodes[int id].next }
+  let v = tree.nodes[int id]
+  if v.b == 0 then return int v.d
+  let tag, _ = parse.unsigned (types.spelling tree tree.nodes[int v.b]) 0xffffffffffffffff
+  literal_bits tag false
+}
+
 -- The checked field list uses erased types in declaration order.
 -- Records have at most 256 fields, tuples 32. Reject other shapes before
 -- allocating its first slot. Position zero asks only for the size.
 fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
   let plain = t.items[int item.plain]
+  let tag = enum_tag tree plain
+  if tag != 0 && plain.count == 0 && position == 0 then {
+    let bytes = input.width tag / 8
+    return bytes, 0, bytes
+  }
   if plain.kind != types.Tuple && (plain.kind != types.Named || tree.nodes[int tree.nodes[int plain.a].a].kind != parse.Record) then return 0, 0, 0
   if plain.first == 0 || position > plain.count then return 0, 0, 0
   var bytes = 0
@@ -199,11 +223,16 @@ fn payload f ref Func, s ref Builder, t ref types.Table, item types.Type, base i
 
 -- Evaluate the written operands before clearing the destination.
 -- Named initializers carry the checked field position in targets.
-fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, head u32 -> str = {
+fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, n parse.Node -> str = {
+  let head = if n.kind == parse.Name then u32 0 else n.a
   let bytes = inline_size imports tree t item
   if bytes == 0 then return "unsupported constructor"
+  let tag = enum_tag tree item
+  var value = 0
+  if tag != 0 then value = emit f s { op = CONST, ty = tag, imm = variant_tag tree n }
   let dst = aggregate.slot f s bytes
   if !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move || s.failed != 0 then return "constructor capacity"
+  if tag != 0 then aggregate.store_value f s dst value
   let first = s.count - int (boot.count tree head)
   if first < 0 then return "missing field value"
   var arg = head
@@ -824,23 +853,24 @@ fn binary f ref Func, s ref Builder, operator lex.Kind, ty int -> str = {
 -- only after all previous comparisons have failed.
 type Choice = rec
   subject int,
+  tag int,
   arm u32,
   mark int,
   pending int,
   group bool
 
-fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, subject int, first u32 -> str = {
+fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, choice ref Choice, first u32 -> str = {
   let mark = s.top
-  let optional = f.values[subject].ty == PTR
-  let ty = if optional then BOOL else f.values[subject].ty
+  let subject = choice.subject
+  let ty = if choice.tag != 0 then choice.tag else f.values[subject].ty
   var id = first
   while id != 0 {
     let n = tree.nodes[int id]
     var value = 0
     var actual = subject
-    if optional then {
-      actual = aggregate.read f s subject BOOL
-      if lex.same (types.spelling tree n) "Some" then value = 1
+    if choice.tag != 0 then {
+      actual = aggregate.read f s subject ty
+      if ty != BOOL then value = variant_tag tree n else if lex.same (types.spelling tree n) "Some" then value = 1
     } else if n.kind == parse.Integer then {
       let bits, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
       if !ok then return "invalid integer pattern"
@@ -895,7 +925,7 @@ fn next_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table,
   }
   let arm = tree.nodes[int choice.arm]
   if arm.next == 0 then return ""
-  let why = patterns f s tree t choice.subject arm.c
+  let why = patterns f s tree t choice arm.c
   if why.len != 0 then return why
   s.top = instance.save s.frames s.top Frame { }
   branch f s s.frames[s.top - 1] ty
@@ -905,7 +935,7 @@ fn next_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table,
 
 -- The subject and group flag survive nested matches. Reserve the
 -- hidden local from the same end as a loop's hidden index.
-fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, choices ref buffer Choice, open ref int, limit ref int, lastset ref arr input.BINDINGS int, locals int, result u32, n parse.Node, first bool -> u32, str = {
+fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, choices ref buffer Choice, open ref int, limit ref int, lastset ref arr input.BINDINGS int, locals int, result u32, n parse.Node, tag int, first bool -> u32, str = {
   if first then {
     var pending = 0
     if (instance.outer t result).kind == types.Unit && boot.count tree n.b > 16 then {
@@ -915,7 +945,7 @@ fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table
       lastset[pending] = 0
       s.path.slots[pending] = emit f s { op = CONST, ty = BOOL, imm = 1 }
     }
-    open = instance.save choices (copy open) Choice { subject = take s, arm = n.b, mark = s.top, pending = pending }
+    open = instance.save choices (copy open) Choice { subject = take s, tag = tag, arm = n.b, mark = s.top, pending = pending }
   } else {
     let index = copy open - 1
     let prev = tree.nodes[int choices[index].arm]
@@ -962,6 +992,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let member = compiler.fold.declaration tree n
     if member < 0 then return "expected a constant"
     let constant = tree.nodes[int tree.definitions[member].node]
+    if constant.kind == parse.Type then return construct f s imports tree t (instance.outer t value) targets n
     if constant.kind == parse.Global then {
       let offset = int imports.offsets[member]
       if offset == 0 then return "unsupported application global"
@@ -1071,7 +1102,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if phase == 0 then {
       if op == 0 && !lex.same word "exit" then {
         if !input.numeric ty || scalar (types.scalar word) != ty then return "unsupported application call"
-        if !input.numeric (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
+        let operand = instance.outer t inferred[int n.b]
+        if enum_tag tree operand == 0 && !input.numeric (scalar operand.kind) then return "unsupported conversion operand"
       }
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       depth = instance.save stack (copy depth) Step { n.b, 0 }
@@ -1080,7 +1112,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       if !invoke f s callee 1 ty then return "call capacity"
     } else {
       let operand = take s
-      convert f s ty operand
+      let tag = enum_tag tree (instance.outer t inferred[int n.b])
+      if tag != 0 then put s (aggregate.read f s operand tag) else convert f s ty operand
     }
   }
   ""
@@ -1320,7 +1353,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             stack[depth - 1 - i] = tmp
           }
         } else {
-          let why = construct f s imports tree t item targets n.a
+          let why = construct f s imports tree t item targets n
           if why.len != 0 then return why
         }
       }
@@ -1430,18 +1463,21 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Match => {
         let subject = instance.outer t inferred[int n.a]
+        let tag = if subject.kind == types.Optional then BOOL else enum_tag tree subject
         if phase == 0 then {
-          if subject.kind != types.Optional && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"
+          if tag == 0 && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
           continue
         }
-        if phase == 1 && subject.kind == types.Optional then {
-          let base = option_base f s imports t subject true
-          if base < 0 then return "unsupported option"
+        if phase == 1 && tag != 0 then {
+          let bytes = inline_size imports tree t subject
+          if bytes == 0 then return "unsupported match subject"
+          let base = aggregate.slot f s bytes
+          if !aggregate.transfer_bytes f s base (take s) bytes imports.clear imports.move then return "match capacity"
           put s base
         }
-        let body, why = match_arm f s tree t choices open limit lastset locals inferred[int step.node] n (phase == 1)
+        let body, why = match_arm f s tree t choices open limit lastset locals inferred[int step.node] n tag (phase == 1)
         if why.len != 0 then return why
         if body != 0 then {
           depth = instance.save stack depth Step { step.node, 2 }
@@ -1464,9 +1500,18 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let logical = token.kind == lex.And || token.kind == lex.Or
         if phase == 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
-          if n.kind == parse.Binary && !logical then depth = instance.save stack depth Step { n.b, 0 }
+          if n.kind == parse.Binary && !logical && enum_tag tree (instance.outer t inferred[int n.a]) == 0 then depth = instance.save stack depth Step { n.b, 0 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if n.kind == parse.Binary && !logical then {
+          let tag = enum_tag tree (instance.outer t inferred[int n.a])
+          if tag != 0 then {
+            put s (aggregate.read f s (take s) tag)
+            if phase == 1 then {
+              depth = instance.save stack depth Step { step.node, 2 }
+              depth = instance.save stack depth Step { n.b, 0 }
+              continue
+            }
+          }
           let why = binary f s token.kind ty
           if why.len != 0 then return why
         } else if phase == 1 then {
