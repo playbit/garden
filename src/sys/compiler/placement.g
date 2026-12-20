@@ -202,9 +202,13 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
   }
 }
 
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32 = {
+-- A shared declaration may occur earlier in a named child.
+-- Placement belongs to the executable whose cells will run it.
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32 = {
   var values = buffer Value
-  for member in tree.program {
+  let count = if executable.len == 0 then tree.program.len else executable.len
+  for i in 0..count {
+    let member = if executable.len == 0 then tree.program[i] else executable[i]
     let d = tree.definitions[int member]
     if d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]

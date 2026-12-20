@@ -1541,6 +1541,11 @@ def bad_bindings(peer):
         compare_site(b"fn main = { let _ = " + call + b" }", b"scrub fn wipe " + callee + b"\n",
                      dependency=dependency)
 
+    compare_order(b"global a arr arr byte", b"global b buffer 4 arr int",
+                  b"fn child = { let _ = @a }",
+                  b"fn other = {\n  let _ = @b\n  let _ = @a\n}",
+                  b"fn main = {\n  let _ = prog @child\n  @other ()\n}")
+
     for body in (
             b"rec xs arr byte, ys arr arr byte",
             b"enum One xs arr 4294967295 byte, z byte | Two ys arr arr byte",
