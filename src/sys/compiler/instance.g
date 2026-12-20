@@ -4014,23 +4014,26 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
   if parent.kind == parse.Index && parent.a == id && stack.len >= 2 then {
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
-    if tree.nodes[int parent.b].kind == parse.Range then {
-      if use_site.kind == parse.Call then {
-        let head = tree.nodes[int use_site.a]
-        if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
-      }
-    } else if numeric element || element == types.Bool then {
+    if tree.nodes[int parent.b].kind != parse.Range && (numeric element || element == types.Bool) then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
   }
-  var caller = stack.len - 1
-  if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind == parse.Range then caller = caller - 1
-  while caller >= 0 {
+  var caller = stack.len
+  var operand = id
+  while caller > 0 {
+    caller = caller - 1
     let frame = stack[caller]
     let n = tree.nodes[int frame.node]
-    if n.kind == parse.Call && frame.call.first_use != 0 && t.items[int frame.call.signature].b == 0 then return
-    if n.kind != parse.Prefix || tree.input.tokens[int n.token].kind != lex.Ref then break
-    caller = caller - 1
+    if n.kind == parse.Call then {
+      if frame.call.first_use != 0 && t.items[int frame.call.signature].b == 0 then return
+      let head = tree.nodes[int n.a]
+      if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
+      break
+    }
+    if n.a != operand then break
+    if n.kind == parse.Index && tree.nodes[int n.b].kind == parse.Range || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
+      operand = frame.node
+    } else break
   }
   if parent.kind == parse.Call && parent.b == id then {
     let head = tree.nodes[int parent.a]

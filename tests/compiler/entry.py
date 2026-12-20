@@ -140,8 +140,8 @@ def main():
         ("trim_explicit", "fn take x ref buffer 2 byte = { assert x.len == 1 }\n"
                           "fn read x view byte = { assert x[0] == 2 }\n"
                           "fn main = { var a = buffer 2 byte; push a 1; take (ref a); trim a; "
-                          "push a 2; read a[0..1]; trim a; assert a.len == 0 }"),
-        ("trim_after_print", "{ var b = buffer 2 byte; push b 65; print b[0..1] b.len; "
+                          "push a 2; read a[0..1]; read a[0..1][0..1]; trim a; assert a.len == 0 }"),
+        ("trim_after_print", "{ var b = buffer 2 byte; push b 65; print b[0..1][0..1] b.len; "
                              "trim b; push b 66; assert b.len == 1 && b[0] == 66 }"),
         ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
                        "fn relay b ref buffer int = put b 41\n"
