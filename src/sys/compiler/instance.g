@@ -107,11 +107,13 @@ fn reverse_uses sites view Use = {
 -- The checker needs the destination's type before checking the
 -- value, and the base before its index. Placement follows evaluation
 -- order. Rotate the two adjacent ranges without changing either one.
-fn value_first t ref types.Table, first u32, split u32 = {
-  if first >= split || int split == t.uses.len then return
+fn value_first t ref types.Table, first u32, split u32 = rotate t first split (u32 t.uses.len)
+
+fn rotate t ref types.Table, first u32, split u32, end u32 = {
+  if first >= split || split == end then return
   reverse_uses t.uses[int first..int split]
-  reverse_uses t.uses[int split..t.uses.len]
-  reverse_uses t.uses[int first..t.uses.len]
+  reverse_uses t.uses[int split..int end]
+  reverse_uses t.uses[int first..int end]
 }
 
 fn finish_uses t ref types.Table, first int -> u32 = {
@@ -656,7 +658,6 @@ type Frame = rec
   use_start u32,
   use_split u32,
   first_arm u32,
-  owner_uses u32,
   access Access,
   read bool,
   broke bool,
@@ -877,27 +878,38 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
--- A construction evaluates ordinary fields, then the handles
--- named by in clauses, then its variable tail. Insert each
--- recorded range after the last range in its own group.
-fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame = {
-  if !t.recording_body then return
-  let ty = subst t frame.call frame.param
-  let _ = join_use t ty (int frame.use_split)
-  let count = u32 t.uses.len - frame.use_split
-  if count == 0 || contains t tree ty VariableSize then return
-  var field = frame.fields
-  while field != 0 {
-    let f = tree.nodes[int field]
-    if f.b != 0 && lex.same (parse.spelling tree.input (int f.b)) (parse.spelling tree.input (int frame.subject)) then {
-      value_first t (frame.use_start + frame.owner_uses) frame.use_split
-      frame.owner_uses = frame.owner_uses + count
-      return
+-- A later initializer can supply the type of an earlier field.
+-- Keep each operand's range until the constructor is specialized.
+type FieldUse = rec token u32, pattern u32, count u32
+
+-- Move ordinary fields before owners named by in clauses.
+-- Variable fields stay at the end, in written order.
+fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame, ranges slice FieldUse = {
+  var fixed = frame.use_start
+  var owners = u32 0
+  var cursor = fixed
+  for span in ranges {
+    let ty = subst t frame.call span.pattern
+    let prior = u32 t.uses.len
+    let _ = join_use t ty (int cursor)
+    let count = span.count + (u32 t.uses.len - prior)
+    let start = cursor
+    cursor = cursor + count
+    if count == 0 || contains t tree ty VariableSize then continue
+    var field = frame.fields
+    while field != 0 {
+      let f = tree.nodes[int field]
+      if f.b != 0 && lex.same (parse.spelling tree.input (int f.b)) (parse.spelling tree.input (int span.token)) then break
+      field = f.next
     }
-    field = f.next
+    if field == 0 then {
+      rotate t fixed start cursor
+      fixed = fixed + count
+    } else {
+      rotate t (fixed + owners) start cursor
+      owners = owners + count
+    }
   }
-  value_first t frame.use_start frame.use_split
-  frame.use_start = frame.use_start + count
 }
 
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
@@ -2748,10 +2760,12 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
+type Consumption = enum#byte Read#0 | Move#1 | Discard#2
+
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
-fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, bool = {
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
   var child = node
   var depth = stack.len
   var wrapped = false
@@ -2759,50 +2773,56 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
     depth = depth - 1
     let parent = tree.nodes[int stack[depth].node]
     match parent.kind {
-      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, true
-      parse.Return => return wrapped, true
-      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, parent.b == child
+      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, Move
+      parse.Return => return wrapped, Move
+      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, if parent.b == child then Move else Read
       parse.Multi => { }
-      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, false
-      parse.If | parse.IfLet | parse.Match => if child == parent.a then return wrapped, parent.kind == parse.IfLet
+      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, Discard
+      parse.If | parse.IfLet | parse.Match => {
+        if child == parent.a then return wrapped, if parent.kind == parse.IfLet then Move else Read
+        if parent.kind != parse.Match && parent.c == 0 then return wrapped, Discard
+      }
+      parse.Loop | parse.For | parse.While => return wrapped, if child == parent.b || parent.kind == parse.Loop then Discard else Read
       parse.Select => {
         let arm = tree.nodes[int stack[depth].arg]
-        if arm.c != child then return wrapped, arm.b == child
+        if arm.c != child then return wrapped, if arm.b == child then Move else Read
       }
       parse.Prefix => {
-        if parent.flags == 3 then return wrapped, stack[depth].param != 0
-        if parent.flags == 1 || parent.flags == 2 then return wrapped, !reference t t.items[int stack[depth].param].a
-        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, false
+        if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
+        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
       }
-      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, true
+      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
       parse.Call => {
-        if stack[depth].callbacks then return wrapped, t.items[int stack[depth].subject].kind != types.Unit
+        if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
           let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
-          return wrapped, moved
+          return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
         if lex.same name "Some" then wrapped = true else {
-          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, true
-          return wrapped, lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0
+          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+          return wrapped, if lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0 then Move else Read
         }
       }
-      _ => return wrapped, false
+      _ => return wrapped, Read
     }
     child = stack[depth].node
   }
-  return wrapped || global_init, global_init || t.items[int result_type].kind != types.Unit
+  return wrapped || global_init, if global_init || t.items[int result_type].kind != types.Unit then Move else Discard
 }
 
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
-  let sink, move = destination t tree stack frame.node global_init result_type
-  if tree.nodes[int frame.node].kind == parse.Prefix then {
-    if move then { let _ = reserve_value t value t.uses.len }
-  } else if !sink then {
-    let _ = reserve_value t value (int frame.use_start)
+  let sink, usage = destination t tree stack frame.node global_init result_type
+  match tree.nodes[int frame.node].kind {
+    parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
+    parse.Block => if usage != Discard || !reference t value then {
+      let _ = reserve_value t value t.uses.len
+    }
+    _ => if !sink then { let _ = reserve_value t value (int frame.use_start) }
   }
 }
 
@@ -3026,6 +3046,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   if t.error.len != 0 then return
   t.statement = 1
   var all_literal = false
+  var ranges = buffer FieldUse
+  var range_count = 0
   var values = buffer u32
   var used = 0
   var patterns = buffer u64
@@ -3670,9 +3692,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if t.items[int frame.param].kind == types.Unit then discard t tree value else {
-            let _ = reserve_value t value t.uses.len
-          }
+          if t.items[int frame.param].kind == types.Unit then discard t tree value else place_output t tree stack[0..depth] frame value global_init body_result
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
@@ -3735,7 +3755,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             types.fail t "incompatible field"
             return
           }
-          field_uses t tree frame
+          if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }
         if frame.arg != 0 then {
@@ -3748,6 +3768,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           access = Access { }
           value = constructed q t tree frame calls
+          if t.recording_body && t.error.len == 0 then {
+            let first = range_count - frame.mark
+            field_uses t tree frame ranges[first..range_count]
+            range_count = first
+          }
         }
       }
       parse.Call => {
