@@ -360,10 +360,12 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
   }
 }
 
+-- Follow outer names only. A packed tag can lead to another
+-- name, but its enum arguments retain their nominal types.
 fn unnamed t ref types.Table, ty u32 -> u32 = {
-  let x = t.items[int ty]
-  if x.kind != types.Alias then return ty
-  if t.items[int x.first].kind == types.Alias then x.plain else x.first
+  var id = ty
+  while t.items[int id].kind == types.Alias && t.error.len == 0 { id = t.items[int id].first }
+  id
 }
 
 fn outer t ref types.Table, ty u32 -> types.Type = t.items[int (unnamed t ty)]
@@ -376,13 +378,16 @@ fn through t ref types.Table, ty u32 -> types.Type = {
 fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
 
 -- Across a single outer name, the two types have the same
--- representation. Only a quantity can supply an unnamed number.
+-- representation. A point names its scalar, keeping the span
+-- for arithmetic. A packed enum retains the next inner name.
 fn across t ref types.Table, src u32, dst u32, wanted bool -> bool = {
-  let a = unnamed t src
-  let b = unnamed t dst
-  if a != b || a == src == (b == dst) then return false
-  let k = t.items[int a].kind
-  wanted && src != a || fold.maximum k == 0 && k != types.Float && k != types.F32
+  let source = t.items[int src]
+  let target = t.items[int dst]
+  if source.kind == types.Alias then {
+    let body = if span t src != 0 then source.plain else source.first
+    return body == dst && target.kind != types.Alias && (wanted || !numeric target.kind)
+  }
+  target.kind == types.Alias && target.first == src && !numeric source.kind
 }
 
 type Pair = rec pattern u32, actual u32
@@ -410,11 +415,15 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
 -- each element and the count of each fixed array or bounded buffer.
 -- An absent printer letter leaves the slot for a later argument.
 -- Under a supplied option tag the payload must already match.
+-- Matching the declaration infers its arguments through every
+-- name. Under a supplied tag only one outer name can be removed.
+-- A conflict while inferring arguments takes precedence.
 fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
   var top = 1
   var whole = true
+  var keeps = true
   var tags = 0
   while top != 0 {
     top = top - 1
@@ -467,6 +476,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     whole = false
     if x.kind == types.Named then {
       if x.a != y.a then return false
+      if tags != 0 && t.items[int pair.actual].kind == types.Alias && !across t pair.actual (unnamed t pair.actual) true then keeps = false
       work[top] = Pair { x.b, y.b }
     } else {
       if x.kind == types.Alias || x.kind == types.Cap then return false
@@ -479,7 +489,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     }
     top = top + 1
   }
-  true
+  keeps
 }
 
 -- A result can itself be a tuple. Each component is a value,
@@ -2100,7 +2110,7 @@ fn convertible t ref types.Table, tree ref types.Source, target u32, value u32 -
 
 fn span t ref types.Table, ty u32 -> u32 = {
   let x = t.items[int ty]
-  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias then x.first else u32 0
+  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias && numeric t.items[int x.plain].kind then x.first else u32 0
 }
 
 fn comparison op lex.Kind -> bool = op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge
