@@ -318,6 +318,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
+  first_write int,
   frame int,
   caller int,
   cursor int,
@@ -550,6 +551,9 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
+-- A generic assignment can retarget a local in one instance
+-- and write through a reference in another. Replay just this
+-- instance's positions and address uses in the shared scratch.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -564,8 +568,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   let local_print = source_print tree
   if local_print then printer_functions tree functions printers[0..printers.len]
   var order = buffer int
-  var writes = buffer u32
-  for _ in tree.nodes { push writes 0 }
+  var changes = buffer source.Write
   var symbols = arr input.FUNCTIONS u32
   var paths = buffer Usage
   var callees = buffer u16
@@ -580,13 +583,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let member = item.member
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
-    push paths Usage { cursor = callees.len }
-    let error = source.discover tree t functions body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
+    push paths Usage { cursor = callees.len, first_write = changes.len }
+    let error = source.discover tree t functions body.c (index == 0) inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
   }
-  push paths Usage { cursor = callees.len }
+  push paths Usage { cursor = callees.len, first_write = changes.len }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
@@ -617,15 +620,23 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var signatures = buffer u32
   for id in order { push signatures functions[id].signature }
   imports.signatures = signatures[0..signatures.len]
+  var writes = buffer u32
+  for _ in tree.nodes { push writes 0 }
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
     specialize q t item sites inferred targets symbols[0..functions.len]
     if t.error.len != 0 then return "missing specialized call"
     let body = tree.nodes[int tree.definitions[int item.member].node]
+    let notes = changes[paths[i + 1].first_write..paths[i + 2].first_write]
+    for note in notes {
+      let slot = int note.node
+      if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
+    }
     code.swap_slots item targets
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
+    for note in notes { writes[int note.node] = 0 }
     swap_operands t item inferred
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"

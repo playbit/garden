@@ -630,17 +630,19 @@ fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 -- Mark both the declaration and the use that needs its address.
 const ADDRESS u32 = 0x80000000
 
-fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, id u32 -> str = {
+type Write = rec node u32, value u32
+
+fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes ref buffer Write, id u32 -> str = {
   if !input.scalar (representation t inferred[int id]) then return ""
   let n = types.operand tree id
   if n.kind == parse.Name then {
     if tree.refs[int n.token] > 0x80000000 then {
       let binding = int targets[int id]
       if binding == 0 then return "unsupported local address"
-      writes[binding] = writes[binding] | ADDRESS
+      push writes Write { u32 binding, ADDRESS }
     }
   } else if n.kind != parse.Field && n.kind != parse.Index then return "unsupported scalar address"
-  writes[int id] = ADDRESS
+  push writes Write { id, ADDRESS }
   ""
 }
 
@@ -649,7 +651,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- a position after an assignment RHS or after both for bounds.
 -- A print offset by the node count follows its arguments.
 -- A write through a reference leaves its address unchanged.
-fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, printers slice int -> str = {
+fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer u16, printers slice int -> str = {
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
   if root then {
@@ -666,7 +668,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
     if id == 0 then continue
     if id < 0 then {
       position = position + 1
-      writes[-id] = writes[-id] & ADDRESS | position
+      push writes Write { u32 (0 - id), position }
       continue
     }
     if id >= tree.nodes.len then {
@@ -688,7 +690,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       continue
     }
     let n = tree.nodes[id]
-    if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
+    if n.kind == parse.Loop || n.kind == parse.While then push writes Write { u32 id, position }
     match n.kind {
       parse.Block | parse.Call | parse.Construct | parse.Multi => {
         if n.kind == parse.Call then {
@@ -759,7 +761,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
           if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int n.token]
-            if source == 0 || int source >= writes.len then return "unsupported local assignment"
+            if source == 0 || int source >= tree.nodes.len then return "unsupported local assignment"
             depth = instance.save stack depth (0 - int source)
           }
         }
