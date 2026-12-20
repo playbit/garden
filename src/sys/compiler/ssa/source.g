@@ -195,7 +195,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   var arg = first
   for i in start..start + count {
     let item = instance.outer t inferred[int arg]
-    let kind = if inline_array item.kind && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
+    let kind = if (inline_array item.kind || instance.stack_sequence item.kind) && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
@@ -767,6 +767,24 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
+-- A print can have more operands waiting above the call.
+-- Skip only its remaining arguments, in evaluation order.
+fn output_argument tree ref types.Source, stack slice Step, id u32 -> bool = {
+  var depth = stack.len
+  var next = tree.nodes[int id].next
+  while next != 0 && depth > 0 && stack[depth - 1].node == next && stack[depth - 1].phase == 0 {
+    next = tree.nodes[int next].next
+    depth = depth - 1
+  }
+  if depth == 0 || stack[depth - 1].phase != 1 then return false
+  let call = tree.nodes[int stack[depth - 1].node]
+  if call.kind != parse.Call then return false
+  let head = tree.nodes[int call.a]
+  if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
+  let op = service (types.spelling tree head)
+  op == input.OUT || op == input.PRINT
+}
+
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32 -> str = {
   let n = types.operand tree id
   let ty = representation t value
@@ -785,7 +803,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if parent.kind == parse.For && parent.a == id then put s header else {
         let storing = parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index && tree.nodes[int parent.a].a == id
         let decoding = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int parent.a]) "decode"
-        if parent.kind != parse.Index && !storing && parent.kind != parse.Field && !decoding then return "unsupported buffer use"
+        if parent.kind != parse.Index && !storing && parent.kind != parse.Field && !decoding && !output_argument tree stack id then return "unsupported buffer use"
         let base, length = aggregate.counted f s header
         putwide s base length
       }

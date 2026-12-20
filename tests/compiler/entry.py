@@ -84,6 +84,9 @@ def main():
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
+        ("sequence_print", '{ var a = copy "AB"; var b = buffer byte; push b 67; print a 1 b a.len }'),
+        ("sequence_write", 'fn tail s str -> arr byte = copy s[1..s.len]\n'
+                           'fn main = { let t = tail "abcd"; write t }'),
         ("array_print", "{ var a = arr 2 byte; a[0] = 65; a[1] = 66; print 1 a 2 }"),
         ("erase", "{ var a = arr 4 byte; a[0] = 42; a[1] = 7; erasebytes a[1..4]; "
                   "assert a[0] == 42 && a[1] == 0; erasebytes a; assert a[0] == 0 }"),
@@ -325,7 +328,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -506,7 +509,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
-                          "array_print": b"1AB2",
+                          "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
