@@ -1772,6 +1772,14 @@ def bad_bindings(peer):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
         compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
     compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main xs arr @Node = { for x in xs { let _ = encode x } }")
+    compare_order(node, b"fn main y opt @Node = { if let x = y then { let _ = encode x } }")
+    compare_order(node, b'fn main y opt @Node = {\n  match y {\n    Some x => { let _ = encode x }\n    None => { }\n  }\n}')
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some y) }")
+    compare_order(node, b'fn main = {\n  let y = Some @Node { next = None }\n  let x = try y\n  let _ = encode x\n}')
+    compare_order(node, b'fn main y @Node = {\n  let x, _ = { y, 1 }\n  let _ = encode x\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  let x, _ = if true then { xs[0], 1 } else { @Node { next = None }, 1 }\n  let _ = encode x\n}')
     compare_order(b"type Bag = rec xs arr opt link int", b"fn main x @Bag = { let _ = encode x.xs }")
     compare_order(b"type Node = rec next opt link int", b"fn main xs arr @Node = { let _ = encode xs[0] }")
     compare_order(b"fn main x opt link int = { let _ = encode (if true then x else x) }")
@@ -4193,6 +4201,10 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("whole_pair", """type Node = rec next opt link int
+fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
+                ("whole_try", """type Node = rec next opt link int
+fn main = { let y = Some (Node { next = None }); let _ = encode (try y) }"""),
                 ("whole_link_choice", "fn main x arr opt link int = { let _ = encode (if true then x else x) }"),
                 ("whole_link_array", "fn main x arr opt link int = { let _ = encode x }"),
                 ("map_plain_record", """type Point = rec x i8, y u64
