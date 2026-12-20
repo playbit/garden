@@ -1217,7 +1217,7 @@ void bind_narrow(struct emitter* em, uint32_t b, uint32_t type) {
     if (ref_payload(em, type))
         snprintf(n->cname, CX_MAX, "%s", base->cname);
     else if (varsize(em, type))
-        snprintf(n->cname, CX_MAX, "(&%s->v)", base->cname);
+        option_part(em, base->type, base->cname, n->cname);
     else
         snprintf(n->cname, CX_MAX, "%s.v", base->cname);
 }

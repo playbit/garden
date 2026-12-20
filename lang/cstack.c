@@ -376,6 +376,19 @@ void param_copy(
     copy_line(em, type, v, src);
 }
 
+/* Make room for the next projection and its use. With nested options
+ * a chain of address expressions can exceed CX_MAX before the type
+ * depth limit. Save the pointer without copying the payload. */
+void option_part(struct emitter* em, uint32_t t, const char* base, char* out) {
+    char ptr[CX_MAX];
+    if (strlen(base) > CX_MAX / 2) {
+        temp_init(em, t, base, ptr);
+        eline(em, "(void)%s;", ptr);
+        base = ptr;
+    }
+    snprintf(out, CX_MAX, "(&%s->v)", base);
+}
+
 /* The empty value: an arr or buffer of length 0; a rec, opt or enum with its
  * fixed prefix cleared (tag zero, None) and its variable-size
  * part empty, so that no byte read by a copy is indeterminate. */
@@ -392,7 +405,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
         case TY_FIX: eline(em, "memset(%s, 0, sizeof *%s);", dst, dst); return;
         case TY_OPT:
             eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
-            snprintf(part, sizeof part, "(&%s->v)", dst);
+            option_part(em, t, dst, part);
             vzero(em, x->a, part);
             return;
         case TY_REC: {
@@ -492,7 +505,7 @@ static void vemit_some(struct emitter* em, uint32_t v, const char* dst, uint32_t
     char part[CX_MAX];
     eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
     eline(em, "%s->tag = 1;", dst);
-    snprintf(part, sizeof part, "(&%s->v)", dst);
+    option_part(em, want, dst, part);
     vemit(em, v, part, ty(em, want)->a);
 }
 

@@ -71,7 +71,7 @@ _Static_assert(
 enum ebind_kind {
     EB_LOCAL,  /* a C variable: a parameter, a let, a var, a loop or arm name */
     EB_BLOCK,  /* a fn-typed parameter: node = its block graph node, frame = its lexical frame */
-    EB_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
+    EB_NARROW, /* an opt narrowed by if or assert: node = the original local */
 };
 
 /* While emitting a statement, these buffers have left scope but its value
@@ -333,6 +333,7 @@ void          scope_release(struct emitter* em, uint32_t mark);
 struct ebind* bind_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* cname);
 struct ebind*  bind_block(struct emitter* em, uint32_t tok, uint32_t type, uint32_t block);
+void           option_part(struct emitter* em, uint32_t t, const char* base, char* out);
 int            ref_payload(const struct emitter* em, uint32_t t);
 void           bind_narrow(struct emitter* em, uint32_t b, uint32_t type);
 uint32_t       bind_find(struct emitter* em, uint32_t tok);
