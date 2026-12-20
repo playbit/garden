@@ -4494,7 +4494,7 @@ fn main = {
   run { select { default => w.xs, 1 } }
 }"""),
                 ("caller_variant", """type Wrap = enum Full y ref int | No
-fn pick x ref int -> ref int = match (Full { x }) { Full y => y; No => panic "no" }
+fn pick x ref int -> ref int = match (if true then Full { x } else No) { Full y => y; No => panic "no" }
 fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_storage", """type Text = rec text str
 type TextRef = rec target ref Text

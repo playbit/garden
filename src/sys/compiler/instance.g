@@ -2389,6 +2389,8 @@ fn join_root prior u16, root u16 -> u16 = {
 -- its type. Select moves later operands before all the bodies.
 -- An if starts with its then value. Match and select accumulate
 -- possible roots without promising a whole referent.
+-- Keep the lifetime of each payload before joining holders.
+-- A payload-free alternative cannot turn a borrow into a local.
 -- Whichever arm supplies the view type, convert the array
 -- arm to a borrow before joining their possible roots.
 fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
@@ -2399,8 +2401,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
     frame.access.expires = frame.access.expires || access.expires
-    frame.access.borrowed_local = frame.access.borrowed_local || access.borrowed_local
-    frame.access.temporary = access.temporary && (prior == 0 || t.items[int prior].kind == types.Never || frame.access.temporary)
+    if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
+    frame.access.temporary = frame.access.temporary || access.temporary
   }
   var root = if t.items[int value].kind == types.Never then ABSENT else access.root
   if prior == 0 then frame.access.root = ABSENT else if t.items[int prior].kind != types.Never && t.items[int value].kind != types.Never then {
