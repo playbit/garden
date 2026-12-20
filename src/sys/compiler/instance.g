@@ -52,7 +52,13 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type Use = rec statement u32, ty u16, last bool
+type UseKind = enum#byte Layout#0 | Message#1
+
+type Use = rec
+  statement u32,
+  ty u16,
+  kind UseKind,
+  last bool
 
 -- The placement walk joins arguments and the result before it
 -- enters the argument expressions. Insert the tracked targets
@@ -78,8 +84,8 @@ fn reserve_value t ref types.Table, value u32, cursor int -> int = {
 -- lays out each result in order. Payloads still follow evaluation.
 fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
-  let site = Use { t.statement, u16 target, false }
-  if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  let site = Use { t.statement, u16 target, Layout, false }
+  if cursor < i && t.uses[cursor].kind == Layout && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
   push t.uses site
   while i > cursor {
     t.uses[i] = t.uses[i - 1]
@@ -101,11 +107,13 @@ fn reverse_uses sites view Use = {
 -- The checker needs the destination's type before checking the
 -- value, and the base before its index. Placement follows evaluation
 -- order. Rotate the two adjacent ranges without changing either one.
-fn value_first t ref types.Table, first u32, split u32 = {
-  if first >= split || int split == t.uses.len then return
+fn value_first t ref types.Table, first u32, split u32 = rotate t first split (u32 t.uses.len)
+
+fn rotate t ref types.Table, first u32, split u32, end u32 = {
+  if first >= split || split == end then return
   reverse_uses t.uses[int first..int split]
-  reverse_uses t.uses[int split..t.uses.len]
-  reverse_uses t.uses[int first..t.uses.len]
+  reverse_uses t.uses[int split..int end]
+  reverse_uses t.uses[int first..int end]
 }
 
 fn finish_uses t ref types.Table, first int -> u32 = {
@@ -658,6 +666,7 @@ type Frame = rec
   atomic bool,
   send bool,
   raw_send bool,
+  bytes_last bool,
   callbacks bool,
   local_call bool,
   caller u32,
@@ -858,6 +867,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
       if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
+      frame.subject = f.token
       frame.param = field_type t tree f t.items[int frame.call.signature].b
       return if named then a.a else frame.arg
     }
@@ -868,15 +878,38 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
--- The explicit field joins its storage even for None. Fixed
--- fields are evaluated before the variable tail of a constructor.
-fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame = {
-  if !t.recording_body then return
-  let ty = subst t frame.call frame.param
-  let _ = join_use t ty (int frame.use_split)
-  if int frame.use_split == t.uses.len || contains t tree ty VariableSize then return
-  value_first t frame.use_start frame.use_split
-  frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
+-- A later initializer can supply the type of an earlier field.
+-- Keep each operand's range until the constructor is specialized.
+type FieldUse = rec token u32, pattern u32, count u32
+
+-- Move ordinary fields before owners named by in clauses.
+-- Variable fields stay at the end, in written order.
+fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame, ranges slice FieldUse = {
+  var fixed = frame.use_start
+  var owners = u32 0
+  var cursor = fixed
+  for span in ranges {
+    let ty = subst t frame.call span.pattern
+    let prior = u32 t.uses.len
+    let _ = join_use t ty (int cursor)
+    let count = span.count + (u32 t.uses.len - prior)
+    let start = cursor
+    cursor = cursor + count
+    if count == 0 || contains t tree ty VariableSize then continue
+    var field = frame.fields
+    while field != 0 {
+      let f = tree.nodes[int field]
+      if f.b != 0 && lex.same (parse.spelling tree.input (int f.b)) (parse.spelling tree.input (int span.token)) then break
+      field = f.next
+    }
+    if field == 0 then {
+      rotate t fixed start cursor
+      fixed = fixed + count
+    } else {
+      rotate t (fixed + owners) start cursor
+      owners = owners + count
+    }
+  }
 }
 
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
@@ -1155,6 +1188,8 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
+    } else if t.recording_body then {
+      push t.uses Use { t.statement, u16 ty, Message, false }
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -1173,6 +1208,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
       frame.arg = tree.nodes[int rest].next
     }
+    if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
     push results (types.intern t types.Send ty 0)
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
@@ -1185,7 +1221,11 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
-    } else push results (types.intern t types.Optional ty 0)
+    } else {
+      let value = types.intern t types.Optional ty 0
+      if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
+      push results value
+    }
   }
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
@@ -1402,6 +1442,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   if head.kind == parse.Name && token == 0 then {
     frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
+    frame.bytes_last = lex.same word "load" || lex.same word "store"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
@@ -1431,6 +1472,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.device = true
       frame.send = lex.same name "std.mailbox.post"
       frame.atomic = belongs name "std.atomic."
+      frame.bytes_last = frame.atomic
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
@@ -1731,6 +1773,7 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
 -- at depth 64 counts. Stop before expanding any deeper fields.
+-- A tuple carries sized parts by address in a fixed header.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
@@ -1767,7 +1810,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     if depth == 64 then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
-      types.Tuple => types.signature t work lex.MAX x.a
+      types.Tuple => if part != VariableSize then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
@@ -2593,7 +2636,12 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    if frame.raw_send then {
+      if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    } else if frame.bytes_last then {
+      frame.use_split = u32 t.uses.len
+      frame.bytes_last = false
+    }
   }
   frame.param = item.b
   frame.arg = tree.nodes[int frame.arg].next
@@ -2682,7 +2730,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
         var list = (outer t item.a).a
         while list != 0 {
           let part = t.items[int list]
-          push t.uses Use { t.statement, u16 part.a, false }
+          push t.uses Use { t.statement, u16 part.a, Layout, false }
           list = part.b
         }
       }
@@ -2718,7 +2766,10 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
-fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
+-- An arm can acquire its option only at the join. Only unwrap
+-- known options here. The prefix checks the joined operand later.
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
+  var implied = value
   var child = node
   var depth = stack.len
   var wrapped = false
@@ -2744,8 +2795,14 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
+        let operand = outer t implied
+        if operand.kind == types.Optional then implied = operand.a
       }
-      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+      parse.Construct => {
+        let field = outer t stack[depth].expected
+        let kind = if field.kind == types.Variable then (outer t implied).kind else field.kind
+        return wrapped || kind != types.Slice, Move
+      }
       parse.Call => {
         if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
         let head = tree.nodes[int parent.a]
@@ -2769,7 +2826,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
 
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
-  let sink, usage = destination t tree stack frame.node global_init result_type
+  let sink, usage = destination t tree stack frame.node value global_init result_type
   match tree.nodes[int frame.node].kind {
     parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
     parse.Block => if usage != Discard || !reference t value then {
@@ -2781,6 +2838,8 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 
 -- Inside a literal, its own callback parameter has no bound
 -- vertex. Its declared pattern determines argument storage.
+-- A load or store evaluates the offset and values before
+-- the bytes. A raw send evaluates the channel, gift, then bytes.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2804,6 +2863,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     types.fail t "atomic operation takes an integer"
     return 0
   }
+  value_first t frame.use_start frame.use_split
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
     reserve_arguments t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
@@ -2948,6 +3008,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   constructed q t tree frame calls
 }
 
+-- A bare expression has no enclosing block to place its result.
 fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, completed u32, expected u32, value u32, access Access = {
   var actual = access
   lend t expected value actual
@@ -2955,7 +3016,12 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     types.reject t 10 "a string constant needs a string literal"
     return
   }
-  if decl.kind == parse.Function then { let _ = join_use t expected t.uses.len }
+  if decl.kind == parse.Function then {
+    if tree.nodes[int completed].kind != parse.Block && t.items[int expected].kind != types.Unit then {
+      let _ = reserve_value t value t.uses.len
+    }
+    let _ = join_use t expected t.uses.len
+  }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
@@ -2990,6 +3056,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   if t.error.len != 0 then return
   t.statement = 1
   var all_literal = false
+  var ranges = buffer FieldUse
+  var range_count = 0
   var values = buffer u32
   var used = 0
   var patterns = buffer u64
@@ -3697,19 +3765,24 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             types.fail t "incompatible field"
             return
           }
-          field_uses t tree frame
+          if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }
         if frame.arg != 0 then {
           frame.use_split = u32 t.uses.len
           id = next_field t tree frame calls
-          let wanted = subst t frame.call frame.param
-          reading = (outer t wanted).kind == types.Slice
-          context = if t.items[int wanted].variable then u32 0 else wanted
+          frame.expected = subst t frame.call frame.param
+          reading = (outer t frame.expected).kind == types.Slice
+          context = if t.items[int frame.expected].variable then u32 0 else frame.expected
           depth = save stack depth frame
         } else {
           access = Access { }
           value = constructed q t tree frame calls
+          if t.recording_body && t.error.len == 0 then {
+            let first = range_count - frame.mark
+            field_uses t tree frame ranges[first..range_count]
+            range_count = first
+          }
         }
       }
       parse.Call => {
@@ -4560,7 +4633,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       let member = if executable.len == 0 then tree.program[k] else executable[k]
       let d = s.definitions[int member]
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
-        placement.uses t tree fields values member d.reverse
+        placement.uses t tree fields values messages member d.reverse
         if t.error.len != 0 then return
       }
     }

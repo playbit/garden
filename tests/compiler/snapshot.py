@@ -1699,6 +1699,52 @@ def bad_bindings(peer):
     compare_order(b"type Text = str", b"fn helper x rchan @Text = { }", b"fn main x rchan @Text = @helper x")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
+    for payload in (b"str", b"arr 17 cap Memory", b"arr cap Memory", b"opt arr 2 cap Memory"):
+        compare_order(b"fn main = { let _, _ = channel " + payload + b" 1 }")
+        compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode ' + payload + b' "x"\n}')
+    compare_order(b'fn main = {\n  var xs = buffer str\n  push xs (try decode str "x")\n}')
+    compare_order(b'fn main = { let _ = try decode arr 4294967295 byte "x" }')
+    compare_order(b"fn take -> opt str = loop { }", b"fn main = { let _ = try @take () }")
+    compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  let _ = try @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0)\n}')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try decode str "x" } }')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try (if true then decode str "x" else None) } }')
+    compare_order(b"type Box T = rec x T", b"type Item = rec y int", b"fn make -> @Item = @Item { 0 }",
+                  b"fn main = { let _ = @Box { x = try @make () } }")
+    compare_order(b"type Row T = rec y T, z int, xs T", b"fn pair -> arr int, int = loop { }",
+                  b'fn main = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, z = {\n    let _ = decode str "x"\n    0\n  }, y = @pair () }\n}')
+    for element in (b"arr int", b"int"):
+        compare_order(b"type Row T = rec y wchan T, xs T",
+                      b'fn main y wchan ' + element + b' = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, y = {\n    let _ = decode str "x"\n    y\n  } }\n}')
+    compare_order(b'fn main = { let _ = try decode str "x" }')
+    compare_order(b'fn main = { let _ = try { decode str "x" } }')
+    compare_order(b"fn take x int -> opt str = loop { }", b"fn main = { if @take 0 then { } }")
+    compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  if @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0) then { }\n}')
+    compare_order(b"fn take -> opt str = loop { }", b'fn main = {\n  let _ = (try @take ()).len\n  let _, _ = channel str 1\n}')
+    compare_order(b"fn take -> opt arr arr int = loop { }", b'fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}')
+    compare_order(b"fn take -> opt str = None", b"fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}")
+    compare_order(b"fn take cb (fn -> opt str) -> opt str = cb ()",
+                  b'fn main = { let _ = @take { decode str "x" } }')
+    compare_order(b"fn take -> opt str = loop { }", b"fn main = { let _ = @take () }")
+    compare_order(b'fn main = { let _ = decode link arr arr int "x" }')
+    compare_order(b'fn main = {\n  let _ = decode link arr arr int {\n    let _, _ = channel str 1\n    "x"\n  }\n}')
+    for ty in (b"str", b"int"):
+        compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    decode ' + ty + b' "x"\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = if true then {\n    let _, _ = channel str 1\n    decode str "x"\n  } else None\n}')
+    compare_order(b'fn main = {\n  let _ = load int {\n    let _, _ = channel str 1\n    ""\n  } {\n    let _ = decode str ""\n    0\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    "x"\n  }[{\n    let _ = decode str ""\n    0\n  }]\n}')
+    compare_order(b'fn main = {\n  var xs = arr 1 buffer 1 int\n  push xs[{\n    let _, _ = channel str 1\n    0\n  }] {\n    let _ = decode str "x"\n    1\n  }\n}')
+    compare_order(b"type Mapped = rec mem cap Memory, bytes view byte in mem",
+                  b'fn main m cap Memory = {\n  if let v = map m then {\n    let _ = @Mapped { mem = {\n      let _, _ = channel str 1\n      m\n    }, bytes = {\n      let _ = decode str "x"\n      v\n    } }\n  }\n}')
+    compare_order(b'type Row = rec y int, xs arr byte',
+                  b'fn main data arr byte = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    data\n  }, y = {\n    let _ = decode str "x"\n    1\n  } }\n}')
+    compare_order(b'fn main = {\n  let tx, rx = channel int\n  select {\n    recv rx _ => { let _, _ = channel str 1 }\n    send tx {\n      let _ = decode str "x"\n      1\n    } _ => { }\n  }\n}')
+    compare_order(b'fn helper = { let _ = decode str "x" }',
+                  b"fn main = {\n  let _, _ = channel str 1\n  @helper ()\n}")
+    compare_order(b"fn helper x T = { let _, _ = channel T 1 }", b'fn main = @helper "a"')
+    compare_order(b"global init int = {\n  let _, _ = channel str 1\n  1\n}",
+                  b"fn main = { let _ = @init }")
+    compare_order(b"fn main = {\n  let _, _ = channel str 1\n  let _ = !1\n}")
+
     generic = b"type Inner T = rec tx wchan T"
     compare_order(generic, b"fn main x @Inner str = { }")
     for ty in (b"str", b"view int"):
@@ -2025,6 +2071,7 @@ def bad_bindings(peer):
     for decl, call, error in (
             (b"fn events -> rchan int", b"bool", "wrong builtin signature"),
             (b"fn events -> rchan T", b"bool 0", "wrong number of arguments"),
+            (b"fn events -> rchan T", b"str", "E024 main:1 "),
             (b"fn events -> rchan T", b"()", "expected a type")):
         device = b"\x01" + decl + b"\n"
         binding = group(member(b"std.input.events", device))
@@ -4050,11 +4097,17 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_record", """type Reply = rec id int
 fn main data arr 8 byte = { let _ = decode Reply data }"""),
+                ("typed_link", """type Target = link ref str
+fn main = { let _ = decode Target "x" }"""),
                 ("typed_enum", """type Mode = enum Off | On
 fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
                 ("typed_box", """type Box T = rec value T
 fn make x T = { let _ = arr 2 (Box T); let _, _ = channel (Box T) }
 fn main = { make true; make 1 }"""),
+                ("try_join", """type Box T = rec x T
+type Item = rec y int
+fn make -> Item = Item { 0 }
+fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }"""),
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
