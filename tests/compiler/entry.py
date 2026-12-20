@@ -46,6 +46,7 @@ def main():
     refusals = []
     for text, why in [
         ("fn main x int = { }", "unsupported application entry"),
+        ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
         ("fn helper = { }\nfn main = helper ()", "expected a single application leaf"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +73,8 @@ def main():
                 assert actual == expected[name, target], (name, target)
                 images[name, target] = actual
         for raw, error in refusals:
-            test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+            for target, sdk, page in profiles:
+                test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
         print(len(images), "complete application images matched")

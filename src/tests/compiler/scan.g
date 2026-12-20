@@ -61,8 +61,9 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
+-- Even a dead read can require initialization before main.
 fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, inferred opt view u32 = {
-  use sys.compiler sys.compiler.instance sys.compiler.types
+  use sys.compiler sys.compiler.types sys.compiler.instance
   var q = instance.Queue { }
   instance.seed q t tree root s
   var sites = buffer instance.Call
@@ -83,6 +84,12 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
       if q.functions.len != 1 || deps.len != 0 || schemas.len != 0 || executable.len != 0 then {
         types.fail t "expected a single application leaf"
         return
+      }
+      for member in tree.program {
+        if tree.nodes[int tree.definitions[int member].node].kind == compiler.parse.Global then {
+          types.fail t "unsupported application global"
+          return
+        }
       }
       let unit = types.intern t types.Unit 0 0
       let boot = compiler.boot.digest t tree fields unit
