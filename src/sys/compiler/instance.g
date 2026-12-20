@@ -2727,19 +2727,24 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
       parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, true
       parse.Return => return wrapped, true
       parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, parent.b == child
+      parse.Multi => { }
       parse.Block => if tree.nodes[int child].next != 0 then return wrapped, false
       parse.If | parse.IfLet | parse.Match => if child == parent.a then return wrapped, parent.kind == parse.IfLet
       parse.Select => {
         let arm = tree.nodes[int stack[depth].arg]
         if arm.c != child then return wrapped, arm.b == child
       }
-      parse.Prefix => if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, parent.flags != 0
+      parse.Prefix => {
+        if parent.flags == 3 then return wrapped, stack[depth].param != 0
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, !reference t t.items[int stack[depth].param].a
+        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, false
+      }
       parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, true
       parse.Call => {
         if stack[depth].callbacks then return wrapped, t.items[int stack[depth].subject].kind != types.Unit
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
-          let param = stack[depth].param
+          let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
           let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
           return wrapped, moved
         }

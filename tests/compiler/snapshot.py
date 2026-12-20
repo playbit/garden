@@ -1748,6 +1748,10 @@ def bad_bindings(peer):
     compare_order(b"fn give x T -> opt T = { loop { } }", b'fn main = { let _ = try @give "x" }')
     compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _ = try it }')
     compare_order(b"fn ignore x T, cb (fn rchan T) = { }", b'fn main = @ignore "x" { let _ = try recv it }')
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _, _ = { try it, 0 } }')
+    compare_order(b"fn ignore x T, cb (fn (fn T), opt T) = { }", b'fn main = @ignore "x" { f v => f (try v) }')
+    compare_order(b"fn take x T = { }", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { let _ = spawn coro @take (try it) }')
     pair = b"fn ignore x T, cb (fn wchan slice T, slice T) = { }"
     compare_order(pair, b'fn main = @ignore "x" { tx v => try send tx v }')
     compare_order(pair, b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
@@ -4120,6 +4124,11 @@ fn main = ignore "x" { let _ = it.len }"""),
 fn main = ignore "x" { f v => f v }"""),
                 ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
 fn main x arr int = ignore x { it (loop { }) }"""),
+                ("borrow_try_coro", """fn take x str = { }
+fn ignore x T, cb (fn opt T) = { }
+fn main = ignore "x" { let _ = spawn coro take (try it) }"""),
+                ("borrow_try_block", """fn ignore x T, cb (fn (fn str), opt T) = { }
+fn main = ignore "x" { f v => f (try v) }"""),
                 ("discard_try_block", """fn ignore x T, cb (fn opt T) = { }
 fn main = ignore "x" { try it }"""),
                 ("select_never_optional", """fn ignore x T, cb (fn wchan opt T) = { }
