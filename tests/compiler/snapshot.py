@@ -3352,6 +3352,18 @@ def bad_bindings(peer):
     compare_order(b"fn relay s str -> str = s",
                   b"fn make -> str = {\n  var a = buffer 1 byte\n  push a 42\n  @relay a\n}",
                   b"fn main = {\n  let s = @make ()\n  assert s[0] == 42\n}")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  let v = @relay (buffer 1 byte)\n  v.len\n}",
+                  b"fn main = { assert @g == 0 }")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
+                  b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
+                  b"fn main = { assert @g == 1 }")
+    for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
+        compare_order(b"fn id x view int -> view int = x",
+                      b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = { let _ = (if true then @id (arr 2 int) else @id (arr 2 int))[0] }")
     for arg in (b"arr 2 byte", b"buffer 1 byte"):
         compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
     compare_order(b"fn id x str -> str = x",
