@@ -4581,6 +4581,19 @@ fn arm_places t ref types.Table, frame ref Frame, held int, last bool -> int = {
   frame.before_arm + 1
 }
 
+-- A projection of a temporary has no binding to supply its
+-- storage. Unless built into a destination, it stays live
+-- through the remaining operands of this statement.
+fn hold_projection t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32, held int -> int = {
+  let kind = tree.nodes[int node].kind
+  if !t.recording_body || kind != parse.Field && kind != parse.Index || !contains t tree value VariableSize then return held
+  let sink, _ = destination t tree stack node value global_init result_type
+  if sink then return held
+  let _ = open_binding t value t.uses.len
+  push t.uses Use { 0, u16 value, HoldStack, false }
+  held + 1
+}
+
 fn end_statement t ref types.Table, mark int, held int -> int = {
   if held > mark then push t.uses Use { u32 (held - mark), 0, EndStatement, false }
   mark
@@ -5017,6 +5030,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if value != 0 then {
       join_result t tree.nodes[int completed].kind value
+      if place == Temporary then held = hold_projection t tree stack[0..depth] completed value global_init body_result held
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
