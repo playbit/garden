@@ -102,9 +102,16 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
         return TY_ERR; /* what failed stays failed */
     }
-    /* A fieldless explicitly tagged enum is its tag even when packed. */
-    if (kind == TY_PACKED && type_is_tag_only(ck, a)) {
-        return a;
+    /* Declarations and expression type operands both construct packed types. */
+    if (kind == TY_PACKED) {
+        if (ck->types[a].kind != TY_ENUM) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "packed needs an enum, got %s", type_str(ck, a, buf));
+            return TY_ERR;
+        }
+        /* A fieldless explicitly tagged enum is its tag even when packed. */
+        if (type_is_tag_only(ck, a))
+            return a;
     }
     return intern(ck, kind, a, b, 0);
 }
@@ -613,16 +620,7 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
                     return type_new(ck, TY_PROGRAM, TY_UNIT, 0);
                 return cap_of_name(ck, t->a);
             }
-            uint32_t elem = resolve_type(ck, t->a);
-            if (elem == TY_ERR) {
-                return TY_ERR;
-            }
-            if (k == TY_PACKED && ck->types[elem].kind != TY_ENUM) {
-                char buf[TYPE_STR_MAX];
-                check_error(ck, 8, "Type", "packed needs an enum, got %s", type_str(ck, elem, buf));
-                return TY_ERR;
-            }
-            return type_new(ck, k, elem, 0);
+            return type_new(ck, k, resolve_type(ck, t->a), 0);
         }
         case N_TFIX: {
             uint32_t count = const_count(ck, t->a, UINT32_MAX); /* a literal or a constant */
