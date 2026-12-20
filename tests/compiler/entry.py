@@ -32,6 +32,8 @@ def main():
     first = "".join(f"var a{i} = 0; let _ = a{i}; " for i in range(100))
     writes = "".join(f"a{i} = 1; " for i in range(100))
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
+    # A store after a break or continue must not reserve a loop phi.
+    interrupted = "".join(f"loop {{ a{i} = if true then break else continue }}; " for i in range(100))
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
     prelude = Path("src/prelude.g").read_text()
@@ -55,6 +57,7 @@ def main():
         ("store_return", "global x int\nfn stop = { x = if true then return else return; assert false }\n"
                          "fn main = { x = 7; stop (); assert x == 7 }"),
         ("local_return", "{ var x = 0; x = loop { return }; assert x == 1 }"),
+        ("never_stored", "{ " + first + loops + interrupted + "}"),
         ("panic_return", "{ panic (if false then return else return); assert false }"),
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
                          'fn main = { print (early ()) (if true then return else return) (late ()); assert false }'),
