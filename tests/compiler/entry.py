@@ -71,6 +71,15 @@ def main():
         ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
         ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
+        ("text", r'{ let s = "ab\n\t\r\0\"\\"; assert s.len == 8; assert s[5] == 0 }'),
+        ("badindex", '{ let x = ""; let _ = x[0] }'),
+        ("badspan", '{ let x = "a"; let _ = x[0..2] }'),
+        ("emptytext", '{ let s = ""; assert s.len == 0 }'),
+        ("textcall", 'fn choose x str, y str, a bool -> str = if a then x else y\n'
+                     'fn main = { let s = choose "hi" "abc" false; assert s.len == 3; assert s[2] == 99 }'),
+        ("substring", 'fn take x str -> str = { return x[1..3] }\nfn main = { let y = take "abc"; assert y.len == 2 && y[0] == 98 }'),
+        ("textconstant", 'const Word str = "ü"\nfn main = { assert Word.len == 2 }'),
+        ("textlocal", 'fn main = { var x = "hi"; for _ in 0..2 { x = "abc" }; assert x.len == 3 }'),
         ("constants", "const A int = -7\nconst B int = A * 2\nconst C bool = true\n"
                       "fn read -> int = probe.B\nfn main = { assert C && read () == -14 }"),
         ("limits", "const Min int = -9223372036854775808\nconst Max u64 = 18446744073709551615\n"
@@ -174,17 +183,19 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 faults = {"callee": b"assert failed", "fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
+                          "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
                 for name in cases:
                     start = console.stat().st_size
-                    result = garden("start", "-w", "60", push(images[name, target]), name)
+                    # These cases have no persistent state. Reuse one label to stay within 64 pins.
+                    result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
-                        assert "faulted" in result, result
+                        assert "faulted" in result, (name, result)
                         site = (b"helper:2 " if name == "callee" else b"main:2 ") + faults[name]
                         runtime.wait(lambda: site in console.read_bytes()[start:], name)
                     else:
-                        assert "exited with 0" in result, result
+                        assert "exited with 0" in result, (name, result)
                 print(len(cases) - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
