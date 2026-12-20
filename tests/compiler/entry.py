@@ -52,6 +52,9 @@ def main():
         ("breaktest", "{ while { break; false } { nop () }; assert true }"),
         ("write_return", "{ write (if true then return else return); assert false }"),
         ("exit_return", "{ exit (loop { return }); assert false }"),
+        ("store_return", "global x int\nfn stop = { x = if true then return else return; assert false }\n"
+                         "fn main = { x = 7; stop (); assert x == 7 }"),
+        ("local_return", "{ var x = 0; x = loop { return }; assert x == 1 }"),
         ("panic_return", "{ panic (if false then return else return); assert false }"),
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
                          'fn main = { print (early ()) (if true then return else return) (late ()); assert false }'),
