@@ -2339,13 +2339,18 @@ fn join_root prior u16, root u16 -> u16 = {
 -- its type. Select moves later operands before all the bodies.
 -- An if starts with its then value. Match and select accumulate
 -- possible roots without promising a whole referent.
+-- Whichever arm supplies the view type, convert the array
+-- arm to a borrow before joining their possible roots.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
   if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
   frame.access.part = frame.access.part || access.part
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
-  let root = if t.items[int value].kind == types.Never then ABSENT else access.root
-  if prior == 0 then frame.access.root = ABSENT
+  var root = if t.items[int value].kind == types.Never then ABSENT else access.root
+  if prior == 0 then frame.access.root = ABSENT else if t.items[int prior].kind != types.Never && t.items[int value].kind != types.Never then {
+    if reference t prior && !reference t value then root = access.storage | PARTIAL
+    if !reference t prior && reference t value then frame.access.root = frame.access.storage | PARTIAL
+  }
   frame.access.root = join_root frame.access.root root
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.access.storage = access.storage
@@ -2823,7 +2828,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
   if op == lex.Try then {
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
-    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
+    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, storage = access.storage, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
