@@ -224,8 +224,11 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         buffer_used = true
         continue
       }
-      let ty = ssa.source.representation t (instance.field_type t tree decl 0)
+      let item = instance.outer t (instance.field_type t tree decl 0)
+      let fixed = item.kind == types.Fixed
+      let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
       if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+      if fixed && (item.b == 0 || decl.b != 0) then return "unsupported application global"
       if decl.b != 0 then {
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
@@ -236,8 +239,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       }
       let width = input.width ty / 8
       obj.bss = layout.round obj.bss width
+      let count = if fixed then int item.b else 1
+      if count > (linker.MAX - obj.bss) / width then return "global storage capacity"
       offsets[int member] = u32 (obj.bss + 1)
-      obj.bss = obj.bss + width
+      obj.bss = obj.bss + count * width
     } else if d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
