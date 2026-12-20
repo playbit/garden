@@ -3452,16 +3452,16 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
   let _ = require q t { member = u32 root, signature = signature }
 }
 
--- Drain each declaration's calls before starting the next body.
--- Discovery order selects the final instance after name erasure.
--- Hashing needs the full program before separating named children.
--- Only the executable instance probe filters by the final live set.
-fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, with_code bool -> u32 = {
-  let count = q.functions.len
-  while count == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
-    let member = tree.program[q.cursor]
+-- Drain the executable before declarations needed only by a
+-- named child. A prog expression selects an instance for hashing
+-- without queueing its body ahead of the parent's printers.
+fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, with_code bool, executable slice u32 -> u32, u32 = {
+  while q.cursor < executable.len + tree.program.len && t.error.len == 0 {
+    let parent = q.cursor < executable.len
+    let member = if parent then executable[q.cursor] else tree.program[q.cursor - executable.len]
     q.cursor = q.cursor + 1
     let d = tree.definitions[int member]
+    if !parent && executable.len != 0 && d.roles & resolve.LIVE != 0 then continue
     if member == q.functions[0].member || !with_code && !d.deferred && d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
@@ -3472,17 +3472,17 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if n.kind == parse.Global then {
       if n.c != 0 then types.fail t "placed global requires raw code"
       if n.b != 0 then {
-        if s.definitions[int member].mark == 0 then return member + 1
+        if s.definitions[int member].mark == 0 then return member + 1, 0
       } else global_zero t tree member (field_type t tree n 0)
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
     if !d.deferred && !t.items[int sig].variable then {
-      let _ = require q t { member = member, signature = sig }
+      return 0, require q t { member = member, signature = sig }
     }
   }
-  0
+  return 0, 0
 }
 
 fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body = {
@@ -3903,8 +3903,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   q.used = calls.len
   var order = buffer u16
   var head = 0
-  var next = 0
   var cursor = 0
+  push graph Vertex { parent = 1, color = 1 }
+  push order 0
   var stack = buffer Body
   var depth = 0
   while t.error.len == 0 {
@@ -3912,28 +3913,22 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     depth = remaining
     var global_id = demand
     if global_id == 0 && head == order.len then {
-      while next < q.functions.len {
-        let vertex_id = int q.functions[next].vertex - 1
-        next = next + 1
+      let init, target = pending q t tree s (calls.len != 0) executable
+      global_id = init
+      var selected = target
+      if global_id == 0 then {
+        while selected == 0 && calls.len != 0 && cursor < s.definitions.len && t.error.len == 0 {
+          let d = s.definitions[cursor]
+          if d.roles & resolve.PROGRAM != 0 then selected = program q t tree s cursor
+          cursor = cursor + 1
+        }
+        if selected == 0 || t.error.len != 0 then break
+        let vertex_id = int q.functions[int selected - 1].vertex - 1
         while graph.len < q.count { push graph Vertex { } }
         if graph[vertex_id].color != 0 then continue
         graph[vertex_id].color = 1
-        graph[vertex_id].parent = u16 next
+        graph[vertex_id].parent = u16 selected
         push order (u16 vertex_id)
-        break
-      }
-      if head == order.len then {
-        global_id = pending q t tree s (calls.len != 0)
-        if global_id == 0 then {
-          if next < q.functions.len then continue
-          if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
-          let d = s.definitions[cursor]
-          if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
-            let _ = program q t tree s cursor
-          }
-          cursor = cursor + 1
-          continue
-        }
       }
     }
     if global_id != 0 then {
