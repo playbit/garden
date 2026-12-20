@@ -175,16 +175,20 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
 
 -- Save the tested option once for try and if let. A plain
 -- boolean condition and a non-binding test need no temporary.
-fn test_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, bind_value bool -> int = {
-  if item.kind != types.Optional then return 0
+fn option_base f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, save bool -> int = {
   let offset = payload_offset t item
   if offset == 0 then return -1
-  var base = take s
-  if bind_value then {
-    let dst = aggregate.slot f s (2 * offset)
-    if !aggregate.transfer_bytes f s dst base (2 * offset) imports.clear imports.move then return -1
-    base = dst
-  }
+  let base = take s
+  if !save then return base
+  let dst = aggregate.slot f s (2 * offset)
+  if !aggregate.transfer_bytes f s dst base (2 * offset) imports.clear imports.move then return -1
+  dst
+}
+
+fn test_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, bind_value bool -> int = {
+  if item.kind != types.Optional then return 0
+  let base = option_base f s imports t item bind_value
+  if base < 0 then return -1
   put s (aggregate.read f s base BOOL)
   base
 }
@@ -827,12 +831,17 @@ type Choice = rec
 
 fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, subject int, first u32 -> str = {
   let mark = s.top
-  let ty = f.values[subject].ty
+  let optional = f.values[subject].ty == PTR
+  let ty = if optional then BOOL else f.values[subject].ty
   var id = first
   while id != 0 {
     let n = tree.nodes[int id]
     var value = 0
-    if n.kind == parse.Integer then {
+    var actual = subject
+    if optional then {
+      actual = aggregate.read f s subject BOOL
+      if lex.same (types.spelling tree n) "Some" then value = 1
+    } else if n.kind == parse.Integer then {
       let bits, ok = parse.unsigned (types.spelling tree n) 0xffffffffffffffff
       if !ok then return "invalid integer pattern"
       value = literal_bits bits false
@@ -843,7 +852,7 @@ fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table,
       value = literal_bits v.magnitude (v.negative != 0)
     }
     let constant = emit f s { op = CONST, ty = ty, imm = value }
-    put s (emit f s { op = EQ, ty = BOOL, a = subject, b = constant })
+    put s (emit f s { op = EQ, ty = BOOL, a = actual, b = constant })
     id = n.next
     if id != 0 then {
       s.top = instance.save s.frames s.top Frame { }
@@ -1420,17 +1429,30 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Match => {
+        let subject = instance.outer t inferred[int n.a]
         if phase == 0 then {
-          if !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"
+          if subject.kind != types.Optional && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
           continue
+        }
+        if phase == 1 && subject.kind == types.Optional then {
+          let base = option_base f s imports t subject true
+          if base < 0 then return "unsupported option"
+          put s base
         }
         let body, why = match_arm f s tree t choices open limit lastset locals inferred[int step.node] n (phase == 1)
         if why.len != 0 then return why
         if body != 0 then {
           depth = instance.save stack depth Step { step.node, 2 }
           depth = instance.save stack depth Step { 0, locals }
+          let choice = choices[open - 1]
+          if subject.kind == types.Optional && tree.nodes[int choice.arm].a != 0 then {
+            if locals == limit then return "option binding capacity"
+            locals = locals + 1
+            lastset[locals] = 0
+            s.path.slots[locals] = payload f s t subject choice.subject
+          }
           if ty < 0 then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
         } else if s.path.current != 0 && ty < 0 then {
           let base = take s

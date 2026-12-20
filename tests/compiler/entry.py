@@ -291,6 +291,14 @@ def main():
                                "global y opt i16 = pick ()\nfn main = { x = 7; assert try y == -1 && try x == 7 }"),
         ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
                          "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
+        ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
+                         "fn main = { let x = match next () { Some v => v; None => 0 }; "
+                         "assert x == 1 && count == 1 }"),
+        ("match_payload", "fn pick x opt i16 -> int = match x { None => 0; Some n => int n }\n"
+                          "fn main = { assert pick None == 0 && pick (Some (i16 (-7))) == -7 }"),
+        ("match_scopes", "fn add a opt int, b opt int -> int = match a { Some x => "
+                         "match b { Some y => x + y; _ => x }; _ => 0 }\n"
+                         "fn main = { assert add 20 22 == 42 && add 7 None == 7 && add None 1 == 0 }"),
         ("option_match", "fn pick n int -> opt int = match n { 0 => None; _ => 42 }\n"
                          "fn main = { assert try pick 2 == 42 }"),
         ("option_fail", "{ var x = Some 1; x = None; let _ = try x }"),
