@@ -125,6 +125,12 @@ def main():
                          "use_bytes a (if true then return else return); assert false }"),
         ("array_view", "global b arr 7 byte\nfn set v view byte = { v[0] = 42 }\n"
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
+        ("iterate_array", "{ var a = arr 3 int; var sum = 0; for x in a { a[2] = 5; sum = sum + x }; assert sum == 5 }"),
+        ("iterate_view", "fn sum a view i16 -> int = { var n = 0; for x in a { n = n + int x }; n }\n"
+                         "fn main = { var a = arr 4 i16; a[1] = -7; assert sum a[1..3] == -7 }"),
+        ("iterate_slice", '{ var a = "abc"; var n = 0; for x in a { n = n + int x; a = "" }; assert n == 97 }'),
+        ("iterate_nested", '{ var n = 0; for x in "ab" { for y in "ab" { if x == y then continue; n = n + 1 } }; '
+                           'assert n == 2 }'),
         ("scalar_view", "fn put x view i16 = { x[1] = -123 }\nfn read x slice i16 -> i16 = x[1..3][1]\n"
                         "fn main = { var a = arr 5 i16; put a[1..4]; assert read a == -123 }"),
         ("scalar_choice", "fn read x slice i32 -> i32 = x[0]\nfn main = { var a = arr 5 i32; a[1] = -7; "
