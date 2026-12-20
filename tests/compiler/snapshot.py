@@ -1809,6 +1809,9 @@ def bad_bindings(peer):
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
                   b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
     box = b"type Box T = rec item T"
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let c = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let b = c\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main xs arr @Node = {\n  let b = @Box { item = Some ({ xs, 1 }) }\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let b = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let x, _ = { try b.item }\n  let _ = encode x\n}')
     compare_order(node, box, b'fn main = {\n  let b = @Box { item = Some ({ @Node { next = None }, 1 }) }\n  let x, _ = try (if true then b.item else b.item)\n  let _ = encode x\n}')
     compare_order(box, b'fn main = {\n  var n = 1\n  let b = @Box { item = Some ({ ref n, 1 }) }\n  let _ = encode (Some b.item)\n}')
     compare_order(node, b"type Box T = rec item ref @Node, spare @Node, x T", b"type Wrap T = rec box T",
