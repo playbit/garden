@@ -1772,6 +1772,13 @@ def bad_bindings(peer):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
         compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
     compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
+    compare_order(b'fn main x cap Memory = {\n  var y = x\n  let _ = copy ref y\n}')
+    compare_order(b'fn main x arr cap Memory = {\n  var y = x\n  let _ = encode (copy ref y)\n}')
+    compare_order(b'fn main x opt link int = {\n  var y = x\n  let _ = encode (copy ref y)\n}')
+    compare_order(b"fn take x ref arr opt link int = { let _ = encode (copy x) }",
+                  b'fn main z arr opt link int = {\n  var y = z\n  @take y\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var r = ref y\n  let _ = encode (copy r)\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let _ = encode (copy (if true then ref y else ref z))\n}')
     node = b"type Node = rec next opt link int"
     compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
     compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
@@ -4207,6 +4214,9 @@ fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
                 ("nested_sibling", """type Node = rec next opt link int
 fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
+                ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
+                ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
+                ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int
