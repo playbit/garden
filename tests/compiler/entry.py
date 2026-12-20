@@ -71,6 +71,17 @@ def main():
         ("breakscope", "{ loop { let _ = 1; break }; if true then let _ = 2 }"),
         ("whilescope", "{ while true { let _ = 1; break }; while false { let _ = true; break } }"),
         ("boundexit", "{ loop { for _ in 0..{ break; 1 } { assert false }; assert false } }"),
+        ("real", "fn half x float -> float = -x / 2.0\nfn main = { assert half 1.5 == -0.75 }"),
+        ("single", "fn scale x f32 -> f32 = x * 3.0 - 1\nfn main = { assert scale 2.5 == 6.5 }"),
+        ("round", "fn above -> f32 = 1.00000005960464477539062500001\n"
+                  "fn tie -> f32 = 1.000000059604644775390625\n"
+                  "fn main = { assert above () > 1.0; assert tie () == 1.0 }"),
+        ("subnormal", "fn tiny -> f32 = 0.000000000000000000000000000000000000000000001\n"
+                      "fn main = { assert tiny () > 0.0 }"),
+        ("nan", "{ let x = 0.0 / 0.0; let _ = int x }"),
+        ("unordered", "{ let z = f32 0.0; let n = z / z; assert n != n && !(n <= z) && !(z >= n) }"),
+        ("negativezero", "fn zero -> float = -0.0\nfn main = { assert 1.0 / (zero ()) < 0.0 }"),
+        ("convert", "{ let x = f32 3.5; assert int (float x + 1.0) == 4 }"),
         ("signed", "{ let x = i8 7; let y = i16 (-x); assert i32 y == -7 }"),
         ("wide", "{ let x = u64 18446744073709551615; assert x >> 63 == 1 }"),
         ("bits", "{ let x = u16 17; let y = u32 ((x | 2) ^ 1); assert byte ((y << 1) & 255) == 36 }"),
@@ -134,7 +145,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 faults = {"callee": b"assert failed", "fault": b"assert failed", "overflow": b"overflow", "negate": b"overflow",
-                          "zero": b"division by zero", "narrow": b"i8 out of range",
+                          "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
                 for name in cases:
                     start = console.stat().st_size

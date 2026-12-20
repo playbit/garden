@@ -180,7 +180,7 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
 -- Cancel each decimal place before multiplying. An exact integer
 -- result may fit even if the unreduced product would overflow.
 fn scale t ref types.Table, text str, unit Number, kind types.Kind -> Number = {
-  if floating kind then return calculate t lex.Star (decimal.value unit.magnitude) (decimal.value (decimal.read text))
+  if floating kind then return calculate t lex.Star (decimal.value unit.magnitude) (decimal.value (decimal.read text false))
   var end = text.len
   for i in 0..text.len {
     if text[i] == 46 then {
@@ -271,7 +271,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
               if minus != 0 && !signed kind || !valid result kind then types.fail t "integer constant overflow"
             }
           } else if literal.kind == parse.Decimal && literal.a == 0 && floating kind then {
-            result = Number { decimal.read (types.spelling s literal) | u64 minus << 63, 0 }
+            result = Number { decimal.read (types.spelling s literal) false | u64 minus << 63, 0 }
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner

@@ -22,6 +22,8 @@ fn scalar kind types.Kind -> int = match kind {
   types.U32 => input.U32
   types.U64 => input.U64
   types.Bool => BOOL
+  types.Float => input.F64
+  types.F32 => input.F32
   types.Unit | types.Never => input.UNIT
   _ => -1
 }
@@ -32,6 +34,15 @@ fn literal_bits bits u64, negative bool -> int = {
   if negative && bits != 0 then return -1 - int (bits - 1)
   if bits > 0x7fffffffffffffff then return -1 - int (0xffffffffffffffff - bits)
   int bits
+}
+
+-- Integer tokens and folded units enter the floating path as
+-- binary64 values. Decimal tokens are rounded directly to width.
+fn float_bits value float, ty int -> u64 = {
+  if ty == input.F64 then return decimal.bits value
+  var bytes = arr 4 byte
+  store bytes 0 (f32 value)
+  u64 (load u32 bytes 0)
 }
 
 -- Number a call before its arguments, even though the checker
@@ -202,14 +213,14 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       }
       parse.Integer | parse.Decimal | parse.Unary => {
         let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
-        let negate = entry == 0 && token.kind == lex.Minus && (atom.kind != parse.Integer || atom.a != 0)
+        let negate = entry == 0 && token.kind == lex.Minus && (atom.kind != parse.Integer && atom.kind != parse.Decimal || atom.a != 0)
         if token.kind == lex.Bang || negate then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.a, 0 }
           } else {
             let operand = take s
-            if negate then {
+            if negate && input.floating ty then put s (emit f s { op = FNEG, ty = ty, a = operand }) else if negate then {
               if !input.signed ty then return "unsupported application negation"
               let zero = emit f s { op = CONST, ty = ty }
               checked_integer f s SUB ty zero operand
@@ -218,12 +229,21 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           }
           continue
         }
-        if !input.integer ty || entry != 0 && ty != INT && ty != BYTE then return "invalid runtime literal"
+        if !input.numeric ty || entry != 0 && ty != INT && ty != BYTE then return "invalid runtime literal"
         var value = 0
         if n.kind != parse.Unary && atom.a != 0 then {
           let _, v = instance.quantity t tree atom
           if t.error.len != 0 then return "invalid runtime unit"
-          value = literal_bits v.magnitude (v.negative != 0)
+          value = if input.floating ty then literal_bits (float_bits (decimal.value v.magnitude) ty) false else literal_bits v.magnitude (v.negative != 0)
+        } else if input.floating ty then {
+          var bits = u64 0
+          if atom.kind == parse.Decimal then bits = decimal.read (types.spelling tree atom) (ty == input.F32) else {
+            let magnitude, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
+            if !ok then return "invalid integer literal"
+            bits = float_bits (float magnitude) ty
+          }
+          if negative then bits = bits | u64 1 << (if ty == input.F32 then 31 else 63)
+          value = literal_bits bits false
         } else {
           if atom.kind != parse.Integer || atom.a != 0 then return "unsupported runtime negation"
           let bits, ok = parse.unsigned (types.spelling tree atom) 0xffffffffffffffff
@@ -254,8 +274,8 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
               depth = schedule stack depth args[count - 1 - i] s.count (target == 0)
             }
           } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
-        } else if head.kind != parse.Name || !input.integer ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call" else if phase == 0 then {
-          if !input.integer (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
+        } else if head.kind != parse.Name || !input.numeric ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call" else if phase == 0 then {
+          if !input.numeric (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
@@ -324,7 +344,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           let op = EQ + int (byte token.kind) - int (byte lex.Eq)
           if op >= EQ && op <= GE then put s (emit f s { op = op, ty = BOOL, a = left, b = right }) else {
             if entry != 0 then return "unsupported runtime arithmetic"
-            if !input.integer ty then return "unsupported application arithmetic"
+            if !input.numeric ty then return "unsupported application arithmetic"
             let kind = match token.kind {
               lex.Plus => ADD
               lex.Minus => SUB
@@ -339,7 +359,10 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
               _ => 0
             }
             if kind == 0 then return "unsupported application arithmetic"
-            checked_integer f s kind ty left right
+            if input.floating ty then {
+              if kind != ADD && kind != SUB && kind != MUL && kind != DIV then return "unsupported floating operation"
+              put s (emit f s { op = kind, ty = ty, a = left, b = right })
+            } else checked_integer f s kind ty left right
           }
         } else if phase == 1 then {
           if ty < 0 then return "unsupported runtime branch result"

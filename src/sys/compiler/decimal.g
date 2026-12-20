@@ -69,7 +69,12 @@ fn subtract a ref Natural, b ref Natural = {
 -- Normalize a/b to [1,2), stopping early for subnormals.
 -- Adding the leading one completes the biased exponent. Carrying out
 -- of the significand also handles rounding up to infinity.
-fn read text str -> u64 = {
+-- Source literals round at the expression width. Reading binary64
+-- and then narrowing can lose the deciding bit just past a midpoint.
+fn read text str, single bool -> u64 = {
+  let minimum = if single then -126 else -1022
+  let precision = if single then 24 else 53
+  let infinity = if single then u64 0x7f800000 else u64 0x7ff0000000000000
   var a = Natural { }
   var places = 0
   var digits = 0
@@ -91,7 +96,7 @@ fn read text str -> u64 = {
     }
   }
   if digits == 0 || digits + places < -323 then return 0
-  if digits + places > 309 then return 0x7ff0000000000000
+  if digits + places > 309 then return infinity
   var b = Natural { }
   multiply b 1 1
   while places < 0 {
@@ -103,15 +108,15 @@ fn read text str -> u64 = {
     places = places - 1
   }
   var power = width a - width b
-  if power < -1022 then power = -1022
+  if power < minimum then power = minimum
   if power < 0 then shift a (-power) else shift b power
-  if power > -1022 && compare a b < 0 then {
+  if power > minimum && compare a b < 0 then {
     multiply a 2 0
     power = power - 1
   }
-  if power > 1023 then return 0x7ff0000000000000
+  if power > 1 - minimum then return infinity
   var mantissa = u64 0
-  for _ in 0..53 {
+  for _ in 0..precision {
     mantissa = mantissa << 1
     if compare a b >= 0 then {
       subtract a b
@@ -121,7 +126,7 @@ fn read text str -> u64 = {
   }
   let half = compare a b
   if half > 0 || half == 0 && (sticky || mantissa & 1 != 0) then mantissa = mantissa + 1
-  (u64 (power + 1022) << 52) + mantissa
+  (u64 (power - minimum) << u64 (precision - 1)) + mantissa
 }
 
 fn value word u64 -> float = {
