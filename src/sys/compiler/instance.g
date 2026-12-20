@@ -3373,9 +3373,25 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- A reference can leave its function only if the referenced storage
 -- survives it. Converting an array to a view also borrows its storage.
 -- Keep pin diagnostics ahead of lifetime checks at the same return.
+-- A call forwards its results as a unit. Lending one of its
+-- owned parts borrows the temporary, even under option tags.
 fn function_result t ref types.Table, value u32, target u32, access Access = {
   copy_use t value target access
-  if !t.recording_body || !access.expires then return
+  if !t.recording_body then return
+  if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
+    var dst = t.items[int target].a
+    var src = t.items[int value].a
+    while dst != 0 && src != 0 {
+      if borrows t t.items[int dst].a && (access.expires || access.temporary && !borrows t t.items[int src].a) then {
+        push t.uses Use { t.statement, u16 value, EscapingResult, false }
+        return
+      }
+      dst = t.items[int dst].b
+      src = t.items[int src].b
+    }
+    return
+  }
+  if !access.expires then return
   let kind = payload_kind t target
   if kind == types.Ref || kind == types.View || reference t target then push t.uses Use { t.statement, u16 value, EscapingResult, false }
 }
@@ -3544,7 +3560,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   var item = value
   if n.kind == parse.Multi then {
     if index == 0 then frame.access.root = ABSENT
-    if reference t value then {
+    if reference t value || borrows t t.items[int frame.param].a && !borrows t value then {
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
@@ -4476,8 +4492,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
           }
           access = Access { }
-          if value != 0 && !reference t value && (outer t value).kind != types.Tuple then {
-            access.expires = true
+          if value != 0 && !reference t value then {
+            access.expires = (outer t value).kind != types.Tuple
             access.temporary = true
           }
         }

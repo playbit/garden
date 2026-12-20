@@ -1789,7 +1789,7 @@ static void as_borrow(struct stacks* st, uint32_t want, struct xr* v) {
         uint32_t p = ty(st, v->type)->a;
         int      lent = 0;
         for (; w != 0 && p != 0; w = ty(st, w)->b, p = ty(st, p)->b) {
-            lent |= is_ref_type(st, ty(st, w)->a) && !is_ref_type(st, ty(st, p)->a);
+            lent |= type_borrows(st->ck, ty(st, w)->a) && !type_borrows(st->ck, ty(st, p)->a);
         }
         if (!lent) {
             return;

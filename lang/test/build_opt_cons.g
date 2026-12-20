@@ -55,6 +55,10 @@ fn main = {
   if let inner = wrapped then assert copy (try inner) == 12 else panic "missing outer tag"
   if wrapped then { assert wrapped; assert copy wrapped == 12 }
   var bytes = arr 2 byte
+  let ids = try map int memory
+  ids[0] = 12
+  nested ids[0] bytes
+  assert ids[0] == 7
   nested n bytes
   assert n == 7
   var h = Holder { }

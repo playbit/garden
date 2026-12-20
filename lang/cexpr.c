@@ -1366,7 +1366,7 @@ void xas(struct emitter* em, uint32_t n, uint32_t want, char* out) {
         return;
     }
     uint32_t via = indirect(em, n);
-    if (via && (!want || !type_is_reference(em->ck, want)))
+    if (via && (!want || !type_borrows(em->ck, want)))
         mapped_read(em, from, out);
     if (!want || !out[0] || is_unit(from))
         return;

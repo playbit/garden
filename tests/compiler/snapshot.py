@@ -3326,6 +3326,11 @@ def bad_bindings(peer):
             (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
             (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
         compare_site(b"fn main" + main, b"fn take " + signature + b"\n", reason)
+    for result in (b"str", b"opt opt view byte"):
+        main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
+        head = b"fn take -> " + result + b", int = "
+        compare_site(main, head + b'{\n  var a = copy "abc"\n  a, 1\n}\n')
+        compare_site(main, head + b"@pairs ()\n", dependency=b'fn pairs -> arr byte, int = {\n  let a = copy "abc"\n  a, 1\n}\n')
     # A generic parameter may acquire a function type at specialization.
     fake = b"\x01fn fake -> (fn) = loop { }\n"
     factory = group(member(b"fake", fake))
