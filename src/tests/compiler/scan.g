@@ -225,7 +225,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     var fields = buffer u32
     if types.error.len == 0 then {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
-      if types.error.len == 0 && op >= 0xfffffffc then {
+      if types.error.len == 0 && !calls then {
         boot = compiler.boot.digest types tree fields argument
       }
     }

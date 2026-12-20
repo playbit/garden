@@ -506,6 +506,11 @@ fn validate_node t ref Table, s ref Source, id u32 = {
   t.statement = 0
   let decl = s.nodes[int s.definitions[i].node]
   let body = s.nodes[int decl.a]
+  if node.kind == parse.Fixed then {
+    let _ = fold.count t s node.a 0
+    if t.error.len != 0 && t.code == 0 then t.code = 10
+    return
+  }
   if node.kind == parse.Variant then {
     check_variant t s body id
     return

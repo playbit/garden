@@ -384,14 +384,8 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
       id = n.b
       continue
     }
-    let op = s.input.tokens[int n.token].kind
-    result = combine t kind op frame.left result
+    result = combine t kind s.input.tokens[int n.token].kind frame.left result
     if !valid result kind then types.fail t "integer constant overflow"
-    if t.error.len != 0 && active > enclosing && (op == lex.Plus || op == lex.Minus || op == lex.Star || op == lex.Slash || op == lex.Percent) then {
-      t.member = u32 chain[active - 1]
-      t.statement = 1
-      t.code = 10
-    }
   }
   Number { }
 }
@@ -409,7 +403,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
 -- Check them once in the written type, before concrete field expansion
 -- can reorder or repeat them. Visit type arguments before their owner.
 -- Initializer dependencies are declaration indices (at most 65534).
--- The high bit marks a field or variant syntax node in the same walk.
+-- The high bit marks a count, field or variant in the same walk.
 const FIELD u32 = 0x80000000
 
 type Visit = rec
@@ -432,6 +426,9 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_typ
 -- Binding order names a constructor before its arguments.
 -- Finish dependencies before the enclosing declaration.
 -- Sibling fields retain their written order.
+-- A failed count in a type waits for the reads before it,
+-- including its constant's initializer. Keep the original
+-- depth check here, before a later use can cache the count.
 -- A tag precedes its payload. A field follows its type,
 -- including any declarations first reached through it.
 fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
@@ -491,12 +488,16 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           if reads then {
             let length = s.nodes[int n.a]
             if length.kind == parse.Name then instance.read_data t s length true
+            push t.reads (FIELD | v.node)
           } else {
             let _ = count t s n.a v.depth
-            if t.error.len != 0 && s.nodes[int n.a].kind == parse.Integer then {
-              t.member = u32 (types.member s.definitions n.token)
-              t.statement = 0
-              t.code = 10
+            if t.error.len != 0 && t.code != 4 then {
+              let index = types.member s.definitions n.token
+              if s.nodes[int s.definitions[index].node].kind == parse.Type then {
+                t.error = buffer 128 byte
+                t.code = 0
+                push t.pending v.node
+              }
             }
           }
           next.node = n.b
@@ -548,27 +549,6 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
     path[j] = path[path.len - 1 - j]
     path[path.len - 1 - j] = tmp
   }
-}
-
--- A bad count stops the declaration walk before the initializer
--- pass can replay it. Only completed fields and tags are pending,
--- so an earlier error there takes precedence over this failure.
-fn declaration_type t ref types.Table, s ref types.Source, node u32, depth int = {
-  if t.error.len != 0 then return
-  require t s node depth
-  if t.error.len == 0 || t.checked == t.pending.len then return
-  let message = t.error
-  let code = t.code
-  let member = t.member
-  let statement = t.statement
-  trim t.error
-  t.code = 0
-  types.validate t s
-  if t.error.len != 0 then return
-  t.error = message
-  t.code = code
-  t.member = member
-  t.statement = statement
 }
 
 -- A call needs the signature before its arguments.
@@ -645,12 +625,12 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         }
         match n.kind {
           parse.Type => {
-            declaration_type t s d.node job.depth
+            require t s d.node job.depth
             continue
           }
           parse.Constant => {
             if instance.byte_constant s n then {
-              declaration_type t s n.a depth
+              require t s n.a depth
               let _ = instance.string_type t s n
             } else {
               t.member = u32 index
@@ -668,8 +648,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           }
           parse.Function => {
             if state == NEW then {
-              declaration_type t s n.a depth
-              declaration_type t s n.b depth
+              require t s n.a depth
+              require t s n.b depth
             }
             if job.action == Signature || job.action == Check && d.deferred then t.values[index].state = SIGNATURE else {
               t.values[index].state = VISITED
@@ -679,7 +659,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           }
           parse.Global | parse.Persist => {
             t.values[index].state = VISITED
-            declaration_type t s n.a depth
+            require t s n.a depth
             if n.b == 0 then continue
             if n.kind == parse.Persist then {
               let name = parse.spelling s.input (int n.b)
