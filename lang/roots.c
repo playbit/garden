@@ -88,13 +88,10 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
 static int holds_links(struct stacks* st, uint32_t t) {
     /* Each wrapper refers to a previously interned type. A reference
      * can reach a stored optional reference before it reaches the copy. */
-    while (is_ref_type(st, t)) {
-        const struct type* x = ty(st, t);
-        if (x->kind == TY_OPT)
-            x = ty(st, x->a);
-        if (x->kind == TY_SLICE)
-            break;
+    const struct type* x = ty(st, t);
+    while (x->kind == TY_OPT || x->kind == TY_REF || x->kind == TY_VIEW) {
         t = x->a;
+        x = ty(st, t);
     }
     if (t == TY_ERR)
         return 0;
