@@ -16,6 +16,18 @@ fn symbol obj ref arm64.object.File, id int -> int = {
   index
 }
 
+fn services obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  builtin[input.OUT] = object.symbol obj "app_write"
+  builtin[input.HZ] = object.symbol obj "app_hz"
+  builtin[input.TICKS] = object.symbol obj "app_ticks"
+  builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  builtin[input.NOP] = object.symbol obj "app_nop"
+  builtin[input.PUSH] = object.symbol obj "app_push_nop"
+  builtin[input.FLUSH] = object.symbol obj "app_flush"
+  builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+}
+
 fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
@@ -185,14 +197,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SELECT_WAIT] = object.symbol obj "app_select_wait"
   p.builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
   p.builtin[input.SELECT_RECEIVED] = p.builtin[input.SELECT_SENT]
-  p.builtin[input.OUT] = object.symbol obj "app_write"
-  p.builtin[input.HZ] = object.symbol obj "app_hz"
-  p.builtin[input.TICKS] = object.symbol obj "app_ticks"
-  p.builtin[input.CLOCK] = object.symbol obj "app_monotime"
-  p.builtin[input.NOP] = object.symbol obj "app_nop"
-  p.builtin[input.PUSH] = object.symbol obj "app_push_nop"
-  p.builtin[input.FLUSH] = object.symbol obj "app_flush"
-  p.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  services obj p.builtin
   p.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
   p.printers[input.BOOL] = object.symbol obj "app_print_bool"
   p.printers[input.STR] = object.symbol obj "app_print_bytes"
@@ -415,6 +420,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- SSA emits no instructions for them. An argument that always
 -- returns stops discovery before the call and later arguments.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
+  use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
   if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
@@ -437,21 +443,23 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = ssa.source.discover tree t body.c inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    let error = source.discover tree t body.c inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
     if error.len != 0 then return error
     index = index + 1
   }
   push paths Usage { cursor = callees.len }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
-  obj.trap = arm64.object.symbol obj "app_failure"
-  let ready = arm64.object.symbol obj "app_root_ready"
+  obj.trap = object.symbol obj "app_failure"
+  let ready = object.symbol obj "app_root_ready"
+  var imports = source.Imports { quit = object.symbol obj "app_exit" }
+  services obj imports.builtin
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
-    let why = ssa.source.lower f pool tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     if why.len != 0 then return why
-    if !arm64.object.add obj f (i + 1) then return "app encoding failed"
+    if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame
   }
   for member in postorder {
