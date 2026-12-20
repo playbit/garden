@@ -2172,6 +2172,18 @@ def bad_bindings(peer):
         for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
             test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0, error)
 
+    # A named child reads the parent's last store first. Only the
+    # executable's demand order identifies the overflowing root.
+    child = b"\x01fn child = { let _ = @v31 }\n"
+    named = group(member(b"child", child, links[-1]))
+    body = b"\x01fn parent = {\n" + b"".join(b"  let _ = @" + key + b"\n" for key, _ in links) + b"}\n"
+    parent = group(member(b"parent", body, *links))
+    main = b"\x01fn main = {\n  let _ = prog @child\n  @parent ()\n}\n"
+    root = group(member(b"main", main, (b"child", digest(named)), (b"parent", digest(parent))))
+    data = digest(root) + lex.unit(root, main, parent, body, named, child, *objects)
+    for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+        test.exchange(peer, struct.pack("<I", op) + data, 0, "E004 v31:0 ")
+
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
     main = b"\x01fn main = { let _ = @probe.doc }\n"

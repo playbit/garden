@@ -322,7 +322,7 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
     }
     if initializer == 0 && graph[root].effects & SUSPENDS != 0 then initializer = u32 graph[root].initializer
   }
-  if initializer != 0 then {
+  if initializer != 0 && !t.excess_store then {
     t.member = initializer - 1
     t.statement = 1
     types.reject t 20 "global initializer suspends"
@@ -4229,6 +4229,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
+-- A named child can reach a shared root before the parent.
+-- Finish checking recursion across both, then let the executable
+-- walk name the overflowing store in the parent's own order.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root = {
   var bodies = buffer Body
   var graph = buffer Vertex
@@ -4350,8 +4353,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   trim t.variables
   types.normalize t tree start
   types.validate t tree
-  fold.storage_limit t
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
+  if t.excess_store then return
   var values = buffer placement.Value
   if t.error.len == 0 then placement.definitions t tree fields executable schemas values
   if t.error.len == 0 && schemas.len != 0 then {
