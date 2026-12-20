@@ -129,6 +129,13 @@ def main():
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
         ("iterate_choice", "{ var a = arr 2 int; a[0] = 1; a[1] = 2; var sum = 0; "
                            "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
+        ("counted_order", "{ var a = buffer 2 int; push a ({ push a 1; 2 }); assert a[0] == 1 && a[1] == 2; "
+                          "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
+        ("counted_loop", "{ var a = buffer 2 i16; push a (-7); push a 4; var n = 0; "
+                         "for x in a { n = n + int x; trim a }; assert n == -7 }"),
+        ("counted_copy", "fn pair -> buffer 2 byte = { var a = buffer 2 byte; push a 8; a }\n"
+                         "fn main = { var b = pair (); let c = b; b[0] = 2; assert c[0] == 8 && b[0] == 2 }"),
+        ("counted_full", "{ var a = buffer 1 int; push a ({ push a 1; 2 }) }"),
         ("iterate_array", "{ var a = arr 3 int; var sum = 0; for x in a { a[2] = 5; sum = sum + x }; assert sum == 5 }"),
         ("iterate_view", "fn sum a view i16 -> int = { var n = 0; for x in a { n = n + int x }; n }\n"
                          "fn main = { var a = arr 4 i16; a[1] = -7; assert sum a[1..3] == -7 }"),
@@ -375,7 +382,7 @@ def main():
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
-                          "scalar_bounds": b"index out of bounds",
+                          "scalar_bounds": b"index out of bounds", "counted_full": b"buffer full",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}

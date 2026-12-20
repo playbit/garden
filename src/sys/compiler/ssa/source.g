@@ -103,10 +103,12 @@ type Imports = rec
   printers arr 15 int,
   offsets slice u32
 
+fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.Bound
+
 fn array_size t ref types.Table, item types.Type -> int = {
   let ty = scalar (instance.outer t item.a).kind
   if !input.scalar ty then return 0
-  int item.b * (input.width ty / 8)
+  placement.array_bytes item (u32 (input.width ty / 8))
 }
 
 -- Only a projection or an implicit view needs a length.
@@ -142,7 +144,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       let index = int (types.count t param) - later - 1
       if index < 0 then return "missing array parameter"
       for _ in 0..index { param = t.items[int param].b }
-      capture = (instance.outer t t.items[int param].a).kind == types.Fixed
+      capture = inline_array (instance.outer t t.items[int param].a).kind
     }
   }
   var base = source
@@ -166,7 +168,10 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
     }
-    if wide then putwide s base (aggregate.literal f s (int item.b)) else put s base
+    if !wide then put s base else if item.kind == types.Bound then {
+      let data, length = aggregate.counted f s base
+      putwide s data length
+    } else putwide s base (aggregate.literal f s (int item.b))
   }
   ""
 }
@@ -182,7 +187,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   var arg = first
   for i in start..start + count {
     let item = instance.outer t inferred[int arg]
-    let kind = if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
+    let kind = if inline_array item.kind && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
@@ -281,16 +286,24 @@ fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Impor
 -- A slice variable can be rebound to a shorter slice in the body.
 fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
   if !input.scalar element then return false
-  var base = take s
+  let header = take s
+  var base = header
   var length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
   s.path.slots[index] = aggregate.literal f s 0
   if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
+  if seq.kind == types.Bound then {
+    let _, initial = aggregate.counted f s header
+    length = initial
+  }
   loophead f s s.frames[s.top - 1] index lastset start
   let i = s.path.slots[index]
   let cond = emit f s { op = LT, ty = BOOL, a = i, b = length }
   looptest f s s.frames[s.top - 1] cond
-  if seq.kind == types.Slice then {
-    if local != 0 then {
+  if seq.kind == types.Slice || seq.kind == types.Bound then {
+    if seq.kind == types.Bound then {
+      let _, current = aggregate.counted f s header
+      length = current
+    } else if local != 0 then {
       base = s.path.slots[local]
       length = s.path.slots[local + input.LOCALS]
     }
@@ -303,6 +316,11 @@ fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, bi
     join f s s.frames[s.top]
   }
   if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
+  if seq.kind == types.Bound then {
+    let data, current = aggregate.counted f s header
+    length = current
+    base = data
+  }
   put s i
   let ptr = aggregate.element f s base length (input.width element / 8)
   s.path.slots[binding] = aggregate.read f s ptr element
@@ -360,7 +378,10 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     match n.kind {
       parse.Block | parse.Call => {
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
-        if n.kind == parse.Call && !direct && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
+        if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
+          let word = types.spelling tree tree.nodes[int n.a]
+          if lex.same word "arr" || lex.same word "buffer" then continue
+        }
         let first = depth
         var arg = n.b
         while arg != 0 {
@@ -485,7 +506,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   } else {
     let result = instance.result t signature
     let output = instance.outer t result
-    if output.kind == types.Fixed then {
+    if inline_array output.kind then {
       result_size = array_size t output
       if result_size == 0 then return "unsupported array result"
       f.result = layout.FIRST
@@ -499,7 +520,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     while param != 0 {
       let item = t.items[int param]
       let value = instance.outer t item.a
-      let fixed = value.kind == types.Fixed && array_size t value != 0
+      let fixed = inline_array value.kind && array_size t value != 0
       let ty = representation t item.a
       if !fixed && ty <= input.UNIT || locals == input.PARAMETERS then return "unsupported parameter"
       locals = locals + 1
@@ -594,7 +615,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
           let item = instance.outer t inferred[int n.b]
           let value = take s
-          if item.kind == types.Fixed then {
+          if inline_array item.kind then {
             if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array initializer capacity"
           } else aggregate.store_value f s base value
         }
@@ -615,7 +636,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
           let local = int (slot - 0x80000000)
           let item = instance.outer t inferred[int step.node]
-          if item.kind == types.Fixed then {
+          if inline_array item.kind then {
             let why = array_value f s imports tree stack[0..depth] t item s.path.slots[local] false
             if why.len != 0 then return why
           } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
@@ -629,7 +650,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if offset == 0 then return "unsupported application global"
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
             let item = instance.outer t inferred[int step.node]
-            if item.kind == types.Fixed then {
+            if inline_array item.kind then {
               let why = array_value f s imports tree stack[0..depth] t item base false
               if why.len != 0 then return why
             } else put s (aggregate.read f s base ty)
@@ -690,7 +711,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
         let direct = tree.refs[int head.token] != 0
-        if !direct && (instance.outer t inferred[int step.node]).kind == types.Fixed && lex.same (types.spelling tree head) "arr" then {
+        if !direct && inline_array (instance.outer t inferred[int step.node]).kind && (lex.same (types.spelling tree head) "arr" || lex.same (types.spelling tree head) "buffer") then {
           let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0 false
           if why.len != 0 then return why
           continue
@@ -699,7 +720,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if direct || printing then {
           let target = if printing then 0 else int targets[int step.node]
           let item = instance.outer t inferred[int step.node]
-          if target == 1 || target > input.FUNCTIONS || ty < 0 && item.kind != types.Fixed then return "unsupported direct call"
+          if target == 1 || target > input.FUNCTIONS || ty < 0 && !inline_array item.kind then return "unsupported direct call"
           if phase == 0 then {
             var interrupted = direct && target == 0
             var args = arr 32 u32
@@ -722,7 +743,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else if printing then {
             let why = print_values f s imports tree t inferred n.b
             if why.len != 0 then return why
-          } else if item.kind == types.Fixed then {
+          } else if inline_array item.kind then {
             let bytes = array_size t item
             if bytes == 0 then return "unsupported array result"
             put s (aggregate.slot f s bytes)
@@ -735,7 +756,25 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if head.kind != parse.Name then return "unsupported application call"
           let word = types.spelling tree head
           let op = service word
-          if op == input.PRINT then {
+          if lex.same word "push" || lex.same word "trim" then {
+            let dst = tree.nodes[int n.b]
+            let slot = tree.refs[int dst.token]
+            let seq = instance.outer t inferred[int n.b]
+            if dst.kind != parse.Name || slot <= 0x80000000 || slot > 0x80000000 + u32 locals || seq.kind != types.Bound then return "expected local counted buffer"
+            let header = s.path.slots[int (slot - 0x80000000)]
+            if dst.next == 0 then aggregate.store_value f s header (aggregate.literal f s 0) else if phase == 0 then {
+              depth = instance.save stack depth Step { step.node, 1 }
+              depth = instance.save stack depth Step { dst.next, 0 }
+            } else {
+              let stride = input.width (scalar (instance.outer t seq.a).kind) / 8
+              let count = aggregate.checked_count f s header (int seq.b)
+              let base = aggregate.address f s header 8
+              let addr = emit f s { op = ELEMENT, ty = PTR, a = base, b = count, imm = stride }
+              aggregate.store_value f s addr (take s)
+              aggregate.store_value f s header (sum f s count (aggregate.literal f s 1))
+              put s addr
+            }
+          } else if op == input.PRINT then {
             let why = text f s pool tree n.b true
             if why.len != 0 then return why
             if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
@@ -783,16 +822,16 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           let item = instance.outer t inferred[int n.b]
-          if tree.nodes[int n.a].next != 0 || (if item.kind == types.Fixed then array_size t item == 0 else representation t inferred[int n.b] <= input.UNIT) then return "unsupported local"
+          if tree.nodes[int n.a].next != 0 || (if inline_array item.kind then array_size t item == 0 else representation t inferred[int n.b] <= input.UNIT) then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
           if locals == limit then return "local capacity"
           locals = locals + 1
           let item = instance.outer t inferred[int n.b]
-          lastset[locals] = if item.kind == types.Fixed then 0 else int writes[int n.b]
+          lastset[locals] = if inline_array item.kind then 0 else int writes[int n.b]
           let value = take s
-          if item.kind == types.Fixed then {
+          if inline_array item.kind then {
             if tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
             let bytes = array_size t item
             let base = aggregate.slot f s bytes
@@ -818,7 +857,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             var base = 0
             if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
               let local = int (slot - 0x80000000)
-              if item.kind != types.Fixed then {
+              if !inline_array item.kind then {
                 s.path.slots[local] = value
                 s.path.slots[local + input.LOCALS] = s.extra[s.count]
                 continue
@@ -829,7 +868,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
               base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
             }
-            if item.kind == types.Fixed then {
+            if inline_array item.kind then {
               if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array store capacity"
             } else aggregate.store_value f s base value
           }
@@ -838,7 +877,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let index = tree.nodes[int place.b]
           if entry == 0 then {
             let seq = instance.outer t inferred[int place.a]
-            if seq.kind != types.Fixed && (storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR) then return "expected scalar sequence"
+            if !inline_array seq.kind && (storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR) then return "expected scalar sequence"
           }
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { place.a, 0 }
@@ -899,7 +938,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             } else checked_integer f s kind ty left right
           }
         } else if phase == 1 then {
-          let fixed = entry == 0 && (instance.outer t inferred[int step.node]).kind == types.Fixed
+          let fixed = entry == 0 && inline_array (instance.outer t inferred[int step.node]).kind
           if ty < 0 && !fixed then return "unsupported runtime branch result"
           s.top = instance.save s.frames s.top Frame { }
           branch f s s.frames[s.top - 1] (if fixed then layout.FIRST else ty)
@@ -960,7 +999,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else {
             if entry != 0 then return "unsupported runtime loop"
             let seq = instance.outer t inferred[int n.a]
-            if seq.kind != types.Fixed && representation t inferred[int n.a] != input.STR then return "expected scalar iterable"
+            if !inline_array seq.kind && representation t inferred[int n.a] != input.STR then return "expected scalar iterable"
             depth = instance.save stack depth Step { n.a, 0 }
           }
         } else if phase == 1 then {
