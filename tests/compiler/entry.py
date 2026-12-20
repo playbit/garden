@@ -323,6 +323,18 @@ def main():
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
                           "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("array_ref_bytes", "{ var a = arr 8 byte; let p = ref a; store p 0 42; assert (load int p 0) == 42; "
+                            "erasebytes p; assert a[0] == 0; let _ = randombytes p }"),
+        ("array_ref_print", "{ var a = arr 2 byte; let p = ref a; a[0] = 65; a[1] = 66; print p; write p }"),
+        ("array_ref_panic", "{ var a = arr 1 byte; a[0] = 65; let p = ref a; panic p }"),
+        ("array_ref_join", "fn check x view int = { assert x.len == 2 }\n"
+                           "fn main = { var a = arr 2 int; let p = ref a; let v = a[0..1]; "
+                           "check (if false then v else p); check (match 1 { 0 => v; _ => p }); check (if true then p else v) }"),
+        ("array_ref_return", "fn id x ref arr 2 byte -> ref arr 2 byte = x\n"
+                             "fn viewit x ref arr 2 byte -> view byte = { return x }\n"
+                             "fn text x ref arr 2 byte -> str = x\n"
+                             "fn main = { var a = arr 2 byte; let p = id a; p[1] = 42; "
+                             "assert (viewit p).len == 2 && (text p)[1] == 42 }"),
         ("array_reference", "type Row = rec tag byte, a arr 2 int\n"
                             "fn set a ref arr 2 int, n int = { assert a.len == 2; a[1] = n }\n"
                             "fn main = { var r = Row { }; set r.a 42; let p = ref r.a; let v = copy p; "
@@ -424,7 +436,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_ref_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -582,14 +594,14 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
-                          "array_print": b"1AB2", "dead_print": b"true",
+                          "array_ref_print": b"ABAB", "array_print": b"1AB2", "dead_print": b"true",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"global_fault": b"assert failed", "global_panic": b"stopped",
-                          "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                          "array_ref_panic": b"A", "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
@@ -610,7 +622,7 @@ def main():
                         assert "faulted" in result, (name, result)
                         prefix = {"global_fault": b"init:1 ", "global_panic": b"",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
-                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:

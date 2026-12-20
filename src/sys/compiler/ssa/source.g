@@ -210,13 +210,14 @@ fn payload_offset t ref types.Table, option types.Type -> int = {
   if input.scalar ty then input.width ty / 8 else 0
 }
 
--- A fixed array reference supplies its count at a view parameter.
+-- A fixed array reference supplies its count at a view parameter
+-- or a builtin byte operand (no declared parameter type).
 -- A plain value can initialize an option. Schedule the tag before
 -- evaluating the payload, just like an explicit Some constructor.
 fn schedule_value t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
   let item = instance.outer t want
   let actual = instance.outer t inferred[int node]
-  if (item.kind == types.View || item.kind == types.Slice) && actual.kind == types.Ref && (instance.outer t actual.a).kind == types.Fixed then {
+  if (want == 0 || item.kind == types.View || item.kind == types.Slice) && actual.kind == types.Ref && (instance.outer t actual.a).kind == types.Fixed then {
     let pending = instance.save stack depth Step { 0, -3 - int inferred[int node] }
     return instance.save stack pending Step { node, 0 }
   }
@@ -403,7 +404,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   s.count = start
   var arg = first
   for i in start..start + count {
-    let item = instance.outer t inferred[int arg]
+    let item = instance.through t inferred[int arg]
     let kind = if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     let value = s.stack[i]
@@ -1150,7 +1151,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       for i in 0..args.len {
         let child = args[args.len - 1 - i]
-        if child != 0 then depth = instance.save stack (copy depth) Step { child, 0 }
+        if child != 0 then depth = schedule_value t inferred stack (copy depth) child 0
       }
     } else {
       let why = byte_call f s imports tree t inferred service_id args[0..args.len] ty
@@ -1230,7 +1231,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if enum_tag tree operand == 0 && !input.numeric (scalar operand.kind) then return "unsupported conversion operand"
       }
       depth = instance.save stack (copy depth) Step { step.node, 1 }
-      depth = instance.save stack (copy depth) Step { n.b, 0 }
+      depth = schedule_value t inferred stack (copy depth) n.b 0
     } else if op != 0 || lex.same word "exit" then {
       let callee = if op != 0 then imports.builtin[op] else imports.quit
       if !invoke f s callee 1 ty then return "call capacity"
@@ -1285,7 +1286,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   } else {
     let result = instance.result t signature
     let output = instance.outer t result
-    if inline_value output then {
+    if output.kind == types.Ref && (instance.outer t output.a).kind == types.Fixed && supported_ref imports tree t output then f.result = layout.FIRST else if inline_value output then {
       result_size = inline_size imports tree t output
       if result_size == 0 then return "unsupported array result"
       f.result = layout.FIRST
@@ -1318,7 +1319,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var stack = buffer Step
   var choices = buffer Choice
   var open = 0
-  let output_type = if result_size == 0 then u32 0 else instance.result t signature
+  let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   var name = 0
@@ -1366,7 +1367,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
     let branch_value = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match
-    let ty = if branch_value && supported_ref imports tree t (instance.outer t inferred[int step.node]) then PTR else representation t inferred[int step.node]
+    let result = instance.outer t inferred[int step.node]
+    let ty = if branch_value && supported_ref imports tree t result then PTR else if n.kind == parse.Call && result.kind == types.Ref && (instance.outer t result.a).kind == types.Fixed then layout.FIRST else representation t inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }
@@ -1474,7 +1476,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
-          depth = instance.save stack depth Step { n.a, 0 }
+          depth = schedule_value t inferred stack depth n.a 0
         } else {
           if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
           finish f s TRAP 0 0 0
@@ -1667,7 +1669,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               }
             }
           }
-          if ty < 0 then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
+          if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
         } else if s.path.current != 0 && ty < 0 then {
           let base = take s
           let issue = inline_result f s imports targets tree stack[0..depth] t (instance.outer t inferred[int step.node]) base true
@@ -1708,7 +1710,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             lastset[locals] = 0
             s.path.slots[locals] = payload f s t condition subject
           }
-          if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
+          if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed || ty == input.STR then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
           other f s s.frames[s.top - 1]
           depth = instance.save stack depth Step { step.node, 3 }
@@ -1716,7 +1718,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if token.kind == lex.And then put s (emit f s { op = CONST, ty = BOOL }) else {
             let arm = if logical then n.b else n.c
             if arm != 0 then {
-              if ty < 0 then depth = schedule_value t inferred stack depth arm inferred[int step.node] else depth = schedule stack depth arm s.count (ty == input.UNIT)
+              if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth arm inferred[int step.node] else depth = schedule stack depth arm s.count (ty == input.UNIT)
             }
           }
         } else {
