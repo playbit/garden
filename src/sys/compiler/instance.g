@@ -3125,11 +3125,12 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     return
   }
   let target = subst t frame.call frame.param
-  if frame.owned_view || (outer t target).kind == types.Slice then {
+  if (outer t target).kind == types.Slice then {
     copy_use t value target access
     return
   }
   stored_use t tree value target access
+  if frame.owned_view then return
   if borrows t target || contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan access.loan
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access

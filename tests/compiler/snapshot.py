@@ -3360,6 +3360,8 @@ def bad_bindings(peer):
                   b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
     compare_order(b"global g buffer int", b"type H = rec r view int",
                   b"fn main = { let _ = @H { @g[0..0] } }")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem", b"global g buffer byte",
+                  b"fn main = {\n  let mem = try memcreate 64\n  let _ = @M { mem, @g[0..0] }\n}")
     compare_order(b"type H = rec r opt view int", b"global g buffer @H",
                   b"global h buffer @H = @g", b"fn main = { let _ = @h }")
     compare_order(b"global g buffer int", b"type H = rec r view int",
