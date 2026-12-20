@@ -1916,6 +1916,8 @@ type Local = rec
   binding Binding,
   expires bool,
   origin Origin,
+  lent bool,
+  trimmed bool,
   unused u32
 
 -- The opening brace is the binding site for an implicit parameter.
@@ -1956,7 +1958,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, (if implicit then u32 0 else t.statement) }
+  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -3821,10 +3823,37 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
   if local.binding == Var then Rooted else Immutable
 }
 
--- Do not lower trim beside a possible buffer borrow until
--- placement checks shrink. Check all operands here, including
--- those after a divergent argument. Direct buffer iteration
--- reads the current count without holding a view.
+-- Only an owned local counted buffer has its own inline storage.
+-- Direct iteration reloads its count. A standalone push drops
+-- the reference. Treat any other possible loan as lasting for
+-- the binding, including across a loop back edge.
+fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
+  let seq = outer t local.ty
+  if seq.kind != types.Bound || stack.len == 0 then return
+  let parent = tree.nodes[int stack[stack.len - 1].node]
+  if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
+  if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
+    let use_site = tree.nodes[int stack[stack.len - 2].node]
+    if use_site.kind == parse.Binary || use_site.kind == parse.Unary then return
+  }
+  if parent.kind == parse.Call && parent.b == id then {
+    let head = tree.nodes[int parent.a]
+    if head.kind == parse.Name && tree.refs[int head.token] == 0 then {
+      let name = types.spelling tree head
+      if lex.same name "trim" then {
+        local.trimmed = true
+        if local.lent then trims = true
+        return
+      }
+      if lex.same name "push" && parent.next != 0 && stack.len >= 2 && tree.nodes[int stack[stack.len - 2].node].kind == parse.Block then return
+    }
+  }
+  local.lent = true
+  if local.trimmed then trims = true
+}
+
+-- Keep the body-wide guard for indirect trims or when the
+-- trimmed local may also be lent. Include dead operands.
 fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack slice Frame, id u32, value u32, trims bool, borrowed ref bool = {
   if value != 0 then {
     result_types[int id] = value
@@ -3920,6 +3949,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             place = local_access t locals[at_slot] at_slot inputs value access
+            if let _ = inferred then counted_use t tree stack[0..depth] completed locals[at_slot] trims
           }
         }
         parse.Assign => {
@@ -4631,7 +4661,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
                 depth = save stack depth frame
                 continue
               }
-              trims = true
+              let dst = tree.nodes[int n.b]
+              if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || (outer t value).kind != types.Bound then trims = true
               value = types.intern t types.Unit 0 0
             } else {
               lend t frame.param value access

@@ -131,6 +131,10 @@ def main():
                            "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
         ("counted_order", "{ var a = buffer 2 int; push a ({ push a 1; 2 }); assert a[0] == 1 && a[1] == 2; "
                           "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
+        ("counted_disjoint", "{ var a = buffer 2 int; var b = buffer 2 int; push a 1; push b 2; "
+                             "let v = a[0..1]; trim b; assert v[0] == 1 && b.len == 0 }"),
+        ("counted_reuse", "{ { var a = buffer 1 int; push a 3; let v = a[0..1]; assert v[0] == 3 }; "
+                          "var a = buffer 1 int; push a 4; trim a; assert a.len == 0 }"),
         ("counted_loop", "{ var a = buffer 2 i16; push a (-7); push a 4; var n = 0; "
                          "for x in a { n = n + int x; trim a }; assert n == -7 }"),
         ("counted_view", "fn set v view int = { v[0] = 9 }\n"
