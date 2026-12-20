@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3
 
 type Use = rec
   statement u32,
@@ -2878,10 +2878,13 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
-  } else if !frame.device && frame.call.arity == 1 then {
+  } else if t.recording_body && !frame.device && frame.call.arity == 1 then {
     let word = types.spelling tree tree.nodes[int n.a]
     if lex.same word "send" || lex.same word "recv" then {
       let _ = join_use t frame.call.bindings[0] t.uses.len
+    } else if lex.same word "encode" || lex.same word "store" then {
+      let kind = if lex.same word "store" then Stored else Encoded
+      push t.uses Use { t.statement, u16 frame.call.bindings[0], kind, false }
     }
   }
   if start then {
