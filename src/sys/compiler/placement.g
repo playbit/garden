@@ -376,7 +376,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 -- Subtract the KVT header and root header from KV_VALUE_MAX.
 const ROOT_BYTES int = 1048576 - 41 - 40
 
-fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer arr 32 byte = {
+fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer shape.Root = {
   if item.flags & (REFERENCE | HANDLE) != 0 then {
     types.reject t 24 "persistent root holds a reference or handle"
     return
@@ -390,7 +390,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
     if item.shape >= SIZED then {
       if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
     } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
-    push schemas digest
+    push schemas shape.Root { t.member, digest }
   }
 }
 
@@ -398,7 +398,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- Placement belongs to the executable whose cells will run it.
 -- For a root, placement indexes its checked schema even if no
 -- hash edge reaches it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer arr 32 byte, values ref buffer Value = {
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value = {
   var objects = 0
   var seen = buffer 256 u32
   var queued = buffer byte
@@ -443,6 +443,47 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     t.statement = 0
     layout t tree fields values item.id
     if t.error.len == 0 then messages t tree fields values seen queued pending item.id
+  }
+}
+
+-- A bound root uses its bare name. Other roots are relative to
+-- the entry namespace (including its trailing dot) when possible.
+fn key tree ref types.Source, prefix str, member u32 -> str, str = {
+  let d = tree.definitions[int member]
+  let n = tree.nodes[int d.node]
+  if n.b != 0 then return parse.spelling tree.input (int n.b), types.spelling tree n
+  let name = tree.input.source[d.name..d.end]
+  if instance.belongs name prefix then return "", name[prefix.len..name.len]
+  "", name
+}
+
+-- The table is at most half full. Report the second declaration
+-- in executable order after all shapes and message types are known.
+fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.Root = {
+  var slots = buffer u16
+  for _ in 0..roots.len {
+    push slots 0
+    push slots 0
+  }
+  for root in roots {
+    let space, name = key tree prefix root.member
+    t.member = root.member
+    t.statement = 0
+    if name.len > 510 then {
+      types.reject t 33 "persistent key exceeds 510 bytes"
+      return
+    }
+    let hash = sha256 name
+    var slot = int (load u32 hash 0) % slots.len
+    while slots[slot] != 0 {
+      let area, other = key tree prefix (u32 slots[slot] - 1)
+      if lex.same name other && lex.same space area then {
+        types.reject t 33 "duplicate persistent key"
+        return
+      }
+      slot = (slot + 1) % slots.len
+    }
+    slots[slot] = u16 (root.member + 1)
   }
 }
 

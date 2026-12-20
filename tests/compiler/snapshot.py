@@ -2091,6 +2091,33 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + packet, 0,
                       "commit takes persistent roots by name")
 
+    # A relative root and a root outside the program can have the
+    # same key. Bound roots instead use their bare name and storage.
+    for bound in (b"", b" in shared"):
+        doc = b"\x01persist k int" + bound + b"\n"
+        inner = group(member(b"a.lib.k", doc))
+        outer = group(member(b"lib.k", doc))
+        main = b"\x01fn main = {\n  let _ = @a.lib.k\n  let _ = @lib.k\n}\n"
+        root = group(member(b"a.main", main, (b"a.lib.k", digest(inner)), (b"lib.k", digest(outer))))
+        data = digest(root) + lex.unit(root, main, inner, outer, doc)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + data, 0, "E033 lib.k:0 ")
+
+    prefix = (b"a" * 64 + b".") * 7
+    for length in (510, 511):
+        name = b"k" * (length - len(prefix))
+        doc = b"\x01persist " + name + b" int\n"
+        target = group(member(prefix + name, doc))
+        main = b"\x01fn main = {\n  let _ = @" + prefix + name + b"\n}\n"
+        root = group(member(b"main", main, (prefix + name, digest(target))))
+        data = digest(root) + lex.unit(root, main, target, doc)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            packet = struct.pack("<I", op) + data
+            if length == 510:
+                test.exchange(peer, packet, 1 << 20)
+            else:
+                test.exchange(peer, packet, 0, "E033 " + (prefix + name).decode() + ":0 ")
+
     read = b"fn main = { let _ = @doc }"
     for ty in (b"cap prog0", b"ref int", b"view int", b"arr 1 cap Memory", b"opened int",
                b"link int", b"arr 1048488 byte"):
@@ -2129,6 +2156,21 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, *objects)
     test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(root) + pack, 0,
                   "more than 31 bound storage namespaces")
+
+    # The parent already needs 32 stores. Naming a separate child
+    # cannot postpone that refusal until after the duplicate key.
+    doc = b"\x01persist k int\n"
+    inner = group(member(b"a.lib.k", doc))
+    outer = group(member(b"lib.k", doc))
+    child = b"\x01fn child = { }\n"
+    named = group(member(b"child", child))
+    main = main[:-2] + b"  let _ = @a.lib.k\n  let _ = @lib.k\n  let _ = prog @child\n}\n"
+    extra = [(b"a.lib.k", digest(inner)), (b"lib.k", digest(outer)), (b"child", digest(named))]
+    root = group(member(b"a.main", main, *sorted(links + extra)))
+    pack = lex.unit(root, main, *objects, inner, outer, doc, child, named)
+    for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+        test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0,
+                      "more than 31 bound storage namespaces")
 
     # Persisted roots use the store's depth and byte budgets. Keep the
     # source itself shallow enough for the parser to accept each member.
@@ -3314,6 +3356,11 @@ fn main received Job = {
   var job = received
   let _, _, _ = std.instance.start_program job.instance "run" job.program 4096 job.heap job.data job.input
 }""", "")
+
+        (tree / "probe").mkdir()
+        (tree / "probe/vault.g").write_text("persist k int in one\n")
+        (tree / "vault.g").write_text("persist k int in two\n")
+        compare_rows("distinct_stores", "fn main = { let _ = vault.k; let _ = @vault.k }", "")
 
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))

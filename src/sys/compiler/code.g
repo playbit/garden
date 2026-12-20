@@ -603,7 +603,7 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
 
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
-fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32, schemas slice arr 32 byte = {
+fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32, schemas slice shape.Root = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
   let d = tree.definitions[index]
@@ -619,7 +619,7 @@ fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice 
         types.fail t "missing persistent layout"
         return
       }
-      for c in schemas[int value.placement - 1] { hash.put g c }
+      for c in schemas[int value.placement - 1].digest { hash.put g c }
     } else {
       var w = shape.Writer { }
       if let schema = shape.digest w t tree ty false then { for c in schema { hash.put g c } }
@@ -669,7 +669,7 @@ fn swap_slots f instance.Function, slots view u32 = {
 -- The hash covers every rooted concrete printer even when a
 -- literal-only print needs no calls. Generic replacements have
 -- instances only at their selected uses and are never rooted.
-fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32, schemas slice arr 32 byte = {
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32, schemas slice shape.Root = {
   var printers = buffer resolve.PRINTERS u32
   for index in 0..resolve.PRINTERS {
     let owner = (bind.lookup b s tree.input (resolve.printer_name index)).owner
@@ -714,7 +714,7 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 
 -- One call-site table for the syntax tree. Every direct call
 -- overwrites its slot before the current body is written.
-fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice arr 32 byte -> arr 32 byte = {
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice shape.Root -> arr 32 byte = {
   var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
   for i in 0..q.buckets.len { q.buckets[i] = 0 }
   for i in 0..q.functions.len { instance.index_plain q t i }

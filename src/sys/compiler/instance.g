@@ -4229,7 +4229,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer arr 32 byte = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -4353,6 +4353,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   var values = buffer placement.Value
   if t.error.len == 0 then placement.definitions t tree fields executable schemas values
+  if t.error.len == 0 && schemas.len != 0 then {
+    let ns = s.spaces[s.definitions[s.root].ns]
+    placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
+  }
   if t.error.len != 0 then return
   select_live q s sites[0..sites.len]
   var functions = buffer u16
