@@ -1804,6 +1804,9 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"type Wrap = rec xs arr 3 @Node",
+                  b"fn run cb (fn -> view @Node, @Node) = { let _, _ = cb () }",
+                  b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run { w.xs, w.xs[0] }\n}")
     compare_order(node, b"fn first xs arr @Node -> @Node = xs[0]",
                   b"fn main xs arr @Node = { let _ = @first xs }")
     compare_order(node, b'fn first xs arr @Node -> @Node = {\n  let x = xs[0]\n  return x\n}',
@@ -1819,10 +1822,19 @@ def bad_bindings(peer):
     compare_order(node, b"fn take x ref @Node = { }", b'fn main xs arr @Node = {\n  var x = xs[0]\n  @take x\n}')
     compare_order(node, b"type Box = rec items arr @Node", b"fn take x arr @Node = { }",
                   b"fn main b @Box = @take b.items")
+    compare_order(node, b"type Box = rec item view @Node",
+                  b'fn main xs arr 2 @Node = {\n  var ys = buffer @Node\n  let _ = ys.len\n  let _ = @Box { (if true then xs else ys[0..0]) }\n}')
+    compare_order(node, b"type Tail = rec inner " + b"opt " * 32 + b"buffer int",
+                  b"type Box = rec node @Node, x " + b"opt " * 31 + b"@Tail", b"type Wrap = rec box @Box",
+                  b"type Holder = rec m cap Memory, box @Box",
+                  b'fn main x cap Memory = {\n  let _ = @Tail { }\n  let w = @Wrap { box = @Box { node = @Node { next = None } } }\n  var m = x\n  let _ = @Holder { box = w.box, m = copy ref m }\n}')
     compare_order(node, b"type Box = rec item @Node", b"fn main xs arr @Node = { let _ = @Box { xs[0] } }")
     compare_order(node, b'fn main xs arr @Node = {\n  var b = buffer @Node\n  push b xs[0]\n}')
     compare_order(node, b'fn main xs arr @Node = {\n  var b = arr 2 @Node\n  b[0] = xs[0]\n}')
     compare_order(node, b'fn main xs arr @Node = {\n  var n = @Node { next = None }\n  let r = ref n\n  r = xs[0]\n}')
+    compare_order(b"type Doc = rec bad opt link arr arr int", b"fn main x @Doc = { let _ = x.bad }")
+    compare_order(b"fn main x arr 2 opt link arr arr int = { let _ = x[0] }")
+    compare_order(b"fn main x arr 2 opt link arr arr int = { for v in x { let _ = v } }")
     compare_order(b'fn main xs arr 2 opt link int = {\n  var k = 1\n  let _ = xs[{\n    let _ = encode (ref k)\n    0\n  }]\n}')
     compare_site(b"fn main x @Choice = {\n  match x {\n    @A y => { let _ = y }\n    @B => { }\n  }\n}",
                  b"type Choice = enum A x opt link int | B\n")
@@ -1837,6 +1849,14 @@ def bad_bindings(peer):
                   b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
                   b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
+    box = b"type Box T = rec item T"
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let c = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let b = c\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main xs arr @Node = {\n  let b = @Box { item = Some ({ xs, 1 }) }\n  let x, _ = try b.item\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main = {\n  var n = @Node { next = None }\n  let b = @Box { item = Some ({ ref n, @Node { next = None } }) }\n  let x, _ = { try b.item }\n  let _ = encode x\n}')
+    compare_order(node, box, b'fn main = {\n  let b = @Box { item = Some ({ @Node { next = None }, 1 }) }\n  let x, _ = try (if true then b.item else b.item)\n  let _ = encode x\n}')
+    compare_order(box, b'fn main = {\n  var n = 1\n  let b = @Box { item = Some ({ ref n, 1 }) }\n  let _ = encode (Some b.item)\n}')
+    compare_order(node, b"type Box T = rec item ref @Node, spare @Node, x T", b"type Wrap T = rec box T",
+                  b'fn main m cap Memory = {\n  var n = @Node { next = None }\n  let w = @Wrap { @Box { ref n, @Node { next = None }, Some ({ m, 1 }) } }\n  let _ = encode (if true then w.box else w.box).item\n}')
     for choice in (b"if true then try held else try held", b"select { default => try held }"):
         compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
                       b"  let held = Some ({ ref n, @Node { next = None } })\n"
@@ -4304,6 +4324,15 @@ fn main = {
                 ("copy_none", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else None; if let p = r then { let _ = encode (copy p) } }"),
                 ("copy_alias", "fn main x arr opt link int = { var y = x; let r = ref y; var s = r; let _ = encode (copy (if true then r else s)) }"),
                 ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
+                ("tuple_same_root", """fn main x arr opt link int = {
+  var y = x
+  let r, _ = { ref y, 1 }
+  let p = if true then ref y else r
+  let _ = encode (copy p)
+  let _, s = { 1, ref y }
+  let q = if true then ref y else s
+  let _ = encode (copy q)
+}"""),
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
                 ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
                 ("fresh_reference_field", """type Node = rec next opt link int
@@ -4343,6 +4372,17 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("borrowed_return", """type Node = rec next opt link int
+type Wrap = rec xs arr 3 Node
+fn pick w ref Wrap -> view Node = { w.xs }
+fn pair w ref Wrap -> view Node, int = { return w.xs, 1 }
+fn run cb (fn -> view Node, int) = { let _, _ = cb () }
+fn main = {
+  var w = Wrap { xs = arr 3 Node }
+  let _ = pick w
+  let _, _ = pair w
+  run { w.xs, 1 }
+}"""),
                 ("fresh_return", """type Node = rec next opt link int
 fn fresh -> Node = { let n = Node { next = None }; n }
 fn main = { let _ = fresh () }"""),
