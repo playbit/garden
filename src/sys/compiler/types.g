@@ -245,6 +245,7 @@ fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
   }
   if arity != frame.count then {
     fail t "wrong number of type arguments"
+    type_error t s frame.node 9
     return 0
   }
   if counts then instance.read_index t index
@@ -310,7 +311,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t
 fn type_error t ref Table, s ref Source, id u32, code byte = {
   if t.error.len == 0 || t.code != 0 then return
   let n = s.nodes[int id]
-  if n.kind == parse.Fixed || n.kind == parse.Constructor then {
+  if n.kind == parse.Fixed || n.kind == parse.Constructor || n.kind == parse.NamedType then {
     t.member = u32 (member s.definitions n.token)
     t.statement = 0
   }
@@ -319,8 +320,12 @@ fn type_error t ref Table, s ref Source, id u32, code byte = {
 
 -- Reads belong to the written signature, value or operand.
 -- Looking up a field of a specialization does not reread its count.
+-- Resolve a named operand before reading its siblings.
+-- A record or enum ends this walk. Its fields stay lazy.
 fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, counts bool -> u32 = {
-  var frames = arr 64 Frame
+  var frames = buffer Frame
+  var aliases = 0
+  var base = 0
   var depth = 0
   var id = start
   var result = u32 0
@@ -347,7 +352,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         parse.NamedType => {
           let slot = s.refs[int n.token]
           if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
-            if t.pattern then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
+            if t.pattern && aliases == 0 then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
               result = t.letters[int word[0] - 65]
               if result == 0 then fail t "unbound type"
             } else fail t "unbound type"
@@ -362,7 +367,22 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               result = t.items[int list].a
               if t.items[int result].kind == Unbound then fail t "unbound type argument"
             }
-          } else if n.b == 0 then result = named t s f counts else {
+          } else if n.b == 0 then {
+            result = named t s f (counts && aliases == 0)
+            let x = t.items[int result]
+            if x.kind == Alias && x.first == 0 then {
+              if aliases == 64 then {
+                fail t "definitions nest deeper than 64"
+                return 0
+              }
+              f.kind = Alias
+              f.count = base
+              base = depth + 1
+              f.size = result
+              f.child = s.nodes[int x.a].a
+              aliases = aliases + 1
+            }
+          } else {
             f.kind = Named
             f.child = n.b
           }
@@ -388,7 +408,10 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               result = intern t Program elem 0
             } else {
               let code = capability name
-              if arg.kind != parse.NamedType || code == 0 then fail t "unknown capability kind" else result = intern t Cap code 0
+              if arg.kind != parse.NamedType || code == 0 then {
+                fail t "unknown capability kind"
+                type_error t s f.node 5
+              } else result = intern t Cap code 0
             }
           } else {
             f.kind = constructor word
@@ -404,24 +427,25 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
-          f.size = fold.count t s n.a (if t.pattern then 0 else 1)
+          if counts && aliases == 0 && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
+          f.size = fold.count t s n.a (if t.pattern && aliases == 0 then 0 else 1)
           type_error t s f.node 10
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
       }
       if f.child != 0 then {
-        if depth == frames.len then {
+        if depth - base == 64 then {
           fail t "type too deep"
           return 0
         }
-        frames[depth] = f
+        if depth == frames.len then push frames f else frames[depth] = f
         depth = depth + 1
         id = f.child
         continue
       }
     }
+    if t.error.len != 0 then return 0
     if depth == 0 then return result
     depth = depth - 1
     var f = frames[depth]
@@ -438,7 +462,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
       f.count = f.count + 1
       f.child = s.nodes[int f.child].next
       if f.child == 0 then {
-        if f.kind == Named then result = named t s f counts else if f.results then {
+        if f.kind == Named then result = named t s f (counts && aliases == 0) else if f.results then {
           let outputs = list_of t f.args[0..f.count]
           result = intern t Function f.size outputs
         } else {
@@ -454,14 +478,15 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         depth = depth + 1
         id = f.child
       }
+    } else if f.kind == Alias then {
+      t.items[int f.size].first = result
+      result = f.size
+      aliases = aliases - 1
+      base = f.count
     } else if f.kind == Packed then {
-      if t.items[int result].kind == Alias then {
-        result = intern t Packed result 0
-        if result != 0 && t.items[int result].plain == 0 && t.items[int result].first == 0 then t.items[int result].first = f.node
-      } else {
-        result = packed_type t s result
-        type_error t s f.node 8
-      }
+      if t.items[int result].kind == Alias then result = t.items[int result].first
+      result = packed_type t s result
+      type_error t s f.node 8
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -677,9 +702,6 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- alias operand was interned before the start of this walk.
 fn normalize t ref Table, s ref Source, start int = normalize_range t s start t.items.len
 
--- A named type can erase to a tag-only enum. Until the
--- operand is plain, a packed wrapper keeps its source node
--- in first. Field expansion reuses first after normalization.
 -- A single field can precede a failed alias in a later parameter.
 -- Visit its dependencies without retrying that unrelated alias.
 fn normalize_range t ref Table, s ref Source, start int, end int = {
@@ -712,10 +734,7 @@ fn normalize_range t ref Table, s ref Source, start int, end int = {
         continue
       }
       var plain = id
-      if x.kind == Alias then plain = a else if x.kind == Packed && t.items[int left].kind == Alias then {
-        plain = packed_type t s a
-        type_error t s x.first 8
-      } else if a != left || b != right then {
+      if x.kind == Alias then plain = a else if a != left || b != right then {
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
       }
       if t.error.len != 0 then return

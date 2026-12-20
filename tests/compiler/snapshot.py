@@ -155,7 +155,7 @@ fn main rx rchan Check = { }"""),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
                 ("packed_alias", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("packed_program", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
 fn main x prog packed Bit = { }"""),
@@ -1590,6 +1590,11 @@ def bad_bindings(peer):
 
     for params in (b"x @Pair, y arr 0 byte", b"y arr 0 byte, x @Pair"):
         compare_order(b"type Pair = rec x int, x int", b"fn f " + params + b" = { }", b"fn main = @f 1 2")
+    compare_order(b"type Span = int", b"fn helper x (fn packed @Span, arr 0 int) = { }", b"fn main = @helper { }")
+    compare_order(b"type Span = int", b"fn helper x packed @Span, y arr 0 int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Span = packed int", b"fn helper x @Span, y packed int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Pair T = enum A x T | B", b"fn main x packed @Pair = { }")
+    compare_order(b"fn main x packed cap Unknown = { }")
     compare_order(b"type Span = int", b"type Doc = packed @Span", b"fn main x @Doc = { }")
     compare_order(b"type Doc = packed int", b"fn main x @Doc = { }")
     compare_order(b"type Doc = rec x packed int", b"fn main x @Doc = { }")
@@ -4207,7 +4212,7 @@ fn save x T = { }
 fn main x Pair = save x"""),
                 ("named_packed", """type Mode = enum#byte Off#0 | On#3
 type Bit = packed Mode
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { }"""),
                 ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
