@@ -139,6 +139,10 @@ def main():
                        "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
         ("bound_param", "fn add a ref buffer 3 byte -> int = { push a 42; for v in a { assert v == 42 }; a.len }\n"
                         "fn main = { var a = buffer 3 byte; assert add a == 1; assert a[0] == 42 }"),
+        ("grow_interrupted", "fn add a ref buffer int, n int = { push a n }\n"
+                             "fn main = { var x = buffer int; add x (if true then return else return) }"),
+        ("bound_interrupted", "fn add a ref buffer 2 int, n int = { push a n }\n"
+                              "fn main = { var x = buffer 2 int; add (ref ref x) (loop { return }) }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),

@@ -398,6 +398,8 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- a position after an assignment RHS or after both for bounds.
 -- Pass the caller's header directly. A bounded buffer
 -- normally copies its inline storage on a value read.
+-- Evaluate earlier operands even if a later argument
+-- returns before the call. Pass the header by address.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
   var scopes = buffer Scope
   var open = 0
@@ -467,25 +469,29 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, funct
           stack[depth - 1 - j] = tmp
         }
         if !direct then continue
-        if arg != 0 then {
-          targets[id] = 0
-          continue
-        }
+        let stop = arg
         let target = int targets[id] - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         var formal = t.items[int functions[target].signature].a
         arg = n.b
-        while arg != 0 && formal != 0 {
+        while arg != stop && formal != 0 {
           let param = t.items[int formal]
           if buffer_ref t (instance.outer t param.a) then {
-            let operand = tree.nodes[int arg]
-            let name = if operand.kind == parse.Prefix && tree.input.tokens[int operand.token].kind == lex.Ref then operand.a else arg
+            var name = arg
+            while tree.nodes[int name].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int name].token].kind == lex.Ref {
+              targets[int name] = 1
+              name = tree.nodes[int name].a
+            }
             let actual = tree.nodes[int name]
             if actual.kind != parse.Name || tree.refs[int actual.token] <= 0x80000000 then return "expected local buffer argument"
             targets[int name] = 1
           }
           formal = param.b
           arg = tree.nodes[int arg].next
+        }
+        if stop != 0 then {
+          targets[id] = 0
+          continue
         }
         if symbols[target] == 0 then {
           push order target
