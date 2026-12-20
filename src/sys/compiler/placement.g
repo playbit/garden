@@ -283,33 +283,53 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
 -- argument can itself be an instance even if no field uses it.
 type Instance = rec id u32, member u32
 
-fn instances t ref types.Table, id u32, queued ref buffer byte, pending ref buffer Instance = {
-  var stack = buffer u32
-  var depth = 0
-  var current = id
-  while current != 0 || depth != 0 {
-    if current == 0 then {
-      depth = depth - 1
-      current = stack[depth]
-    }
-    let i = int current
+-- Read a generic pattern once, before its first specialization.
+-- Inner str in Outer T is concrete at Outer. Inner T becomes
+-- concrete at the use of Outer str. The pending link is free
+-- after nominal validation.
+fn pattern t ref types.Table, tree ref types.Source, node u32, stack ref buffer Instance, depth int -> int = {
+  let decl = tree.nodes[int node]
+  let member = types.member tree.definitions decl.token
+  if t.values[member].next != 0 then return depth
+  t.values[member].next = 1
+  let start = t.items.len
+  let bindings = types.parameters t tree decl
+  let body = tree.nodes[int decl.a]
+  var fields = buffer u32
+  types.nominal_fields t tree fields 524288 body bindings
+  types.normalize t tree start
+  var top = depth
+  var i = fields.len
+  while i != 0 {
+    i = i - 1
+    top = instance.save stack top Instance { t.items[int fields[i]].plain, u32 member }
+  }
+  top
+}
+
+fn instances t ref types.Table, tree ref types.Source, id u32, queued ref buffer byte, pending ref buffer Instance = {
+  var stack = buffer Instance
+  var depth = instance.save stack 0 Instance { id, t.member }
+  while depth != 0 && t.error.len == 0 {
+    depth = depth - 1
+    let current = stack[depth]
+    let i = int current.id
     let ty = t.items[i]
-    if ty.kind == types.Named && ty.b != 0 then {
-      while queued.len <= i { push queued 0 }
-      if queued[i] == 0 then {
-        queued[i] = 1
-        depth = instance.save stack depth current
-        current = ty.b
-        continue
-      }
-      if queued[i] == 1 then {
-        queued[i] = 2
-        push pending Instance { current, t.member }
-      }
-      current = 0
-    } else if ty.kind == types.Named || ty.kind == types.Cap || ty.kind == types.Variable then current = 0 else {
-      if (ty.kind == types.List || ty.kind == types.Function) && ty.b != 0 then depth = instance.save stack depth ty.b
-      current = ty.a
+    while queued.len <= i { push queued 0 }
+    if queued[i] == 2 then continue
+    if ty.kind == types.Named && ty.b != 0 && queued[i] == 0 then {
+      queued[i] = 1
+      depth = depth + 1
+      depth = pattern t tree ty.a stack depth
+      depth = instance.save stack depth Instance { ty.b, current.member }
+      continue
+    }
+    queued[i] = 2
+    if ty.kind == types.Named then {
+      if ty.b != 0 && !ty.variable then push pending current
+    } else if ty.kind != types.Cap && ty.kind != types.Variable then {
+      if (ty.kind == types.List || ty.kind == types.Function) && ty.b != 0 then depth = instance.save stack depth Instance { ty.b, current.member }
+      if ty.a != 0 then depth = instance.save stack depth Instance { ty.a, current.member }
     }
   }
 }
@@ -318,7 +338,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
   let aggregate_type = t.items[int id]
   for j in 0..int aggregate_type.count {
     let field = fields[int aggregate_type.first + j]
-    instances t field queued pending
+    instances t tree field queued pending
     channel t tree fields values seen field
     if t.error.len != 0 then return
   }
@@ -359,7 +379,7 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
-      instances t id queued pending
+      instances t tree id queued pending
       if n.kind == parse.Global then channel t tree fields values seen id
     }
     if t.error.len != 0 then return

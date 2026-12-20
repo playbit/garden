@@ -1636,6 +1636,12 @@ def bad_bindings(peer):
         compare_order(generic, b"type Box = rec value @Inner " + arg, entry)
     compare_order(generic, b"type Box = rec value ref @Inner str", entry)
     compare_order(generic, b"type Outer T = rec x int", b"type Box = rec x @Outer (@Inner str)", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str", b"type Box = rec x @Outer int", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str, tx wchan T",
+                  b"type Box = rec x @Outer (arr 17 cap Memory)", entry)
+    compare_order(generic, b"type Left T = rec x @Inner str",
+                  b"type Right T = rec x @Inner (arr 17 cap Memory)",
+                  b"type Box = rec a @Left int, b @Right int", entry)
     compare_order(generic, b"type Outer T = rec x @Inner T", b"type Box = rec x @Outer str", entry)
     compare_order(generic, b"type Box = rec x @Inner str, tx wchan arr 17 cap Memory", entry)
 
