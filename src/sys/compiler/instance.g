@@ -1884,6 +1884,9 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 -- carries mappings, which keep a choice of its owner by address.
 -- A pinned tuple can carry its pin through a reference
 -- even when none of the results stores a link inline.
+-- Generic records and enums have no declared layout until
+-- specialized. A fixed array or option can still declare a
+-- link even when the type it reaches is a variable.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
@@ -1931,7 +1934,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       _ => { }
     }
     if depth == 64 && (part == Objects || part == Handles) then continue
-    if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
+    if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
       types.Tuple => if !sized_part && part != Roots then types.signature t work lex.MAX x.a
@@ -2906,6 +2909,10 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 
 -- The value is copied before store evaluates its destination.
 -- Keep the check next to that argument when uses are reordered.
+-- A reference borrows the part. A value parameter declared
+-- with direct links is pinned on entry. Both still reject
+-- an argument that was already pinned before the call.
+-- A generic parameter has no layout at the declaration.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2935,6 +2942,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if message != value && (outer t message).kind == types.Optional then {
         let _ = reserve_value t message t.uses.len
       }
+    }
+    if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks && !contains t tree item.a DirectLinks
+      if part || pinned t tree value access.origin then copy_use t value item.a access
     }
     if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {

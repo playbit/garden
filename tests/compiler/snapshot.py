@@ -1811,6 +1811,14 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(b"fn take x arr 2 opt link T = { }",
+                  b"fn main xs arr arr 2 opt link int = {\n  let n = xs[0]\n  @take n\n}")
+    compare_order(node, b"fn take x T = { }", b"fn main xs arr @Node = @take xs[0]")
+    compare_order(node, b"type Box T = rec item @Node, n T", b"fn take x @Box T = { }",
+                  b"fn main xs arr (@Box @Node) = @take xs[0]")
+    compare_order(node, b"fn take x ref @Node = { }", b'fn main xs arr @Node = {\n  var x = xs[0]\n  @take x\n}')
+    compare_order(node, b"type Box = rec items arr @Node", b"fn take x arr @Node = { }",
+                  b"fn main b @Box = @take b.items")
     compare_order(node, b"type Box = rec item view @Node",
                   b'fn main xs arr 2 @Node = {\n  var ys = buffer @Node\n  let _ = ys.len\n  let _ = @Box { (if true then xs else ys[0..0]) }\n}')
     compare_order(node, b"type Tail = rec inner " + b"opt " * 32 + b"buffer int",
@@ -4390,6 +4398,14 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("generic_link_target", """fn take x arr 2 opt link T = { }
+fn main xs arr arr 2 opt link int = { let n = xs[0]; let _ = n; take xs[0] }"""),
+                ("generic_bound_target", """fn take x buffer 2 opt link T = { }
+fn main xs arr buffer 2 opt link int = take xs[0]"""),
+                ("borrow_part", """type Node = rec next opt link int
+fn take x Node = { }
+fn borrow x view Node = { }
+fn main xs arr Node = { take xs[0]; borrow xs }"""),
                 ("borrowed_choice", """type Node = rec next opt link int
 type Wrap = rec xs arr Node
 type Box = rec item view Node
