@@ -82,14 +82,16 @@ def main():
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             for target, _, page in profiles:
                 push(page)
-                for name in ("empty", "early", "range", "branch"):
+                for name in cases:
+                    if name == "fault":
+                        continue
                     result = garden("start", "-w", "60", push(images[name, target]), name)
                     assert "exited with 0" in result, result
                 start = console.stat().st_size
                 result = garden("start", "-w", "60", push(images["fault", target]), "fault")
                 assert "faulted" in result, result
                 runtime.wait(lambda: b"main:2 assert failed" in console.read_bytes()[start:], "assertion site")
-                print("Early return, range, branch and assertion site passed")
+                print(len(cases) - 1, "normal exits and assertion site passed")
             assert b"cc-service:" not in console.read_bytes()
 
 
