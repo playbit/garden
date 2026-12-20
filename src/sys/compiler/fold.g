@@ -553,8 +553,8 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
   }
 }
 
--- Without children the type checker reaches the overflowing
--- declaration in the middle of a body. Preserve any earlier error.
+-- The type checker can reach a namespace violation in the
+-- middle of a body. Preserve any earlier error.
 fn store_error t ref types.Table, s ref types.Source, member u32 = {
   if t.error.len != 0 then return
   t.member = member
@@ -674,7 +674,6 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             require t s n.a depth
             if n.b == 0 then continue
             if n.kind == parse.Persist then {
-              if t.store_limit != 0 then continue
               let name = parse.spelling s.input (int n.b)
               if name.len <= 64 then {
                 if d.roles & resolve.LIVE == 0 then continue
@@ -692,8 +691,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
                   continue
                 }
               }
-              if defer_errors && !r.with_children && !t.excess_store then t.store_limit = u32 index + 1 else store_error t s (u32 index)
-              continue
+              if defer_errors && (r.with_children || !t.excess_store) then t.store_limit = u32 index + 1 else store_error t s (u32 index)
+              return
             }
           }
           _ => continue

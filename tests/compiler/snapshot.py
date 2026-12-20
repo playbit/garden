@@ -2172,6 +2172,11 @@ def bad_bindings(peer):
                   b"fn main = {\n" + reads + b"  let _ = @extra\n}")
     compare_order(overlong, b"fn main = {\n  assert 42\n  let _ = @extra\n}")
 
+    compare_order(overlong, b"type Bad = point int", b"persist later @Bad",
+                  b"fn main = {\n  let _ = @extra\n  let _ = @later\n}")
+    compare_order(overlong, b"fn child = { }",
+                  b"fn main = {\n  assert 42\n  let _ = @extra\n  let _ = prog @child\n}")
+
     # The parent already needs 32 stores. Naming a separate child
     # cannot postpone that refusal until after the duplicate key.
     doc = b"\x01persist k int\n"
