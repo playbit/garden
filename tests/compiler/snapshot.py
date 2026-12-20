@@ -3349,6 +3349,11 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
+        compare_order(b"fn id x view int -> view int = x",
+                      b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = { let _ = (if true then @id (arr 2 int) else @id (arr 2 int))[0] }")
     for arg in (b"arr 2 byte", b"buffer 1 byte"):
         compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
     compare_order(b"fn id x str -> str = x",

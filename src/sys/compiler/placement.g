@@ -665,7 +665,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.first_closed != 0 then {
-          if loan.last_local >= loan.first_closed then types.reject t 21 "reference outlives its block"
+          let last = if loan.scope_end then loan.last_fixed else loan.last_local
+          if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
@@ -733,6 +734,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       let callee = q.functions[int item.callee - 1]
       if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = 0
+        item.last_fixed = 0
         item.static_data = false
         item.source = 0
       }
@@ -743,6 +745,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       if source.local != 0 then {
         item.local = source.local
         item.last_local = source.last_local
+        item.last_fixed = source.last_fixed
       }
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
@@ -750,6 +753,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
       if prior.local != 0 then {
         if item.local != 0 && item.local != prior.local then item.wide = true
