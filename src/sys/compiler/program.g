@@ -505,11 +505,27 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
+-- Match app_argument. The catalog stores the same direction
+-- in the SYS_RIGHT_SEND and SYS_RIGHT_RECV bit positions.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
-  if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  var direction = 0
+  if decl.a != 0 then {
+    let param = t.items[int functions[0].signature].a
+    let arg = instance.outer t t.items[int param].a
+    match arg.kind {
+      types.Send => direction = 1
+      types.Receive => direction = 2
+      types.Cap => {
+        if arg.a != types.capability "Mailbox" then return "unsupported application entry"
+        direction = 3
+      }
+      _ => return "unsupported application entry"
+    }
+  }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
     if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 then return "expected ordinary scalar functions"
@@ -540,6 +556,11 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var offsets = buffer u32
   for _ in tree.definitions { push offsets 0 }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  if direction != 0 then {
+    imports.direction = direction
+    imports.argument = object.symbol obj "app_argument"
+    imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
   imports.builtin[input.ERASE] = object.symbol obj "cell_erase"
@@ -586,6 +607,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
+  store obj.catalog 74 (u16 (4 * direction))
   let name = tree.input.source[d.name..d.end]
   var end = name.len
   while end > 0 && name[end - 1] != 46 { end = end - 1 }

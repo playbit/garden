@@ -96,6 +96,8 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 }
 
 type Imports = rec
+  direction int,
+  argument int,
   assets int,
   quit int,
   clear int,
@@ -460,7 +462,11 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
 -- arguments. Complete the copy before leaving the callee's frame.
 -- SSA needs only the aggregate calling convention (layout.FIRST).
 -- The byte count comes from the checked source type.
-fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes int -> bool = {
+fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes int, peer bool -> bool = {
+  if peer then {
+    put s s.path.slots[1]
+    if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+  }
   var value = if f.result != input.UNIT then take s else if f.entry == 0 then 0 else s.path.slots[1]
   if dst != 0 then {
     if !aggregate.transfer_bytes f s dst value bytes imports.clear imports.move then return false
@@ -486,6 +492,8 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes i
 -- The initializer can end in nested blocks. Only scope restores
 -- may intervene between the zero value and its final store.
 -- Do not extend borrowed returns until calls track result roots.
+-- Import before globals, but the parameter is visible only in
+-- the entry body. Initializer locals can use the same slot.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -503,6 +511,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   enter f s first
   var size = 0
   var boot_arg = 0
+  var peer = 0
   var result_addr = 0
   var result_size = 0
   var locals = 0
@@ -557,6 +566,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
       name = imports.assets * 32 + 16
     }
+    if imports.direction != 0 then {
+      put s boot_arg
+      put s (aggregate.literal f s imports.direction)
+      if !invoke f s imports.argument 2 input.CAP then return "program argument capacity"
+      peer = take s
+    }
     depth = instance.save stack depth Step { 0, -1 }
     for i in 0..tree.program.len {
       let member = int tree.program[tree.program.len - 1 - i]
@@ -575,8 +590,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       if step.phase == -1 then {
         if s.path.current == 0 then continue
         put s boot_arg
-        put s (aggregate.literal f s 0)
+        put s (aggregate.literal f s imports.direction)
         if !invoke f s ready 2 input.UNIT then return "entry call capacity"
+        if peer != 0 then {
+          locals = 1
+          s.path.slots[1] = peer
+        }
         continue
       }
       while locals > step.phase {
@@ -654,6 +673,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
           let local = int (slot - 0x80000000)
           let item = instance.outer t inferred[int step.node]
+          if local == 1 && peer != 0 && (item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive) then return "unsupported peer use"
           if item.kind == types.Fixed then {
             let why = array_value f s imports tree stack[0..depth] t item s.path.slots[local] false
             if why.len != 0 then return why
@@ -788,7 +808,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if head.kind != parse.Name then return "unsupported application call"
           let word = types.spelling tree head
           let op = service word
-          if op == input.PRINT then {
+          if lex.same word "drop" then {
+            let operand = tree.nodes[int n.b]
+            if peer == 0 || operand.kind != parse.Name || tree.refs[int operand.token] != 0x80000001 then return "unsupported drop"
+            put s s.path.slots[1]
+            if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return "drop capacity"
+            s.path.slots[1] = emit f s { op = CONST, ty = input.CAP }
+          } else if op == input.PRINT then {
             let why = text f s pool tree n.b true
             if why.len != 0 then return why
             if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
@@ -1073,7 +1099,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if s.path.current != 0 then {
-          if !return_value f s imports result_addr result_size then return "return capacity"
+          if !return_value f s imports result_addr result_size (peer != 0) then return "return capacity"
           s.path.current = 0
         }
       }
@@ -1084,7 +1110,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     if s.count > f.operands then f.operands = s.count
   }
   if s.path.current != 0 then {
-    if !return_value f s imports result_addr result_size then return "return capacity"
+    if !return_value f s imports result_addr result_size (peer != 0) then return "return capacity"
   }
   if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv

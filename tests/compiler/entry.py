@@ -40,7 +40,11 @@ def main():
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
+    peers = [("sender", "receiver"), ("mailbox", "mailbox")]
     for name, body in [
+        ("sender", "fn main p wchan int = { drop p }"),
+        ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
+        ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
         # The index runs first. The base loops need no phis for these writes.
         ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
@@ -368,6 +372,20 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # A typed entry needs another cell at startup. Exercise explicit
+    # release, fallthrough and an early return with a real endpoint.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        for left, right in peers:
+            paths = [Path(tmp).relative_to(Path.cwd()) / f"peer{i}.bin" for i in range(2)]
+            for path, name in zip(paths, (left, right)):
+                path.write_bytes(images[name, profiles[0][0]])
+            log = subprocess.check_output(["./run.sh", "incognito=1", *paths],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert "bedrock: boot channel:" in log and ": fault:" not in log, log[-1600:]
+            assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+            print("typed entry passed", left, right)
+            for name in set((left, right)):
+                del cases[name]
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             def expect(start, name, text):
