@@ -323,6 +323,15 @@ def main():
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
                           "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("nested_record", "type Inner = rec x i8, y u32, z i16\n"
+                          "type Outer = rec b byte, i Inner, n i32, on bool\n"
+                          "fn change p ref Inner = { p.x = -3 }\n"
+                          "fn main = { var a = Outer { 1, Inner { -1, 2, 3 }, 4, true }; "
+                          "var b = Outer { }; b.i = a.i; change a.i; b.i.z = -5; "
+                          "assert b.i.x == -1 && a.i.x == -3 && b.i.z == -5 && a.i.z == 3 }"),
+        ("nested_snapshot", "type Inner = rec x int\ntype Outer = rec i Inner, n int\n"
+                            "fn main = { var a = Inner { 1 }; let b = Outer { i = a, n = { a.x = 4; 6 } }; "
+                            "assert b.i.x == 1 && a.x == 4 }"),
         ("record_reference", "type Box = rec n int\n"
                              "fn change a ref Box -> int = { a.n = 10; 3 }\n"
                              "fn read a Box, x int -> int = a.n + x\n"

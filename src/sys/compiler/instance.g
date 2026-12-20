@@ -5225,7 +5225,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   types.validate t tree
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if t.excess_store then return
-  var values = buffer placement.Value
+  let values = t.layouts
   var messages = buffer 256 u32
   if t.error.len != 0 then return
   select_live q s sites[0..sites.len]

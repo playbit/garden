@@ -149,14 +149,18 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
     var size = 0
     var arm_width = byte 1
     while cursor < end {
-      let kind = t.items[int imports.fields[int (plain.first + cursor)]].kind
-      if !input.scalar (scalar kind) then return 0, 0, 0
-      let width = placement.width kind
-      if width > arm_width then arm_width = width
-      size = placement.aligned size width
+      let id = int imports.fields[int (plain.first + cursor)]
+      let kind = t.items[id].kind
+      if !input.scalar (scalar kind) && (kind != types.Named || tag != 0 || plain.kind != types.Named) then return 0, 0, 0
+      if id >= t.layouts.len then return 0, 0, 0
+      let field = t.layouts[id]
+      if field.state < placement.COMPLETE || field.shape != placement.FIXED then return 0, 0, 0
+      if kind == types.Named && field.flags != 0 then return 0, 0, 0
+      if field.alignment > arm_width then arm_width = field.alignment
+      size = placement.aligned size field.alignment
       cursor = cursor + 1
       if cursor == position then offset = size
-      size = size + int width
+      size = size + int field.size
     }
     size = placement.aligned size arm_width
     if size > bytes then bytes = size
@@ -277,7 +281,11 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let ordinal = if field.kind == parse.Named then targets[int arg] else u32 (i - first + 1)
     let size, offset, _ = field_layout imports tree t item (start + ordinal)
     if ordinal == 0 || size == 0 then return "missing field position"
-    aggregate.store_value f s (aggregate.address f s dst offset) s.stack[i]
+    let addr = aggregate.address f s dst offset
+    let part = int imports.fields[int (t.items[int item.plain].first + start + ordinal - 1)]
+    if t.items[part].kind == types.Named then {
+      if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
+    } else aggregate.store_value f s addr s.stack[i]
     arg = field.next
   }
   s.count = if tagged then first - 1 else first
@@ -321,6 +329,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     return ""
   }
   var capture = !discard && parent.kind == parse.For && (choice || scopes != 0)
+  if !discard && later != 0 && (parent.kind == parse.Construct || parent.kind == parse.Assign) then capture = true
   if !discard && parent.kind == parse.Call then {
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
@@ -1487,7 +1496,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let bytes, offset, _ = field_layout imports tree t item targets[int step.node]
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
-          put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
+          let part = instance.outer t inferred[int step.node]
+          if part.kind == types.Named then {
+            let why = inline_result f s imports targets tree stack[0..depth] t part addr false
+            if why.len != 0 then return why
+          } else put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
         } else {
           if !lex.same (types.spelling tree n) "len" then return "unsupported runtime field"
           let _ = take s
@@ -1551,7 +1564,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
-            aggregate.store_value f s addr (take s)
+            let part = instance.outer t inferred[int n.a]
+            if part.kind == types.Named then {
+              let length = inline_size imports tree t part
+              if length == 0 || !aggregate.transfer_bytes f s addr (take s) length imports.clear imports.move then return "nested field capacity"
+            } else aggregate.store_value f s addr (take s)
           }
         } else if phase == 0 then {
           if place.kind != parse.Index then return "expected index"

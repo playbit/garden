@@ -34,6 +34,7 @@ type Table = rec
   uses ref buffer instance.Use,
   operands ref buffer instance.Operand,
   concrete ref buffer placement.Concrete,
+  layouts ref buffer placement.Value,
   read_cursor u32,
   recording_body bool,
   in_declaration bool,
