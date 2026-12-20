@@ -1766,6 +1766,9 @@ def bad_bindings(peer):
     for ty in (b"bool", b"slice bool", b"arr 2 bool", b"buffer 2 int", b"opt link int", b"cap Memory",
                b"slice arr int", b"slice buffer int"):
         compare_order(b"fn main m cap Memory = {\n  let _ = 1\n  let _ = map " + ty + b" m\n}")
+    nested = b"arr 1 " * 32
+    compare_order(b"type Leaf = rec a " + nested + b"int",
+                  b"fn main m cap Memory = {\n  let _ = map " + nested + b"@Leaf m\n}")
     compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
     compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")
     for ty in (b"opt link int", b"arr 2 opt link int", b"buffer 2 opt link int"):
@@ -1779,6 +1782,13 @@ def bad_bindings(peer):
                   b'fn main z arr opt link int = {\n  var y = z\n  @take y\n}')
     compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var r = ref y\n  let _ = encode (copy r)\n}')
     compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let _ = encode (copy (if true then ref y else ref z))\n}')
+    compare_order(b"fn invoke r ref arr opt link int, cb (fn ref arr opt link int) = cb r",
+                  b'fn main x arr opt link int = {\n  var y = x\n  @invoke y { let _ = encode (copy it) }\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  var r = Some (Some (ref y))\n  let _ = encode (copy try try r)\n}')
+    layers = b"arr 1 " * 32
+    compare_order(b"type Inner = rec y " + layers + b"opt link int",
+                  b"type Box = rec mid @Inner, x " + layers + b"@Inner",
+                  b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
     compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
     compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
@@ -4214,6 +4224,9 @@ fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
                 ("nested_sibling", """type Node = rec next opt link int
 fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
+                ("copy_diverge", 'fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else panic "a")) }'),
+                ("copy_none", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else None; if let p = r then { let _ = encode (copy p) } }"),
+                ("copy_alias", "fn main x arr opt link int = { var y = x; let r = ref y; var s = r; let _ = encode (copy (if true then r else s)) }"),
                 ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
                 ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
@@ -4223,6 +4236,10 @@ fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""
 fn main = { let y = Some (Node { next = None }); let _ = encode (try y) }"""),
                 ("whole_link_choice", "fn main x arr opt link int = { let _ = encode (if true then x else x) }"),
                 ("whole_link_array", "fn main x arr opt link int = { let _ = encode x }"),
+                ("map_bytes", "type Leaf = rec a " + "arr 1 " * 32 + "byte\n"
+                 "fn main m cap Memory = { let _ = map m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
+                ("map_cached", "type Leaf = rec a " + "arr 1 " * 32 + "int\n"
+                 "fn main m cap Memory = { let _ = map Leaf m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
                 ("map_plain_record", """type Point = rec x i8, y u64
 fn main m cap Memory = { let _ = map arr 2 Point m }"""),
                 ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),
