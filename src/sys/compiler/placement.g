@@ -657,6 +657,7 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
   while id != 0 {
     let item = t.loans[int id - 1]
     if item.receiver != 0 && item.receiver <= check.shrink then break
+    if item.first_closed != 0 && item.first_closed <= check.shrink then break
     if id != check.source && item.receiver != check.receiver then {
       if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true

@@ -1744,10 +1744,19 @@ fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bi
 -- Print evaluates all arguments before invoking the first
 -- printer. Earlier references and variable-size sequences
 -- must still be readable after evaluating the last argument.
-fn printable t ref types.Table, frame ref Frame, value u32, access Access -> types.Kind = {
+fn printable t ref types.Table, frame ref Frame, arg parse.Node, count int, value u32, access Access -> types.Kind = {
   let kind = (outer t value).kind
-  if t.recording_body && (reference t value || kind == types.Array || kind == types.Buffer) then {
-    frame.held = loan t { source = stored_loan t value access, live = frame.held }
+  let inline = kind == types.Fixed || kind == types.Bound && (arg.kind == parse.Index || arg.kind == parse.Field)
+  if t.recording_body && arg.next != 0 && (reference t value || kind == types.Array || kind == types.Buffer || inline && !access.temporary) then {
+    var source = stored_loan t value access
+    let closed = u16 (count + 1)
+    if arg.kind == parse.If || arg.kind == parse.IfLet || arg.kind == parse.Match || arg.kind == parse.Select then {
+      while source != 0 {
+        let arm = t.loans[int source - 1]
+        frame.held = loan t { source = arm.source, live = frame.held, first_closed = closed }
+        source = arm.prior
+      }
+    } else if source != 0 then frame.held = loan t { source = source, live = frame.held, first_closed = closed }
   }
   let x = through t value
   if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
@@ -3139,7 +3148,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     if access.made then types.fail t "field only set at construction"
     let target = borrow_root t value access
     let holds = t.recording_body && pinned t tree value access.origin
-    return types.intern t types.Ref value 0, Access { loan = access.loan, root = target, origin = (if holds then Component else Whole), expires = access.expires }
+    return types.intern t types.Ref value 0, Access { loan = stored_loan t value access, root = target, origin = (if holds then Component else Whole), expires = access.expires }
   }
   if op == lex.Try then {
     lend t 0 value access
@@ -3160,6 +3169,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL else {
       result.expires = true
       result.temporary = true
+      if !contains t tree operand.a Roots then result.loan = 0
       result.borrowed_local = access.expires
     }
     if t.recording_body && (pinned t tree value access.origin || contains t tree operand.a links) then {
@@ -4872,7 +4882,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if value != 0 then {
             let arg = tree.nodes[int frame.arg]
             if arg.kind != parse.String && !string_constant tree arg then frame.param = 1
-            top = save targets top (printable t frame value access)
+            top = save targets top (printable t frame arg count value access)
             frame.arg = arg.next
           }
           if frame.arg != 0 then {

@@ -3363,6 +3363,10 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
                  b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
                  b"type Row = enum Full v ref int | Empty\n")
+    compare_site(b"fn main = {\n  var a = buffer arr 1 byte\n  push a (arr 1 byte)\n"
+                 b"  print a[0] {\n    trim a\n    1\n  }\n}")
+    compare_site(b"fn main = {\n  print {\n    var a = buffer 1 byte\n    ref a\n  } {\n"
+                 b"    var b = buffer byte\n    trim b\n    1\n  }\n}")
     compare_site(b"fn main = {\n  var a = buffer byte\n  print a {\n    trim a\n    1\n  }\n}")
     compare_site(b"fn main = {\n  var a = buffer 2 byte\n  print a[0..0] {\n    trim a\n    1\n  }\n}")
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @relay a\n  let _ = v\n}",
@@ -4537,6 +4541,15 @@ fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
 global pages arr 2 Page
 fn get -> ref byte = ref pages[0].cells[1]
 fn main = { let p = ref (get ()); p = 255 }"""),
+                ("print_held", """fn separate a ref buffer byte = { print (copy a) { trim a; 1 } }
+fn main = {
+  var a = buffer byte
+  var b = buffer byte
+  var c = buffer byte
+  print (if true then a[0..0] else b[0..0]) { trim c; 1 }
+  print { var x = buffer byte; x } { var y = buffer byte; trim y; 1 }
+  separate a
+}"""),
                 ("print_ref_view", """fn get xs view T -> ref T = ref xs[0]
 fn main = { var xs = arr 2 int; let r = get xs; r = 3; print (copy (ref xs[0])) }"""),
                 ("ref_select", """type Item = rec a int, b int
