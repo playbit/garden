@@ -4350,6 +4350,23 @@ fn main = { let _ = fresh () }"""),
 fn take x Node = { }
 fn borrow x view Node = { }
 fn main xs arr Node = { take xs[0]; borrow xs }"""),
+                ("borrowed_choice", """type Node = rec next opt link int
+type Wrap = rec xs arr Node
+type Box = rec item view Node
+fn main xs arr Node = {
+  let w = Wrap { xs }
+  let _ = Box { (if true then w.xs else w.xs[0..1]) }
+  var b = buffer view Node
+  push b (match 0 { 0 => w.xs[0..1]; _ => w.xs })
+}"""),
+                ("tuple_address", """type Box T = rec item T
+fn main = {
+  var n = 1
+  let w = Box { Some ({ ref n, 1 }) }
+  let _ = Box { w.item }
+  let v = w.item
+  let _ = Box { v }
+}"""),
                 ("whole_stores", """type Node = rec next opt link int
 type Box = rec item Node
 fn main = {
