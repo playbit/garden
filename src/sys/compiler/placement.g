@@ -665,7 +665,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.first_closed != 0 then {
-          if loan.last_local >= loan.first_closed then types.reject t 21 "reference outlives its block"
+          let last = if loan.scope_end then loan.last_fixed else loan.last_local
+          if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
@@ -725,14 +726,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- Only a wide parameter return borrows every argument.
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
-fn results q ref instance.Queue, t ref types.Table, index int = {
-  let f = q.functions[index]
+-- Initializers also call functions but have no callers of their own.
+fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
       if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = 0
+        item.last_fixed = 0
         item.static_data = false
         item.source = 0
       }
@@ -743,6 +745,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       if source.local != 0 then {
         item.local = source.local
         item.last_local = source.last_local
+        item.last_fixed = source.last_fixed
       }
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
@@ -750,6 +753,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
       if prior.local != 0 then {
         if item.local != 0 && item.local != prior.local then item.wide = true
@@ -778,7 +782,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       if !actual && callee.static_data then item.static_data = true
     }
     t.loans[i] = item
-    if item.statement != 0 && item.retarget == 0 && item.first_closed == 0 then {
+    if index >= 0 && item.statement != 0 && item.retarget == 0 && item.first_closed == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       if item.wide then q.functions[index].wide = true
@@ -792,7 +796,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
-fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16 = {
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body = {
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
@@ -807,8 +811,9 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       param = item.b
     }
-    if f.first_loan != f.end_loan then results q t (int index)
-    if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
+    let body = bodies[int f.body - 1]
+    results q t body (int index)
+    if body.first_use != 0 then uses t tree fields values seen f.member body.first_use
     if t.error.len != 0 then return
   }
 }
