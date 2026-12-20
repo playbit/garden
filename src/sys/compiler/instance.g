@@ -832,6 +832,7 @@ type Frame = rec
   pattern_root u16,
   pattern_loan u32,
   pattern_expires bool,
+  pattern_global bool,
   static_data bool,
   subject u32,
   heads int,
@@ -2723,10 +2724,8 @@ fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node
   frame.pattern_expires = access.expires
   frame.pattern_owner = owner t tree value access.origin
   frame.pattern_origin = bound_origin access
-  var source = tree.nodes[int node]
-  while source.kind == parse.Prefix && tree.input.tokens[int source.token].kind == lex.Try {
-    source = tree.nodes[int source.a]
-  }
+  let source = matched_place tree node
+  frame.pattern_global = t.recording_body && access.place && source.kind == parse.Name && (outer t value).kind != types.Ref && fold.declaration tree source >= 0
   if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
     let _ = reserve_value t value (int frame.use_start)
   }
@@ -2797,27 +2796,19 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   end
 }
 
--- Check the heads in source order, even when a leading literal
--- needs the type of a later arm. A deferred literal cannot use its
--- binder. Only a blank name can survive that scope check.
--- The binding keeps the option element type.
 -- A match takes a named place only when an arm binds a
 -- handle. An option unwrap preserves the underlying place.
 fn matched_place tree ref types.Source, node u32 -> parse.Node = {
-  var subject = tree.nodes[int node]
+  var subject = types.operand tree node
   while subject.kind == parse.Prefix && tree.input.tokens[int subject.token].kind == lex.Try {
-    subject = tree.nodes[int subject.a]
+    subject = types.operand tree subject.a
   }
   subject
 }
 
-fn matched_bindings t ref types.Table, tree ref types.Source, node u32, bindings slice Local = {
-  if !t.recording_body || bindings.len == 0 then return
-  let subject = matched_place tree node
-  if subject.kind != parse.Name || fold.declaration tree subject < 0 then return
-  for item in bindings { push t.uses Use { t.statement, u16 item.ty, GlobalMove, false } }
-}
-
+-- Check the heads in source order, even when a leading literal
+-- needs the type of a later arm. A deferred literal cannot use its
+-- binder. Only a blank name can survive that scope check.
 fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
@@ -2869,6 +2860,9 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
     } else if subject.kind == types.Named && !frame.blank then {
       end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
+    if frame.pattern_global && t.error.len == 0 then {
+      for i in count..end { push t.uses Use { t.statement, u16 locals[i].ty, GlobalMove, false } }
+    }
     if frame.order == InOrder || !literal then return heads, end
     for i in count..end { check_used t locals[i] "unused binding" }
     frame.arg = arm.next
@@ -4559,7 +4553,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         access = Access { }
         let used_heads, bindings_end = next_arm q t tree frame calls patterns heads locals[0..locals.len]
         heads = used_heads
-        if t.error.len == 0 then matched_bindings t tree n.a locals[count..bindings_end]
         count = bindings_end
         if frame.arg != 0 then {
           id = tree.nodes[int frame.arg].b

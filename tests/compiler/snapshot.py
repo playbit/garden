@@ -3364,6 +3364,8 @@ def bad_bindings(peer):
                   b"fn main = {\n  var m = try memcreate 4096\n  let _ = if true then @g else m\n}")
     compare_order(b"global g opt cap Memory",
                   b"fn main = {\n  match @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"global g opt cap Memory",
+                  b"fn main x int = {\n  let _ = match @g {\n    Some _ => 0\n    None => x\n  }\n}")
     compare_order(b"global g opt cap Space", b"fn main = { let _ = recordmount (try @g) }")
     compare_order(b"type A = " + b"opt " * 32 + b"cap Memory", b"type B = " + b"opt " * 33 + b"@A",
                   b"global g @B", b"fn main x @A = {\n  let _ = x\n  let _ = @g\n}")
@@ -4080,6 +4082,11 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("global_ref_arm", """global other opt cap Space
+global g ref opt cap Space = ref other
+fn main = { match g { Some m => drop m; None => { } } }""", "")
+        compare_rows("variant_arm", """type Event = enum Idle | Offer m cap Memory
+fn main = { match Idle { Offer m => drop m; Idle => { } } }""", "")
         compare_rows("global_scalar_arm", """type Event = enum Idle | Count n int | Offer m cap Memory
 global g Event = Idle
 fn main = { match g { Count n => { let _ = n }; _ => { } } }""", "")
