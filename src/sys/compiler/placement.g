@@ -140,7 +140,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
-      if item.state == SPLIT && (k == types.Slice || k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer) then types.reject t 26 "variable-size tuple elements"
+      if item.state == SPLIT && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16

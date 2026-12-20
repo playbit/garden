@@ -2586,6 +2586,8 @@ fn block_vertex q ref Queue, graph ref buffer Vertex, t ref types.Table, site u3
 -- an earlier block.
 -- A literal precedes the calls in its body even if never
 -- invoked. Record creation without a caller or a code edge.
+-- The block binds its declared parameters. A read of a
+-- parameter in the body uses its specialized layout.
 fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, edges ref buffer Call, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
@@ -2619,6 +2621,14 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       if q.count != prior then push edges Call { destination = u16 q.active, before = t.read_cursor }
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
+      if t.recording_body then {
+        var list = (outer t item.a).a
+        while list != 0 {
+          let part = t.items[int list]
+          push t.uses Use { t.statement, u16 part.a, false }
+          list = part.b
+        }
+      }
       frame.fields = (outer t wanted).a
       if t.items[int frame.fields].variable then types.reject t 11 "unknown block parameter type"
       frame.subject = result t (unnamed t wanted)
@@ -2695,7 +2705,6 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
-    if t.recording_body then push t.uses Use { t.statement, u16 item.a, false }
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b
@@ -2888,6 +2897,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
+            if t.recording_body && locals[at_slot].binding == BlockParam then push t.uses Use { t.statement, u16 value, false }
             locals[at_slot].unused = 0
             access.place = true
             access.writable = locals[at_slot].binding == Var || reference t value

@@ -1724,12 +1724,17 @@ def bad_bindings(peer):
                   b"fn main = {\n  let _ = prog @child\n  @helper ()\n}")
     compare_order(b"type Inner T = rec x arr T", b"fn helper x @Inner (arr int) = { }",
                   b"fn main x @Inner (arr int) = @helper x")
+    for payload in (b"obj T", b"obj opt T"):
+        compare_order(b"fn pair -> arr int, bool = { loop { } }", b"fn show tx wchan T = { }",
+                      b"fn relay x T = {\n  let tx, _ = channel " + payload + b" 1\n  @show tx\n}",
+                      b"fn main = @relay (@pair ())")
     for container in (b"slice", b"buffer"):
         compare_order(b"fn pair -> arr int, bool = { loop { } }", b"fn show ys " + container + b" T = { }",
                       b"fn relay x T = @show (buffer T)", b"fn main = @relay (@pair ())")
     for message in (b"str", b"arr 17 cap Memory"):
         compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
+    compare_order(b"fn ignore x T, cb (fn slice T) = { }", b"fn main x str = @ignore x { let _ = it }")
     for param in (b"arr arr int", b"slice obj int"):
         compare_order(b"fn ignore cb (fn " + param + b") = { }", b"fn main = @ignore { }")
     compare_order(b"fn pair -> wchan str, arr arr int = { loop { } }", b"fn take x T = { }",
@@ -4048,6 +4053,8 @@ fn main x Pair = save x"""),
                 ("named_packed", """type Mode = enum#byte Off#0 | On#3
 type Bit = packed Mode
 fn main x packed Bit = { }"""),
+                ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),
