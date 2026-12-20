@@ -2705,6 +2705,7 @@ fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node
   if subject.kind == types.Named then {
     let body = tree.nodes[int tree.nodes[int subject.a].a]
     if body.kind == parse.Enumeration then {
+      if access.place || access.unwrapped_place then frame.pattern_loan = stored_loan t value access
       if access.temporary then frame.pattern_expires = access.borrowed_local
       if boot.count tree body.a > 256 then types.fail t "more than 256 variants"
       if subject.plain == 0 then types.normalize t tree (int ty)
@@ -3096,7 +3097,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
   let target = subst t frame.call frame.param
   copy_use t value target access
   if (outer t target).kind == types.Slice then return
-  if borrows t target then frame.access.loan = join_loan t frame.access.loan access.loan
+  if borrows t target then frame.access.loan = join_loan t frame.access.loan (stored_loan t value access)
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
   if reference t target && !reference t value then { root = access.storage }

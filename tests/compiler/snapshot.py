@@ -3357,6 +3357,12 @@ def bad_bindings(peer):
                  b"  trim c\n  let _ = v\n}", b"fn take f (fn view int, view int) = { }\n")
     compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer opt view int\n  push a (Some b[0..1])\n"
                  b"  if let r = a[0] then {\n    trim a\n    let _ = r\n  }\n}")
+    compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer @Row\n  push a @Full { b[0..1] }\n"
+                 b"  match a[0] {\n    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
+                 b"type Row = enum Full v view int | Empty\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
+                 b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
+                 b"type Row = enum Full v ref int | Empty\n")
     # Placement checks the selected loan after the callee's result
     # is known. A joined view can protect either earlier local.
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
