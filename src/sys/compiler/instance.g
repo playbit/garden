@@ -2630,6 +2630,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
   let previous = frame.subject
   if previous != 0 && previous != arm.c then {
     if previous == arm.b then {
+      copy_use t value 0 access
       let _ = reserve_value t value t.uses.len
       if t.items[int value].kind != types.Never && frame.expected != value then {
         let _ = reserve_value t frame.expected t.uses.len
@@ -2860,11 +2861,13 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
+    let site = tree.nodes[int frame.node]
+    if (frame.send || frame.serialize) && item.b == 0 || site.kind == parse.Prefix && site.flags == 2 then {
+      copy_use t value 0 access
+    } else if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
       let part = access.part && !reference t item.a && contains t tree value AnyLinks && (t.items[int item.a].variable || !contains t tree item.a DirectLinks)
       if part || pinned t tree value access.origin then copy_use t value item.a access
     }
-    if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
     } else if frame.bytes_last then {
@@ -3721,6 +3724,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else {
             lend t frame.param value access
             if !fits t frame.param value true then types.reject t 8 "incompatible program argument"
+            copy_use t value 0 access
             if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0

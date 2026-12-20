@@ -1810,6 +1810,12 @@ def bad_bindings(peer):
     compare_order(node, b"fn take x ref @Node = { }", b'fn main xs arr @Node = {\n  var x = xs[0]\n  @take x\n}')
     compare_order(node, b"type Box = rec items arr @Node", b"fn take x arr @Node = { }",
                   b"fn main b @Box = @take b.items")
+    compare_order(node, b'fn main xs arr @Node = {\n  let tx, _ = channel @Node\n  let _ = send tx xs[0]\n}')
+    compare_order(node, b'fn main xs arr @Node = {\n  let tx, _ = channel @Node\n  select {\n    send tx xs[0] ok => { let _ = ok }\n    default => { }\n  }\n}')
+    for kind in (b"cell", b"prog"):
+        compare_order(node, b"fn work x @Node = { }",
+                      b"fn main xs arr @Node = { let _ = spawn " + kind + b" @work xs[0] }")
+    compare_order(node, b'fn main xs arr @Node = {\n  let _, rx = channel cap prog @Node\n  let p = try recv rx\n  let _ = spawn prog p xs[0]\n}')
     compare_order(node, b"type Box = rec item @Node", b"fn main xs arr @Node = { let _ = @Box { xs[0] } }")
     compare_order(node, b'fn main xs arr @Node = {\n  var b = buffer @Node\n  push b xs[0]\n}')
     compare_order(node, b'fn main xs arr @Node = {\n  var b = arr 2 @Node\n  b[0] = xs[0]\n}')
