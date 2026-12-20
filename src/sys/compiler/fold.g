@@ -8,14 +8,12 @@ const FOLDED byte = 1
 const VISITED byte = 2
 const SIGNATURE byte = 3
 
--- The snapshot holds at most 65535 definitions. A one-based link for
--- pending declarations keeps each mapped entry at 16 bytes.
+-- Keep each mapped entry at 16 bytes.
 type Entry = rec
   magnitude u64,
   negative u32,
   state byte,
-  mark byte,
-  next u16
+  mark byte
 
 fn maximum kind types.Kind -> u64 = match kind {
   types.Byte => 255
@@ -353,7 +351,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
         return Number { }
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark, 0 }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark }
       kind = frame.kind
       continue
     }
@@ -424,6 +422,8 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_typ
 -- Binding order names a constructor before its arguments.
 -- Finish dependencies before the enclosing declaration.
 -- Sibling fields retain their written order.
+-- A tag precedes its payload. A field follows its type,
+-- including any declarations first reached through it.
 fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
   if node == 0 then return
   var stack = buffer Visit
@@ -434,10 +434,9 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
     let v = stack[top]
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
-    if v.owner && n.kind == parse.Type then {
-      let link = u16 (types.member s.definitions n.token + 1)
-      if t.pending == 0 then t.pending = link else t.values[int t.last_pending - 1].next = link
-      t.last_pending = link
+    if v.owner && n.kind == parse.Parameter then {
+      let index = types.member s.definitions n.token
+      if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
       continue
     }
     if v.owner then {
@@ -466,9 +465,7 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           }
           if !reads then {
             let index = types.member s.definitions n.token
-            if nominal then {
-              top = enqueue stack top Visit { v.node, v.depth, false, true }
-            } else check_alias t s n body
+            if !nominal then check_alias t s n body
             t.values[index].state = VISITED
           }
           next = Visit { n.a, v.depth + 1, !nominal, false }
@@ -491,7 +488,13 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           if lex.same (types.spelling s n) "obj" then t.objects = true
           next.node = n.a
         }
-        parse.Record | parse.Enumeration | parse.Variant | parse.Parameter => next.node = n.a
+        parse.Record | parse.Enumeration => next.node = n.a
+        parse.Variant | parse.Parameter => {
+          if !reads then {
+            if n.kind == parse.Variant then push t.pending v.node else top = enqueue stack top Visit { v.node, v.depth, false, true }
+          }
+          next.node = n.a
+        }
         _ => { }
       }
     }

@@ -1556,6 +1556,10 @@ def bad_bindings(peer):
             compare_order(bad, b"type Other = rec y int, y bool", b"type Pair = rec " + fields,
                           b"fn main x @Pair = { }")
 
+    for parent in (b"rec y int in z, c @Late", b"rec y int, y int, c @Late", b"rec c @Late, y int in z",
+                   b"enum#byte A#0 | B#0 c @Late", b"enum#byte A#0 c @Late | B#0"):
+        compare_order(b"type Late = rec x int, x bool", b"type Outer = " + parent, b"fn main x @Outer = { }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):

@@ -39,8 +39,8 @@ type Table = rec
   pattern bool,
   objects bool,
   letters arr 26 u32,
-  pending u16,
-  last_pending u16,
+  pending ref buffer u32,
+  checked int,
   items buffer Type
 
 fn fail t ref Table, message str = {
@@ -440,87 +440,90 @@ fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
 
 -- Validate the declaration pattern even for omitted fields and
 -- variants never selected by a constructor.
-fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool = {
-  var id = head
-  while id != 0 && t.error.len == 0 {
-    let f = s.nodes[int id]
-    let name = spelling s f
-    let start = t.items.len
-    let ty = read t s f.a bindings
-    normalize t s start
-    if t.error.len != 0 then return
-    var owner = u32 0
-    var duplicate = false
-    let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
-    var other = head
-    while other != id {
-      let field = s.nodes[int other]
-      if lex.same (spelling s field) name then duplicate = true
-      if f.b != 0 && lex.same (spelling s field) root then owner = other
-      other = field.next
-    }
-    if f.b != 0 then {
-      if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
-        reject t 8 "in needs a view rooted in an earlier Memory field"
-        return
-      }
-      let handle = read t s s.nodes[int owner].a bindings
-      let cap_type = t.items[int t.items[int handle].plain]
-      if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
-        reject t 8 "in needs a view rooted in an earlier Memory field"
-        return
-      }
-    }
-    if duplicate then reject t 6 "duplicate field name"
-    id = f.next
+fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32 = {
+  let f = s.nodes[int id]
+  let name = spelling s f
+  let start = t.items.len
+  let ty = read t s f.a bindings
+  normalize t s start
+  if t.error.len != 0 then return
+  var owner = u32 0
+  var duplicate = false
+  let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
+  var other = head
+  while other != id {
+    let field = s.nodes[int other]
+    if lex.same (spelling s field) name then duplicate = true
+    if f.b != 0 && lex.same (spelling s field) root then owner = other
+    other = field.next
   }
+  if f.b != 0 then {
+    if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
+      reject t 8 "in needs a view rooted in an earlier Memory field"
+      return
+    }
+    let handle = read t s s.nodes[int owner].a bindings
+    let cap_type = t.items[int t.items[int handle].plain]
+    if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
+      reject t 8 "in needs a view rooted in an earlier Memory field"
+      return
+    }
+  }
+  if duplicate then reject t 6 "duplicate field name"
 }
 
-fn check_nominal t ref Table, s ref Source, decl parse.Node = {
-  let body = s.nodes[int decl.a]
-  let bindings = parameters t s decl
-  if body.kind == parse.Record then {
-    check_fields t s body.a bindings true
-    return
+fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
+  let tag_node = s.nodes[int id].b
+  var current = u64 0
+  if tag_node != 0 then {
+    let tag, _ = parse.unsigned (spelling s s.nodes[int tag_node]) 0xffffffffffffffff
+    current = tag
   }
   var v = body.a
-  var tags = arr 256 u64
   var variants = 0
-  while v != 0 && t.error.len == 0 {
+  while v != id {
+    variants = variants + 1
     if variants == 256 then {
       fail t "more than 256 variants"
       return
     }
     if body.b != 0 then {
-      let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
-      if !valid then {
-        fail t "invalid enum tag"
+      let prior, _ = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+      if prior == current then {
+        reject t 8 "duplicate enum tag"
         return
       }
-      for i in 0..variants {
-        if tags[i] == tag then {
-          reject t 8 "duplicate enum tag"
-          return
-        }
-      }
-      tags[variants] = tag
     }
-    variants = variants + 1
-    check_fields t s s.nodes[int v].a bindings false
     v = s.nodes[int v].next
   }
 }
 
--- Reading a pattern can demand more declarations. Drain the first-use
--- list iteratively so recursive record types never recurse in the checker.
+-- Each declaration contributes its fields and tags once, interleaved
+-- with the declarations they require. Reading a field can append work.
 fn validate t ref Table, s ref Source = {
-  while t.pending != 0 && t.error.len == 0 {
-    let i = int t.pending - 1
-    t.pending = t.values[i].next
-    t.values[i].next = 0
+  while t.checked < t.pending.len && t.error.len == 0 {
+    let id = t.pending[t.checked]
+    t.checked = t.checked + 1
+    let node = s.nodes[int id]
+    let i = member s.definitions node.token
     t.member = u32 i
     t.statement = 0
-    check_nominal t s s.nodes[int s.definitions[i].node]
+    let decl = s.nodes[int s.definitions[i].node]
+    let body = s.nodes[int decl.a]
+    if node.kind == parse.Variant then {
+      check_variant t s body id
+      continue
+    }
+    var head = body.a
+    if body.kind == parse.Enumeration then {
+      var next = s.nodes[int head].next
+      while next != 0 && s.nodes[int next].token < node.token {
+        head = next
+        next = s.nodes[int head].next
+      }
+      head = s.nodes[int head].a
+    }
+    check_field t s head (parameters t s decl) (body.kind == parse.Record) id
   }
 }
 

@@ -166,9 +166,10 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var reads = buffer u32
+  var pending = buffer u32
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
-  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads }
+  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, pending = ref pending }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
