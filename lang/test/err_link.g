@@ -34,6 +34,9 @@
 -- expect: E023 refs:6 Link v[].left is read from a copy
 -- expect: E023 refs:7 Link a is a copy of arr 2 Node, which holds links
 -- expect: E023 blocks:1 Link it.left is read from a copy
+-- expect: E023 genericblock:1 Link it.left is read from a copy
+-- expect: E023 namedblock:1 Link n.left is read from a copy
+-- expect: E023 nestedblock:1 Link it.left is read from a copy
 -- expect: E023 rd:1 Link t.nodes[].left is read from a copy
 -- expect: E023 under:2 Link x.nodes[].left is read from a copy
 -- expect: E023 under:3 Link f.t.nodes is a copy of buffer Node, which holds links
@@ -43,6 +46,7 @@
 -- expect: E023 armref:3 Link x.left is read from a copy
 -- expect: E023 copies:2 Link y[].left is read from a copy
 -- expect: E023 copyjoin:3 Link y.nodes[].left is read from a copy
+-- expect: E023 copychoice:5 Link p is a copy of arr opt link int, which holds links
 -- expect: E023 g:3 Link a link into gns in the value built aside for gns[], which its copy would break
 -- expect: E023 g:8 Link a link into other is stored in gns[]
 -- A link target must be in the same array or pool as the link (lang.md
@@ -174,6 +178,12 @@ fn refs pool view Node, a arr 2 Node = {
 }
 fn each pool view Node, f (fn Node) = f pool[0]
 fn blocks pool view Node = each pool { let _ = it.left; }
+fn visit pool arr T, f (fn T) = f pool[0]
+fn genericblock pool arr Node = visit pool { let _ = it.left; }
+fn namedblock pool arr Node = visit pool { n => let _ = n.left; }
+fn ignore x T, f (fn opt opt T) = {}
+fn nestedblock = ignore (Node { 1, None, None }) { let _ = (try (try it)).left; }
+fn borrowedblock = ignore "x" { if it then print "yes"; }
 fn keys a arr 2 Node, c bool -> int = {
   let n = a[0]
   n.key + a[1].key + (if c then a[0] else a[1]).key
@@ -221,6 +231,13 @@ fn copyjoin c bool, w ref Outer -> int = {
   var t = Holder { 1, buffer Node }
   let y = copy (if c then ref t else ref w.t)
   if let l = y.nodes[0].left then l.key else 0
+}
+fn copychoice c bool, d bool, xs arr opt link int = {
+  var y = xs
+  var z = xs
+  var h = if c then Some (ref y) else Some (ref z)
+  let p = if d then ref y else try (copy ref h)
+  let _ = encode (copy p)
 }
 type Hn = rec key int, nx opt link Hn, name str, m opt cap Memory
 global gns buffer Hn
