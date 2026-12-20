@@ -115,6 +115,8 @@ fn array_size t ref types.Table, item types.Type -> int = {
 -- Globals accept a direct zero. The shared copy pass redirects
 -- temporary clears once it can see every use, including joins.
 -- Other arguments may still be scheduled above their call.
+-- Iterating a counted value captures its bytes. A named
+-- buffer stays live, including mutations in the loop body.
 -- A block or choice owns its borrowed result until the statement
 -- ends. Each block leaves a scope restore above the consumer.
 -- An if arm has its own restore, even without a block.
@@ -135,7 +137,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     put s source
     return ""
   }
-  var capture = !discard && parent.kind == parse.For && (choice || scopes != 0)
+  var capture = !discard && parent.kind == parse.For && (choice || scopes != 0 || item.kind == types.Bound && (types.operand tree parent.a).kind != parse.Name)
   if !discard && parent.kind == parse.Call then {
     let member = compiler.fold.declaration tree tree.nodes[int parent.a]
     if member >= 0 then {
@@ -150,7 +152,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
   var base = source
   if base == 0 || capture then {
     base = aggregate.slot f s bytes
-    if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array argument capacity"
+    if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array capture capacity"
   }
   if discard || capture then put s base else if next == 0 || parent.kind == parse.Return then {
     if f.result < layout.FIRST then return "expected array result"
