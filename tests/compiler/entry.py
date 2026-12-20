@@ -133,6 +133,9 @@ def main():
                           "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
         ("counted_loop", "{ var a = buffer 2 i16; push a (-7); push a 4; var n = 0; "
                          "for x in a { n = n + int x; trim a }; assert n == -7 }"),
+        ("counted_view", "fn set v view int = { v[0] = 9 }\n"
+                         "fn main = { var a = buffer 2 int; push a 2; set (if true then a else a); "
+                         "set ({ a })[0..1]; assert a[0] == 2; set a; assert a[0] == 9 }"),
         ("counted_value", "{ var a = buffer 2 int; push a 1; push a 2; var sum = 0; "
                           "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
         ("counted_copy", "fn pair -> buffer 2 byte = { var a = buffer 2 byte; push a 8; a }\n"

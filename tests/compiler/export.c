@@ -1204,7 +1204,9 @@ static bool read_base(struct writer* w, uint32_t n) {
         return false;
     /* A borrowed fixed block or choice has its own statement temporary.
      * A direct name still borrows the original array. */
-    if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
+    if (w->program && (ck->types[t].kind == TY_FIX || ck->types[t].kind == TY_BOUND)
+        && !is_varsize(w->st, t))
+    {
         const struct node* e = &ck->u->nodes[n];
         if (e->kind == N_BLOCK || e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH
             || e->kind == N_SELECT)
@@ -3356,7 +3358,10 @@ static bool iterate(struct writer* w, const struct node* e) {
             return false;
     }
     if (!base) {
-        if (!read_base(w, e->a))
+        /* LET owns a counted value below. Only a borrow needs a
+         * separate temporary for the result of a choice or block. */
+        bool counted = ck->types[ck->ntype[e->a]].kind == TY_BOUND;
+        if (!(counted ? expression(w, e->a) : read_base(w, e->a)))
             return false;
         if (ck->types[t].kind == TY_FIX) {
             uint32_t view = type_new(ck, TY_VIEW, elem, 0);
