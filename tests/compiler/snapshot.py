@@ -1415,6 +1415,14 @@ def bad_bindings(peer):
     for first, second in ((b"@BAD", b"@g64"), (b"@g64", b"@BAD")):
         compare_order(*globals_, b"const BAD bool = !1",
                       b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
+    compare_order(b"global g0 bool", *globals_[1:], b"fn main = { let _ = @g64 }")
+    compare_order(b'const S str = "x"', b"global g1 str = @S",
+                  *(f"global g{i} str = @g{i-1}".encode() for i in range(2, 65)),
+                  b"fn main = { let _ = @g64 }")
+    compare_order(b"const Q byte = 1", b"const BAD int = @Q", b"type One = rec field arr @BAD byte",
+                  b"fn main = {\n  let _ = @One { }\n  let _ = binary print\n}")
+    compare_order(b"const LEN int = 4", b"type Row = arr @LEN byte", b"fn main = { let _ = arr @Row }")
+    compare_order(b"const LEN int = 4", b"fn main = { let _ = arr 1 (arr @LEN byte) }")
     for body in (b"arr @LEN byte", b"rec data arr @LEN byte"):
         compare_order(b"const LEN int = 4", b"type Row = " + body,
                       b"fn sink x T = {\n  let _ = x\n  let _ = arr 1 @Row\n}",

@@ -252,7 +252,7 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
     return n
   }
   if !parse.constructor word || argument && !call || call && !argument && !root then {
-    fail t "expected a type constructor"
+    reject t 8 "expected a type constructor"
     return n
   }
   n.kind = parse.Constructor

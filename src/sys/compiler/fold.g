@@ -570,7 +570,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {
-          if defer_errors && job.action == Check && (n.kind == parse.Constant || n.kind == parse.Global) then continue
+          if defer_errors && job.action == Check && (n.kind == parse.Constant || n.kind == parse.Global || n.kind == parse.Persist) then continue
           if job.action == Check && job.parent != 0 then {
             t.member = job.parent - 1
             t.statement = 1

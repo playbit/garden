@@ -133,7 +133,7 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
       let member = reads[int v.read]
       stack[depth - 1].read = v.read + 1
       let d = s.definitions[int member]
-      if d.mark == 0 && nodes[int d.node].kind == parse.Global then return depth, member + 1
+      if d.mark == 0 && nodes[int d.node].kind == parse.Global && nodes[int d.node].b != 0 then return depth, member + 1
     } else if v.edge < v.end then {
       let edge = edges[int v.edge]
       stack[depth - 1].edge = v.edge + 1
@@ -633,6 +633,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     types.fail t "expected a type"
     return
   }
+  if tree.definitions[owner].count != 0 then read_index t owner
   if t.values[owner].state != fold.VISITED then fold.require t tree def 0
   var fields = body.a
   if body.kind == parse.Enumeration then {
@@ -858,7 +859,7 @@ fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool =
   let index = fold.declaration tree n
   if index < 0 then return
   let d = tree.nodes[int tree.definitions[index].node]
-  if d.b == 0 || !(!unit && d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
+  if d.kind != parse.Constant && (unit || d.kind != parse.Global && d.kind != parse.Persist) then return
   read_index t index
 }
 
@@ -915,7 +916,7 @@ fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
   let ty = types.read_until t tree node 0 0 true
   types.normalize t tree start
   let kind = t.items[int ty].kind
-  if kind == types.Array then types.fail t "array needs a count"
+  if kind == types.Array then types.reject t 8 "array needs a count"
   if kind == types.Fixed && !has_zero t tree ty false then types.fail t "array element has no zero value"
   ty
 }
@@ -3789,6 +3790,10 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       t.statement = 1
       types.reject t 4 "definitions nest deeper than 64"
       return
+    }
+    if data.kind == parse.Persist || data.kind == parse.Global && data.b == 0 || data.kind == parse.Constant && byte_constant tree data then {
+      t.values[int index].mark = 2
+      continue
     }
     t.values[int index].mark = 1
     trim t.error
