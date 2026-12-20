@@ -95,7 +95,7 @@ def main():
                 result = garden("start", "-w", "60", push(images["fault", target]), "fault")
                 assert "faulted" in result, result
                 runtime.wait(lambda: b"main:2 assert failed" in console.read_bytes()[start:], "assertion site")
-                print("Early return, range, branch and assertion site passed")
+                print(len(cases) - 1, "normal exits and assertion site passed")
             assert b"cc-service:" not in console.read_bytes()
 
 
