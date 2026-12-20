@@ -3714,6 +3714,23 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- same position. The whole tuple carries any of its pins.
 -- A string literal beside a read-only result adds no alternative
 -- root. Decide only once every member of the tuple is known.
+-- The type checker passes each tuple part its own expected type.
+-- Placement keeps the enclosing result list through tuples and
+-- their branches (roots.c xwalk). Each nested tuple restarts it.
+fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
+  var depth = stack.len
+  while depth != 0 {
+    depth = depth - 1
+    let parent = stack[depth]
+    match tree.nodes[int parent.node].kind {
+      parse.Multi => return parent.fields
+      parse.Block | parse.If | parse.IfLet | parse.Match | parse.Select => { }
+      _ => break
+    }
+  }
+  own
+}
+
 -- A call can also supply static data during placement. Mark the
 -- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
@@ -3729,9 +3746,11 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
-    if t.recording_body && target != 0 && target != value then {
+    let layout = t.items[int frame.expected].a
+    frame.expected = t.items[int frame.expected].b
+    if t.recording_body && layout != 0 && layout != value then {
       let supplies = contains t tree value StackResult
-      let _ = layout_use t target (if supplies then t.uses.len else int frame.use_split)
+      let _ = layout_use t layout (if supplies then t.uses.len else int frame.use_split)
     }
     frame.use_split = u32 t.uses.len
     if index == 0 then frame.access.root = ABSENT
@@ -4138,6 +4157,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if n.kind == parse.Multi then {
             frame.use_split = frame.use_start
             if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
+            frame.fields = tuple_layout tree stack[0..depth] frame.param
+            frame.expected = frame.fields
           }
           depth = save stack depth frame
           context = t.items[int frame.param].a
