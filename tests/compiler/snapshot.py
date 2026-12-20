@@ -1804,6 +1804,15 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn first xs arr @Node -> @Node = xs[0]",
+                  b"fn main xs arr @Node = { let _ = @first xs }")
+    compare_order(node, b'fn first xs arr @Node -> @Node = {\n  let x = xs[0]\n  return x\n}',
+                  b"fn main xs arr @Node = { let _ = @first xs }")
+    compare_order(node, b"fn pair xs arr @Node -> @Node, int = { xs[0], 1 }",
+                  b"fn main xs arr @Node = { let _, _ = @pair xs }")
+    for block in (b"xs[0]", b"return xs[0]"):
+        compare_order(node, b"fn run cb (fn -> @Node) = { let _ = cb () }",
+                      b"fn main xs arr @Node = @run { " + block + b" }")
     compare_order(node, b"fn take x T = { }", b"fn main xs arr @Node = @take xs[0]")
     compare_order(node, b"type Box T = rec item @Node, n T", b"fn take x @Box T = { }",
                   b"fn main xs arr (@Box @Node) = @take xs[0]")
@@ -4334,6 +4343,9 @@ fn main = {
 }"""),
                 ("read_whole", """type Node = rec next opt link int
 fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
+                ("fresh_return", """type Node = rec next opt link int
+fn fresh -> Node = { let n = Node { next = None }; n }
+fn main = { let _ = fresh () }"""),
                 ("borrow_part", """type Node = rec next opt link int
 fn take x Node = { }
 fn borrow x view Node = { }

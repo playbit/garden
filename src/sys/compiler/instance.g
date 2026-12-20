@@ -2834,7 +2834,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     let output = result t (unnamed t item.a)
     var returned = access
     returned.place = false
-    if t.items[int output].kind != types.Unit && !argument t frame.call output value returned then types.reject t 8 "wrong block result"
+    if t.items[int output].kind != types.Unit then {
+      if !argument t frame.call output value returned then types.reject t 8 "wrong block result"
+      copy_use t value (subst t frame.call output) access
+    }
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
     t.conflict = false
@@ -3180,9 +3183,11 @@ fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32,
     returned.place = false
     if !argument t target.call pattern value returned then types.reject t 8 "wrong return type"
     target.subject = subst t target.call pattern
+    copy_use t value target.subject access
   } else {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "wrong return type"
+    copy_use t value frame.param access
   }
 }
 
@@ -3261,6 +3266,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
       let _ = reserve_value t value t.uses.len
     }
     let _ = join_use t expected t.uses.len
+    if t.items[int expected].kind != types.Unit then copy_use t value expected access
   }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
