@@ -3149,12 +3149,20 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
 }
 
 -- Keep each result's origin separate until the matching let.
+-- Only positions 0 through 31 can bind here. Nested operands
+-- still count for a copy of the whole tuple, but no longer
+-- name any of the outer bindings.
 -- Both multiple results and await lists share the scratch stack.
 fn tuple_item t ref types.Table, copies ref buffer ResultCopy, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
   lend t t.items[int frame.param].a value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
+    var nested = access.first
+    while nested != 0 {
+      copies[int nested - 1].index = 32
+      nested = copies[int nested - 1].next
+    }
     append_results copies frame.access access.first access.last
     if access.origin != Whole && t.recording_body then {
       push copies ResultCopy { 0, u16 value, byte index, access.origin }
