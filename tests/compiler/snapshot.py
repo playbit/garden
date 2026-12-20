@@ -3368,6 +3368,10 @@ def bad_bindings(peer):
                   b"fn main = {\n  let _ = {\n    var b = arr 2 str\n    @first b (arr 2 str)\n  }.len\n"
                   b"  let _, _ = channel str 1\n}")
     compare_order(b"fn first a view str -> str = a[0]",
+                  b"fn main = {\n  let _ = {\n    let _ = 1\n    @first (if true then {\n      var b = arr 2 str\n"
+                  b"      b[0..1]\n    } else {\n      var c = arr 2 str\n      c[0..1]\n    })\n  }.len\n"
+                  b"  let _, _ = channel str 1\n}")
+    compare_order(b"fn first a view str -> str = a[0]",
                   b"fn main = {\n  let _ = {\n    let _ = 1\n    @first (arr 2 str)\n  }.len\n  let _, _ = channel str 1\n}")
     compare_order(b"type Box = rec r ref int, xs buffer int", b"fn get b ref @Box -> ref int = b.r",
                   b"fn main = {\n  var x = 42\n  let _ = copy {\n    var b = @Box { r = ref x }\n    @get b\n  }\n}")

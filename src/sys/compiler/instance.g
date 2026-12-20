@@ -135,10 +135,11 @@ fn stored_loan t ref types.Table, tree ref types.Source, value u32, access Acces
 -- A block or arm can keep a data stack until its statement
 -- ends. A binding must also outlive that stack. Check the scope
 -- even when the caller immediately consumes the returned view.
-fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool = {
-  if source == 0 || !reference t value then return
-  let site = loan t { source = source, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end }
+fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool -> u32 = {
+  if source == 0 || !reference t value then return source
+  let site = loan t { source = source, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end, rank = 3 * t.scope }
   push t.uses Use { site, u16 value, LoanCheck, false }
+  site
 }
 
 fn join_loan t ref types.Table, prior u32, source u32 -> u32 = {
@@ -2016,7 +2017,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
-      close_loan t item access.loan start false
+      let _ = close_loan t item access.loan start false
     }
     if t.error.len != 0 then return count
     count = count + 1
@@ -2941,8 +2942,9 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if statement then discard t tree value
       for i in frame.mark..count { check_used t locals[i] "unused binding" }
       if !statement then {
-        close_loan t value access.loan frame.mark true
-        join_arm t tree frame value literal access
+        var arm_access = access
+        arm_access.loan = close_loan t value access.loan frame.mark true
+        join_arm t tree frame value literal arm_access
       }
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
@@ -3689,7 +3691,9 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     if t.items[int expected].kind != types.Unit then function_result t value expected access
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
     copy_use t value expected access
-    if reference t expected then close_loan t expected (stored_loan t tree value access) 0 false
+    if reference t expected then {
+      let _ = close_loan t expected (stored_loan t tree value access) 0 false
+    }
   }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
@@ -4343,7 +4347,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
-          if !statement then close_loan t value access.loan count true
+          if !statement then access.loan = close_loan t value access.loan count true
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -4409,7 +4413,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
           if !statement then {
-            close_loan t value access.loan count true
+            access.loan = close_loan t value access.loan count true
             join_arm t tree frame value all_literal access
           }
           frame.arg = tree.nodes[int frame.arg].next
@@ -4540,7 +4544,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 || global_init then close_loan t value access.loan frame.mark true
+            if depth != 0 || global_init then access.loan = close_loan t value access.loan frame.mark true
           }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark

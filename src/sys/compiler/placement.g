@@ -729,6 +729,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
 -- Initializers also call functions but have no callers of their own.
+-- Once this scope holds a local data stack, later calls
+-- see a temporary that lasts through the statement.
 fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
@@ -748,7 +750,10 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
         item.local = source.local
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
-        item.rank = source.rank
+        if item.scope_end && source.local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
+          item.local = instance.PARTIAL
+          item.last_local = instance.PARTIAL
+        } else item.rank = source.rank
       }
       item.far = item.far || source.far
       item.sources = source.sources
