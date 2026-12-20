@@ -41,6 +41,8 @@ type Vertex = rec
 const SUSPENDS byte = 1
 const STARTS byte = 2
 
+type LocalSlot = rec token u32, position u32
+
 type Queue = rec
   clock u32,
   active u32,
@@ -1941,6 +1943,13 @@ fn local_slot tree ref types.Source, scope slice Local, name parse.Node -> int =
   -1
 }
 
+-- Keep the resolver's numbering for hashing. Ordinary argument
+-- blocks omit the implicit callback parameter during emission.
+fn record_slot t ref types.Table, tree ref types.Source, name parse.Node, position int = {
+  let slot = 0x80000000 + u32 position
+  if tree.refs[int name.token] != slot then push t.slots LocalSlot { name.token, slot }
+}
+
 -- Slot zero is reserved only during checking. A source-only body
 -- can still use all the resolver slots.
 -- A narrowing also occupies one scope slot, even for a blank
@@ -2260,7 +2269,10 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   }
   frame.mark = slot + 1
   frame.param = refined tree facts n.a locals[slot].ty
-  if let result_types = inferred then result_types[int n.a] = frame.param
+  if let result_types = inferred then {
+    record_slot t tree target frame.mark
+    result_types[int n.a] = frame.param
+  }
   var expected = frame.param
   if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
@@ -3834,7 +3846,10 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
   if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
     let use_site = tree.nodes[int stack[stack.len - 2].node]
-    if use_site.kind == parse.Binary || use_site.kind == parse.Unary then return
+    let element = (outer t seq.a).kind
+    if numeric element || element == types.Bool then {
+      if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
+    }
   }
   if parent.kind == parse.Call && parent.b == id then {
     let head = tree.nodes[int parent.a]
@@ -3949,7 +3964,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             place = local_access t locals[at_slot] at_slot inputs value access
-            if let _ = inferred then counted_use t tree stack[0..depth] completed locals[at_slot] trims
+            if let _ = inferred then {
+              record_slot t tree n (at_slot + 1)
+              counted_use t tree stack[0..depth] completed locals[at_slot] trims
+            }
           }
         }
         parse.Assign => {

@@ -132,7 +132,12 @@ def main():
         ("counted_order", "{ var a = buffer 2 int; push a ({ push a 1; 2 }); assert a[0] == 1 && a[1] == 2; "
                           "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
         ("counted_disjoint", "{ var a = buffer 2 int; var b = buffer 2 int; push a 1; push b 2; "
-                             "let v = a[0..1]; trim b; assert v[0] == 1 && b.len == 0 }"),
+                             "let v = a[0..1]; let n = b[0]; b[0] = 4; trim b; assert v[0] == 1 && b.len == 0 && n == 2 }"),
+        ("counted_argument", "{ var a = buffer 2 int; push a 1; let v = a[0..1]; var c = buffer 2 int; "
+                             "push c ({ var d = buffer 2 int; var e = a; assert d.len == 0; trim d; "
+                             "assert e.len == 1; 3 }); assert v[0] == 1 && c[0] == 3 }"),
+        ("argument_slot", "{ var a = buffer 1 int; push a ({ var x = 1; let y = 2; x = x + y; x }); "
+                          "assert a[0] == 3 }"),
         ("counted_reuse", "{ { var a = buffer 1 int; push a 3; let v = a[0..1]; assert v[0] == 3 }; "
                           "var a = buffer 1 int; push a 4; trim a; assert a.len == 0 }"),
         ("counted_loop", "{ var a = buffer 2 i16; push a (-7); push a 4; var n = 0; "

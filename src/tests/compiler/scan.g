@@ -145,8 +145,9 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, op u32, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.fold sys.compiler.reach
-  var s = compiler.snapshot.create ()
+  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.instance sys.compiler.fold
+  use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
+  var s = snapshot.create ()
   let runtime = op == 0xfffffff9
   let application = op == 0xfffffff8
   let pack_start = if application then 36 else 32
@@ -156,11 +157,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     return
   }
   let data = input[pack_start..pack_end]
-  var why = compiler.snapshot.read s data input[0..32]
+  var why = snapshot.read s data input[0..32]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
   var parser = parse.Parser { }
-  if why.len == 0 then why = compiler.snapshot.syntax s data u parser
+  if why.len == 0 then why = snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
     var source = parse.Input { data, u.tokens[0..u.tokens.len] }
     let message = parse.diagnostic parser source
@@ -182,14 +183,15 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var issue = bind.read bindings s source parser
   var args = buffer bind.Argument
   var sites = buffer bind.Call
-  var uses = buffer compiler.instance.Use
-  var loans = buffer compiler.instance.Loan
+  var uses = buffer instance.Use
+  var loans = buffer instance.Loan
+  var positions = buffer instance.LocalSlot
   var concrete = buffer compiler.placement.Concrete
   var reads = buffer u32
   var pending = buffer u32
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
-  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, concrete = ref concrete, pending = ref pending }
+  var types = compiler.types.Table { memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, pending = ref pending }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = application || op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
@@ -212,7 +214,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], scope.refs[0..0] }
     var page = arr compiler.arm64.LIMIT byte
     let target = guest.descriptor input[input.len - 34..input.len]
-    let size, error = compiler.ssa.source.runtime target tree types bindings s page
+    let size, error = ssa.source.runtime target tree types bindings s page
     if error.len != 0 then {
       sendbytes (clone tx) error
       return
@@ -243,7 +245,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     scope.with_children = executable.len != 0
     fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
-    var q = compiler.instance.Queue { }
+    var q = instance.Queue { }
     var targets = buffer u32
     var postorder = buffer u16
     var inferred = buffer u32
@@ -280,7 +282,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         return
       }
       var obj = compiler.arm64.object.create false
-      var pool = compiler.ssa.Pool { }
+      var pool = ssa.Pool { }
+      if positions.len != 0 then {
+        for slot in positions { scope.refs[int slot.token] = slot.position }
+        tree.refs = scope.refs[0..slots]
+      }
       let failure = compiler.program.entry obj pool types tree s.root q.functions[0..q.functions.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
