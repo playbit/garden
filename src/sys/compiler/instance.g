@@ -2906,6 +2906,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   constructed q t tree frame calls
 }
 
+-- A bare expression has no enclosing block to place its result.
 fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, completed u32, expected u32, value u32, access Access = {
   var actual = access
   lend t expected value actual
@@ -2913,7 +2914,12 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     types.reject t 10 "a string constant needs a string literal"
     return
   }
-  if decl.kind == parse.Function then { let _ = join_use t expected t.uses.len }
+  if decl.kind == parse.Function then {
+    if tree.nodes[int completed].kind != parse.Block && t.items[int expected].kind != types.Unit then {
+      let _ = reserve_value t value t.uses.len
+    }
+    let _ = join_use t expected t.uses.len
+  }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
