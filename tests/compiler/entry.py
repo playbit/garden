@@ -275,6 +275,15 @@ def main():
         ("option_order", "global n int\nfn bump -> int = { n = n + 1; n }\n"
                          "fn pair a opt int, b opt int -> int = try a * 10 + try b\n"
                          "fn main = { assert pair (bump ()) (Some (bump ())) == 12 && n == 2 }"),
+        ("option_capture", "global data arr 2 int\nfn change -> int = { data[1] = 7; 1 }\n"
+                           "fn read x arr 2 int, i opt int -> int = x[try i]\n"
+                           "fn main = { data[1] = 42; assert read data (change ()) == 42 && data[1] == 7 }"),
+        ("option_view", "fn read x view int, i opt int -> int = x[try i]\n"
+                        "fn main = { var data = arr 2 int; data[1] = 42; assert read data 1 == 42 }"),
+        ("option_arrays", '{ let x = if let _ = Some 42 then arr 3 int else arr 3 int; assert x[0] == 0; '
+                          'var a = arr 2 byte; let y = if let _ = Some 42 then "hi" else a; assert y.len == 2 }'),
+        ("option_copy", "fn read x opt int, i opt int -> int = try x + try i\n"
+                        "fn main = { var x = Some 41; assert read x (int { x = 0; 1 }) == 42 }"),
         ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
                          "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
         ("option_match", "fn pick n int -> opt int = match n { 0 => None; _ => 42 }\n"

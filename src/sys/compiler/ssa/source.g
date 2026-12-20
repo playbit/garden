@@ -223,13 +223,24 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 -- A block or choice owns its borrowed result until the statement
 -- ends. Each block leaves a scope restore above the consumer.
 -- An if arm has its own restore, even without a block.
+-- The tag, payload and constructor scheduled by schedule_value
+-- belong to one later argument.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   var next = stack.len
   var later = 0
   var scopes = 0
-  while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
-    next = next - 1
-    if stack[next].node == 0 then scopes = scopes + 1 else later = later + 1
+  while next > 0 {
+    let pending = stack[next - 1]
+    if pending.node == 0 && pending.phase == -2 then {
+      next = next - 3
+      later = later + 1
+    } else if pending.node == 0 && pending.phase >= 0 then {
+      next = next - 1
+      scopes = scopes + 1
+    } else if pending.phase == 0 then {
+      next = next - 1
+      later = later + 1
+    } else break
   }
   let bytes = inline_size imports tree t item
   if bytes == 0 then return "unsupported inline value"
@@ -269,11 +280,11 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     let wide = match parent.kind {
       parse.Let | parse.For => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
-      parse.If | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
+      parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Call | parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
     }
-    let block = scopes > (if parent.kind == parse.If || parent.kind == parse.Match then 1 else 0)
+    let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
     if wide && (choice || block) && source != 0 then {
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
