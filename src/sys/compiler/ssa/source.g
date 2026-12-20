@@ -146,7 +146,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   let bytes = inline_size imports tree t item
   if item.kind != types.Named || bytes == 0 then return "unsupported constructor"
   let dst = aggregate.slot f s bytes
-  if !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move then return "constructor capacity"
+  if !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move || s.failed != 0 then return "constructor capacity"
   let first = s.count - int (boot.count tree head)
   if first < 0 then return "missing field value"
   var arg = head
