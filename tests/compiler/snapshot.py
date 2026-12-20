@@ -1609,8 +1609,15 @@ def bad_bindings(peer):
                   b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
                   b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
     generic = (b"type Flag T = enum#byte Off#0 | On#1", b"type Bit = packed @Flag int")
-    compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
-                  b"fn take y T, x opt @Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for tag in (b"opt ", b"opt opt "):
+        compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
+                      b"fn take y T, x " + tag + b"@Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for first in (b"true", b"1"):
+        compare_order(b"type Flag T = enum Off | On n T", b"fn take y T, x opt packed @Flag T = { }",
+                      b"fn main p opt @Flag int = @take " + first + b" p")
+    for target, source in ((b"opt opt T", b"opt int"), (b"opt view T", b"opt arr int"),
+                           (b"opt slice T", b"opt arr int"), (b"opt opt link T", b"opt opt ref int")):
+        compare_order(b"fn take y T, x " + target + b" = { }", b"fn main x " + source + b" = @take true x")
     for tag in (b"opt ", b"opt opt "):
         compare_order(*generic, b"type Bits = packed @Bit",
                       b"fn take x " + tag + b"@Flag T = { }", b"fn main x " + tag + b"@Bits = @take x")

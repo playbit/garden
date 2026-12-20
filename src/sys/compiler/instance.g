@@ -449,22 +449,25 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     if whole && x.kind == types.Optional then {
       work[top] = Pair { x.a, (if y.kind == types.Optional then y.a else pair.actual) }
       top = top + 1
-      if y.kind == types.Optional then tags = tags + 1 else if tags != 0 then return false
+      if y.kind == types.Optional then tags = tags + 1 else if tags != 0 then keeps = false
       continue
     }
-    if whole && tags <= 1 && x.kind == types.Link && y.kind == types.Ref then {
+    if whole && x.kind == types.Link && y.kind == types.Ref then {
+      if tags > 1 then keeps = false
       work[top] = Pair { x.a, y.a }
       top = top + 1
       whole = false
       continue
     }
-    if whole && tags == 0 && x.kind == types.Packed && y.kind == types.Named then {
+    if whole && x.kind == types.Packed && y.kind == types.Named then {
+      if tags != 0 then keeps = false
       work[top] = Pair { x.a, pair.actual }
       top = top + 1
       whole = false
       continue
     }
-    if whole && tags == 0 && (x.kind == types.Slice || x.kind == types.View) then {
+    if whole && (x.kind == types.Slice || x.kind == types.View) then {
+      if tags != 0 && x.kind != y.kind then keeps = false
       let base = through t pair.actual
       if !sized base.kind || x.kind == types.View && base.kind == types.Slice then return false
       work[top] = Pair { x.a, base.a }
