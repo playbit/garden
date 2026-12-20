@@ -491,7 +491,10 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- Callers precede callees in reverse postorder. Every callee
 -- needs disjoint data stacks above its deepest caller.
 -- Initializers finish before main takes its local stacks.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
+-- Checked calls determine data stack placement, even when an
+-- argument always returns. Discover those bodies after fixing the
+-- emitted order. Only emitted calls contribute native frames.
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, sites slice instance.Call, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -510,28 +513,43 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   push order 0
   symbols[0] = 1
   var index = 0
-  var first_body_call = 0
+  var emitted = 0
   while index < order.len {
     let member = functions[order[index]].member
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
+    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need
     if error.len != 0 then return error
     index = index + 1
+    if index == order.len && emitted == 0 then {
+      emitted = index
+      for k in 0..functions.len {
+        if symbols[k] != 0 then continue
+        push order k
+        symbols[k] = u32 order.len
+      }
+    }
   }
   push paths Usage { cursor = callees.len }
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
     if id == 0 || id == 1 && i != 0 then continue
     let end = paths[id].base + paths[id].need
-    if end > input.STACKS then return "data stack capacity"
-    let start = if id == 1 then first_body_call else paths[id].cursor
-    for target in callees[start..paths[id + 1].cursor] {
-      if paths[int target].base < end then paths[int target].base = end
+    let item = functions[order[id - 1]]
+    if end > input.STACKS then {
+      t.member = item.member
+      t.statement = 0
+      types.reject t 26 "more than 64 data stacks live at once"
+      return "data stack capacity"
+    }
+    for site in sites[item.first..item.end] {
+      if site.target == 0 then continue
+      let target = int symbols[int site.target - 1]
+      if paths[target].base < end then paths[target].base = end
     }
   }
-  for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
+  for i in 1..emitted + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
   var offsets = buffer u32
@@ -551,7 +569,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
   var f = ssa.Func { }
-  for i in 0..order.len {
+  for i in 0..emitted {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
     if paths[i + 1].need != 0 && imports.stack == 0 then {
@@ -566,7 +584,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   }
   for i in 0..postorder.len + 1 {
     let id = if i == postorder.len then 1 else int symbols[int postorder[i]]
-    if id == 0 || id == 1 && i < postorder.len then continue
+    if id == 0 || id > emitted || id == 1 && i < postorder.len then continue
     var peak = 0
     for target in callees[paths[id].cursor..paths[id + 1].cursor] {
       let callee = int target

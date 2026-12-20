@@ -147,6 +147,12 @@ def main():
                        "[{ var b = buffer int; push b 0; b[0] }] == 42 }"),
         ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
                       "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
+        ("grow_interrupted", "fn f x int = { var a = buffer int; push a x }\n"
+                             "fn mid = { var b = buffer int; push b 1; f (if true then return else return) }\n"
+                             "fn main = { f 2; mid () }"),
+        ("grow_skipped", "fn f x int = { var a = buffer int; push a x }\n"
+                         "fn skip n int = { var b = buffer int; push b n; f n }\n"
+                         "fn main = { skip (if true then return else return); f 1 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
                        "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
                        "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),
@@ -322,6 +328,15 @@ def main():
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    # An argument that always returns still contributes a checked edge.
+    leaf = b"\x01fn f x int = {\n  var a = buffer int\n  push a x\n}\n"
+    main = b"\x01fn main = {\n" + live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)\n}\n"
+    one = struct.pack("<I", 1)
+    callee = b"\x04" + one + b"f\0" + snapshot.digest(leaf) + bytes(4)
+    caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"f\0" + snapshot.digest(callee)
+    pack = lex.unit(caller, main, callee, leaf)
+    raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
+    refusals.append((raw, "E026 f:0 "))
     for value, main, why in [
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
                       b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "data stack capacity"),

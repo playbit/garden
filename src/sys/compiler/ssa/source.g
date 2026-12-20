@@ -388,7 +388,7 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
-fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
+fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int -> str = {
   var scopes = buffer Scope
   var open = 0
   var active = u64 0
@@ -420,10 +420,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       writes[-id] = position
       continue
     }
-    if initializing && id == int body then {
-      first_body_call = callees.len
-      initializing = false
-    }
+    if initializing && id == int body then initializing = false
     let n = tree.nodes[id]
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
