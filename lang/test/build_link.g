@@ -43,6 +43,10 @@ fn main = {
   insert pool 2
   insert pool 6
   insert pool 5
+  -- The pin on the inner first result belongs to the second
+  -- outer result. The fresh sibling is still a whole value.
+  let fresh, _ = { Node { 0, None, None }, Some ({ pool[0], 1 }) }
+  let _ = encode fresh
   var k = least pool
   var n = 1
   print k

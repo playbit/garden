@@ -4444,6 +4444,9 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     hold_result_root(st, v.root, v.wide, n);
                 }
                 st->tuple_part = enclosing;
+                /* A nested tuple's positions belong to that tuple alone.
+                 * Keep its whole pin for result k below. */
+                v.pins = 0;
                 join_into(st, out, &v, ntype(st, n));
                 /* copied where the results go: each result's pin is its own
                  * (pins), for the name a let binds of it (walk_let); the

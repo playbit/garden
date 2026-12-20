@@ -5,6 +5,7 @@
 -- expect: E023 f:12 Link a link into pool is stored in _
 -- expect: E023 first:1 Link the result is a copy of Node, which holds links
 -- expect: E023 two:1 Link the result is a copy of Node, int, which holds links
+-- expect: E023 nested:1 Link the value is a copy of opt int, opt Node, int, which holds links
 -- expect: E023 parts:1 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:2 Link pool[] is a copy of Node, which holds links
 -- expect: E023 parts:4 Link pool[] is a copy of Node, which holds links
@@ -78,6 +79,7 @@ fn f = {
 type Pair = rec a Node, k int
 fn first pool view Node -> Node = pool[0]
 fn two pool view Node -> Node, int = { pool[0], 1; }
+fn nested y Node = { let _ = encode (Some ({ 1, Some ({ y, 1 }) })) }
 fn mk -> Pair = Pair { Node { 1, None, None }, 2 }
 fn mkb -> buffer Node = buffer Node
 fn parts pool view Node, other ref buffer Node = {
