@@ -54,6 +54,25 @@ type Queue = rec
 -- this body, including any block literals written in it.
 type Use = rec statement u32, ty u16, last bool
 
+-- The placement walk joins arguments and the result before it
+-- enters the argument expressions. Insert only indirect targets
+-- at the call's cursor. Ordinary reads append at the end.
+fn join_use t ref types.Table, ty u32, cursor int -> int = {
+  if !t.recording_body then return cursor
+  let target = placement.tracked t ty
+  if target == 0 then return cursor
+  var i = t.uses.len
+  let site = Use { t.statement, u16 target, false }
+  if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  push t.uses site
+  while i > cursor {
+    t.uses[i] = t.uses[i - 1]
+    i = i - 1
+  }
+  t.uses[cursor] = site
+  cursor + 1
+}
+
 fn finish_uses t ref types.Table, first int -> u32 = {
   if first == t.uses.len then return 0
   t.uses[t.uses.len - 1].last = true
@@ -1347,6 +1366,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       return
     }
     frame.call.member = u32 i
+    if callee.c != 0 then frame.call.first_use = u32 (t.uses.len + 1)
     frame.call.signature = types.declared t tree callee
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
@@ -2383,6 +2403,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
+    if frame.call.first_use != 0 then {
+      let next = join_use t value (int frame.call.first_use - 1)
+      frame.call.first_use = u32 (next + 1)
+    }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
   }
   frame.param = item.b
@@ -2505,7 +2529,11 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if frame.local_call then {
     if frame.call.vertex != 0 then connect q t edges 0 0 frame.call.vertex
-  } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then call q t edges frame.node frame.call
+  } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
+    if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
+    frame.call.first_use = 0
+    call q t edges frame.node frame.call
+  }
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
@@ -2609,10 +2637,6 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     access.persistent = data.kind == parse.Persist
     access.writable = true
     let ty = field_type t tree data 0
-    if t.recording_body && t.values[index].mark == 0 then {
-      let target = placement.tracked t ty
-      if target != 0 then push t.uses Use { t.statement, u16 target, false }
-    }
     if data.kind == parse.Global && data.b == 0 then global_zero t tree (u32 index) ty
     return ty
   }
@@ -2653,6 +2677,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
+  if decl.kind == parse.Global then {
+    t.statement = 0
+    let _ = join_use t body_result t.uses.len
+    t.statement = 1
+  }
   if decl.kind == parse.Constant then {
     let ty = outer t body_result
     if ty.kind != types.Bool && !numeric ty.kind && !(ty.kind == types.Named && tree.nodes[int tree.nodes[int ty.a].a].kind == parse.Record) && !(ty.kind == types.Slice && t.items[int ty.a].kind == types.Byte) then {
@@ -2696,6 +2725,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
           }
+          if access.place then { let _ = join_use t value t.uses.len }
         }
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
@@ -3043,6 +3073,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             if !fits t integer value true then types.reject t 8 "index must be an int"
           }
           value = frame.param
+          let _ = join_use t value t.uses.len
           access = frame.access
           place = frame.place
         }
@@ -3231,6 +3262,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         let ty, position = field t tree value (types.spelling tree n) access
         value = ty
+        let _ = join_use t ty t.uses.len
         selection q t tree calls frame.node position
         if place == Immutable && narrowed != 0 && (outer t value).kind == types.Optional then {
           value = refined tree facts[0..narrowed] frame.node value

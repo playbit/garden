@@ -32,6 +32,13 @@ fn aligned size int, a byte -> int = {
   (size + int a - 1) / int a * int a
 }
 
+-- Saturate before converting the unsigned product to int.
+fn array_bytes ty types.Type, size u32 -> int = {
+  let bytes = u64 size * u64 ty.b
+  if bytes > 0xffffffff then return 0x100000000
+  if ty.kind == types.Fixed then int bytes else aligned (8 + int bytes) 8
+}
+
 fn extent t ref types.Table, size int -> u32 = {
   if size > 0xffffffff then {
     types.reject t 4 "layout exceeds 4294967295 bytes"
@@ -137,11 +144,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
       } else if k == types.Fixed || k == types.Bound then {
         out = item
         if k == types.Bound && item.shape != FIXED then types.reject t 25 "element has no inline size"
-        let bytes = u64 item.size * u64 ty.b
-        if bytes > 0xffffffff then types.reject t 4 "layout exceeds 4294967295 bytes" else if k == types.Fixed then out.size = u32 bytes else {
-          out.alignment = 8
-          out.size = extent t (aligned (8 + int bytes) 8)
-        }
+        out.size = extent t (array_bytes ty item.size)
+        if k == types.Bound then out.alignment = 8
         if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
@@ -372,7 +376,8 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 -- Subtract the KVT header and root header from KV_VALUE_MAX.
 const ROOT_BYTES int = 1048576 - 41 - 40
 
-fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer arr 32 byte = {
+fn persistent t ref types.Table, tree ref types.Source, id u32, values slice Value, objects int, schemas ref buffer arr 32 byte = {
+  let item = values[int id]
   if item.flags & (REFERENCE | HANDLE) != 0 then {
     types.reject t 24 "persistent root holds a reference or handle"
     return
@@ -381,7 +386,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
     types.reject t 33 "persistent root has no zero value"
     return
   }
-  var w = shape.Writer { }
+  var w = shape.Writer { layouts = values }
   if let digest = shape.digest w t tree id true then {
     if item.shape >= SIZED then {
       if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
@@ -424,7 +429,7 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
       if n.kind == parse.Persist then {
         let item = values[int id]
-        persistent t tree id item objects schemas
+        persistent t tree id values[0..values.len] objects schemas
         if item.shape >= SIZED then objects = objects + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then channel t tree fields values seen id
@@ -446,13 +451,20 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
 -- still needs the layout reached through the wrappers, as in
 -- lang/placement.c tracked. Only a link, view or reference can
 -- leave that layout unchecked after placing the declaration.
+-- Reading a linked field yields a reference. A slice
+-- must be passed directly, never through that reference.
 fn tracked t ref types.Table, ty u32 -> u32 = {
-  var id = t.items[int ty].plain
+  var id = ty
   var indirect = false
   loop {
+    id = instance.unnamed t id
     let x = t.items[int id]
     match x.kind {
-      types.Link | types.Ref | types.View => indirect = true
+      types.Ref => {
+        if (instance.outer t x.a).kind == types.Slice then return id
+        indirect = true
+      }
+      types.Link | types.View => indirect = true
       types.Optional | types.Slice => { }
       _ => return if indirect then id else 0
     }
@@ -460,11 +472,12 @@ fn tracked t ref types.Table, ty u32 -> u32 = {
   }
 }
 
+-- An initializer joins its global before entering statement one.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, member u32, first u32 = {
-  t.member = member
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
+    if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
     layout t tree fields values (u32 site.ty)
     if site.last || t.error.len != 0 then return
   }

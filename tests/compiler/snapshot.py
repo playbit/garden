@@ -1599,6 +1599,16 @@ def bad_bindings(peer):
         compare_order(root, b"fn read = { let _ = @doc }", b"fn main = {\n  commit @doc\n  @read ()\n}")
         compare_order(root, b"global init int = {\n  let _ = @doc\n  1\n}", b"fn main = { let _ = @init }")
 
+    linked = b"persist doc opt link arr arr int"
+    compare_order(linked, b"fn take x T = { let _ = x }", b"fn main = @take @doc")
+    compare_order(linked, b"persist bad opt link obj str", b"fn take a int, b opt link obj str = { }",
+                  b"fn main = @take (if @doc then 1 else 0) @bad")
+    for kind in (b"persist ", b"global "):
+        for payload in (b"arr arr int", b"obj str", b"slice link int"):
+            compare_order(b"type Doc = rec bad opt link " + payload, kind + b"doc @Doc",
+                          b"fn main = { let _ = @doc.bad }")
+        compare_order(kind + b"doc arr 2 opt link arr arr int", b"fn main = { let _ = @doc[0] }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):
@@ -2124,6 +2134,16 @@ def bad_bindings(peer):
         test.exchange(peer, query + digest(root) + pack, 0, "E004 probe.doc:0 ")
         test.exchange(peer, query + digest(together) + combined, 0, "E033 probe.big:0 ")
         test.exchange(peer, query + digest(user) + lex.unit(user, main, bad, invalid), 0, "E004 probe.doc:0 ")
+
+    # Reading the whole record never joins its linked field.
+    for payload in (b"arr arr int", b"obj str", b"arr 4294967295 int", b"opt arr 4294967295 byte"):
+        hidden = b"\x01type Doc = rec bad opt link " + payload + b"\n"
+        record = group(member(name, hidden))
+        target = group(member(b"probe.doc", doc, (name, digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        pack = lex.unit(root, main, target, doc, record, hidden)
+        for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+            test.exchange(peer, struct.pack("<I", op) + digest(root) + pack, 0, "E004 probe.doc:0 ")
 
     # Empty tagged variants skip the schema reader's field frame.
     for form, depth, ok in ((b"enum V", 62, True), (b"enum V", 63, False), (b"enum#u32 V#0", 63, True)):

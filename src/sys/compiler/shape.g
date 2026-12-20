@@ -1,6 +1,10 @@
 -- Persistent values use the stored representation in lib/schema.h.
 -- Field and variant names survive. Declaration names do not.
-type Writer = rec bytes buffer 4096 byte, failed bool, invalid bool
+type Writer = rec
+  bytes buffer 4096 byte,
+  layouts slice placement.Value,
+  failed bool,
+  invalid bool
 
 fn put w ref Writer, value byte = {
   if w.bytes.len == 4096 then w.failed = true else push w.bytes value
@@ -56,14 +60,61 @@ type Frame = rec
   variant u32,
   field u32,
   tagged bool,
-  link_parent bool,
+  wrapper u32,
   in_slice bool,
+  fixed bool,
+  in_object bool,
   variants byte
+
+-- An array behind a link may have no inline layout in the program.
+-- Check its extent when the element is known. Walk only the adjacent
+-- wrappers, once, stopping at the next independently sized value.
+fn bounds w ref Writer, t ref types.Table, stack slice Frame, id u32 = {
+  var i = stack.len
+  let ty = t.items[int id]
+  var alignment = placement.width ty.kind
+  var size = int alignment
+  match ty.kind {
+    types.Named => {
+      if int id >= w.layouts.len || w.layouts[int id].state != 2 then return
+      let value = w.layouts[int id]
+      alignment = value.alignment
+      size = int value.size
+    }
+    types.Slice | types.Object => size = 16
+    types.Prog => {
+      size = 32
+      alignment = 1
+    }
+    _ => { }
+  }
+  var link = ty.kind == types.Link
+  while i != 0 {
+    i = i - 1
+    let wrapper = t.items[int stack[i].wrapper]
+    match wrapper.kind {
+      types.Fixed | types.Bound => {
+        size = placement.array_bytes wrapper (u32 size)
+        if wrapper.kind == types.Bound then alignment = 8
+      }
+      types.Optional => { if !link then size = placement.aligned (size + int alignment) alignment }
+      _ => return
+    }
+    if size > 0xffffffff then {
+      w.invalid = true
+      return
+    }
+    link = false
+  }
+}
 
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
 -- The schema reader also opens a frame per enclosing variant except
 -- for empty tagged variants. A scalar or back edge opens no frame.
+-- A link terminates inline layout, but the stored schema
+-- still describes its target. Arrays need fixed elements
+-- and an object cannot own a slice through inline fields.
 fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
@@ -76,7 +127,10 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
       }
       let ty = t.items[int id]
       let in_slice = depth != 0 && stack[depth - 1].in_slice
+      let fixed = depth != 0 && stack[depth - 1].fixed
+      let in_object = depth != 0 && stack[depth - 1].in_object
       let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
+      if depth != 0 && stack[depth - 1].wrapper != 0 && ty.kind != types.Fixed && ty.kind != types.Bound && ty.kind != types.Optional then bounds w t stack[0..depth] id
       if ty.kind != types.Named then {
         if in_slice then {
           match ty.kind {
@@ -84,6 +138,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
             _ => { }
           }
         }
+        let variable = ty.kind == types.Array || ty.kind == types.Buffer || ty.kind == types.Packed
+        if fixed && variable || in_object && ty.kind == types.Slice then w.invalid = true
         let tag = code ty.kind
         if tag == 0 then {
           w.failed = true
@@ -94,7 +150,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         if ty.kind == types.Fixed || ty.kind == types.Bound then word w ty.b
         if ty.kind != types.Prog && ty.a != 0 then {
           if depth + int variants >= stack.len then w.invalid = true
-          stack[depth] = Frame { link_parent = ty.kind == types.Link, in_slice = in_slice || ty.kind == types.Slice, variants = variants }
+          let array = ty.kind == types.Array || ty.kind == types.Buffer || ty.kind == types.Fixed || ty.kind == types.Bound
+          stack[depth] = Frame { wrapper = id, in_slice = in_slice || ty.kind == types.Slice, fixed = array || fixed && ty.kind == types.Optional, in_object = ty.kind == types.Object || in_object && ty.kind != types.Link, variants = variants }
           depth = depth + 1
           id = ty.a
           continue
@@ -106,7 +163,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         while i > 0 {
           i = i - 1
           if stack[i].id == id then {
-            if !stack[depth - 1].link_parent then w.invalid = true
+            if t.items[int stack[depth - 1].wrapper].kind != types.Link then w.invalid = true
             put w 26
             short w distance
             id = 0
@@ -119,7 +176,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
           if t.values[index].state != fold.VISITED then fold.require t s ty.a 0
           let body = s.nodes[int s.nodes[int ty.a].a]
           if depth + int variants >= stack.len then w.invalid = true
-          var frame = Frame { id = id, in_slice = in_slice, variants = variants }
+          var frame = Frame { id = id, in_slice = in_slice, fixed = fixed, in_object = in_object, variants = variants }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
