@@ -449,7 +449,7 @@ fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, i
   let f = s.nodes[int id]
   let name = spelling s f
   let ty = read t s f.a bindings
-  if t.items[int ty].plain == 0 then normalize t s (int ty)
+  if t.items[int ty].plain == 0 then normalize_range t s (int ty) (int ty + 1)
   if t.error.len != 0 then return
   var owner = u32 0
   var duplicate = false
@@ -467,7 +467,7 @@ fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, i
       return
     }
     let handle = read t s s.nodes[int owner].a bindings
-    if t.items[int handle].plain == 0 then normalize t s (int handle)
+    if t.items[int handle].plain == 0 then normalize_range t s (int handle) (int handle + 1)
     let cap_type = t.items[int t.items[int handle].plain]
     if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
       reject t 8 "in needs a view rooted in an earlier Memory field"
@@ -629,9 +629,13 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- field can refer back to the same instance through an alias.
 -- A wrapper can be the first type requested even when its
 -- alias operand was interned before the start of this walk.
-fn normalize t ref Table, s ref Source, start int = {
+fn normalize t ref Table, s ref Source, start int = normalize_range t s start t.items.len
+
+-- A single field can precede a failed alias in a later parameter.
+-- Visit its dependencies without retrying that unrelated alias.
+fn normalize_range t ref Table, s ref Source, start int, end int = {
   var stack = buffer u32
-  for root in start..t.items.len {
+  for root in start..end {
     if t.error.len != 0 then return
     if t.items[root].plain != 0 then continue
     var id = u32 root
@@ -684,7 +688,7 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
   }
   if d.a == 0 then return intern t Unit 0 0
   let ty = s.nodes[int d.a].a
-  read t s ty 0
+  read_until t s ty 0 0 t.recording_body
 }
 
 -- Variables are numbered by their first occurrence in the signature.

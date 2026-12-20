@@ -1584,6 +1584,12 @@ def bad_bindings(peer):
     compare_order(b"type Row = arr 0 int", b"fn main a @Row = { }")
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn main a @Row = { }")
 
+    compare_order(b"type Row = arr 0 int", b"type Pair = rec x int, x int",
+                  b"fn f x @Pair, y @Row = { }", b"fn main = @f 1 2")
+    compare_order(b"const BAD int = 1 / 0", b"fn f x arr @BAD int = { }", b"fn main = { let _ = prog @f }")
+    compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn f x @Row = { }",
+                  b"fn main = { let _ = prog @f }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):
