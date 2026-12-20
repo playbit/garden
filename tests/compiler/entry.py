@@ -46,6 +46,14 @@ def main():
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("output", r'{ write "direct\n"; let s = "again\n"; write s }'),
+        ("tuple", "fn pair x int -> byte, int, bool, f32 = { if x == 0 then return 1, 2, false, 0.5; 3, x, true, 1.5 }\n"
+                  "fn main = { let a, b, c, d = pair 42; assert a == 3 && b == 42 && c && d == 1.5; "
+                  "let _, n, ok, _ = pair 0; assert n == 2 && !ok }"),
+        ("tuple_loop", "{ let n = 1; var a, b = { n, n }; while a < 4 { a = a + 1; b = b + a }; assert b == 10 }"),
+        ("tuple_forward", "fn pair x T -> T, bool = x, true\nfn relay x T -> T, bool = pair x\n"
+                          "fn main = { let a, _ = relay 42; let b, ok = relay false; assert a == 42 && !b && ok }"),
+        ("tuple_choice", "fn next v int -> int = v + 1\nfn main = { var i = 0; "
+                         "let a, b = if true then { { i = next i; i }, next i } else { 0, 0 }; assert a == 1 && b == 2 }"),
         ("record", "type R = rec a byte, b int, c bool, d f32\n"
                    "fn main = { var r = R { 3, 4, true, 1.5 }; let prior = r; r.b = 9; "
                    "assert r.b == 9 && prior.b == 4 && prior.a == 3 && r.c && r.d == 1.5 }"),

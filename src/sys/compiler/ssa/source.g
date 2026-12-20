@@ -106,11 +106,11 @@ type Imports = rec
   offsets slice u32
 
 -- The checked field list uses erased types in declaration order.
--- A record has at most 256 fields. Reject other shapes before
+-- Records have at most 256 fields, tuples 32. Reject other shapes before
 -- allocating its first slot. Position zero asks only for the size.
-fn record_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int = {
+fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int = {
   let plain = t.items[int item.plain]
-  if plain.kind != types.Named || tree.nodes[int tree.nodes[int plain.a].a].kind != parse.Record then return 0, 0
+  if plain.kind != types.Tuple && (plain.kind != types.Named || tree.nodes[int tree.nodes[int plain.a].a].kind != parse.Record) then return 0, 0
   if plain.first == 0 || position > plain.count then return 0, 0
   var bytes = 0
   var alignment = byte 1
@@ -128,11 +128,11 @@ fn record_layout imports ref Imports, tree ref types.Source, t ref types.Table, 
   placement.aligned bytes alignment, offset
 }
 
-fn inline_value item types.Type -> bool = item.kind == types.Fixed || item.kind == types.Named
+fn inline_value item types.Type -> bool = item.kind == types.Fixed || item.kind == types.Named || item.kind == types.Tuple
 
 fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> int = {
-  if item.kind == types.Named then {
-    let bytes, _ = record_layout imports tree t item 0
+  if item.kind != types.Fixed then {
+    let bytes, _ = field_layout imports tree t item 0
     return bytes
   }
   let ty = scalar (instance.outer t item.a).kind
@@ -144,7 +144,7 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
 -- Named initializers carry the checked field position in targets.
 fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, head u32 -> str = {
   let bytes = inline_size imports tree t item
-  if item.kind != types.Named || bytes == 0 then return "unsupported constructor"
+  if bytes == 0 then return "unsupported constructor"
   let dst = aggregate.slot f s bytes
   if !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move || s.failed != 0 then return "constructor capacity"
   let first = s.count - int (boot.count tree head)
@@ -153,7 +153,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   for i in first..s.count {
     let field = tree.nodes[int arg]
     let ordinal = if field.kind == parse.Named then targets[int arg] else u32 (i - first + 1)
-    let size, offset = record_layout imports tree t item ordinal
+    let size, offset = field_layout imports tree t item ordinal
     if ordinal == 0 || size == 0 then return "missing field position"
     aggregate.store_value f s (aggregate.address f s dst offset) s.stack[i]
     arg = field.next
@@ -206,7 +206,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     base = aggregate.slot f s bytes
     if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array argument capacity"
   }
-  if discard || capture || item.kind == types.Named then put s base else if next == 0 || parent.kind == parse.Return then {
+  if discard || capture || item.kind != types.Fixed then put s base else if next == 0 || parent.kind == parse.Return then {
     if f.result < layout.FIRST then return "expected array result"
     put s base
   } else {
@@ -414,11 +414,11 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     let n = tree.nodes[id]
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
-      parse.Block | parse.Call | parse.Construct => {
+      parse.Block | parse.Call | parse.Construct | parse.Multi => {
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
         let first = depth
-        var arg = if n.kind == parse.Construct then n.a else n.b
+        var arg = if n.kind == parse.Construct || n.kind == parse.Multi then n.a else n.b
         while arg != 0 {
           let field = tree.nodes[int arg]
           let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
@@ -455,7 +455,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             continue
           }
           if compiler.fold.declaration tree place < 0 && (instance.outer t inferred[int n.b]).kind != types.Never then {
-            let source = tree.refs[tree.input.tokens.len + int place.token]
+            let source = tree.refs[tree.input.tokens.len + int n.token]
             if source == 0 || int source >= writes.len then return "unsupported local assignment"
             depth = instance.save stack depth (0 - int source)
           }
@@ -480,6 +480,45 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
       _ => if symbols.len > 1 then return "unsupported application expression"
     }
+  }
+  ""
+}
+
+-- Destructure one result in declaration order. Every binding,
+-- including a blank, consumes a resolver slot.
+fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, head u32, start int, limit int, lastset ref arr input.BINDINGS int, writes slice u32 -> str = {
+  var locals = start
+  let value = take s
+  if tree.nodes[int head].next != 0 then {
+    let plain = t.items[int item.plain]
+    if plain.kind != types.Tuple || plain.count != boot.count tree head then return "unsupported binding"
+    let bytes = inline_size imports tree t item
+    let base = aggregate.slot f s bytes
+    if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "tuple binding capacity"
+    var binding = head
+    for i in 0..int plain.count {
+      if locals == limit then return "local capacity"
+      locals = locals + 1
+      let _, offset = field_layout imports tree t item (u32 (i + 1))
+      let part = t.items[int imports.fields[int plain.first + i]]
+      s.path.slots[locals] = aggregate.read f s (aggregate.address f s base offset) (scalar part.kind)
+      lastset[locals] = int writes[int binding]
+      binding = tree.nodes[int binding].next
+    }
+    return ""
+  }
+  if locals == limit then return "local capacity"
+  locals = locals + 1
+  lastset[locals] = if inline_value item then 0 else int writes[int head]
+  if inline_value item then {
+    if tree.input.tokens[int tree.nodes[int head].token].kind == lex.Blank then return ""
+    let bytes = inline_size imports tree t item
+    let base = aggregate.slot f s bytes
+    if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
+    s.path.slots[locals] = base
+  } else {
+    s.path.slots[locals] = value
+    s.path.slots[locals + input.LOCALS] = s.extra[s.count]
   }
   ""
 }
@@ -827,7 +866,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
-      parse.Construct => {
+      parse.Construct | parse.Multi => {
         if entry != 0 then return "unsupported runtime expression"
         let item = instance.outer t inferred[int step.node]
         if phase == 0 then {
@@ -856,7 +895,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { n.a, 0 }
         } else if entry == 0 && targets[int step.node] != instance.LENGTH then {
           let item = instance.outer t inferred[int n.a]
-          let bytes, offset = record_layout imports tree t item targets[int step.node]
+          let bytes, offset = field_layout imports tree t item targets[int step.node]
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
           put s (aggregate.read f s addr ty)
@@ -870,25 +909,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           let item = instance.outer t inferred[int n.b]
-          if tree.nodes[int n.a].next != 0 || (if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT) then return "unsupported local"
+          if if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
-          if locals == limit then return "local capacity"
-          locals = locals + 1
-          let item = instance.outer t inferred[int n.b]
-          lastset[locals] = if inline_value item then 0 else int writes[int n.b]
-          let value = take s
-          if inline_value item then {
-            if tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
-            let bytes = inline_size imports tree t item
-            let base = aggregate.slot f s bytes
-            if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
-            s.path.slots[locals] = base
-          } else {
-            s.path.slots[locals] = value
-            s.path.slots[locals + input.LOCALS] = s.extra[s.count]
-          }
+          let why = bind_value f s imports tree t (instance.outer t inferred[int n.b]) n.a locals limit lastset writes
+          if why.len != 0 then return why
+          locals = locals + int (boot.count tree n.a)
         }
       }
       parse.Index | parse.Assign => {
@@ -927,7 +954,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { n.b, 0 }
           } else {
             let item = instance.outer t inferred[int place.a]
-            let bytes, offset = record_layout imports tree t item targets[int n.a]
+            let bytes, offset = field_layout imports tree t item targets[int n.a]
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
             aggregate.store_value f s addr (take s)

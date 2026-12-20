@@ -1772,6 +1772,8 @@ fn expect_fields r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p re
 -- Stored braces use the written argument positions. Only
 -- specialization skips the optional cell name.
 -- Tag the origin of each block binding with its call site.
+-- Keep the binding for loop writes. Tuple components can
+-- have the same value origin but independent assignments.
 fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
   var active = u32 0
   let current_index = int r.current - 1
@@ -2148,7 +2150,14 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
       parse.Index | parse.Range | parse.Binary | parse.Assign | parse.At | parse.Fixed => {
         if n.kind == parse.Range then expect r p input n.a { ty = id, kind = types.Int }
         if n.kind == parse.Range || n.kind == parse.Index then expect r p input n.b { ty = id, kind = types.Int }
-        if n.kind == parse.Assign then expect r p input n.b { ty = n.a }
+        if n.kind == parse.Assign then {
+          expect r p input n.b { ty = n.a }
+          let place = p.nodes[int n.a]
+          if place.kind == parse.Name then {
+            let slot = local r p input (parse.spelling input (int place.token))
+            if slot != 0 then r.refs[input.tokens.len + int n.token] = r.locals[int (slot & 0x7fffffff) - 1]
+          }
+        }
         if n.kind == parse.Binary then {
           let op = input.tokens[int n.token].kind
           if op == lex.And || op == lex.Or then {
