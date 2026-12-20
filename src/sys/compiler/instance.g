@@ -41,8 +41,9 @@ type Queue = rec
   clock u32,
   active u32,
   suspending_global u32,
-  escape_member u32,
-  escape_statement u32,
+  emit_code byte,
+  emit_member u32,
+  emit_statement u32,
   count int,
   edge_count int,
   used int,
@@ -1626,9 +1627,15 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
 -- supplies a generic replacement for a prelude printer.
 fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, name str = {
   let owner = (bind.lookup b s tree.input name).owner
-  if owner == 0 then return
+  if owner == 0 || tree.nodes[int tree.definitions[int owner - 1].node].kind != parse.Function then {
+    if q.emit_code == 0 then {
+      q.emit_code = 7
+      q.emit_member = t.member
+      q.emit_statement = t.statement
+    }
+    return
+  }
   let decl = tree.nodes[int tree.definitions[int owner - 1].node]
-  if decl.kind != parse.Function then return
   let sig = types.declared t tree decl
   call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
 }
@@ -1655,12 +1662,13 @@ fn string_constant tree ref types.Source, n parse.Node -> bool = {
   decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.String
 }
 
--- Escape errors belong to emission. Remember the first use, including
--- in a dead statement, without overriding an earlier checking failure.
+-- Missing printers and bad escapes belong to emission. Keep the first site,
+-- even in a dead statement, behind ordinary checking failures.
 fn literal_site q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node = {
-  if q.escape_statement == 0 && tree.input.tokens[int n.token].bad_escape then {
-    q.escape_member = t.member
-    q.escape_statement = t.statement
+  if q.emit_code == 0 && tree.input.tokens[int n.token].bad_escape then {
+    q.emit_code = 10
+    q.emit_member = t.member
+    q.emit_statement = t.statement
   }
 }
 
@@ -5202,11 +5210,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     return
   }
   shape.finish t
-  if t.error.len == 0 && q.escape_statement != 0 then {
+  if t.error.len == 0 && q.emit_code != 0 then {
     if let _ = inferred then {
-      t.member = q.escape_member
-      t.statement = q.escape_statement
-      types.reject t 10 "unknown string escape"
+      t.member = q.emit_member
+      t.statement = q.emit_statement
+      types.reject t q.emit_code (if q.emit_code == 7 then "unresolved prelude printer" else "unknown string escape")
     }
   }
 }

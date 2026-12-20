@@ -179,6 +179,9 @@ def main():
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
         (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
         (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
+        (None, b"  print 42\n  return\n", "E007 main:1 "),
+        (None, b"  return\n  print ()\n", "E007 main:2 "),
+        (None, b"  print true\n  assert 1\n", "E008 main:2 "),
     ]:
         text = b"\x01fn main = {\n" + main + b"}\n"
         one = struct.pack("<I", 1)
