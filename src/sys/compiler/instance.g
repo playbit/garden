@@ -1813,6 +1813,19 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   return n.b, expected
 }
 
+-- A variable element needs its slot before construction.
+-- Fixed elements are evaluated before the buffer. Both the
+-- element and the returned reference join the buffer's storage.
+fn push_result t ref types.Table, tree ref types.Source, frame ref Frame, value u32 -> u32 = {
+  if frame.use_start < frame.use_split && int frame.use_split < t.uses.len then {
+    if !contains t tree frame.param VariableSize then value_first t frame.use_start frame.use_split
+  }
+  let _ = join_use t value t.uses.len
+  let result = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
+  let _ = join_use t result t.uses.len
+  result
+}
+
 -- An indexed holder is built in place. A handle-bearing global
 -- instead needs the new value aside before dropping the old one.
 fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, target u32 = {
@@ -3499,6 +3512,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               lend t 0 value access
               frame.param = buffer_element t value access
               if lex.same word "push" then {
+                frame.use_split = u32 t.uses.len
                 id = tree.nodes[int n.b].next
                 context = frame.param
                 depth = save stack depth frame
@@ -3508,7 +3522,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             } else {
               lend t frame.param value access
               if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
-              value = if (outer t frame.param).kind == types.Slice then frame.param else types.intern t types.Ref frame.param 0
+              value = push_result t tree frame value
             }
             access = Access { }
             continue

@@ -1621,6 +1621,10 @@ def bad_bindings(peer):
 
     compare_order(linked, bad, b"type Holder = rec s str", b"persist xs arr 2 @Holder", b"persist v @Holder",
                   b"fn main = { @xs[if @doc then 0 else 1] = if @bad then @v else @v }")
+    for kind in (b"persist ", b"global "):
+        compare_order(kind + b"xs buffer opt link arr arr int", b"fn main = { let _ = push @xs None }")
+    compare_order(linked, bad, b"global xs arr 2 buffer 2 int",
+                  b"fn main = { let _ = push @xs[if @doc then 0 else 1] (if @bad then 0 else 1) }")
     record = b"type Doc = rec bad opt link arr arr int"
     compare_order(record, b"persist doc @Doc", b"fn main = { @doc = @Doc { bad = None } }")
     compare_order(record, b"global doc @Doc = @Doc { bad = None }", b"fn main = { let _ = @doc }")
