@@ -1656,7 +1656,12 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     types.normalize t tree start
     types.declared_at t boot index
     if t.error.len != 0 then return 0
-    if !compiler.boot.transferable (outer t boot).kind then {
+    let kind = (outer t boot).kind
+    if kind == types.Function then {
+      types.reject t 11 "a program with a block parameter has no code hash"
+      return 0
+    }
+    if !compiler.boot.transferable kind then {
       types.reject t 8 "invalid program argument"
       return 0
     }
