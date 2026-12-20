@@ -93,7 +93,12 @@ static int holds_links(struct stacks* st, uint32_t t) {
     if (x->kind == TY_REF || x->kind == TY_VIEW) {
         t = x->a;
     }
-    return t != TY_ERR && has_any_link(st, t);
+    if (t == TY_ERR)
+        return 0;
+    /* A tuple may also carry a reference into a pinned copy
+     * without storing a link itself. */
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->any_link || (info->tuple_storage == TUPLE_INDIRECT && info->has_address);
 }
 
 /* The position of an expression: whether its value, when variable-size and
@@ -948,12 +953,8 @@ static uint32_t bind_new(
         return b;
     }
     if (v != NULL) {
-        /* A tuple can carry a reference into a pinned copy without
-         * storing a link itself. Check its referent on extraction. */
-        const struct tinfo* info = tinfo_get(st, type, 0);
-        wb->pinned = ((v->pinned || v->part) && info->any_link)
-                  || (v->pinned && info->tuple_storage == TUPLE_INDIRECT && info->has_address)
-                  || (v->is_place && info->has_link);
+        wb->pinned = (v->pinned && holds_links(st, type)) || (v->part && has_any_link(st, type))
+                  || (v->is_place && has_link(st, type));
     } else if (kind == WB_PARAM_VAL) {
         wb->pinned = has_link(st, type);
     }
