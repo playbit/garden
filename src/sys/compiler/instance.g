@@ -3286,9 +3286,9 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
   }
 }
 
--- A synchronous call reserves each formal before evaluating the
--- arguments, even when an argument never produces its value.
-fn reserve_arguments t ref types.Table, sig u32, first int = {
+-- Each formal or tuple item starts at layout depth zero.
+-- Reserve them before evaluating even the first operand.
+fn reserve_items t ref types.Table, sig u32, first int = {
   if !t.recording_body then return
   var cursor = first
   var list = t.items[int sig].a
@@ -3405,7 +3405,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value_first t frame.use_start frame.use_split
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
-    reserve_arguments t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
+    reserve_items t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       connect q t edges 0 0 frame.call.vertex
@@ -3413,7 +3413,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
     if frame.call.first_use != 0 then {
       let cursor = join_use t value (int frame.call.first_use - 1)
-      if !start then reserve_arguments t sig cursor
+      if !start then reserve_items t sig cursor
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
@@ -3745,7 +3745,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   let items = values[frame.mark..end]
   let result = types.intern t types.Tuple (types.list_of t items) 0
-  if n.kind == parse.Multi then { let _ = reserve_value t result (int frame.use_start) }
+  if n.kind == parse.Multi then reserve_items t result (int frame.use_start)
   if frame.static_data && t.returning_borrow then {
     frame.access.loan = loan t { prior = frame.access.loan, static_data = true }
   }
