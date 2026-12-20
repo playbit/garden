@@ -213,7 +213,7 @@ type Visit = rec index u32, end u32
 -- coroutine suspends on its own stack.
 -- First-use order is known. Reuse each call's read cursor
 -- for its predecessor in the caller's reverse list.
-fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, q ref Queue, scrubbed ref buffer u16, order slice u16 = {
+fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges view Call, q ref Queue, order slice u16 = {
   var initializer = q.suspending_global
   var stack = buffer Visit
   for i in 0..graph.len {
@@ -238,11 +238,6 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
       let end = stack[depth - 1].end
       if end == 0 then {
         graph[id].color = 2
-        if graph[id].site == 0 then {
-          let index = graph[id].parent - 1
-          let f = q.functions[int index]
-          if tree.nodes[int tree.definitions[int f.member].node].flags == 2 then push scrubbed index
-        }
         depth = depth - 1
         continue
       }
@@ -3633,21 +3628,68 @@ fn structural_target q ref Queue, t ref types.Table, f Function, target u32 -> u
 
 -- A child can add an alias or change discovery order. Only index
 -- instances in this executable before identifying coroutine entries.
-fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph slice Vertex, sites slice Call, order slice u16 = {
+-- The literal lookup chains are dead. Remember the enclosing
+-- specialization only where erasure changed a call.
+fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16 = {
   for i in 0..q.buckets.len { q.buckets[i] = 0 }
   for id in order {
+    graph[int id].color = 0
+    graph[int id].next = 0
     let v = graph[int id]
     if v.site != 0 then continue
     let i = int v.parent - 1
     if q.functions[i].live then index_plain q t i
   }
-  for f in q.functions {
+  for i in 0..q.functions.len {
+    let f = q.functions[i]
     if !f.live then continue
     for edge in sites[f.first..f.end] {
-      if edge.target == 0 || tree.nodes[int edge.node].kind != parse.Prefix then continue
+      if edge.target == 0 then continue
       let target = structural_target q t f edge.target
       if target == 0 then return
-      q.functions[int target - 1].started = true
+      if tree.nodes[int edge.node].kind == parse.Prefix then q.functions[int target - 1].started = true
+      if target != edge.target then graph[int edge.caller - 1].next = u16 (i + 1)
+    }
+  }
+}
+
+-- lang/stacks.c visits callees after generic bodies are rechecked.
+-- Where a call changed, visit the erased targets before the original
+-- ones. Reuse the checked edge list without duplicating it.
+fn scrub_order q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16, scrubbed ref buffer u16 = {
+  var stack = buffer Visit
+  for root in order {
+    if graph[int root].color != 0 then continue
+    var depth = save stack 0 Visit { u32 root, graph[int root].last }
+    while depth != 0 {
+      let item = stack[depth - 1]
+      let v = ref graph[int item.index]
+      if v.color == 0 then v.color = if v.next == 0 then 2 else 1
+      if item.end == 0 then {
+        if v.color == 1 then {
+          v.color = 2
+          stack[depth - 1].end = v.last
+          continue
+        }
+        if v.site == 0 then {
+          let index = v.parent - 1
+          let f = q.functions[int index]
+          if f.live && tree.nodes[int tree.definitions[int f.member].node].flags == 2 then push scrubbed index
+        }
+        depth = depth - 1
+        continue
+      }
+      let edge = sites[int item.end - 1]
+      stack[depth - 1].end = edge.before
+      let n = tree.nodes[int edge.node]
+      if n.kind == parse.Prefix && n.flags == 2 then continue
+      var dest = u32 edge.destination - 1
+      if v.color == 1 && edge.target != 0 then {
+        let target = structural_target q t q.functions[int v.next - 1] edge.target
+        if target == 0 then return
+        dest = q.functions[int target - 1].vertex - 1
+      }
+      if graph[int dest].color == 0 then depth = save stack depth Visit { dest, graph[int dest].last }
     }
   }
 }
@@ -3657,7 +3699,6 @@ fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph slice Ver
 fn scrub q ref Queue, t ref types.Table, graph slice Vertex, order slice u16 = {
   for index in order {
     let f = q.functions[int index]
-    if !f.live then continue
     t.member = f.member
     t.statement = 0
     if f.started || f.blocks[0] != 0 || graph[int f.vertex - 1].effects != 0 then {
@@ -3999,9 +4040,11 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32 = {
   let start = t.items.len
   q.clock = clock_type t tree b s
+  var has_scrub = false
   for member in tree.program {
     let d = tree.definitions[int member]
     let decl = tree.nodes[int d.node]
+    if decl.kind == parse.Function && decl.flags == 2 then has_scrub = true
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
     let sig = types.declared t tree decl
@@ -4109,13 +4152,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
-  var scrubbed = buffer u16
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q scrubbed order[0..order.len]
+  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   types.normalize t tree start
-  if t.error.len == 0 && (scrubbed.len != 0 || pins.len != 0 || executable.len != 0) then {
+  if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
     select_live q s sites[0..sites.len]
-    if scrubbed.len != 0 then {
+    if has_scrub then {
+      var scrubbed = buffer u16
       starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
+      if t.error.len == 0 then scrub_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] scrubbed
       if t.error.len == 0 then scrub q t graph[0..graph.len] scrubbed[0..scrubbed.len]
     }
     if pins.len != 0 then select_pins s b

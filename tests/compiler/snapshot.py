@@ -1509,6 +1509,11 @@ def bad_bindings(peer):
                   b"fn launch x T = { let _ = spawn coro @wipe x }",
                   b"fn helper = { let _ = @wipe 1 }",
                   b"fn main x @Count = {\n  @launch x\n  @helper ()\n}")
+    for launch, deep in ((b"spawn coro ", b""), (b"", b"spawn coro ")):
+        compare_order(b"type Count = int", wipe,
+                      b"fn launch x T = { let _ = " + launch + b"@wipe x }",
+                      b"fn deep = { let _ = " + deep + b"@wipe 1 }", b"fn helper = @deep ()",
+                      b"fn main x @Count = {\n  @helper ()\n  @launch x\n}")
     for param in (b"T", b"int"):
         compare_order(b"type Text = str", b'const TEXT @Text = "abc"', wipe,
                       b"scrub fn other x int -> bool = true",
