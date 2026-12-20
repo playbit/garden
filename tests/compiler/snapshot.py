@@ -2016,6 +2016,7 @@ def bad_bindings(peer):
     for decl, call, error in (
             (b"fn events -> rchan int", b"bool", "wrong builtin signature"),
             (b"fn events -> rchan T", b"bool 0", "wrong number of arguments"),
+            (b"fn events -> rchan T", b"str", "E024 main:1 "),
             (b"fn events -> rchan T", b"()", "expected a type")):
         device = b"\x01" + decl + b"\n"
         binding = group(member(b"std.input.events", device))
