@@ -695,6 +695,7 @@ type Frame = rec
   blank bool,
   deadline bool,
   pattern_origin Origin,
+  pattern_root u16,
   subject u32,
   heads int,
   arg u32,
@@ -1734,6 +1735,10 @@ type Binding = enum#byte Let#0 | Var#1 | BlockParam#2
 -- no longer reaches the whole value. Slots use 1..resolve.LOCALS.
 const PARTIAL u16 = 0x8000
 
+-- Zero means storage we cannot identify. None and divergent
+-- arms contribute no storage and cannot widen another root.
+const ABSENT u16 = 0xffff
+
 -- Target is the bound vertex for a function, a declared type
 -- for a block parameter, or a root slot for a reference.
 type Local = rec
@@ -2210,10 +2215,15 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- nominal type of a producing arm with the same representation.
 -- The first arm needs storage even if a later arm determines
 -- its type. Select moves later operands before all the bodies.
+-- An if starts with its then value. Match and select accumulate
+-- possible roots without promising a whole referent.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
   if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
+  let root = if t.items[int value].kind == types.Never then ABSENT else access.root
+  if prior == 0 then frame.access.root = ABSENT
+  if frame.access.root == ABSENT then frame.access.root = root | PARTIAL else if root != ABSENT && frame.access.root | PARTIAL != root | PARTIAL then frame.access.root = 0
   if prior == 0 then frame.first_arm = u32 t.uses.len - frame.use_start
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.fields = value
@@ -2397,6 +2407,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
         let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
+        if reference t subject.a then locals[count].target = frame.pattern_root | PARTIAL
         end = count + 1
       }
     } else if subject.kind == types.Named && !frame.blank then {
@@ -3078,6 +3089,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if slot == 0 then {
     let word = types.spelling tree n
     if lex.same word "None" then {
+      access.root = ABSENT
       if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
       return context
     }
@@ -3546,7 +3558,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     depth = depth - 1
     var frame = stack[depth]
-    let previous_node = completed
     completed = frame.node
     let n = tree.nodes[int frame.node]
     let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
@@ -3686,8 +3697,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
-            frame.access.root = access.root
             join_arm t frame value all_literal access
+            if t.items[int value].kind != types.Never then frame.access.root = access.root
             context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
@@ -3696,11 +3707,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             value = types.intern t types.Unit 0 0
             all_literal = false
           } else {
-            if frame.access.root != 0 then {
-              let other = tree.nodes[int previous_node]
-              let absent = t.items[int value].kind == types.Never || other.kind == parse.Name && lex.same (types.spelling tree other) "None"
-              if !absent && frame.access.root | PARTIAL != access.root | PARTIAL then frame.access.root = 0
-            }
             join_arm t frame value all_literal access
             let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
@@ -3741,6 +3747,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.mark == 0 then {
           lend t 0 value access
           frame.pattern_origin = bound_origin access
+          frame.pattern_root = access.root
           frame.subject = match_subject t tree n.a value frame.use_start
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
