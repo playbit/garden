@@ -136,6 +136,10 @@ def main():
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
+        ("grow_nested", "{ for x in { var z = buffer int; push z 19; { var a = buffer int; push a 42; "
+                        "push a 13; a[0..2] } } { var b = buffer int; push b 1; push b 2; assert x > 12 } }"),
+        ("grow_index", "{ assert ({ var a = buffer int; push a 42; a[0..1] })"
+                       "[{ var b = buffer int; push b 0; b[0] }] == 42 }"),
         ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
                       "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
@@ -310,8 +314,12 @@ def main():
 
     # The C snapshot or checked stream cannot represent these cases.
     # Check the same stored definitions directly, including dead uses.
+    # Both block results hold their element places until the assertion ends.
+    live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
     for value, main, why in [
+        (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
+                      b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "data stack capacity"),
         (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
         (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),

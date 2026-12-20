@@ -350,6 +350,31 @@ fn float_bits value float, ty int -> u64 = {
   u64 (load u32 bytes 0)
 }
 
+-- Each statement releases its temporaries. On block exit
+-- the result can still read a local stack, even through a call
+-- or a scalar projection. Only the departing locals are retired.
+type Scope = rec
+  before u64,
+  owned u64,
+  held u64,
+  result u16,
+  wide bool
+
+fn take_stack scope ref Scope, binding u32, active ref u64, need ref int -> u32 = {
+  var mask = u64 1
+  for i in 0..input.STACKS {
+    if copy active & mask == 0 then {
+      active = copy active | mask
+      scope.owned = scope.owned | mask
+      if u32 scope.result == binding then scope.held = mask
+      if copy need <= i then need = i + 1
+      return u32 (i + 1)
+    }
+    mask = mask << 1
+  }
+  0
+}
+
 -- Number a call before its arguments, even though the checker
 -- finishes the arguments first. If an argument never returns, only
 -- visit the prefix through that argument. There is no call to emit.
@@ -360,6 +385,9 @@ fn float_bits value float, ty int -> u64 = {
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
+  var scopes = buffer Scope
+  var open = 0
+  var active = u64 0
   var initializing = root
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
@@ -375,6 +403,14 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
+    if id >= tree.nodes.len then {
+      let scope = scopes[open - 1]
+      if id == tree.nodes.len then active = scope.before | scope.owned else {
+        if !scope.wide then active = active ^ scope.owned | scope.held
+        open = open - 1
+      }
+      continue
+    }
     if id < 0 then {
       position = position + 1
       writes[-id] = position
@@ -388,6 +424,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
+        if n.kind == parse.Block then {
+          var scope = Scope { before = active }
+          if targets[id] != 0 then {
+            let loan = t.loans[int targets[id] - 1]
+            scope.result = loan.local
+            scope.wide = loan.wide
+          }
+          open = instance.save scopes open scope
+          depth = instance.save stack depth (tree.nodes.len + 1)
+        }
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
           let word = types.spelling tree tree.nodes[int n.a]
@@ -397,6 +443,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         var arg = n.b
         while arg != 0 {
           depth = instance.save stack depth (int arg)
+          if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth tree.nodes.len
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
         }
@@ -422,9 +469,9 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       parse.Let | parse.Assign => {
         if n.kind == parse.Let && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
           if initializing then return "unsupported buffer in initializer"
-          let home = int targets[id]
-          if home == 0 || home > input.STACKS then return "missing buffer stack"
-          if copy need < home then need = home
+          if open == 0 || targets[id] == 0 then return "missing buffer binding"
+          targets[id] = take_stack scopes[open - 1] targets[id] active need
+          if targets[id] == 0 then return "data stack capacity"
         }
         if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Index then {
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
