@@ -670,7 +670,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         layout t tree fields values id
         if t.error.len != 0 then return
         let item = values[int id]
-        if item.flags & LINK != 0 || site.kind == instance.PartCopy && item.state & NESTED_LINKS != 0 then types.reject t 23 "copy holds links"
+        var header = t.items[int id]
+        while header.kind == types.Optional { header = t.items[int header.a] }
+        let indirect = header.kind == types.Tuple && item.flags & ADDRESS != 0
+        if item.flags & LINK != 0 || site.kind == instance.PartCopy && (indirect || item.state & NESTED_LINKS != 0) then types.reject t 23 "copy holds links"
       }
       instance.Mapped => {
         layout t tree fields values id
