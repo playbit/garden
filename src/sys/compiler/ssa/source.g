@@ -479,9 +479,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let printing = !direct && head.kind == parse.Name && lex.same (types.spelling tree head) "print" && pushable tree step.node false == 0
         if direct || printing then {
           let target = if printing then 0 else int targets[int step.node]
-          let interrupted = direct && target == 0
           if target == 1 || target > input.FUNCTIONS || ty < 0 then return "unsupported direct call"
           if phase == 0 then {
+            var interrupted = direct && target == 0
             var args = arr 32 u32
             var count = 0
             var id = n.b
@@ -489,7 +489,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if count == args.len || direct && count == input.PARAMETERS then return "argument capacity"
               args[count] = id
               count = count + 1
-              if interrupted && (instance.outer t inferred[int id]).kind == types.Never then break
+              if (instance.outer t inferred[int id]).kind == types.Never then {
+                interrupted = true
+                break
+              }
               id = tree.nodes[int id].next
             }
             if !interrupted then depth = instance.save stack depth Step { step.node, 1 }

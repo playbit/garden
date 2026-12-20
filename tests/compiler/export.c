@@ -2616,6 +2616,17 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;
     bool     write = !strcmp(name, "write");
+    bool     quit = !strcmp(name, "exit");
+    if (print || write || quit) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end) {
+            /* No output begins until every argument has completed. */
+            for (uint32_t a = e->b; a != end; a = nodes[a].next)
+                if (!body(w, a, true))
+                    return false;
+            return expression(w, end);
+        }
+    }
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
         uint32_t t = type_through(ck, ck->ntype[arg]);
         if (write || (print && !print_fn(type_scalar(ck, t)))) {
@@ -2624,7 +2635,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         } else if (!(print ? read_base(w, arg) : expression(w, arg)))
             return false;
     }
-    if (!strcmp(name, "exit"))
+    if (quit)
         return record(w, e, EXIT, UNIT, 0, 0);
     if (sys_at(b)->special == SB_CONV) {
         if (ck->types[ck->ntype[e->b]].kind == TY_ENUM
@@ -4109,6 +4120,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 && record(w, e, e->kind == N_BREAK ? BREAK : CONTINUE, UNIT, 0, 0);
         case N_ASSERT:
         case N_PANIC:
+            if (w->program && ck->ntype[e->a] == TY_NEVER)
+                return expression(w, e->a);
             return w->program
                 && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
