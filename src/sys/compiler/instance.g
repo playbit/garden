@@ -81,6 +81,8 @@ type Loan = rec
   first_closed u16,
   last_local u16,
   last_fixed u16,
+  last_temp u32,
+  before_scope u32,
   rank u32,
   scope_end bool,
   sources u32,
@@ -114,6 +116,8 @@ fn loan t ref types.Table, item Loan -> u32 = {
 -- named slot when testing which loans cross a scope boundary.
 -- Deeper bindings die first. At equal depth a fixed place
 -- dies before the data stack held by the statement.
+-- A fixed temporary made by a match subject can outlive an
+-- inner arm but never the statement that evaluated the subject.
 fn local_loan t ref types.Table, tree ref types.Source, value u32, access Access -> Loan = {
   if !access.expires then return Loan { }
   let slot = borrow_root t value access & PARTIAL - 1
@@ -122,7 +126,8 @@ fn local_loan t ref types.Table, tree ref types.Source, value u32, access Access
   let held = contains t tree owner VariableSize
   let depth = if local == PARTIAL then t.scope + 1 else access.scope
   let rank = 3 * depth + (if local == PARTIAL then u32 0 else if held then u32 1 else u32 2)
-  Loan { local = local, rank = rank, last_fixed = (if held then u16 0 else local) }
+  let temp = if !held && local == PARTIAL then u32 t.loans.len + 1 else u32 0
+  Loan { local = local, rank = rank, last_temp = temp, last_fixed = (if held || temp != 0 then u16 0 else local) }
 }
 
 fn stored_loan t ref types.Table, tree ref types.Source, value u32, access Access -> u32 = {
@@ -144,9 +149,10 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 
 -- An array can be lent after leaving this block. Move its
 -- local place onto the statement stack before the conversion.
-fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int -> Access = {
+fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int, before_scope u32 -> Access = {
   var out = access
   out.loan = close_loan t value access.loan mark true
+  if out.loan != access.loan then t.loans[int out.loan - 1].before_scope = before_scope
   if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
     out.storage = 0
     out.temporary = true
@@ -816,6 +822,7 @@ type Place = enum#byte Temporary#0 | Rooted#1 | Immutable#2
 type ArmOrder = enum#byte InOrder#0 | TypedFirst#1 | LiteralsLast#2
 
 type Frame = rec
+  before_scope u32,
   node u32,
   use_start u32,
   use_split u32,
@@ -2954,7 +2961,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if statement then discard t tree value
       for i in frame.mark..count { check_used t locals[i] "unused binding" }
       if !statement then {
-        join_arm t tree frame value literal (leave_scope t tree value access frame.mark)
+        join_arm t tree frame value literal (leave_scope t tree value access frame.mark frame.before_scope)
       }
       frame.arg = arm.next
       if frame.arg == 0 then return 0, frame.mark
@@ -3911,7 +3918,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       place = Temporary
       completed = id
       let n = types.operand tree id
-      var frame = Frame { node = id, read = reading, narrowed = narrowed, use_start = u32 t.uses.len }
+      var frame = Frame { node = id, before_scope = u32 t.loans.len, read = reading, narrowed = narrowed, use_start = u32 t.uses.len }
       reading = false
       id = 0
       match n.kind {
@@ -4312,6 +4319,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.mark == 0 then {
           lend t 0 value access
           frame.mark = count + 1
+          frame.before_scope = u32 t.loans.len
           if n.kind == parse.IfLet then {
             let condition = outer t value
             if condition.kind != types.Optional then {
@@ -4357,7 +4365,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
-          if !statement then access = leave_scope t tree value access count
+          if !statement then access = leave_scope t tree value access count frame.before_scope
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
@@ -4415,6 +4423,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
           frame.mark = count + 1
+          frame.before_scope = u32 t.loans.len
           frame.arg = n.b
         } else {
           if !frame.read || !access.range then lend t frame.expected value access
@@ -4423,7 +4432,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           for i in frame.mark - 1..count { check_used t locals[i] "unused binding" }
           count = frame.mark - 1
           if !statement then {
-            access = leave_scope t tree value access count
+            access = leave_scope t tree value access count frame.before_scope
             join_arm t tree frame value all_literal access
           }
           frame.arg = tree.nodes[int frame.arg].next
@@ -4554,7 +4563,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 || global_init then access = leave_scope t tree value access frame.mark
+            if depth != 0 || global_init then access = leave_scope t tree value access frame.mark frame.before_scope
           }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark

@@ -4686,6 +4686,14 @@ fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_optional", """type Box = rec p opt opt ref int
 fn pick x ref int -> ref int = try try (Box { p = Some (Some x) }).p
 fn main = { var n = 1; let _ = pick n }"""),
+                ("subject_loan", """type Pair = enum Both v view int, b buffer int | Neither
+global g arr 2 int
+fn make -> arr 2 int = g
+fn useview v view int = { let _ = v.len }
+fn main = useview (match (Both { (make ())[0..1], buffer int }) {
+  Both v b => if true then v else b[0..0]
+  Neither => g[0..0]
+})"""),
                 ("caller_variant", """type Wrap = enum Full y ref int | No
 fn pick x ref int -> ref int = match (if true then Full { x } else No) { Full y => y; No => panic "no" }
 fn main = { var n = 1; let _ = pick n }"""),
