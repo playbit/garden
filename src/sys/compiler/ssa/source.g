@@ -133,7 +133,7 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     put s source
     return ""
   }
-  var capture = choice && !discard && parent.kind == parse.For
+  var capture = !discard && parent.kind == parse.For && (choice || scopes != 0)
   if !discard && parent.kind == parse.Call then {
     let member = compiler.fold.declaration tree tree.nodes[int parent.a]
     if member >= 0 then {
