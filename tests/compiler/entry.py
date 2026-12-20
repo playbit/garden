@@ -103,6 +103,12 @@ def main():
                               "fn main = { var a = arr 2 byte; var b = arr 2 byte; let _ = b; "
                               "set (if true then a else b); set ({ a })[0..2]; set ({ if true then a else b })[0..2]; "
                               "assert a[0] == 0; set a; assert a[0] == 9 }"),
+        ("array_arg", "fn change before arr 3 byte, dst view byte -> byte = { dst[0] = 9; before[0] }\n"
+                      "fn main = { var b = arr 3 byte; b[0] = 7; assert change b b == 7 && b[0] == 9 }"),
+        ("array_order", "global data arr 2 int\nfn change -> int = { data[1] = 7; 1 }\n"
+                        "fn read x arr 2 int, i int -> int = x[i]\n"
+                        "fn main = { data[1] = 42; assert read data (change ()) == 42 && data[1] == 7 }"),
+        ("array_last", "fn read i int, x arr 2 int -> int = x[i]\nfn main = { assert read 1 (arr 2 int) == 0 }"),
         ("array_choice", "global a arr 2 int\nglobal b arr 2 int\n"
                          "fn pick choose bool -> arr 2 int = if choose then a else b\n"
                          "fn main = { a[0] = 7; b[0] = 42; let x = pick true; a[0] = 0; "
