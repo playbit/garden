@@ -25,6 +25,8 @@ fn scalar kind types.Kind -> int = match kind {
 -- Loop headers need a back edge only for bindings with a later
 -- assignment. Source token order supplies the same test as the
 -- instruction offsets in the checked stream.
+-- Once an application path returns, skip its remaining operands
+-- and statements. Only an open branch or loop can resume control.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -78,6 +80,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       }
       continue
     }
+    if entry == 0 && s.path.current == 0 && (phase < 2 || n.kind == parse.Block) then continue
     if s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
     match n.kind {
       parse.Block => {

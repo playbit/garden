@@ -27,6 +27,9 @@ def main():
     for name, body in [
         ("empty", "{ }"),
         ("early", "{ if true then return }"),
+        ("dead", "{ if true then return else return; assert false }"),
+        ("operand", "{ assert { return; true } }"),
+        ("body", "{ for i in 0..3 { assert i == 0; return; assert false } }"),
         ("range", "{ for i in 0..3 { assert i < 4 } }"),
         ("branch", "{ assert (1 < 2 && 3 > 2) }"),
         ("locals", "{ let x = 1; var y = 0; if x == 1 then { y = 2 } else { y = 3 }; assert y == 2 }"),
