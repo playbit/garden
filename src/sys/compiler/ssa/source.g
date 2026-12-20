@@ -188,6 +188,14 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
   int item.b * (input.width ty / 8)
 }
 
+-- References to inline records and enums use the existing address
+-- of the argument. A by-value argument still receives its own slot.
+fn named_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
+  if item.kind != types.Ref then return false
+  let target = instance.outer t item.a
+  target.kind == types.Named && inline_size imports tree t target != 0
+}
+
 -- Scalar options store a boolean tag followed by the aligned value.
 fn payload_offset t ref types.Table, option types.Type -> int = {
   let ty = scalar (instance.outer t option.a).kind
@@ -1211,7 +1219,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     while param != 0 {
       let item = t.items[int param]
       let value = instance.outer t item.a
-      let fixed = inline_value value && inline_size imports tree t value != 0
+      let fixed = inline_value value && inline_size imports tree t value != 0 || named_ref imports tree t value
       let ty = representation t item.a
       if !fixed && ty <= input.UNIT || locals == input.PARAMETERS then return "unsupported parameter"
       locals = locals + 1
@@ -1333,7 +1341,23 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if why.len != 0 then return why
       }
       parse.Prefix => {
-        if entry != 0 || token.kind != lex.Try then return "unsupported application prefix"
+        if entry != 0 then return "unsupported application prefix"
+        if token.kind == lex.Ref && named_ref imports tree t (instance.outer t inferred[int step.node]) then {
+          depth = instance.save stack depth Step { n.a, 0 }
+          continue
+        }
+        if token.kind == lex.Copy && named_ref imports tree t (instance.outer t inferred[int n.a]) then {
+          if phase == 0 then {
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { n.a, 0 }
+          } else {
+            let item = instance.outer t inferred[int step.node]
+            let why = inline_result f s imports targets tree stack[0..depth] t item (take s) false
+            if why.len != 0 then return why
+          }
+          continue
+        }
+        if token.kind != lex.Try then return "unsupported application prefix"
         if phase == 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
@@ -1399,7 +1423,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if entry == 0 && targets[int step.node] != instance.LENGTH then {
-          let item = instance.outer t inferred[int n.a]
+          let item = instance.through t inferred[int n.a]
           let bytes, offset, _ = field_layout imports tree t item targets[int step.node]
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
@@ -1414,7 +1438,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           let item = instance.outer t inferred[int n.b]
-          if if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT then return "unsupported local"
+          if if inline_value item then inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT && !named_ref imports tree t item then return "unsupported local"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
         } else {
@@ -1459,7 +1483,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { place.a, 0 }
             depth = instance.save stack depth Step { n.b, 0 }
           } else {
-            let item = instance.outer t inferred[int place.a]
+            let item = instance.through t inferred[int place.a]
             let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
@@ -1499,7 +1523,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Match => {
-        let subject = instance.outer t inferred[int n.a]
+        let subject = instance.through t inferred[int n.a]
         let tag = if subject.kind == types.Optional then BOOL else enum_tag tree subject
         if phase == 0 then {
           if tag == 0 && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"

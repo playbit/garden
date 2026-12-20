@@ -307,6 +307,15 @@ def main():
                          "assert get event == 42 && get Skip == 0 && (u16 event) == 256 }"),
         ("enum_generic", "type Holder T = enum Full v T | Empty\n"
                          "fn main = { let x = Full { 42 }; assert (match x { Full v => v; Empty => 0 }) == 42 }"),
+        ("record_reference", "type Box = rec n int\n"
+                             "fn change a ref Box -> int = { a.n = 10; 3 }\n"
+                             "fn read a Box, x int -> int = a.n + x\n"
+                             "fn get a ref Box -> int = read (copy a) (change a)\n"
+                             "fn main = { var a = Box { 7 }; assert read a (change a) == 10; "
+                             "let b = ref a; b.n = 4; assert get b == 7 && a.n == 10 }"),
+        ("enum_reference", "type Event = enum Move x int | Skip\n"
+                           "fn take e ref Event -> int = match e { Move n => { e = Skip; n }; Skip => 0 }\n"
+                           "fn main = { var e = Move { 42 }; assert take e == 42 && take e == 0 }"),
         ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
                          "fn main = { let x = match next () { Some v => v; None => 0 }; "
                          "assert x == 1 && count == 1 }"),
