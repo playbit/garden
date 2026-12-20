@@ -208,6 +208,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
 
 -- Bind only SDK printers whose prelude closure matches. Literal writes
 -- and ordinary calls to G functions do not use these substitutions.
+-- An explicit printer reference shares the G buffer with print.
+-- Do not elide that storage, even for a reference in a dead tail.
 fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.source.Imports -> str = {
   var buffer_used = false
   var signed = 0
@@ -217,7 +219,7 @@ fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.so
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
     if decl.kind == parse.Global then {
-      if !lex.same name "printlen" && !lex.same name "printbuf" then return "unsupported application global"
+      if d.ns != 1 || decl.b != 0 || !lex.same name "printlen" && !lex.same name "printbuf" then return "unsupported application global"
       buffer_used = true
     } else if d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
@@ -229,7 +231,19 @@ fn printers obj ref arm64.object.File, tree ref types.Source, imports ref ssa.so
       if lex.same name "printuint" && lex.same d.hash (sourceof printuint) then unsigned = object.symbol obj "app_print_uint"
     }
   }
-  if buffer_used && imports.builtin[input.ENDPRINT] == 0 then return "unsupported application global"
+  if buffer_used then {
+    for member in tree.program {
+      let d = tree.definitions[int member]
+      if d.ns == 1 then continue
+      let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
+      for i in d.token..end {
+        let target = tree.refs[i]
+        if target == 0 || target >= 0x80000000 then continue
+        let word = parse.spelling tree.input i
+        if word.len > 5 && lex.same word[0..5] "print" && tree.definitions[types.member tree.definitions (target - 1)].ns == 1 then return "unsupported application global"
+      }
+    }
+  }
   imports.printers[input.F32] = imports.printers[input.F64]
   for i in 1..imports.printers.len {
     if input.signed i then imports.printers[i] = signed

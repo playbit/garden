@@ -58,6 +58,7 @@ def main():
         ("nopnested", '{ { { print "nested"; nop () } } }'),
         ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("mixedprint", r'{ print "int " (-17) " byte " (byte 7) " flag " true " float " (f32 1.25) "\n" }'),
+        ("literal_comment", '{ print "ok" }'),
         ("custom_call", "{ printint 42 }"),
         ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
@@ -144,6 +145,8 @@ def main():
             tree = Path(tmp)
             if name in ("batch", "nopsite", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
+            if name == "literal_comment":
+                (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             text = body if body.startswith(("fn ", "const ")) else f"fn main = {body}"
@@ -226,6 +229,11 @@ def main():
         (tree / "prelude.g").write_text(prelude.replace('fn printint n int = {', 'fn printint n int = { printbyte 43;'))
         root, pack, _, _ = snapshot.freeze(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported prelude printer"))
+
+        (tree / "probe.g").write_text("fn main = { print true; return; let _ = printlen }\n")
+        (tree / "prelude.g").write_text(prelude)
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported application global"))
 
     expected = {}
 
