@@ -44,6 +44,8 @@ fn literal_bits bits u64, negative bool -> int = {
 -- Both range bounds run once before entering the header.
 -- The condition can itself leave the loop. Always close
 -- the frame, even if the test has no fallthrough path.
+-- The runtime optimizer compares signed constant words.
+-- Only the application path accepts the wider literal types.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
@@ -136,7 +138,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           }
           continue
         }
-        if !input.integer ty then return "invalid runtime literal"
+        if !input.integer ty || entry != 0 && ty != INT && ty != BYTE then return "invalid runtime literal"
         var value = 0
         if n.kind != parse.Unary && atom.a != 0 then {
           let _, v = instance.quantity t tree atom
