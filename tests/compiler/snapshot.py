@@ -1612,6 +1612,9 @@ def bad_bindings(peer):
     for tag in (b"opt ", b"opt opt "):
         compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
                       b"fn take y T, x " + tag + b"@Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for first in (b"true", b"1"):
+        compare_order(b"type Flag T = enum Off | On n T", b"fn take y T, x opt packed @Flag T = { }",
+                      b"fn main p opt @Flag int = @take " + first + b" p")
     for target, source in ((b"opt opt T", b"opt int"), (b"opt view T", b"opt arr int"),
                            (b"opt slice T", b"opt arr int"), (b"opt opt link T", b"opt opt ref int")):
         compare_order(b"fn take y T, x " + target + b" = { }", b"fn main x " + source + b" = @take true x")
