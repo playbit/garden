@@ -284,6 +284,11 @@ def main():
                           'var a = arr 2 byte; let y = if let _ = Some 42 then "hi" else a; assert y.len == 2 }'),
         ("option_copy", "fn read x opt int, i opt int -> int = try x + try i\n"
                         "fn main = { var x = Some 41; assert read x (int { x = 0; 1 }) == 42 }"),
+        ("global_option", "global first byte = 7\nglobal value opt int = 42\nglobal last opt byte\n"
+                          "fn main = { assert first == 7 && try value == 42; if last then assert false; "
+                          "last = 9; value = None; assert try last == 9; if value then assert false }"),
+        ("global_option_call", "global x opt i16 = Some (i16 (-1))\nfn pick -> opt i16 = x\n"
+                               "global y opt i16 = pick ()\nfn main = { x = 7; assert try y == -1 && try x == 7 }"),
         ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
                          "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
         ("option_match", "fn pick n int -> opt int = match n { 0 => None; _ => 42 }\n"

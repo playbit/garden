@@ -1164,7 +1164,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       let data = tree.nodes[int node]
       if data.kind != parse.Global || data.b == 0 then continue
       depth = instance.save stack depth Step { node, member + 1 }
-      depth = instance.save stack depth Step { data.b, 0 }
+      depth = schedule_value t inferred stack depth data.b inferred[int node]
     }
   }
   while depth > 0 {
@@ -1236,7 +1236,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Global => {
         if s.path.current != 0 then {
           let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
-          let item = instance.outer t inferred[int n.b]
+          let item = instance.outer t inferred[int step.node]
           let value = take s
           if inline_value item then {
             if !aggregate.transfer_bytes f s base value (inline_size imports tree t item) imports.clear imports.move then return "array initializer capacity"

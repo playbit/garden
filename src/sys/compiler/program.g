@@ -249,7 +249,9 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 }
 
 -- Bind SDK printers only when their prelude closures match.
-fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32 -> str = {
+-- The initializer can have the payload type of an option.
+-- Keep its declared destination alongside the expression types.
+fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
   for member in tree.program {
@@ -261,11 +263,15 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         if decl.b != 0 then return "unsupported application global"
         continue
       }
-      let item = instance.outer t (instance.field_type t tree decl 0)
+      inferred[int d.node] = instance.field_type t tree decl 0
+      let item = instance.outer t inferred[int d.node]
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
-      if item.kind == types.Named then {
+      if item.kind == types.Optional then {
+        alignment = ssa.source.payload_offset t item
+        size = 2 * alignment
+      } else if item.kind == types.Named then {
         let bytes, _, width = ssa.source.field_layout imports tree t item 0
         alignment = width
         size = bytes
@@ -605,7 +611,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if printers[i] != 0 then imports.local_printers[i] = int symbols[printers[i]]
     }
   }
-  let issue = globals obj pool tree t imports offsets
+  let issue = globals obj pool tree t imports offsets inferred
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer u32
