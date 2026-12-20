@@ -134,6 +134,10 @@ def main():
                       "a[0..1] } else x[0..1]) (if true then { var b = buffer int; push b 12; b[0] } else 0) }"),
         ("grow_iterable", "{ for x in { var z = buffer int; push z 3; var a = buffer int; push a 1; push a 2; a[0..2] } "
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
+        ("grow_closed", "{ var a = buffer int; push a 3; { let v = a[0..1]; assert v[0] == 3 }; "
+                        "a = buffer int; push a 42; let w = a[0..1]; assert w[0] == 42 }"),
+        ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
+                           "let v = a[0..1]; assert v[0] == i } }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),

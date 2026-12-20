@@ -3872,6 +3872,8 @@ fn shrink t ref types.Table, locals slice Local, slot int = {
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
+-- Placement checks a directly bound range through scope
+-- exit. An explicit copy of a range owns its elements.
 -- A whole local copy leaves no loan into its source.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
   let seq = outer t local.ty
@@ -3883,10 +3885,12 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == types.Buffer then return
   }
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
-  if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
+  if parent.kind == parse.Index && parent.a == id && stack.len >= 2 then {
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
-    if numeric element || element == types.Bool then {
+    if tree.nodes[int parent.b].kind == parse.Range then {
+      if use_site.kind == parse.Let || use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
+    } else if numeric element || element == types.Bool then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
   }
