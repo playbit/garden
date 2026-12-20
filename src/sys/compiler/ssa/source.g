@@ -151,8 +151,12 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array argument capacity"
   }
   if discard || capture then put s base else if next == 0 || parent.kind == parse.Return then {
-    if f.result < layout.FIRST then return "expected array result"
-    put s base
+    if f.result == input.STR && source != 0 && f.values[source].op == GLOBAL then {
+      putwide s base (aggregate.literal f s (int item.b))
+    } else {
+      if f.result < layout.FIRST then return "expected array result"
+      put s base
+    }
   } else {
     let wide = match parent.kind {
       parse.Let | parse.For => false
@@ -491,7 +495,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       f.result = layout.FIRST
     } else {
       f.result = representation t result
-      if f.result == input.STR && (instance.outer t output.a).kind != types.Byte then return "unsupported sequence result"
       if f.result < 0 then return "expected a scalar result"
     }
     var param = t.items[int signature].a
