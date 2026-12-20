@@ -460,7 +460,7 @@ fn tracked t ref types.Table, ty u32 -> u32 = {
     let x = t.items[int id]
     match x.kind {
       types.Ref => {
-        if (instance.outer t x.a).kind == types.Slice then return id
+        if !indirect && (instance.outer t x.a).kind == types.Slice then return id
         indirect = true
       }
       types.Link | types.View => indirect = true

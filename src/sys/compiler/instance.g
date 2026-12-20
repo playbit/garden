@@ -2326,12 +2326,31 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
   count
 }
 
+-- All operands precede all bodies. Only then does each case
+-- join its message followed by the same select result. The
+-- first case can be a default, deadline or cell wait.
+fn select_uses t ref types.Table, tree ref types.Source, first u32, messages slice u32, result u32 = {
+  let arm = tree.nodes[int first]
+  var index = 0
+  if arm.d != 0 && tree.input.tokens[int arm.token].kind != lex.Await && messages.len != 0 then {
+    let _ = join_use t messages[0] t.uses.len
+    index = 1
+  }
+  let _ = join_use t result t.uses.len
+  for item in messages[index..messages.len] { let _ = join_use t item t.uses.len }
+}
+
 -- A case evaluates its endpoint and optional send value before
 -- introducing the result binding. Only its body sees the binding.
 -- Unlike match, select checks even literal bodies in written order.
 fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Frame, locals view Local, count int, value u32, access Access, literal bool -> u32, int = {
   var arm = tree.nodes[int frame.arg]
   let previous = frame.subject
+  if previous != 0 && previous != arm.c then {
+    value_first t frame.use_start frame.use_split
+    frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
+  }
+  frame.use_split = u32 t.uses.len
   if previous == 0 || previous == arm.c then {
     if previous != 0 then {
       if !frame.read || !access.range then lend t frame.expected value access
@@ -2628,9 +2647,12 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     types.fail t "atomic operation takes an integer"
     return 0
   }
+  if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
-    let _ = join_use t value t.uses.len
-    if frame.call.vertex != 0 then connect q t edges 0 0 frame.call.vertex
+    if frame.call.vertex != 0 then {
+      let _ = join_use t value t.uses.len
+      connect q t edges 0 0 frame.call.vertex
+    }
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
     if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
     frame.call.first_use = 0
@@ -2779,7 +2801,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
 -- assignment or push chooses the evaluation order of its operands.
 fn join_result t ref types.Table, kind parse.Kind, value u32 = {
   match kind {
-    parse.If | parse.IfLet | parse.Match | parse.Select | parse.Block | parse.Prefix | parse.Index | parse.Await => {
+    parse.If | parse.IfLet | parse.Match | parse.Block | parse.Prefix | parse.Index | parse.Await => {
       let _ = join_use t value t.uses.len
     }
     _ => { }
@@ -3294,7 +3316,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
-          for item in values[frame.heads..used] { let _ = join_use t item t.uses.len }
+          select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
           if !frame.blank then suspend q graph t s
           value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
@@ -3597,7 +3619,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         if value != 0 then {
-          if frame.local_call then used = save values used value
+          if frame.local_call && frame.call.vertex != 0 then used = save values used value
           accept_argument t tree frame value access
           if frame.callbacks then {
             for i in frame.mark..count { check_used t locals[i] "unused binding" }

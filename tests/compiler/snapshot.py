@@ -1643,6 +1643,11 @@ def bad_bindings(peer):
     compare_order(owned, b"persist doc @Doc", b"fn main = { newobj @doc.field None }")
     compare_order(owned, b"persist doc @Doc",
                   b'fn main = {\n  if let h = openobj @doc.field then {\n    objref h\n    drop h\n  }\n}')
+    compare_order(b'fn main = { if decode opt link arr arr int "" then { } }')
+    compare_order(linked, bad,
+                  b'fn main = {\n  let tx, _ = channel int\n  select {\n    default => { let _ = @doc }\n    send tx (if @bad then 0 else 1) _ => { }\n  }\n}')
+    compare_order(b'fn give -> opt link arr arr int = {\n  let _, rx = channel opt link obj str\n  select {\n    default => None\n    recv rx _ => None\n  }\n}',
+                  b"fn main = { let _ = @give () }")
     record = b"type Doc = rec bad opt link arr arr int"
     compare_order(record, b"persist doc @Doc", b"fn main = { @doc = @Doc { bad = None } }")
     compare_order(record, b"global doc @Doc = @Doc { bad = None }", b"fn main = { let _ = @doc }")
@@ -3544,6 +3549,8 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("block_unbound", """fn ignore cb (fn (fn opt link arr arr int)) = { }
+fn main = ignore { it None }"""),
                 ("block_never", """fn take cb (fn opt link arr arr int) = cb (loop { })
 fn main = take { }"""),
                 ("block_siblings", """fn second a (fn), b (fn) = b ()
