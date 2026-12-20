@@ -242,11 +242,12 @@ fn attachments t ref types.Table, tree ref types.Source, fields slice u32, value
       }
     }
     if child == 0 then depth = slot else {
+      next[slot] = i + 1
+      if values[int child].flags & CAPABILITY == 0 then continue
       if depth == path.len then {
         types.reject t 4 "types nest deeper than 64"
         return
       }
-      next[slot] = i + 1
       path[depth] = child
       next[depth] = 0
       depth = depth + 1

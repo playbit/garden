@@ -1630,6 +1630,20 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = @tx }", b"global tx wchan str\n")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
+    # The first field caches Inner. The second field reaches the
+    # same leaf at depth 65 when checking the channel descriptor.
+    layers = b"arr 1 " * 32
+    for leaf, site in ((b"cap Memory", "E004 Box:0 "), (b"ref int", "E024 Box:0 "),
+                       (b"opened int", "E024 Box:0 ")):
+        inner = b"\x01type Inner = rec y " + layers + leaf + b"\n"
+        ig = group(member(b"Inner", inner))
+        box = b"\x01type Box = rec mid @Inner, tx wchan " + layers + b"@Inner\n"
+        bg = group(member(b"Box", box, (b"Inner", digest(ig))))
+        main = b"\x01fn main x @Box = { }\n"
+        root = group(member(b"main", main, (b"Box", digest(bg))))
+        data = lex.unit(root, main, bg, box, ig, inner)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, site)
+
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
     main = b"\x01fn main x @Bad = { }\n"
