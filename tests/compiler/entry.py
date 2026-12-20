@@ -125,6 +125,8 @@ def main():
                          "use_bytes a (if true then return else return); assert false }"),
         ("array_view", "global b arr 7 byte\nfn set v view byte = { v[0] = 42 }\n"
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
+        ("iterate_choice", "{ var a = arr 2 int; a[0] = 1; a[1] = 2; var sum = 0; "
+                           "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
         ("iterate_array", "{ var a = arr 3 int; var sum = 0; for x in a { a[2] = 5; sum = sum + x }; assert sum == 5 }"),
         ("iterate_view", "fn sum a view i16 -> int = { var n = 0; for x in a { n = n + int x }; n }\n"
                          "fn main = { var a = arr 4 i16; a[1] = -7; assert sum a[1..3] == -7 }"),
