@@ -2766,6 +2766,8 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
+-- An arm can acquire its option only at the join. Only unwrap
+-- known options here. The prefix checks the joined operand later.
 fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
   var implied = value
   var child = node
@@ -2793,7 +2795,8 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
-        implied = (outer t implied).a
+        let operand = outer t implied
+        if operand.kind == types.Optional then implied = operand.a
       }
       parse.Construct => {
         let field = outer t stack[depth].expected

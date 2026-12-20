@@ -1708,6 +1708,8 @@ def bad_bindings(peer):
     compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  let _ = try @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0)\n}')
     compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try decode str "x" } }')
     compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try (if true then decode str "x" else None) } }')
+    compare_order(b"type Box T = rec x T", b"type Item = rec y int", b"fn make -> @Item = @Item { 0 }",
+                  b"fn main = { let _ = @Box { x = try @make () } }")
     compare_order(b"type Row T = rec y T, z int, xs T", b"fn pair -> arr int, int = loop { }",
                   b'fn main = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, z = {\n    let _ = decode str "x"\n    0\n  }, y = @pair () }\n}')
     for element in (b"arr int", b"int"):
@@ -4102,6 +4104,10 @@ fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
                 ("typed_box", """type Box T = rec value T
 fn make x T = { let _ = arr 2 (Box T); let _, _ = channel (Box T) }
 fn main = { make true; make 1 }"""),
+                ("try_join", """type Box T = rec x T
+type Item = rec y int
+fn make -> Item = Item { 0 }
+fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }"""),
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
