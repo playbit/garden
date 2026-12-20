@@ -1544,6 +1544,8 @@ including program identity, with the checked-stream control for Mac and
 web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
+Check binary32 rounding at a midpoint and in the subnormal range, signed
+zero, unordered comparisons and a trapping conversion from NaN.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
