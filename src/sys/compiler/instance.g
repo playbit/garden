@@ -535,7 +535,7 @@ type Frame = rec
 -- appeared in a signature. Resolve it before the next literal.
 fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read t tree f.a bindings
+  let ty = types.read_until t tree f.a bindings 0 (f.kind == parse.Global || f.kind == parse.Persist || f.kind == parse.Constant)
   types.normalize t tree start
   ty
 }
@@ -908,7 +908,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
 
 fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read t tree node 0
+  let ty = types.read_until t tree node 0 0 true
   types.normalize t tree start
   let kind = t.items[int ty].kind
   if kind == types.Array then types.fail t "array needs a count"
@@ -984,7 +984,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     return 0
   }
   let start = t.items.len
-  let ty = types.read_until t tree n.b 0 rest
+  let ty = types.read_until t tree n.b 0 rest true
   types.normalize t tree start
   type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0

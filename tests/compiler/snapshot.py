@@ -1417,6 +1417,10 @@ def bad_bindings(peer):
                   b"fn main = { let _ = binary @key }")
     compare_order(b"const Q byte = 1", b"const BAD int = @Q",
                   b"fn main = {\n  let _ = arr @BAD byte\n  let _ = binary print\n}")
+    compare_order(b"const N int = 2", b"const M int = 3", b"type One = rec field arr @N byte",
+                  b"type Two = rec field arr @M byte", b"global a @One", b"global b @Two",
+                  b"fn check x T = { let _ = x.field }", b"fn later = { let _ = !1 }",
+                  b"fn main = {\n  @check @a\n  @check @b\n  @later ()\n}")
     for first, second in ((b"prog @child", b"@later ()"), (b"@later ()", b"prog @child")):
         compare_order(b"const BAD bool = !1", b"fn child = { let _ = @BAD }",
                       b"fn later -> bool = {\n  let _ = binary print\n  true\n}",

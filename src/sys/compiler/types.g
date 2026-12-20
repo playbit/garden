@@ -273,9 +273,11 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
 -- Record and enum fields are expanded later, once per concrete type,
 -- so a channel carrying its enclosing record closes a graph edge.
 -- Packing only changes an enum that has payloads or implicit tags.
-fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0
+fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0 t.pattern
 
-fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32 -> u32 = {
+-- Reads belong to the written signature, value or operand.
+-- Looking up a field of a specialization does not reread its count.
+fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, counts bool -> u32 = {
   var frames = arr 64 Frame
   var depth = 0
   var id = start
@@ -360,7 +362,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32 -> u32
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          if s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
+          if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern then 0 else 1)
           f.child = n.b
         }
