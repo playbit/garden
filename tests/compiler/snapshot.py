@@ -3365,6 +3365,12 @@ def bad_bindings(peer):
     compare_order(b"global g buffer int", b"type H = rec r view int",
                   b"fn build x view int -> @H = @H { x }",
                   b"fn main = { let _ = @build @g[0..0] }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn build x view int -> @H = @H { x }",
+                  b"fn relay x view int -> @H = @build x",
+                  b"fn main = { let _ = @relay @g[0..0] }")
+    compare_order(b"global g buffer int", b"fn build -> opt opt view int = @g[0..0]",
+                  b"fn main = { let _ = @build () }")
     for body in (b"@g", b"return @g"):
         compare_order(b"type H = rec r opt view int", b"global g buffer @H",
                       b"fn useb f (fn -> buffer @H) = { let _ = f () }",
@@ -4062,6 +4068,27 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("owned_mapping", """type M = rec mem cap Memory, bytes view byte in mem
+fn make -> M = {
+  let mem = try memcreate 64
+  let bytes = try map mem
+  M { mem, bytes }
+}
+fn main = { let _ = make () }""", "")
+        compare_rows("global_link", """type H = rec prev opt link H
+global g buffer H
+fn main = {
+  let h = push g (H { None })
+  h.prev = ref g[0]
+}""", "")
+        compare_rows("wide_inputs", """type H = rec r opt view int
+global g buffer H
+fn pick x view int, y view int, z H -> view int = if true then x else y
+fn main = {
+  push g (H { None })
+  var b = arr 1 int
+  let _ = pick b b g[0]
+}""", "")
         compare_rows("persist_fits", "persist doc arr 1048487 byte\nfn main = { let _ = doc }", "")
         resized = "".join(f"persist v{i} arr byte\n" for i in range(33))
         uses = "".join(f"let _ = v{i}; " for i in range(32))
