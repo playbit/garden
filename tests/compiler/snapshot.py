@@ -3375,6 +3375,10 @@ def bad_bindings(peer):
                   b"fn forward x str, y str -> str = @relay x",
                   b"fn take x str -> str = {\n  var a = arr 2 byte\n  @forward x a\n}",
                   b'fn main = { let _ = @take "x" }')
+    compare_order(b"fn choose a str, b str -> str = if true then a else b",
+                  b"fn relay x str, y str -> str = {\n  var s = @choose x x\n  s = x\n  s\n}",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b'fn main = { let _ = @take "x" }')
     optional_take = b"fn take x view byte -> opt view byte = {\n  var a = arr 2 byte\n  let v, _ = @relay x a\n  v\n}"
     byte_main = b"fn main = {\n  var b = arr 2 byte\n  let _ = @take b\n}"
     compare_order(b'fn relay x view byte, y view byte -> opt view byte, str = if true then { None, "abc" } else { x, x }',

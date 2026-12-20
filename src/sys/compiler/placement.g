@@ -711,9 +711,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- At a call, distinct actual arguments can include a literal.
 -- Direct joins with a read-only literal keep their other root.
 -- Even a wide function can receive only absent options.
--- A source is a complete expression. Its prior chain alone is
--- only a prefix of the arguments. Fall back to a static result
--- after filtering all actuals, never while joining the prefix.
+-- Finish a call after its last argument. A later assignment
+-- may use that result on either side of a join. Neither a
+-- partial argument list nor that later join is the call.
 -- A wide static return affects the forwarded result.
 -- Only a wide parameter return borrows every argument.
 fn results q ref instance.Queue, t ref types.Table, index int = {
@@ -733,15 +733,6 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       item.local = item.local || source.local
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
-      if source.callee != 0 then {
-        let callee = q.functions[int source.callee - 1]
-        let actual = source.local || source.sources != 0 || source.static_data
-        var roots = if actual then 1 else 0
-        if callee.wide then roots = roots + 1
-        if callee.static_data && source.writable then roots = roots + 1
-        if roots > 1 then item.wide = true
-        if !actual && callee.static_data then item.static_data = true
-      }
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
@@ -755,6 +746,15 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     if item.static_data && item.sources != 0 then {
       if item.callee != 0 || item.writable then item.wide = true
       item.static_data = false
+    }
+    if item.complete then {
+      let callee = q.functions[int item.callee - 1]
+      let actual = item.local || item.sources != 0 || item.static_data
+      var roots = if actual then 1 else 0
+      if callee.wide then roots = roots + 1
+      if callee.static_data && item.writable then roots = roots + 1
+      if roots > 1 then item.wide = true
+      if !actual && callee.static_data then item.static_data = true
     }
     t.loans[i] = item
     if item.statement != 0 then {

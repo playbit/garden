@@ -81,6 +81,7 @@ type Loan = rec
   statement u32,
   callee u16,
   argument byte,
+  complete bool,
   writable bool,
   static_data bool,
   wide bool,
@@ -3397,9 +3398,11 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     let target = call q t edges frame.node frame.call
     if frame.access.loan == 0 && t.returning_borrow && returns_borrow t sig then frame.access.loan = loan t { }
     var arg = frame.access.loan
-    let writable = arg != 0 && writable_result t tree value
+    if arg != 0 then {
+      t.loans[int arg - 1].complete = true
+      t.loans[int arg - 1].writable = writable_result t tree value
+    }
     while arg != 0 {
-      t.loans[int arg - 1].writable = writable
       t.loans[int arg - 1].callee = u16 target
       arg = t.loans[int arg - 1].prior
     }
