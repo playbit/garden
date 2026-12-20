@@ -52,6 +52,9 @@ def main():
         ("record_named", "type R = rec a byte, b int, c bool\n"
                          "fn main = { var n = 0; var r = R { b = { n = n + 1; n }, a = byte (n + 1) }; "
                          "assert r.a == 2 && r.b == 1 && !r.c; r = R { }; assert r.b == 0 }"),
+        ("record_positions", "type A = rec x int, y byte\ntype B = rec y byte, x int\n"
+                             "fn get v T -> int = v.x\n"
+                             "fn main = { assert get (A { 42, 0 }) == 42; assert get (B { 0, 17 }) == 17 }"),
         ("record_call", "type R = rec len int, ok bool\n"
                         "fn make n int -> R = { if n == 0 then return R { }; R { n, true } }\n"
                         "fn get r R, extra int -> int = r.len + extra\n"
@@ -319,18 +322,23 @@ def main():
             large = raw
         else:
             refusals.append((raw, why))
+    # Clearing the record needs three slots above the live field values.
+    fields = ", ".join(f"a{i} byte" for i in range(254))
+    values = ", ".join("1" for _ in range(254))
+    rejected = []
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
+        (f"type R = rec {fields}\nfn main = {{ let _ = R {{ {values} }} }}", "constructor capacity"),
         ("fn main x int = { }", "unsupported application entry"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
-            if why == "cell stack capacity":
+            if why in ("cell stack capacity", "constructor capacity"):
                 checked = tree / "control.in"
                 subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
-                deep = checked.read_bytes()
+                rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The SDK cannot implement a different revision of the prelude.
@@ -350,7 +358,8 @@ def main():
 
     def control(peer):
         for target, sdk, page in profiles:
-            linker.link(peer, target, deep, sdk, page, error="cell stack capacity")
+            for checked, why in rejected:
+                linker.link(peer, target, checked, sdk, page, error=why)
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
                 expected[name, target] = linker.link(peer, target, checked, sdk, page)
