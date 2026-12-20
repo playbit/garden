@@ -1805,6 +1805,8 @@ def bad_bindings(peer):
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
     compare_order(node, b"fn take x T = { }", b"fn main xs arr @Node = @take xs[0]")
+    compare_order(node, b"type Box T = rec item @Node, n T", b"fn take x @Box T = { }",
+                  b"fn main xs arr (@Box @Node) = @take xs[0]")
     compare_order(node, b"fn take x ref @Node = { }", b'fn main xs arr @Node = {\n  var x = xs[0]\n  @take x\n}')
     compare_order(node, b"type Box = rec items arr @Node", b"fn take x arr @Node = { }",
                   b"fn main b @Box = @take b.items")

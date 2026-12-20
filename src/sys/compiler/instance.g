@@ -2827,6 +2827,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 -- A reference borrows the part. A value parameter declared
 -- with direct links is pinned on entry. Both still reject
 -- an argument that was already pinned before the call.
+-- A generic parameter has no layout at the declaration.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2858,7 +2859,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
     }
     if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
-      let part = access.part && !reference t item.a && contains t tree value AnyLinks && !contains t tree item.a DirectLinks
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks && (t.items[int item.a].variable || !contains t tree item.a DirectLinks)
       if part || pinned t tree value access.origin then copy_use t value item.a access
     }
     if frame.serialize && item.b == 0 then copy_use t value 0 access
