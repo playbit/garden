@@ -410,26 +410,42 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   stacks data p paths pool
 }
 
--- A single checked, argument-free entry has no callees, roots,
--- imports or globals. Use the same cell_main ABI and flat object
--- as an application lowered from the differential test stream.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, inferred slice u32, identity str -> str = {
+-- Only the entry frame and one leaf can be live together.
+-- Reserve the symbols before encoding any references.
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, targets view u32, inferred slice u32, identity str -> str = {
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
   if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
-  if symbol obj 1 != 1 then return "function symbol capacity"
+  if functions.len > input.FUNCTIONS then return "function capacity"
+  for i in 0..functions.len {
+    let item = functions[i]
+    if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 || i != 0 && item.first != item.end then return "expected direct calls to scalar leaves"
+  }
+  var order = buffer int
+  var writes = buffer u32
+  let error = ssa.source.discover tree t functions inferred targets order writes
+  if error.len != 0 then return error
+  for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = arm64.object.symbol obj "app_failure"
   let ready = arm64.object.symbol obj "app_root_ready"
   var f = ssa.Func { }
-  let why = ssa.source.lower f tree t inferred decl 0 ready
-  if why.len != 0 then return why
-  let word = types.spelling tree decl
-  ssa.extend pool word.len
-  std.blit pool.bytes[0..word.len] word
-  pool.n = word.len
-  f.length = word.len
-  if !arm64.object.add obj f 1 then return "app encoding failed"
-  if obj.frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+  var caller = 0
+  for i in 0..order.len {
+    let item = functions[order[i]]
+    let body = tree.nodes[int tree.definitions[int item.member].node]
+    if body.flags != 0 || body.c == 0 then return "unsupported application function"
+    let why = ssa.source.lower f tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    if why.len != 0 then return why
+    let word = types.spelling tree body
+    ssa.extend pool word.len
+    f.name = pool.n
+    f.length = word.len
+    std.blit pool.bytes[pool.n..pool.n + word.len] word
+    pool.n = pool.n + word.len
+    if !arm64.object.add obj f (i + 1) then return "app encoding failed"
+    if caller + obj.frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+    if i == 0 then caller = obj.frame
+  }
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
   let name = tree.input.source[d.name..d.end]

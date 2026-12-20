@@ -1,4 +1,4 @@
--- Lower a checked leaf directly from the source tree.
+-- Lower a checked function directly from the source tree.
 -- Keep just the expression path and the builder's open control frames.
 -- Node zero restores the visible bindings on leaving a block.
 type Step = rec node u32, phase int
@@ -34,11 +34,77 @@ fn literal_bits bits u64, negative bool -> int = {
   int bits
 }
 
--- G evaluates a store value first, then the index and
--- finally the base. Schedule in reverse on the work stack.
--- The resolver records the initializer node with each use of a
--- single binding. Track writes there until the binding takes its
--- slot, which can be reused by a later scope.
+-- Number a call before its arguments, even though the checker
+-- finishes the arguments first. If an argument never returns, only
+-- visit the prefix through that argument. There is no call to emit.
+-- Record the last assignment by initializer, since slots are reused.
+fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer u32 -> str = {
+  for _ in tree.nodes { push writes 0 }
+  var symbols = arr input.FUNCTIONS u32
+  var stack = buffer u32
+  push order 0
+  var index = 0
+  while index < order.len {
+    let member = functions[order[index]].member
+    index = index + 1
+    var depth = instance.save stack 0 tree.nodes[int tree.definitions[int member].node].c
+    while depth > 0 {
+      depth = depth - 1
+      let id = stack[depth]
+      if id == 0 then continue
+      let n = tree.nodes[int id]
+      match n.kind {
+        parse.Block | parse.Call => {
+          let first = depth
+          var arg = n.b
+          while arg != 0 {
+            depth = instance.save stack depth arg
+            if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
+            arg = tree.nodes[int arg].next
+          }
+          for j in 0..(depth - first) / 2 {
+            let tmp = stack[first + j]
+            stack[first + j] = stack[depth - 1 - j]
+            stack[depth - 1 - j] = tmp
+          }
+          if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
+          if arg != 0 then {
+            targets[int id] = 0
+            continue
+          }
+          let target = int targets[int id] - 1
+          if target < 1 || target >= functions.len then return "unsupported call target"
+          if symbols[target] == 0 then {
+            push order target
+            symbols[target] = u32 order.len
+          }
+          targets[int id] = symbols[target]
+        }
+        parse.Let | parse.Assign => {
+          if n.kind == parse.Assign then {
+            let place = tree.nodes[int n.a]
+            if place.kind != parse.Name then return "unsupported local assignment"
+            let source = tree.refs[tree.input.tokens.len + int place.token]
+            if source == 0 || int source >= writes.len then return "unsupported local assignment"
+            writes[int source] = n.token
+          }
+          depth = instance.save stack depth n.b
+        }
+        parse.Binary | parse.If | parse.For | parse.While | parse.Range => {
+          if n.kind == parse.If then depth = instance.save stack depth n.c
+          depth = instance.save stack depth n.b
+          depth = instance.save stack depth n.a
+        }
+        parse.Unary | parse.Assert | parse.Return | parse.Loop => depth = instance.save stack depth n.a
+        parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue => { }
+        _ => return "unsupported application expression"
+      }
+    }
+  }
+  ""
+}
+
+-- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
 -- Both range bounds run once before entering the header.
@@ -46,41 +112,42 @@ fn literal_bits bits u64, negative bool -> int = {
 -- the frame, even if the test has no fallthrough path.
 -- The runtime optimizer compares signed constant words.
 -- Only the application path accepts the wider literal types.
-fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
+fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
   var s = Builder { site = 1 }
   let first = reserve f s 0 0
   enter f s first
   var size = 0
-  var boot = 0
-  if entry == 0 then {
-    boot = emit f s { op = ARG, ty = PTR, imm = 0 }
-  } else size = runtime_args f s entry
+  var boot_arg = 0
+  var locals = 0
+  if entry != 0 then {
+    locals = 2
+    size = runtime_args f s entry
+  } else if ready != 0 then {
+    boot_arg = emit f s { op = ARG, ty = PTR, imm = 0 }
+  } else {
+    f.result = scalar (instance.outer t (instance.result t signature)).kind
+    if f.result < 0 then return "expected a scalar result"
+    var param = t.items[int signature].a
+    while param != 0 {
+      let item = t.items[int param]
+      let ty = scalar (instance.outer t item.a).kind
+      if ty <= input.UNIT || locals == input.PARAMETERS then return "expected scalar parameters"
+      s.path.slots[locals + 1] = emit f s { op = ARG, ty = ty, imm = locals }
+      locals = locals + 1
+      param = item.b
+    }
+  }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
-  if entry == 0 then {
-    put s boot
+  if ready != 0 then {
+    put s boot_arg
     put s (aggregate.literal f s 0)
     if !invoke f s ready 2 input.UNIT then return "entry call capacity"
   }
   var lastset = arr input.BINDINGS int
-  var writes = buffer u32
-  if entry == 0 then {
-    for _ in tree.nodes { push writes 0 }
-    for item in tree.nodes {
-      if item.kind != parse.Assign then continue
-      let place = tree.nodes[int item.a]
-      if place.kind != parse.Name then continue
-      let slot = tree.refs[int place.token]
-      if slot <= 0x80000000 || slot > 0x80000000 + u32 input.LOCALS then return "unsupported local assignment"
-      let source = tree.refs[tree.input.tokens.len + int place.token]
-      if source == 0 || int source >= writes.len then return "unsupported local assignment"
-      if writes[int source] < item.token then writes[int source] = item.token
-    }
-  }
-  var locals = if entry == 0 then 0 else 2
   var stack = buffer Step
-  var depth = schedule stack 0 decl.c 0 (entry != 1)
+  var depth = schedule stack 0 decl.c 0 (f.result == input.UNIT)
   while depth > 0 {
     depth = depth - 1
     let step = stack[depth]
@@ -155,8 +222,26 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
       parse.Call => {
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
-        if head.kind != parse.Name || tree.refs[int head.token] != 0 || !input.integer ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call"
-        if phase == 0 then {
+        if tree.refs[int head.token] != 0 then {
+          let target = int targets[int step.node]
+          if target == 1 || target > input.FUNCTIONS || ty < 0 then return "unsupported direct call"
+          if phase == 0 then {
+            var args = arr input.PARAMETERS u32
+            var count = 0
+            var id = n.b
+            while id != 0 {
+              if count == args.len then return "argument capacity"
+              args[count] = id
+              count = count + 1
+              if target == 0 && (instance.outer t inferred[int id]).kind == types.Never then break
+              id = tree.nodes[int id].next
+            }
+            if target != 0 then depth = instance.save stack depth Step { step.node, 1 }
+            for i in 0..count {
+              depth = schedule stack depth args[count - 1 - i] s.count (target == 0)
+            }
+          } else if !invoke f s target (int (boot.count tree n.b)) ty then return "call capacity"
+        } else if head.kind != parse.Name || !input.integer ty || scalar (types.scalar (types.spelling tree head)) != ty then return "unsupported application call" else if phase == 0 then {
           if !input.integer (scalar (instance.outer t inferred[int n.b]).kind) then return "unsupported conversion operand"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.b, 0 }
@@ -324,7 +409,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if s.path.current != 0 then {
-          finish f s RETURN (if entry == 0 then 0 else if entry == 1 then take s else s.path.slots[1]) 0 0
+          finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
           s.path.current = 0
         }
       }
@@ -334,7 +419,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if s.top > f.depth then f.depth = s.top
     if s.count > f.operands then f.operands = s.count
   }
-  if s.path.current != 0 then finish f s RETURN (if entry == 0 then 0 else if entry == 1 then take s else s.path.slots[1]) 0 0
+  if s.path.current != 0 then finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
   if s.top != 0 || s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
   simplify f
@@ -384,7 +469,7 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
   var f = Func { }
   for entry in 1..4 {
     let decl = tree.nodes[int entries[entry - 1]]
-    let why = lower f tree t inferred[0..inferred.len] decl entry 0
+    let why = lower f tree t inferred[0..inferred.len] decl entry 0 0 calls[0..0] calls[0..0]
     if why.len != 0 then return 0, why
     let err = optimize f 3
     if err.len != 0 then return 0, err
