@@ -3357,8 +3357,20 @@ def bad_bindings(peer):
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
     compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn relay x view byte -> view byte = if true then try map @g else x",
+                  b"fn main = {\n  var a = arr 1 byte\n  let _ = @relay a\n}")
+    compare_order(b"global g cap Memory = try memcreate 4096", b"global h cap Memory = try memcreate 4096",
+                  b"fn main = {\n  var p = try map int @g\n  p = try map int @h\n  let _ = p.len\n}")
+    compare_order(b"global g cap Memory = try memcreate 4096",
                   b"fn relay x ref cap Memory -> ref cap Memory = if true then ref @g else x",
                   b"fn main = {\n  var m = try memcreate 4096\n  let _ = @relay m\n}")
+    compare_order(b"global g buffer int", b"global h buffer int",
+                  b"fn main = { let _ = (if true then @g else @h).len }")
+    compare_order(b"global g buffer int", b"global h buffer int",
+                  b"fn pick x view int, y view int -> view int = if true then x else y",
+                  b"fn main = { let _ = (@pick @g[0..0] @h[0..0]).len }")
+    compare_order(b"global g buffer int",
+                  b"fn main = { let _ = (if true then @g else buffer int).len }")
     compare_order(b"global g buffer int", b"fn pick x view int, y view int -> view int = y",
                   b"fn relay x view int -> view int = @pick (if true then @g[0..0] else x) x",
                   b"fn main = {\n  var b = arr 2 int\n  let _ = @relay b\n}")

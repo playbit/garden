@@ -810,6 +810,7 @@ type Frame = rec
   device bool,
   explicit bool,
   atomic bool,
+  mapping bool,
   serialize bool,
   send bool,
   raw_send bool,
@@ -1625,6 +1626,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.serialize = lex.same word "encode" || lex.same word "store"
     frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
+    frame.mapping = lex.same word "map"
     frame.bytes_last = lex.same word "load" || lex.same word "store"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
@@ -1661,6 +1663,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.device = true
       frame.send = lex.same name "std.mailbox.post"
       frame.atomic = belongs name "std.atomic."
+      frame.mapping = lex.same name "std.display.map"
       frame.bytes_last = frame.atomic
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
@@ -2544,7 +2547,7 @@ fn choice_result t ref types.Table, tree ref types.Source, value u32, access Acc
     result.loan = 0
     return result
   }
-  if access.loan != 0 && borrows t value && t.loans[int access.loan - 1].prior != 0 then {
+  if access.loan != 0 && t.loans[int access.loan - 1].prior != 0 && (borrows t value || contains t tree value VariableSize || contains t tree value Mapping) then {
     let site = loan t { source = access.loan, statement = t.statement, joining = true }
     push t.uses Use { site, u16 value, LoanCheck, false }
   }
@@ -2583,7 +2586,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    let source = if reference t value || sized (outer t value).kind then stored_loan t value access else access.loan
+    let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
+    let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t value access else access.loan
     if source != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = source }
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -3183,6 +3187,8 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- A synchronous call can pin this parameter in place.
 -- The first such part copied to a cell fails at transfer,
 -- after evaluating every argument.
+-- The mapped view borrows the handle even though the
+-- formal parameter is a capability taken by value.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -3200,7 +3206,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
-    if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
+      frame.access.loan = stored_loan t value access
+    } else if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t value access
       input.prior = frame.access.loan
@@ -3442,6 +3450,8 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 -- A load or store evaluates the offset and values before
 -- the bytes. A raw send evaluates the channel, gift, then bytes.
 -- A call with no borrowing arguments can still return static data.
+-- Joining the returned arguments happens at the call, even
+-- when a following projection throws away the borrow.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -3485,6 +3495,10 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     if arg != 0 then {
       t.loans[int arg - 1].complete = true
       t.loans[int arg - 1].writable = writable_result t tree value
+      if t.loans[int arg - 1].prior != 0 then {
+        let site = loan t { source = arg, statement = t.statement, joining = true }
+        push t.uses Use { site, u16 value, LoanCheck, false }
+      }
     }
     while arg != 0 {
       t.loans[int arg - 1].callee = u16 target
