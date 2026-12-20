@@ -33,6 +33,11 @@ def main():
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     cases = {}
     for name, body in [
+        ("chain", "fn f = { }\nfn g = f ()\nfn main = g ()"),
+        ("diamond", "fn add x int -> int = x + 1\nfn left x int -> int = add (add x)\n"
+                    "fn right x int -> int = add (x * 2)\nfn main = { assert left 3 + right 3 == 12 }"),
+        ("cross", "fn a x int -> int = x * 2\nfn b x int -> int = a x + 1\n"
+                  "fn c x int -> int = b (a x)\nfn main = { assert a 1 + c 2 + b 0 == 12 }"),
         ("helper", "fn helper = { }\nfn main = helper ()"),
         ("square", "fn square x int -> int = x * x\nfn main = { assert square 7 == 49 }"),
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
@@ -87,22 +92,41 @@ def main():
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             cases[name] = request, checked.read_bytes()
 
+    # These outstanding arguments make a long chain exceed the cell
+    # stack. Splitting it at an unconditional return drops a relocation
+    # but the checked stack budget still includes the call in the tail.
+    params = ", ".join(f"x{i} int" for i in range(16))
+    args = " ".join(str(i) for i in range(1, 16))
+    inner = " ".join(str(i) for i in range(16, 31))
+    chain = [f"fn hold {params} -> int = x15", "fn f0 -> int = 1"]
+    for i in range(1, 3300):
+        call = f"f{i - 1} ()"
+        body = f"hold {args} (hold {inner} ({call}))" if i != 1650 else f"{{ return 1; {call} }}"
+        chain.append(f"fn f{i} -> int = {body}")
+    chain.append("fn main = { let _ = f3299 () }")
+
     refusals = []
     for text, why in [
+        ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
         ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
-        ("fn f = { }\nfn g = f ()\nfn main = g ()", "expected direct calls to scalar leaves"),
-        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected direct calls to scalar leaves"),
+        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            if why == "cell stack capacity":
+                checked = tree / "control.in"
+                subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
+                deep = checked.read_bytes()
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     expected = {}
 
     def control(peer):
+        for target, sdk, page in profiles:
+            linker.link(peer, target, deep, sdk, page, error="cell stack capacity")
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
                 expected[name, target] = linker.link(peer, target, checked, sdk, page)

@@ -62,7 +62,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
 -- Even a dead read can require initialization before main.
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, calls ref buffer u32, inferred opt view u32 = {
+fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, calls ref buffer u32, postorder ref buffer u16, inferred opt view u32 = {
   use sys.compiler sys.compiler.types sys.compiler.instance
   instance.seed q t tree root s
   var sites = buffer instance.Call
@@ -70,7 +70,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
   var schemas = buffer compiler.shape.Root
-  instance.check q t tree b s sites calls pins executable fields schemas inferred
+  instance.check q t tree b s sites calls pins executable fields schemas postorder inferred
   if t.error.len != 0 || t.excess_store then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
@@ -250,10 +250,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     var fields = buffer u32
     var q = compiler.instance.Queue { }
     var targets = buffer u32
+    var postorder = buffer u16
     var inferred = buffer u32
     if application then { for _ in tree.nodes { push inferred 0 } }
     if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] q targets (if application then Some inferred[0..inferred.len] else None) else {
+      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] q targets postorder (if application then Some inferred[0..inferred.len] else None) else {
         let argument = compiler.boot.check types tree s.definitions[s.root].node
         if types.error.len == 0 then boot = compiler.boot.digest types tree fields argument
         if types.error.len == 0 then signatures declared types tree
@@ -285,7 +286,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       }
       var obj = compiler.arm64.object.create false
       var pool = compiler.ssa.Pool { }
-      let failure = compiler.program.entry obj pool types tree s.root q.functions[0..q.functions.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len]
+      let failure = compiler.program.entry obj pool types tree s.root q.functions[0..q.functions.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return

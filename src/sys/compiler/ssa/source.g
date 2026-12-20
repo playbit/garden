@@ -40,78 +40,71 @@ fn literal_bits bits u64, negative bool -> int = {
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
-fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer u32 -> str = {
-  for _ in tree.nodes { push writes 0 }
-  var symbols = arr input.FUNCTIONS u32
+fn discover tree ref types.Source, t ref types.Table, body u32, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16 -> str = {
   var stack = buffer u32
-  push order 0
-  var index = 0
-  while index < order.len {
-    let member = functions[order[index]].member
-    index = index + 1
-    var depth = instance.save stack 0 tree.nodes[int tree.definitions[int member].node].c
-    while depth > 0 {
-      depth = depth - 1
-      let id = stack[depth]
-      if id == 0 then continue
-      let n = tree.nodes[int id]
-      match n.kind {
-        parse.Block | parse.Call => {
-          let first = depth
-          var arg = n.b
-          while arg != 0 {
-            depth = instance.save stack depth arg
-            if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
-            arg = tree.nodes[int arg].next
-          }
-          for j in 0..(depth - first) / 2 {
-            let tmp = stack[first + j]
-            stack[first + j] = stack[depth - 1 - j]
-            stack[depth - 1 - j] = tmp
-          }
-          if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
-          if arg != 0 then {
-            targets[int id] = 0
+  var depth = instance.save stack 0 body
+  while depth > 0 {
+    depth = depth - 1
+    let id = stack[depth]
+    if id == 0 then continue
+    let n = tree.nodes[int id]
+    match n.kind {
+      parse.Block | parse.Call => {
+        let first = depth
+        var arg = n.b
+        while arg != 0 {
+          depth = instance.save stack depth arg
+          if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
+          arg = tree.nodes[int arg].next
+        }
+        for j in 0..(depth - first) / 2 {
+          let tmp = stack[first + j]
+          stack[first + j] = stack[depth - 1 - j]
+          stack[depth - 1 - j] = tmp
+        }
+        if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] == 0 then continue
+        if arg != 0 then {
+          targets[int id] = 0
+          continue
+        }
+        let target = int targets[int id] - 1
+        if target < 1 || target >= symbols.len then return "unsupported call target"
+        if symbols[target] == 0 then {
+          push order target
+          symbols[target] = u32 order.len
+        }
+        targets[int id] = symbols[target]
+        push callees (u16 symbols[target])
+      }
+      parse.Let | parse.Assign => {
+        if n.kind == parse.Assign then {
+          let place = tree.nodes[int n.a]
+          if place.kind != parse.Name then {
+            if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          let target = int targets[int id] - 1
-          if target < 1 || target >= functions.len then return "unsupported call target"
-          if symbols[target] == 0 then {
-            push order target
-            symbols[target] = u32 order.len
-          }
-          targets[int id] = symbols[target]
+          let source = tree.refs[tree.input.tokens.len + int place.token]
+          if source == 0 || int source >= writes.len then return "unsupported local assignment"
+          writes[int source] = n.token
         }
-        parse.Let | parse.Assign => {
-          if n.kind == parse.Assign then {
-            let place = tree.nodes[int n.a]
-            if place.kind != parse.Name then {
-              if functions.len > 1 then return "unsupported local assignment"
-              continue
-            }
-            let source = tree.refs[tree.input.tokens.len + int place.token]
-            if source == 0 || int source >= writes.len then return "unsupported local assignment"
-            writes[int source] = n.token
-          }
-          depth = instance.save stack depth n.b
-        }
-        parse.Arm => {
-          depth = instance.save stack depth n.next
-          depth = instance.save stack depth n.b
-        }
-        parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
-          if n.kind == parse.If then depth = instance.save stack depth n.c
-          depth = instance.save stack depth n.b
-          depth = instance.save stack depth n.a
-        }
-        parse.Index => {
-          depth = instance.save stack depth n.a
-          depth = instance.save stack depth n.b
-        }
-        parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth n.a
-        parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
-        _ => if functions.len > 1 then return "unsupported application expression"
+        depth = instance.save stack depth n.b
       }
+      parse.Arm => {
+        depth = instance.save stack depth n.next
+        depth = instance.save stack depth n.b
+      }
+      parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
+        if n.kind == parse.If then depth = instance.save stack depth n.c
+        depth = instance.save stack depth n.b
+        depth = instance.save stack depth n.a
+      }
+      parse.Index => {
+        depth = instance.save stack depth n.a
+        depth = instance.save stack depth n.b
+      }
+      parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth n.a
+      parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
+      _ => if symbols.len > 1 then return "unsupported application expression"
     }
   }
   ""
