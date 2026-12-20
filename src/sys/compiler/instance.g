@@ -3615,6 +3615,8 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
 -- directly to the result. A nested block has its own place.
+-- Tagged parameters keep the caller's loan. A local
+-- tagged value has storage of its own.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -3624,7 +3626,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
-  var count = parameters t tree fnc decl locals ordinals
+  let inputs = parameters t tree fnc decl locals ordinals
+  var count = inputs
   if t.error.len != 0 then return
   t.statement = 1
   var all_literal = false
@@ -3689,7 +3692,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[at_slot].unused = 0
             access.place = true
             access.origin = locals[at_slot].origin
-            access.expires = !reference t value || locals[at_slot].expires
+            access.expires = if at_slot < inputs then !borrows t value else !reference t value || locals[at_slot].expires
             access.storage = u16 (at_slot + 1)
             if locals[at_slot].binding != Var || access.origin == Component then access.storage = access.storage | PARTIAL
             if locals[at_slot].binding != BlockParam then access.root = locals[at_slot].target

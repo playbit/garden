@@ -5387,11 +5387,15 @@ fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
+fn relay p opt opt ref int -> opt opt ref int = p
+fn pair p opt opt ref int -> opt opt ref int, int = p, 1
 fn replace p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
 fn main = {
   var y = 1
   take y
   edit y
+  let p, _ = pair (relay y)
+  edit p
   var m = try memcreate 4096
   replace m
   let v = try map m
