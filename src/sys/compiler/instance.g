@@ -2166,10 +2166,10 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
     return 0, 0
   }
   frame.mark = slot + 1
-  frame.param = locals[slot].ty
+  frame.param = refined tree facts n.a locals[slot].ty
   if let result_types = inferred then result_types[int n.a] = frame.param
   var expected = frame.param
-  if (outer t (refined tree facts n.a frame.param)).kind == types.Function then types.reject t 15 "a function is not a value"
+  if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
     let ty = outer t frame.param
     expected = if ty.kind == types.Ref && resolve.literal tree.nodes tree.input n.b then ty.a else 0

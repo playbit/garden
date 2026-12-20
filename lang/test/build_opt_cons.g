@@ -21,6 +21,16 @@ fn xof o opt TapMark -> int = if let m = o then m.x else -1
 
 fn missing -> opt int = None
 
+fn nested p opt opt ref int, v opt opt view byte = {
+  assert p
+  assert p
+  assert copy p == 12
+  p = 7
+  assert v
+  assert v
+  assert v.len == 2
+}
+
 fn main = {
   -- Some adds a tag even when the payload already has one.
   let both = Some (Some 17)
@@ -34,6 +44,9 @@ fn main = {
   let wrapped = Some pointer
   if let inner = wrapped then assert copy (try inner) == 12 else panic "missing outer tag"
   if wrapped then { assert wrapped; assert copy wrapped == 12 }
+  var bytes = arr 2 byte
+  nested n bytes
+  assert n == 7
   var h = Holder { }
   h.m = TapMark { 1, 2 }
   h.a[1] = TapMark { 5, 6 }

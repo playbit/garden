@@ -1190,6 +1190,7 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
 }
 
 static bool expression(struct writer* w, uint32_t n);
+static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot);
 static bool place_value(struct writer* w, uint32_t n, uint32_t dest);
 
 /* Separate places from their values. Take the address of a scalar local
@@ -1297,7 +1298,7 @@ static bool some(struct writer* w, uint32_t n, uint32_t t) {
         return expression(w, n);
     enum kind inner = wire_type(w, w->ck->types[t].a);
     return record(w, e, LITERAL, BOOL, 0, 1) && record(w, e, INIT_FIELD, BOOL, 1, 0)
-        && expression(w, n) && record(w, e, INIT_FIELD, inner, 2, 0)
+        && value(w, n, w->ck->types[t].a, false) && record(w, e, INIT_FIELD, inner, 2, 0)
         && record(w, e, MAKE, wire_type(w, t), 2, 0);
 }
 

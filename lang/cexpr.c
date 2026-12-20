@@ -1666,7 +1666,9 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     uint32_t           decl = ntype(em, e->a);
     char               p[CX_MAX];
     char               v[CX_MAX];
-    if (b != 0 && em->binds[b].kind == EB_LOCAL && is_ref_type(em, em->binds[b].type)) {
+    if (b != 0 && (em->binds[b].kind == EB_LOCAL || em->binds[b].kind == EB_NARROW)
+        && is_ref_type(em, em->binds[b].type))
+    {
         const struct ebind* eb = &em->binds[b];
         uint32_t            vt = ntype(em, e->b);
         uint32_t target = ty(em, eb->type)->kind == TY_REF ? ty(em, eb->type)->a : TY_ERR;

@@ -3316,7 +3316,8 @@ def bad_bindings(peer):
             (b"x ref bool = { }", b" = {\n  var x = true\n  @take (true && x)\n}", "incompatible argument"),
             (b"x ref int = { x = x }", b" = {\n  var n = 0\n  @take n\n}", "immutable binding"),
             (b"x ref int = { x = true }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
-            (b"x opt ref int = { if x then x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
+            (b"x opt opt ref int = {\n  assert x\n  assert x\n  x = x\n}", b" = {\n  var n = 0\n  @take n\n}", "immutable binding"),
+            (b"x opt ref int = { x = 1 }", b" = {\n  var n = 0\n  @take n\n}", "incompatible assignment"),
             (b"x view byte = { x = 1 }", b" = {\n  var n = arr 1 byte\n  @take n\n}", "incompatible assignment"),
             (b"x ref T = { }", b" = @take 1", "incompatible argument"),
             (b"x ref int = { }", b" x int = @take x", "immutable binding"),
@@ -5245,7 +5246,9 @@ fn main x opt opt int = {
 }"""),
                 ("assert_store", """fn edit dst opt view byte = { assert dst; dst[0] = 1 }
 fn write_if dst opt view byte = { if dst then dst[0] = 2 }
-fn main = { var buf = arr 1 byte; edit buf; write_if buf }"""),
+fn write r opt ref int = { if r then r = 1 }
+fn nested r opt opt ref int = { assert r; assert r; r = 2 }
+fn main = { var buf = arr 1 byte; edit buf; write_if buf; var n = 0; write n; nested n }"""),
                 ("assert_field", """type Info = rec x opt int, y opt int
 fn take v T = { }
 fn main info Info = { assert info.x; take info.x; take info.y }"""),

@@ -1218,7 +1218,14 @@ void bind_narrow(struct emitter* em, uint32_t b, uint32_t type) {
         snprintf(n->cname, CX_MAX, "%s", base->cname);
     else if (varsize(em, type))
         option_part(em, base->type, base->cname, n->cname);
-    else
+    else if (strlen(base->cname) > CX_MAX / 2) {
+        /* Keep an address into the owner, including for fixed-size handles. */
+        char cb[CX_MAX], ct[CX_MAX], init[CX_MAX], ptr[CX_MAX];
+        snprintf(ct, sizeof ct, "%s*", ctype(em, base->type, cb));
+        snprintf(init, sizeof init, "&%s", base->cname);
+        temp_c(em, ct, init, ptr);
+        snprintf(n->cname, CX_MAX, "%s->v", ptr);
+    } else
         snprintf(n->cname, CX_MAX, "%s.v", base->cname);
 }
 

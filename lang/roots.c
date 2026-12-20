@@ -4256,7 +4256,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         assigned_check(st, &pl, e->a);
     }
     uint32_t b = at(st, e->a)->kind == N_NAME ? find_bind(st, at(st, e->a)->tok) : 0;
-    if (b != 0 && is_ref_type(st, st->binds[b].type)) {
+    if (b != 0 && is_ref_type(st, pl.type)) {
         const struct wbind* wb = &st->binds[b];
         if (is_ref_type(st, v.type)) {
             /* Decision: within its root, as a cursor over a pool moves:
@@ -4274,14 +4274,12 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         /* a whole value written through the reference: what the target
          * held is dropped where it lands, and a growable one is rebuilt,
          * as below; a holder of slices appends */
-        uint32_t through = type_through(st->ck, wb->type);
-        if (tinfo_get(st, through, 0)->has_mapping || is_resized(st, through)) {
+        if (tinfo_get(st, pt, 0)->has_mapping || is_resized(st, pt)) {
             shrunk_check(st, &pl, e->a, 0);
-        } else if (has_handle(st, through)) {
+        } else if (has_handle(st, pt)) {
             shrink_note(st, pl.place); /* a caller that read the handle first refuses the call */
         }
-        store_check(
-            st, wb->root, wb->wide || wb->far, type_through(st->ck, wb->type), &v, what, buf);
+        store_check(st, wb->root, wb->wide || wb->far, pt, &v, what, buf);
         return;
     }
     /* A variable-size place given a whole new value is reset and rebuilt
