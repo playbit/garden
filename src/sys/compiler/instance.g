@@ -18,6 +18,7 @@ type Function = rec
   previous u32,
   vertex u32,
   live bool,
+  wide bool,
   started bool,
   next u32
 
@@ -79,6 +80,8 @@ type Loan = rec
   statement u32,
   callee u16,
   argument byte,
+  static_data bool,
+  wide bool,
   local bool
 
 fn returns_borrow t ref types.Table, signature u32 -> bool = {
@@ -3086,9 +3089,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
-    if t.returning_borrow && (access.expires || access.loan != 0) && borrows t (subst t frame.call item.a) then {
+    if t.returning_borrow && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
-      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, local = access.expires, argument = byte index }
+      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, local = access.expires, static_data = access.root == STATIC, argument = byte index }
     }
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
@@ -3637,7 +3640,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
-    if borrows t value then frame.access.loan = join_loan t frame.access.loan access.loan
+    if borrows t value || borrows t t.items[int frame.param].a then frame.access.loan = join_loan t frame.access.loan access.loan
     let root = result_root t tree value (copy access)
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {

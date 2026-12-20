@@ -708,26 +708,40 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- A single result with distinct possible roots is wide.
 -- It can borrow any reference parameter. Separate returns
 -- contribute their individual masks without widening.
+-- At a call, distinct actual arguments can include a literal.
+-- Direct joins with a read-only literal keep their other root.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
-    if item.callee != 0 && q.functions[int item.callee - 1].sources & u32 1 << u32 item.argument == 0 then {
-      item.local = false
-    } else if item.source != 0 then {
+    if item.callee != 0 then {
+      let callee = q.functions[int item.callee - 1]
+      if callee.wide then item.wide = true else if callee.sources & u32 1 << u32 item.argument == 0 then {
+        item.local = false
+        item.static_data = false
+        item.source = 0
+      }
+    }
+    if item.source != 0 then {
       let source = t.loans[int item.source - 1]
       item.local = item.local || source.local
       item.sources = source.sources
+      item.static_data = item.static_data || source.static_data
+      item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
       item.local = item.local || prior.local
+      item.static_data = item.static_data || prior.static_data
+      item.wide = item.wide || prior.wide
       item.sources = item.sources | prior.sources
     }
+    if item.callee != 0 && item.static_data && item.sources != 0 then item.wide = true
     t.loans[i] = item
     if item.statement != 0 then {
       let mask = item.sources
-      if mask != 0 && mask & mask - 1 != 0 then q.functions[index].sources = 0xffffffff else q.functions[index].sources = q.functions[index].sources | mask
+      q.functions[index].sources = q.functions[index].sources | mask
+      if mask != 0 && (item.wide || mask & mask - 1 != 0) then q.functions[index].wide = true
     }
   }
 }
