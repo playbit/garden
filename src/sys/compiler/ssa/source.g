@@ -366,13 +366,11 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
   var mask = u64 1
   for i in 0..input.STACKS {
     if copy active & mask == 0 then {
-      if binding != 0 then {
-        if scopes.len == 0 then return 0
-        let scope = ref scopes[scopes.len - 1]
-        active = copy active | mask
-        scope.owned = scope.owned | mask
-        if u32 scope.result == binding then scope.held = mask
-      }
+      if scopes.len == 0 then return 0
+      let scope = ref scopes[scopes.len - 1]
+      active = copy active | mask
+      scope.owned = scope.owned | mask
+      if binding != 0 && u32 scope.result == binding then scope.held = mask
       if copy need <= i then need = i + 1
       return u32 (i + 1)
     }
@@ -390,6 +388,8 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
+-- An unbraced binding still owns its destination
+-- while nested operands choose their stacks.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
   var scopes = buffer Scope
   var open = 0
@@ -475,6 +475,10 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       parse.Let | parse.Assign => {
         if n.kind == parse.Let && instance.stack_sequence (instance.outer t inferred[int n.b]).kind then {
           if initializing then return "unsupported buffer in initializer"
+          if targets[id] == 0 then {
+            open = instance.save scopes open Scope { before = active }
+            depth = instance.save stack depth (tree.nodes.len + 1)
+          }
           targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
         }
@@ -509,7 +513,10 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         depth = instance.save stack depth (int n.b)
       }
       parse.Prefix => {
-        if tree.input.tokens[int n.token].kind != lex.Copy || (instance.outer t inferred[id]).kind != types.Array then return "unsupported prefix"
+        if tree.input.tokens[int n.token].kind != lex.Copy || (instance.outer t inferred[id]).kind != types.Array then {
+          if symbols.len > 1 then return "unsupported application expression"
+          continue
+        }
         depth = instance.save stack depth (int n.a)
       }
       parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth (int n.a)
@@ -969,14 +976,14 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Let => {
         if entry != 0 then return "unsupported runtime expression"
-        if phase == 0 || phase == 2 then {
-          let item = instance.outer t inferred[int n.b]
+        let item = instance.outer t inferred[int n.b]
+        if phase == 0 || instance.stack_sequence item.kind then {
           if instance.stack_sequence item.kind then {
             let init = tree.nodes[int n.b]
             if phase == 0 && item.kind == types.Array && init.kind == parse.Prefix then {
               let kind = (instance.outer t inferred[int init.a]).kind
               if tree.input.tokens[int init.token].kind != lex.Copy || kind != types.View && kind != types.Slice then return "expected sequence copy"
-              depth = instance.save stack depth Step { step.node, 2 }
+              depth = instance.save stack depth Step { step.node, 1 }
               depth = instance.save stack depth Step { init.a, 0 }
               continue
             }
@@ -995,7 +1002,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         } else {
           if locals == limit then return "local capacity"
           locals = locals + 1
-          let item = instance.outer t inferred[int n.b]
           lastset[locals] = if inline_array item.kind then 0 else int writes[int n.b]
           let value = take s
           if inline_array item.kind then {
