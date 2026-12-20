@@ -237,8 +237,10 @@ fn source_print tree ref types.Source -> bool = {
 }
 
 -- Keep function indices until discovery has numbered every call.
+-- Implicit calls cannot select a specialization by name.
 fn printer_functions tree ref types.Source, functions slice instance.Function, printers view int = {
   for i in 1..functions.len {
+    if functions[i].arity != 0 then continue
     let d = tree.definitions[int functions[i].member]
     if d.ns != 1 then continue
     let name = tree.input.source[d.name..d.end]

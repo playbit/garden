@@ -262,6 +262,8 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
       let signature = t.items[int imports.signatures[dest - 1]]
       let param = signature.a
       if param == 0 || t.items[int param].b != 0 || signature.b != 0 then return "unsupported printer signature"
+      let formal = instance.outer t t.items[int param].a
+      if kind == input.STR && (formal.kind != types.Slice || (instance.outer t formal.a).kind != types.Byte) then return "unsupported printer parameter"
       let want = representation t t.items[int param].a
       if want == kind then putwide s value s.extra[i] else if input.numeric kind && input.numeric want then convert f s want value else return "unsupported printer parameter"
     } else if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
@@ -448,7 +450,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         let index = printer t (if arg == 0 then u32 0 else inferred[int arg])
         if index < 0 then return "unsupported print argument"
         let target = printers[index]
-        if target == 0 then return "missing prelude printer"
+        if target == 0 then return "unsupported prelude printer"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len

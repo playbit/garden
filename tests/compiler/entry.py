@@ -384,6 +384,22 @@ def main():
         root, pack, _, _ = snapshot.freeze(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported prelude printer"))
 
+    # The wire representation alone does not distinguish a mutable
+    # view or a larger stride. An explicit generic call cannot set
+    # the width of a different, implicit call.
+    for printer, body, error in [
+        ("fn printbytes s slice int = { }", 'let s = "a"; print s', "unsupported printer parameter"),
+        ("fn printbytes s view byte = { }", 'let s = "a"; print s', "unsupported printer parameter"),
+        ("fn printint n T = { let _ = n }", "print 300; printint (byte 7)", "unsupported prelude printer"),
+        ("fn printint n T = { let _ = n }", "printint (byte 7); print 300", "unsupported prelude printer"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text("fn main = { " + body + " }\n")
+            (tree / "prelude.g").write_text(printer + "\nfn printflush = { }\n")
+            root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
+
     expected = {}
 
     def control(peer):
