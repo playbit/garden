@@ -84,6 +84,10 @@ def main():
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
+        ("array_init", "global a arr 8192 int = arr 8192 int\nfn main = { assert a[8191] == 0 }"),
+        ("array_reset", "global later arr 3 byte = { count = count + 1; arr 3 byte }\nglobal count int\n"
+                        "global early byte = { later[2] = 7; later[2] }\n"
+                        "fn main = { assert early == 7 && later[2] == 0 && count == 1 }"),
         ("array_index", "global a arr 3 int\nglobal b arr 7 byte\n"
                         "fn main = { assert a.len == 3 && a[2] == 0; a[1] = 42; b[2] = byte a[1]; assert b[1..4][1] == 42 }"),
         ("array_borrow", "global a arr 2 byte\nfn use_bytes v view byte, n int = { assert v.len == n }\n"
@@ -245,6 +249,8 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
+        ("global g arr 3 int\nfn arr -> arr 3 int = g\nfn main = { return; let _ = arr () }",
+         "expected a scalar result"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
