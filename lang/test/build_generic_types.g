@@ -26,6 +26,7 @@ type Step T = rec pos T, back Back
 type Back = opt link Step int
 type Entry K V = rec key K, value V, used bool
 type Tagged T = enum#u32 Val#1 v T | Nil#2
+type PackedTag = rec item packed Tagged int
 type Handle K = rec id u32
 type Card T = rec name buffer 8 byte, n T
 type Status = enum Fine | Broken
@@ -60,8 +61,11 @@ fn wrap x T -> buffer (Box T) = {
   out
 }
 fn tag t Tagged int -> int = match t { Val v => v; Nil => -1 }
+fn value_or t packed Tagged T, fallback T -> T = match t { Val v => v; Nil => fallback }
 fn id h Handle Status -> u32 = h.id
 fn main = {
+  let packed_value = PackedTag { Val { 17 } }
+  assert (value_or packed_value.item 0) == 17
   var p = Pair { 1, "one" }
   let b = Box { 2.5 }
   let c = Box { Box { 3 } }

@@ -2025,6 +2025,15 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         }
         out->is_place = 1;
         out->pinned = wb->pinned;
+        if (wb->bparam && ty(st, wb->type)->has_var) {
+            /* The concrete value may copy links even when declared T.
+             * As in place_join, inspecting an option tag does not need
+             * the layout of its payload's borrowed storage. */
+            uint32_t t = out->type;
+            while (ty(st, t)->kind == TY_OPT)
+                t = ty(st, t)->a;
+            out->pinned |= !is_ref_type(st, t) && has_link(st, t);
+        }
         out->root = wb->root;
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
         out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */
@@ -3417,6 +3426,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 v.pinned || has_link(st, out->type) || (!whole && has_any_link(st, out->type));
             if (has_root(st, out->type)) {
                 out->root = v.root;
+                /* Copying a reference keeps all its possible roots. For a
+                 * value selected from two places only the read is wide. */
+                out->wide = is_ref_type(st, out->type) && v.wide;
             }
             if (!is_varsize(st, out->type)) {
                 /* the emitter reads a fixed-size copy where the referent
