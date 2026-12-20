@@ -1471,6 +1471,19 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = binary @FLAG }", b"const FLAG bool = 128@pair == 1\n",
                  dependency=b"const pair byte = 2\n")
     for prefix in (b"", b"binary "):
+        compare_site(b"fn main = { let _ = " + prefix + b"@pin }", b"const pin bool = 1 / 0 == 0\n")
+    compare_site(b"fn main = { let _ = 1@pin }", b"global pin bool = 1\n")
+    first = b"\x01const A bool = 1 / 0 == 0\n"
+    second = b"\x01const B bool = !1\n"
+    ag, bg = group(member(b"A", first)), group(member(b"B", second))
+    key = b"\x01global key bool = @B\n"
+    kg = group(member(b"key", key, (b"B", digest(bg))))
+    for tail in (b"", b"  let _ = binary print\n"):
+        source = b"\x01fn main = {\n  let _ = @key\n  let _ = @A\n" + tail + b"}\n"
+        root = group(member(b"main", source, (b"A", digest(ag)), (b"key", digest(kg))))
+        data = lex.unit(root, source, ag, first, kg, key, bg, second)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E008 B:1 ")
+    for prefix in (b"", b"binary "):
         compare_site(b"fn main = { let _ = " + prefix + b"@PIN }", b'const PIN bool = { panic "x" }\n')
         compare_site(b"fn main = { let _ = " + prefix + b"@A }", b"const A bool = @B\n",
                      dependency=b"const B bool = !1\n")

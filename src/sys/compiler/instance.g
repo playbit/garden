@@ -813,11 +813,12 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
 -- Retain first uses until the body check succeeds. A later
 -- diagnostic must not hide an earlier initializer failure.
 -- During initializer traversal, keep each body's own reads.
-fn read_data q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32 = {
+fn read_data q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32, unit bool = {
+  if t.error.len != 0 then return
   let index = fold.declaration tree n
   if index < 0 then return
   let d = tree.nodes[int tree.definitions[index].node]
-  if d.b == 0 || !(d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
+  if d.b == 0 || !(!unit && d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
   if !q.checking_data then {
     if t.values[index].next != 0 then return
     t.values[index].next = 3
@@ -826,7 +827,7 @@ fn read_data q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node
 }
 
 fn unit_type q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32 -> u32 = {
-  read_data q t tree tree.nodes[int n.a] reads
+  read_data q t tree tree.nodes[int n.a] reads true
   let ty, _ = quantity t tree n
   if t.error.len != 0 && t.code == 0 then t.code = 10
   ty
@@ -2515,7 +2516,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let slot = tree.refs[int n.token]
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
-            read_data q t tree n reads
+            read_data q t tree n reads false
             if access.place then place = Rooted
           } else {
             let at_slot = local_slot tree locals[0..count] n
@@ -3244,7 +3245,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            read_data q t tree (types.operand tree n.b) reads
             value = operand pins s t tree word n.b
             access = Access { }
             continue
@@ -3343,7 +3343,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 -- Discovery order selects the final instance after name erasure.
 -- Hashing needs the full program before separating named children.
 -- Only the executable instance probe filters by the final live set.
-fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int, reads ref buffer u32 -> bool = {
+fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int, reads ref buffer u32, globals ref buffer Initializer -> bool = {
   while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
@@ -3361,7 +3361,13 @@ fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref typ
         global_zero t tree member (field_type t tree n 0)
       } else {
         let first = sites.len
+        let begin = reads.len
+        q.checking_data = true
         body q graph t tree { member = member } b s sites calls pins None reads
+        q.checking_data = false
+        if t.error.len != 0 then return false
+        push globals Initializer { member, begin, reads.len }
+        s.definitions[int member].mark = u32 globals.len
         for edge in sites[first..sites.len] {
           if edge.target == 0 then continue
           if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
@@ -3639,11 +3645,12 @@ type Initializer = rec member u32, cursor int, end int
 -- saved error. The runtime leaf walk has no program list.
 -- Only type declarations have a pending link. Here it marks
 -- active (1), completed (2) and queued (3) initializers.
-fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32 = {
+-- Reuse a checked global's reads at its first reference.
+-- Its calls already have their own selected instances.
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, globals slice Initializer = {
   for index in reads { t.values[int index].next = 0 }
   q.checking_data = true
   if t.error.len == 0 then {
-    trim reads
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
     for i in 0..count {
       let index = if tree.program.len == 0 then i else int tree.program[i]
@@ -3690,6 +3697,11 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     t.values[int index].next = 1
     trim t.error
     t.code = 0
+    let cached = s.definitions[int index].mark
+    if data.kind == parse.Global && cached != 0 then {
+      depth = save stack depth globals[int cached - 1]
+      continue
+    }
     let start = reads.len
     body q graph t tree { member = index } b s sites calls pins None reads
     if t.error.len != 0 then {
@@ -3732,13 +3744,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       return
     }
   }
+  var globals = buffer Initializer
   var reads = buffer u32
   var graph = buffer Vertex
   q.used = calls.len
   var i = 0
   var cursor = 0
   while t.error.len == 0 {
-    if !pending q graph t tree b s sites calls pins i reads then {
+    if !pending q graph t tree b s sites calls pins i reads globals then {
       if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
       let d = s.definitions[cursor]
       if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then { let _ = program q t tree s cursor }
@@ -3761,7 +3774,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1
   }
-  constants q graph t tree b s sites calls pins reads
+  constants q graph t tree b s sites calls pins reads globals[0..globals.len]
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
