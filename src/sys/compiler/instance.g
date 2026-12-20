@@ -2896,6 +2896,10 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
 }
 
+-- A callback borrows tuple parts by its declaration, before
+-- substitution of variables inferred at this particular call.
+fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.items[int param].a)
+
 -- The value is copied before store evaluates its destination.
 -- Keep the check next to that argument when uses are reordered.
 -- A reference borrows the part. A value parameter declared
@@ -2905,7 +2909,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
-    let output = result t (unnamed t item.a)
+    let output = block_result t frame.param
     var returned = access
     returned.place = false
     if t.items[int output].kind != types.Unit then {
@@ -3252,7 +3256,7 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
   if frame.mark != 0 then {
     let target = ref stack[frame.mark - 1]
-    let pattern = result t (unnamed t t.items[int target.param].a)
+    let pattern = block_result t target.param
     var returned = access
     returned.place = false
     if !argument t target.call pattern value returned then types.reject t 8 "wrong return type"
@@ -3371,7 +3375,9 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
   if stack.len != 0 then {
     let f = stack[stack.len - 1]
     let parent = tree.nodes[int f.node]
-    if f.callbacks then target = f.subject else if parent.kind == parse.Return then target = f.param else {
+    if f.callbacks then target = block_result t f.param else if parent.kind == parse.Return then {
+      target = if f.mark == 0 then f.param else block_result t stack[f.mark - 1].param
+    } else {
       match parent.kind {
         parse.Block => if tree.nodes[int node].next == 0 then return
         parse.If | parse.IfLet | parse.Match => if parent.a != node then return

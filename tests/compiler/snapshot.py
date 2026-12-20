@@ -1811,6 +1811,10 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    for prefix in (b"", b"return "):
+        compare_order(node, b"type Wrap = rec xs arr 3 @Node", b"fn run a T, cb (fn -> T, int) = { }",
+                      b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run w.xs[0..1] { " +
+                      prefix + b"if true then { w.xs, 1 } else { w.xs[0..1], 1 } }\n}")
     compare_order(node, b"type Wrap = rec xs arr 3 @Node", b"fn run cb (fn -> T) = { }",
                   b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run { if true then { w.xs[0..1], 1 } else { w.xs, 1 } }\n}")
     compare_order(b"fn run cb (fn -> opt int, T) = { let _, _ = cb () }",
