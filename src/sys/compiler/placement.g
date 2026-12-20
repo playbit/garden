@@ -664,7 +664,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.conflict then types.reject t 21 "a shrinkable global needs a single root" else if loan.stored then {
+        if loan.conflict then types.reject t 21 "a shrinkable global needs a single root" else if loan.mapping_owner != 0 then {
+          if loan.wide || loan.local != loan.mapping_owner then types.reject t 21 "mapped view requires its owning handle"
+        } else if loan.stored then {
           if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end then loan.last_fixed else loan.last_local

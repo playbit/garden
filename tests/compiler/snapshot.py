@@ -3374,6 +3374,9 @@ def bad_bindings(peer):
     compare_order(b"global g opt cap Memory", b"fn main = { if let m = @g then drop m }")
     compare_order(b"global g cap Memory = try memcreate 4096",
                   b"fn take m cap Memory = drop m", b"fn main = @take @g")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem",
+                  b"fn main = {\n  let other = try memcreate 64\n  let mem = try memcreate 64\n"
+                  b"  let _ = @M { mem, try map other }\n}")
     compare_order(b"type M = rec mem cap Memory, bytes view byte in mem", b"global g buffer byte",
                   b"fn main = {\n  let mem = try memcreate 64\n  let _ = @M { mem, @g[0..0] }\n}")
     compare_order(b"type H = rec r opt view int", b"global g buffer @H",
@@ -4092,6 +4095,13 @@ fn main = { match Idle { Offer m => drop m; Idle => { } } }""", "")
         compare_rows("global_scalar_arm", """type Event = enum Idle | Count n int | Offer m cap Memory
 global g Event = Idle
 fn main = { match g { Count n => { let _ = n }; _ => { } } }""", "")
+        compare_rows("named_mapping", """type M = rec mem cap Memory, bytes view byte in mem
+fn relay v view byte -> view byte = v
+fn build m cap Memory -> M = {
+  let b = try map m
+  M { bytes = relay b, mem = m }
+}
+fn main = { let _ = build (try memcreate 64) }""", "")
         compare_rows("owned_mapping", """type M = rec mem cap Memory, bytes view byte in mem
 fn make -> M = {
   let mem = try memcreate 64

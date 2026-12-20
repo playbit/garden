@@ -96,6 +96,7 @@ type Loan = rec
   writable bool,
   static_data bool,
   wide bool,
+  mapping_owner u16,
   local u16
 
 -- Results share one root. A reference inside an owned result
@@ -841,7 +842,7 @@ type Frame = rec
   expected u32,
   mark int,
   fields u32,
-  owned_view bool,
+  owner_token u32,
   given arr 4 u64,
   literal bool,
   narrowed int,
@@ -1030,7 +1031,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
       frame.subject = f.token
-      frame.owned_view = f.b != 0
+      frame.owner_token = f.b
       frame.param = field_type t tree f t.items[int frame.call.signature].b
       return if named then a.a else frame.arg
     }
@@ -3126,9 +3127,32 @@ fn borrow_root t ref types.Table, value u32, access Access -> u16 = {
   if reference t value then access.root else access.storage
 }
 
+-- An in clause names another field. Its initializer must be a
+-- binding, even when a named view appears before the handle.
+fn mapping_owner tree ref types.Source, frame ref Frame, locals slice Local -> u16 = {
+  let name = parse.spelling tree.input (int frame.owner_token)
+  var arg = tree.nodes[int frame.node].a
+  var field = frame.fields
+  while arg != 0 {
+    let init = tree.nodes[int arg]
+    let named = init.kind == parse.Named
+    let key = if named then init else tree.nodes[int field]
+    if lex.same (types.spelling tree key) name then {
+      let value = if named then tree.nodes[int init.a] else init
+      if value.kind != parse.Name then return ABSENT
+      let slot = local_slot tree locals value
+      if slot < 0 then return ABSENT
+      return u16 (slot + 1)
+    }
+    if !named then field = key.next
+    arg = init.next
+  }
+  ABSENT
+}
+
 -- A slice field copies its elements. A view keeps a borrow of
 -- the original array even if there is no explicit ref expression.
-fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
+fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals slice Local = {
   var actual = access
   actual.place = false
   if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value actual then {
@@ -3140,8 +3164,16 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     copy_use t value target access
     return
   }
+  if frame.owner_token != 0 then {
+    copy_use t value target access
+    if t.recording_body then {
+      let owner = mapping_owner tree frame locals
+      let site = loan t { source = stored_loan t value access, statement = t.statement, mapping_owner = owner }
+      push t.uses Use { site, u16 value, LoanCheck, false }
+    }
+    return
+  }
   stored_use t tree value target access
-  if frame.owned_view then return
   if borrows t target || contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan access.loan
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
@@ -4711,7 +4743,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Construct => {
         if value != 0 then {
-          accept_field t tree frame value access
+          accept_field t tree frame value access locals[0..count]
           if t.error.len != 0 then return
           if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
