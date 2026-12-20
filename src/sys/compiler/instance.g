@@ -98,6 +98,7 @@ type Loan = rec
   last_local u16,
   last_fixed u16,
   scope_end bool,
+  single_place bool,
   sources u32,
   statement u32,
   callee u16,
@@ -2666,7 +2667,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    let source = if reference t value || sized (outer t value).kind then stored_loan t value access else access.loan
+    let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
+    let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t value access else access.loan
     if source != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = source }
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -3187,6 +3189,8 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
 
 -- Copying a stored address preserves its existing pin. It does
 -- not copy the referent. A pinned whole pins each result on use.
+-- A fixed copy reads any of the possible referents,
+-- but only its chosen place survives scope exit.
 fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, access Access -> u32, Access = {
   let operand = outer t value
   let temporary = Access { }
@@ -3221,7 +3225,10 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     let links = if whole then DirectLinks else AnyLinks
     var result = Access { loan = access.loan, expires = access.expires }
     if reference t operand.a || contains t tree operand.a Roots then result.root = access.root | PARTIAL
-    if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL else {
+    if !contains t tree operand.a VariableSize then {
+      result.storage = access.root | PARTIAL
+      if access.loan != 0 && !reference t operand.a then result.loan = loan t { source = access.loan, single_place = true }
+    } else {
       result.expires = true
       result.temporary = true
       result.borrowed_local = access.expires

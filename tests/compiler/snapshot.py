@@ -3385,6 +3385,14 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
                  b"    push a 42\n    (@relay a)[0]\n  } + {\n" + place + b"  }\n}",
                  b"fn relay a view int -> view int = a\n")
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    (if true then a else b).n\n  } + {\n" + place + b"  }\n}",
+                 b"type R = rec n int, a buffer int\n")
+    # The scalar copy keeps one place. The third later buffer
+    # should fail, not the sibling operand.
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 1\n    var b = buffer int\n    push b 2\n"
+                 b"    copy (if true then ref a[0] else ref b[0])\n  } + {\n" + place + b"  }\n" + stacks * 3 + b"}")
     compare_site(b"fn main x opt buffer int = {\n" + stacks * 62 +
                  b"  let _ = (if let y = x then y.len else 0) + {\n" + place + b"  }\n}")
     compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
