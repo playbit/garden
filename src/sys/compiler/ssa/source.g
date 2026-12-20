@@ -193,7 +193,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   if !discard && parent.kind == parse.Call then {
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
-    if later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
+    if item.kind != types.Tuple && later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
       if target < 2 || target > imports.signatures.len then return "missing array callee"

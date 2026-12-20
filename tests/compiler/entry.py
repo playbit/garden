@@ -276,6 +276,9 @@ def main():
         ("bytes_bad_atomic", "{ var b = arr 4 byte; let _ = std.atomic.load i32 b 1 }"),
         ("bytes_scalar", "{ var b = arr 24 byte; store b 1 (i16 (-123)); store b 3 (f32 2.5); "
                          "assert load i16 b 1 == -123 && load f32 b 3 == 2.5; assert walltime () > 0 }"),
+        ("bytes_tuple", "fn pair -> byte, int = 1, 2\n"
+                        "fn main = { var b = arr 16 byte; store b 0 (pair ()); "
+                        "assert load byte b 0 == 1 && load int b 8 == 2 }"),
         ("bytes_record", "type Header = rec mark byte, n i16, x f32\n"
                          "fn main = { var b = arr 16 byte; let h = Header { 170, -1234, 3.5 }; store b 1 h; "
                          "assert load byte b 1 == 170 && load i16 b 3 == -1234 && load f32 b 5 == 3.5 }"),
