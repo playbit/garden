@@ -698,6 +698,37 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   }
 }
 
+-- Each source precedes the use that depends on it. Only an
+-- argument that can reach the result contributes to its lifetime.
+fn results q ref instance.Queue, t ref types.Table, index int = {
+  let f = q.functions[index]
+  for i in int f.first_loan..int f.end_loan {
+    var item = t.loans[i]
+    if item.callee != 0 && q.functions[int item.callee - 1].sources & u32 1 << u32 item.argument == 0 then {
+      item.local = false
+    } else if item.source != 0 then {
+      let source = t.loans[int item.source - 1]
+      item.local = item.local || source.local
+      item.sources = source.sources
+    }
+    if item.prior != 0 then {
+      let prior = t.loans[int item.prior - 1]
+      item.local = item.local || prior.local
+      item.sources = item.sources | prior.sources
+    }
+    t.loans[i] = item
+    if item.statement != 0 then {
+      if item.local then {
+        t.statement = item.statement
+        t.member = f.member
+        types.reject t 21 "reference outlives its storage"
+        return
+      }
+      q.functions[index].sources = q.functions[index].sources | item.sources
+    }
+  }
+}
+
 -- Place the concrete signature of each executable instance in
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
@@ -718,6 +749,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       param = item.b
     }
     if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
+    if t.error.len == 0 && f.first_loan != f.end_loan then results q t (int index)
     if t.error.len != 0 then return
   }
 }

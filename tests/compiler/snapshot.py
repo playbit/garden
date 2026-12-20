@@ -3331,6 +3331,12 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = @take () }",
                  b"fn take -> opt opt ref int = {\n  var n = 1\n  @relay n\n}\n",
                  dependency=b"fn relay x opt opt ref int -> opt opt ref int = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> view int = {\n  var a = arr 3 int\n  let v = @relay a\n  v[1..2]\n}\n",
+                 dependency=b"fn relay x view T -> view T = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b'fn take -> str = {\n  var a = arr 2 byte\n  return @choose "ok" a\n}\n',
+                 dependency=b"fn choose p str, q str -> str = if true then p else q\n")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -5390,6 +5396,12 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_source", """fn second p view int, q view int -> view int = q
+fn forward p view int -> view int = {
+  var a = arr 2 int
+  second a (second a p)
+}
+fn main = { var b = arr 2 int; let v = forward b; v[0] = 1 }"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
 fn relay p opt opt ref int -> opt opt ref int = p
