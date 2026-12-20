@@ -1352,8 +1352,12 @@ def bad_bindings(peer):
         target = dependency.removeprefix(b"scrub ").split()[1] if dependency else b""
         # A variant names its owner in the edge, itself in the text.
         plain = (helper + source).replace(b"@", b"") if helper else source
-        control = subprocess.run(["_build/lang", "check", "/dev/stdin", "main"],
-                                 input=dependency + plain + b"\n", capture_output=True)
+        # lang reopens its input by path. A pipe at /dev/stdin can
+        # already have lost its writer when the child opens it.
+        with tempfile.NamedTemporaryFile(suffix=".g") as src:
+            src.write(dependency + plain + b"\n")
+            src.flush()
+            control = subprocess.run(["_build/lang", "check", src.name, "main"], capture_output=True)
         assert control.returncode == 1 and control.stderr.startswith(b"E"), (source, control.stderr)
         site = b" ".join(control.stderr.split()[:2]) + b" "
         text = b"\x01" + source + b"\n"
