@@ -632,16 +632,16 @@ static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
  * variable-size field. Decision: one inside an enum, an arr without a
  * count, a buffer or a packed is
  * refused, since Bedrock reads the descriptor without reading the value. */
-static void desc_walk(
+static int desc_walk(
     struct stacks* st, struct msg* m, uint32_t msgt, uint32_t t, uint32_t base, uint32_t depth) {
     const struct type*  x = ty(st, t);
     const struct tinfo* info = tinfo_get(st, t, 0);
     char                buf[TYPE_STR_MAX];
     if (!info->has_cap)
-        return;
+        return 1;
     if (depth > TINFO_DEPTH_MAX) {
         check_error(st->ck, 4, "Limit", "types nest deeper than %u", TINFO_DEPTH_MAX);
-        return;
+        return 0;
     }
     switch (x->kind) {
         case TY_CAP:
@@ -651,26 +651,26 @@ static void desc_walk(
         case TY_RCHAN:
             if (m->ncaps == CAPS_MAX) {
                 check_error(st->ck, 4, "Limit", "more than %u capabilities in a message", CAPS_MAX);
-                return;
+                return 0;
             }
             m->rights |= x->kind == TY_CAP || x->kind == TY_CELL || x->kind == TY_PROGRAM;
             m->caps[m->ncaps++] = base;
-            return;
+            return 1;
         case TY_OPT:
             if (ty(st, x->a)->kind == TY_PROGRAM || ty(st, x->a)->kind == TY_CAP
                 || ty(st, x->a)->kind == TY_CELL || ty(st, x->a)->kind == TY_WCHAN
                 || ty(st, x->a)->kind == TY_RCHAN)
             {
-                desc_walk(st, m, msgt, x->a, base, depth + 1);
-                return;
+                return desc_walk(st, m, msgt, x->a, base, depth + 1);
             }
             break;
         case TY_FIX: {
             const struct tinfo* ei = tinfo_get(st, x->a, 0);
             for (uint32_t i = 0; i < x->b; i++) {
-                desc_walk(st, m, msgt, x->a, base + i * ei->size, depth + 1);
+                if (!desc_walk(st, m, msgt, x->a, base + i * ei->size, depth + 1))
+                    return 0;
             }
-            return;
+            return 1;
         }
         case TY_REC: {
             const struct node* body = at(st, at(st, st->ck->defs[x->a].node)->a);
@@ -682,14 +682,13 @@ static void desc_walk(
                 const struct tinfo* fi = tinfo_get(st, ft, 0);
                 late = fi->has_cap && moving;
                 off = roundup(off, fi->align);
-                if (!late) {
-                    desc_walk(st, m, msgt, ft, base + off, depth + 1);
-                }
+                if (!late && !desc_walk(st, m, msgt, ft, base + off, depth + 1))
+                    return 0;
                 off += fi->size;
                 moving |= fi->shape >= SH_SIZED;
             }
             if (!late) {
-                return;
+                return 1;
             }
             break;
         }
@@ -701,6 +700,7 @@ static void desc_walk(
         "Schema",
         "a capability in %s has no fixed offset",
         type_str(st->ck, msgt, buf));
+    return 0;
 }
 
 /* A message type, the T of a wchan T, an rchan T or of decode T: flat, and its

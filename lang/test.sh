@@ -478,7 +478,7 @@ clean deep-scalar "$OUT/deep-scalar.g"
 # depth the cached flags still decide whether a message is flat.
 sed 's/slice Level67/wchan Level67/' "$OUT/deep-scalar.g" > "$OUT/deep-channel.g"
 clean deep-channel "$OUT/deep-channel.g"
-sed 's/leaf int/leaf cap Memory/' "$OUT/deep-channel.g" > "$OUT/deep-cap.g"
+sed 's/leaf int/leaf cap Memory/;s/wchan Level67/wchan arr 10000 Level67/' "$OUT/deep-channel.g" > "$OUT/deep-cap.g"
 builds deep-cap "$OUT/deep-cap.g" "E004 Packet:0 Limit types nest deeper than 64"
 sed 's/leaf int/leaf ref int/' "$OUT/deep-channel.g" > "$OUT/deep-ref.g"
 builds deep-ref "$OUT/deep-ref.g" "E024 Packet:0 NotFlat message holds a reference"
