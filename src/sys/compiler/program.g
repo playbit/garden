@@ -227,7 +227,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       let ty = ssa.source.representation t (instance.field_type t tree decl 0)
       if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
       if decl.b != 0 then {
-        let word = types.spelling tree decl
+        let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
         ssa.extend pool word.len
         std.blit pool.bytes[pool.n..pool.n + word.len] word

@@ -30,6 +30,13 @@ fn scalar kind types.Kind -> int = match kind {
   _ => -1
 }
 
+-- Runtime diagnostic names have the same 32-byte prefix as
+-- lang/check.c tok_len. Binding still uses the full identifier.
+fn fault_name tree ref types.Source, decl parse.Node -> str = {
+  let word = types.spelling tree decl
+  if word.len > 32 then word[0..32] else word
+}
+
 fn representation t ref types.Table, id u32 -> int = {
   let x = instance.outer t id
   if x.kind == types.Slice && (instance.outer t x.a).kind == types.Byte then return input.STR
@@ -319,7 +326,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
-    let word = types.spelling tree decl
+    let word = fault_name tree decl
     if word.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
     extend pool word.len
     f.name = pool.n
@@ -405,8 +412,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       continue
     }
-    if entry == 0 && s.path.current == 0 && (phase < 2 || n.kind == parse.Block || n.kind == parse.Global) then continue
-    if s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
+    if entry == 0 && s.path.current == 0 && n.kind != parse.Global && (phase < 2 || n.kind == parse.Block) then continue
+    if entry != 0 && s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
     match n.kind {
       parse.Block => {
         let child = if phase == 0 then n.b else tree.nodes[phase].next
@@ -435,13 +442,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Global => {
-        let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
-        aggregate.store_value f s base (take s)
-        let length = (types.spelling tree n).len
-        for block in first_initializer..f.nb + 1 {
-          if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
+        if s.path.current != 0 then {
+          let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
+          aggregate.store_value f s base (take s)
         }
-        first_initializer = f.nb + 1
+        let length = (fault_name tree n).len
+        first_initializer = initializer_origin f first_initializer name length
         name = name + length + 1
       }
       parse.String => {

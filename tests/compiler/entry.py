@@ -35,6 +35,7 @@ def main():
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
     prelude = Path("src/prelude.g").read_text()
+    long_name = "k" * 64
     cases = {}
     for name, body in [
         # The index runs first. The base loops need no phis for these writes.
@@ -74,8 +75,9 @@ def main():
         ("global_init", "global count int\nfn next -> int = { count = count + 1; count }\n"
                         "global first int = next ()\nglobal second int = next ()\n"
                         "fn main = { assert first == 1 && second == 2 && count == 2 }"),
-        ("global_fault", "global seed int = 1\nglobal init int = { assert seed == 0; 1 }\n"
-                         "fn main = { return; let _ = seed; let _ = init }"),
+        ("global_fault", f"global {long_name} int = 1\n"
+                         f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
+                         f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("global_loop", "global counter int\nfn bump = { counter = counter + 1 }\n"
                         "fn main = { assert counter == 0; for _ in 0..3 { bump () }; assert counter == 3 }"),
         ("global_fields", "global a byte\nglobal b int\nglobal c bool\nglobal d f32\n"
