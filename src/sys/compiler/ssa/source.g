@@ -108,16 +108,16 @@ type Imports = rec
 -- The checked field list uses erased types in declaration order.
 -- Records have at most 256 fields, tuples 32. Reject other shapes before
 -- allocating its first slot. Position zero asks only for the size.
-fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int = {
+fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
   let plain = t.items[int item.plain]
-  if plain.kind != types.Tuple && (plain.kind != types.Named || tree.nodes[int tree.nodes[int plain.a].a].kind != parse.Record) then return 0, 0
-  if plain.first == 0 || position > plain.count then return 0, 0
+  if plain.kind != types.Tuple && (plain.kind != types.Named || tree.nodes[int tree.nodes[int plain.a].a].kind != parse.Record) then return 0, 0, 0
+  if plain.first == 0 || position > plain.count then return 0, 0, 0
   var bytes = 0
   var alignment = byte 1
   var offset = 0
   for i in 0..int plain.count {
     let kind = t.items[int imports.fields[int plain.first + i]].kind
-    if !input.scalar (scalar kind) then return 0, 0
+    if !input.scalar (scalar kind) then return 0, 0, 0
     let width = placement.width kind
     if width > alignment then alignment = width
     bytes = placement.aligned bytes width
@@ -125,14 +125,14 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
     bytes = bytes + int width
   }
   if bytes == 0 then bytes = 1
-  placement.aligned bytes alignment, offset
+  placement.aligned bytes alignment, offset, int alignment
 }
 
 fn inline_value item types.Type -> bool = item.kind == types.Fixed || item.kind == types.Named || item.kind == types.Tuple
 
 fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> int = {
   if item.kind != types.Fixed then {
-    let bytes, _ = field_layout imports tree t item 0
+    let bytes, _, _ = field_layout imports tree t item 0
     return bytes
   }
   let ty = scalar (instance.outer t item.a).kind
@@ -153,7 +153,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   for i in first..s.count {
     let field = tree.nodes[int arg]
     let ordinal = if field.kind == parse.Named then targets[int arg] else u32 (i - first + 1)
-    let size, offset = field_layout imports tree t item ordinal
+    let size, offset, _ = field_layout imports tree t item ordinal
     if ordinal == 0 || size == 0 then return "missing field position"
     aggregate.store_value f s (aggregate.address f s dst offset) s.stack[i]
     arg = field.next
@@ -500,7 +500,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     for i in 0..int plain.count {
       if locals == limit then return "local capacity"
       locals = locals + 1
-      let _, offset = field_layout imports tree t item (u32 (i + 1))
+      let _, offset, _ = field_layout imports tree t item (u32 (i + 1))
       let part = t.items[int imports.fields[int plain.first + i]]
       s.path.slots[locals] = aggregate.read f s (aggregate.address f s base offset) (scalar part.kind)
       lastset[locals] = int writes[int binding]
@@ -896,7 +896,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { n.a, 0 }
         } else if entry == 0 && targets[int step.node] != instance.LENGTH then {
           let item = instance.outer t inferred[int n.a]
-          let bytes, offset = field_layout imports tree t item targets[int step.node]
+          let bytes, offset, _ = field_layout imports tree t item targets[int step.node]
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
           put s (aggregate.read f s addr ty)
@@ -955,7 +955,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { n.b, 0 }
           } else {
             let item = instance.outer t inferred[int place.a]
-            let bytes, offset = field_layout imports tree t item targets[int n.a]
+            let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
             aggregate.store_value f s addr (take s)

@@ -59,6 +59,13 @@ def main():
         ("record", "type R = rec a byte, b int, c bool, d f32\n"
                    "fn main = { var r = R { 3, 4, true, 1.5 }; let prior = r; r.b = 9; "
                    "assert r.b == 9 && prior.b == 4 && prior.a == 3 && r.c && r.d == 1.5 }"),
+        ("global_record", "type R = rec tag byte, n int, ready bool\nglobal lead byte = 7\n"
+                          "global r R = R { n = 42, tag = 3 }\nglobal tail byte = 5\n"
+                          "fn main = { let saved = r; r.ready = true; assert r.ready && !saved.ready; "
+                          "r = R { }; assert r.n == 0 && saved.n == 42 && saved.tag == 3 && lead == 7 && tail == 5 }"),
+        ("global_record_call", "type R = rec x u16, y byte\nglobal r R\nfn change -> int = { r.x = 0; 1 }\n"
+                               "fn add a R, b int -> int = int a.x + b\n"
+                               "fn main = { r.x = 41; assert add r (change ()) == 42; assert r.x == 0 && r.y == 0 }"),
         ("record_named", "type R = rec a byte, b int, c bool\n"
                          "fn main = { var n = 0; var r = R { b = { n = n + 1; n }, a = byte (n + 1) }; "
                          "assert r.a == 2 && r.b == 1 && !r.c; r = R { }; assert r.b == 0 }"),

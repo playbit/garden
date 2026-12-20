@@ -225,10 +225,21 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         continue
       }
       let item = instance.outer t (instance.field_type t tree decl 0)
-      let fixed = item.kind == types.Fixed
-      let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
-      if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
-      if fixed && item.b == 0 then return "unsupported application global"
+      if t.error.len != 0 then return "unsupported application global"
+      var alignment = 0
+      var size = 0
+      if item.kind == types.Named then {
+        let bytes, _, width = ssa.source.field_layout imports tree t item 0
+        alignment = width
+        size = bytes
+      } else {
+        let fixed = item.kind == types.Fixed
+        let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
+        if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+        alignment = input.width ty / 8
+        size = if fixed then int item.b * alignment else alignment
+      }
+      if size == 0 then return "unsupported application global"
       if decl.b != 0 then {
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
@@ -237,12 +248,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         pool.bytes[pool.n + word.len] = 0
         pool.n = pool.n + word.len + 1
       }
-      let width = input.width ty / 8
-      obj.bss = layout.round obj.bss width
-      let count = if fixed then int item.b else 1
-      if count > (linker.MAX - obj.bss) / width then return "global storage capacity"
+      obj.bss = layout.round obj.bss alignment
+      if size > linker.MAX - obj.bss then return "global storage capacity"
       offsets[int member] = u32 (obj.bss + 1)
-      obj.bss = obj.bss + count * width
+      obj.bss = obj.bss + size
     } else if d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
@@ -561,13 +570,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  imports.fields = fields
   let issue = globals obj pool tree t imports offsets
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer u32
   for id in order { push signatures functions[id].signature }
   imports.signatures = signatures[0..signatures.len]
-  imports.fields = fields
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
