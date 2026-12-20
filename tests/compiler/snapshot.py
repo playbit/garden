@@ -1794,6 +1794,11 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    box = b"type Box T = rec item T"
+    compare_order(node, box, b'fn main = {\n  let b = @Box { item = Some ({ @Node { next = None }, 1 }) }\n  let x, _ = try (if true then b.item else b.item)\n  let _ = encode x\n}')
+    compare_order(box, b'fn main = {\n  var n = 1\n  let b = @Box { item = Some ({ ref n, 1 }) }\n  let _ = encode (Some b.item)\n}')
+    compare_order(node, b"type Box T = rec item ref @Node, spare @Node, x T", b"type Wrap T = rec box T",
+                  b'fn main m cap Memory = {\n  var n = @Node { next = None }\n  let w = @Wrap { @Box { ref n, @Node { next = None }, Some ({ m, 1 }) } }\n  let _ = encode (if true then w.box else w.box).item\n}')
     for choice in (b"if true then try held else try held", b"select { default => try held }"):
         compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
                       b"  let held = Some ({ ref n, @Node { next = None } })\n"
