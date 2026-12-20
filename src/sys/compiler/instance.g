@@ -78,6 +78,7 @@ type Loan = rec
   prior u32,
   source u32,
   retarget u32,
+  first_closed u16,
   sources u32,
   statement u32,
   callee u16,
@@ -111,7 +112,7 @@ fn local_root t ref types.Table, value u32, access Access -> u16 = {
 }
 
 fn stored_loan t ref types.Table, value u32, access Access -> u32 = {
-  if !t.returning_borrow || access.loan != 0 then return access.loan
+  if !t.tracking_loans || access.loan != 0 then return access.loan
   if access.root == STATIC then return loan t { static_data = true }
   if access.expires then return loan t { local = local_root t value access }
   0
@@ -1982,6 +1983,10 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
+      if bound && access.loan != 0 then {
+        let site = loan t { source = access.loan, first_closed = u16 (start + 1), statement = t.statement }
+        push t.uses Use { site, u16 item, LoanCheck, false }
+      }
     }
     if t.error.len != 0 then return count
     count = count + 1
@@ -2540,7 +2545,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    if access.loan != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
+    let source = if reference t value || sized (outer t value).kind then stored_loan t value access else access.loan
+    if source != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = source }
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
     frame.access.temporary = frame.access.temporary || access.temporary
@@ -2831,7 +2837,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     locals[count].origin = BoundValue
     if borrows t item.a then {
       locals[count].target = u16 (count + 1) | PARTIAL
-      if t.returning_borrow then locals[count].loan = loan t { sources = u32 1 << u32 count }
+      if t.tracking_loans then locals[count].loan = loan t { sources = u32 1 << u32 count }
     }
     if (outer t item.a).kind == types.Function then {
       if blocks == fnc.blocks.len then {
@@ -3148,7 +3154,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
-    if t.returning_borrow && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    if t.tracking_loans && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, local = local_root t value access, static_data = access.root == STATIC, argument = byte index }
     }
@@ -3423,7 +3429,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
-    if frame.access.loan == 0 && t.returning_borrow && returns_borrow t sig then frame.access.loan = loan t { }
+    if frame.access.loan == 0 && t.tracking_loans && returns_borrow t sig then frame.access.loan = loan t { }
     var arg = frame.access.loan
     if arg != 0 then {
       t.loans[int arg - 1].complete = true
@@ -3754,7 +3760,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let items = values[frame.mark..end]
   let result = types.intern t types.Tuple (types.list_of t items) 0
   if n.kind == parse.Multi then reserve_items t result (int frame.use_start)
-  if frame.static_data && t.returning_borrow then {
+  if frame.static_data && t.tracking_loans then {
     frame.access.loan = loan t { prior = frame.access.loan, static_data = true }
   }
   if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC
@@ -4731,7 +4737,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
   0
 }
 
-fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body = {
+fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, inferred opt view u32 = {
   let d = tree.definitions[int member]
   if tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
   let first = sites.len
@@ -4740,7 +4746,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   t.first_type = u32 t.concrete.len
   t.recording_body = true
   let first_use = t.uses.len
-  body q graph t tree { member = member } b s sites calls pins None
+  body q graph t tree { member = member } b s sites calls pins inferred
   s.definitions[int member].reverse = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
@@ -5318,7 +5324,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       }
     }
     if global_id != 0 then {
-      initializer q graph t tree b s sites calls pins (global_id - 1) bodies
+      initializer q graph t tree b s sites calls pins (global_id - 1) bodies inferred
       if t.error.len == 0 then depth = save stack depth bodies[bodies.len - 1]
       continue
     }
@@ -5342,9 +5348,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let first_use = t.uses.len
     t.first_type = u32 t.concrete.len
     q.functions[i].first_loan = u32 t.loans.len
-    t.returning_borrow = returns_borrow t f.signature
+    t.tracking_loans = true
     body q graph t tree f b s sites calls pins (if f.arity == 0 && f.blocks[0] == 0 then inferred else None)
-    t.returning_borrow = false
+    t.tracking_loans = false
     q.functions[i].end_loan = u32 t.loans.len
     q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
