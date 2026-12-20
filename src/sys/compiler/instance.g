@@ -3932,6 +3932,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
 -- directly to the result. A nested block has its own place.
+-- Replacing a growable buffer shrinks its storage, just like trim.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var targets = buffer types.Kind
   var top = 0
@@ -4015,6 +4016,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
           if t.error.len != 0 then return
+          if frame.mark != 0 && (outer t frame.param).kind == types.Buffer then trims = true
           depth = save stack depth frame
           id = next
           context = expected

@@ -556,6 +556,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int item.member].node]
     if paths[i + 1].need != 0 && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
+      imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.trim = object.symbol obj "app_stack_trim"
     }
     imports.base = paths[i + 1].base

@@ -147,6 +147,10 @@ def main():
                        "[{ var b = buffer int; push b 0; b[0] }] == 42 }"),
         ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
                       "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
+        ("grow_copy", "{ var a = buffer int; push a 1; var b = a; push b 2; assert a.len == 1; "
+                      "a = b; b[0] = 7; assert a.len == 2 && a[0] == 1; a = buffer int; assert a.len == 0 }"),
+        ("grow_replace", "{ var a = buffer byte; push a 7; var b = buffer byte; for _ in 0..3 { b = a; push b 8 }; "
+                         "b = b; assert a.len == 1 && b.len == 2 && b[1] == 8 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
                        "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
                        "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),
@@ -328,6 +332,8 @@ def main():
         (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
         (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
+        (None, b"  var b = buffer int\n  push b 1\n  let v = b[0..1]\n  b = buffer int\n  assert v[0] == 1\n",
+         "unsupported trim with buffer borrow"),
         (None, b"  var a = buffer 2 int\n  return\n  let r = push a 66\n  trim a\n  r = 0\n",
          "unsupported trim with buffer borrow"),
         (None, b"  var a = buffer 2 byte\n  push a 65\n  print (push a 66) {\n    trim a\n    loop { return }\n  }\n",
@@ -360,8 +366,6 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
-        ("fn main = { var a = buffer int; var b = buffer int; push b 1; a = b; assert a[0] == 1 }",
-         "unsupported buffer use"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
