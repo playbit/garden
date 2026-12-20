@@ -653,8 +653,8 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
 }
 
 -- An initializer joins its global before entering statement one.
--- Holding a data stack cannot extend a reference
--- read out of the value stored on it.
+-- Only a temporary stack already lasts through the statement.
+-- A named stack cannot be held for an indirect borrow.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
@@ -667,7 +667,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
         if loan.first_closed != 0 then {
-          let last = if loan.scope_end && !loan.far then loan.last_fixed else loan.last_local
+          let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
