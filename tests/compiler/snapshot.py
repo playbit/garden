@@ -1594,6 +1594,8 @@ def bad_bindings(peer):
     compare_order(b"type Span = int", b"fn helper x packed @Span, y arr 0 int = { }", b"fn main = @helper 1 2")
     compare_order(b"type Span = packed int", b"fn helper x @Span, y packed int = { }", b"fn main = @helper 1 2")
     compare_order(b"type Pair T = enum A x T | B", b"fn main x packed @Pair = { }")
+    for field in (b"packed @Thing int", b"(fn packed int, @Thing)", b"(fn @Thing, packed int)"):
+        compare_order(b"type Thing = rec x arr 0 int", b"type Doc = rec x " + field, b"fn main x @Doc = { }")
     compare_order(b"type Loop = packed @Loop", b"fn main x @Loop = { }")
     compare_order(b"type Pair T = rec x arr 0 byte", b"fn main x packed @Pair = { }")
     compare_order(b"type Pair T = rec x packed int", b"fn main x packed @Pair = { }")

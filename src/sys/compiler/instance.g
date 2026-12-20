@@ -4483,12 +4483,6 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     t.values[int index].mark = 1
     trim t.error
     t.code = 0
-    if data.kind == parse.Type then {
-      let start = t.reads.len
-      fold.walk_type t tree tree.definitions[int index].node 0 true
-      depth = save stack depth Initializer { index, start, t.reads.len }
-      continue
-    }
     let cached = s.definitions[int index].mark
     if data.kind == parse.Global && cached != 0 then {
       let body_info = bodies[int cached - 1]
@@ -4496,7 +4490,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       continue
     }
     let start = t.reads.len
-    body q graph t tree { member = index } b s sites calls pins None
+    if data.kind == parse.Type then {
+      types.demand t tree index
+    } else body q graph t tree { member = index } b s sites calls pins None
     if t.error.len != 0 then {
       message = t.error
       code = t.code

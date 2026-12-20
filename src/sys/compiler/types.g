@@ -522,10 +522,10 @@ fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
 
 -- Validate the declaration pattern even for omitted fields and
 -- variants never selected by a constructor.
-fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32 = {
+fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32, reads bool = {
   let f = s.nodes[int id]
   let name = spelling s f
-  let ty = read t s f.a bindings
+  let ty = read_until t s f.a bindings 0 reads
   if t.items[int ty].plain == 0 then normalize_range t s (int ty) (int ty + 1)
   if t.error.len != 0 then return
   var owner = u32 0
@@ -579,6 +579,37 @@ fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
   if duplicate then reject t 8 "duplicate enum tag"
 }
 
+-- Check the pattern once at first demand. Only the reads before
+-- the first failure can take precedence over its diagnostic.
+fn demand t ref Table, s ref Source, index u32 = {
+  let node = s.definitions[int index].node
+  let decl = s.nodes[int node]
+  let body = s.nodes[int decl.a]
+  let record = body.kind == parse.Record
+  if !record && body.kind != parse.Enumeration then {
+    fold.walk_type t s node 0 true
+    return
+  }
+  t.member = index
+  t.statement = 0
+  let bindings = parameters t s decl
+  var head = body.a
+  while head != 0 && t.error.len == 0 {
+    var first = head
+    if !record then {
+      check_variant t s body head
+      first = s.nodes[int head].a
+    }
+    var id = first
+    while id != 0 && t.error.len == 0 {
+      check_field t s first bindings record id true
+      id = s.nodes[int id].next
+    }
+    if record then return
+    head = s.nodes[int head].next
+  }
+}
+
 -- A completed type has already checked its pattern at first use.
 fn validate_node t ref Table, s ref Source, id u32 = {
   let node = s.nodes[int id]
@@ -606,7 +637,7 @@ fn validate_node t ref Table, s ref Source, id u32 = {
     }
     head = s.nodes[int head].a
   }
-  check_field t s head (parameters t s decl) (body.kind == parse.Record) id
+  check_field t s head (parameters t s decl) (body.kind == parse.Record) id false
 }
 
 -- Signature-only queries and declarations never instantiated still

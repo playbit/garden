@@ -434,8 +434,8 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_typ
 -- A failed count in a type waits for the reads before it,
 -- including its constant's initializer. Keep the original
 -- depth check here, before a later use can cache the count.
--- A tag precedes its payload. A field follows its type,
--- including any declarations first reached through it.
+-- Only aliases replay the syntax of the underlying type. A
+-- record or enum records reads while checking its fields.
 fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
   if node == 0 then return
   var stack = buffer Visit
@@ -447,10 +447,8 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner && n.kind == parse.Parameter then {
-      if reads then push t.reads (FIELD | v.node) else {
-        let index = types.member s.definitions n.token
-        if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
-      }
+      let index = types.member s.definitions n.token
+      if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
       continue
     }
     if v.owner then {
@@ -510,9 +508,7 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
         }
         parse.Record | parse.Enumeration => next.node = n.a
         parse.Variant | parse.Parameter => {
-          if n.kind == parse.Variant then {
-            if reads then push t.reads (FIELD | v.node) else push t.pending v.node
-          } else top = enqueue stack top Visit { v.node, v.depth, false, true }
+          if n.kind == parse.Variant then push t.pending v.node else top = enqueue stack top Visit { v.node, v.depth, false, true }
           next.node = n.a
         }
         _ => { }
