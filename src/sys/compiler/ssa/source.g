@@ -108,8 +108,8 @@ fn array_size t ref types.Table, item types.Type -> int = {
 }
 
 -- Only a projection or an implicit byte view needs a length.
--- An array binding owns its bytes. Build a zero value directly
--- in the final destination, across scope restores but no effects.
+-- Globals accept a direct zero. The shared copy pass redirects
+-- temporary clears once it can see every use, including joins.
 -- Other arguments may still be scheduled above their call.
 fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int -> str = {
   var next = stack.len
@@ -118,15 +118,10 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
   }
   let bytes = array_size t item
   if bytes == 0 then return "unsupported array element"
-  if next == 0 || stack[next - 1].phase > 0 && tree.nodes[int stack[next - 1].node].kind == parse.Return then {
-    if f.result < layout.FIRST then return "expected array result"
-    put s source
-    return ""
-  }
-  let step = stack[next - 1]
+  let step = if next == 0 then Step { } else stack[next - 1]
   let parent = tree.nodes[int step.node]
   let discard = step.phase < 0
-  if !discard && (parent.kind == parse.Global || parent.kind == parse.Let || parent.kind == parse.Assign && (types.operand tree parent.a).kind == parse.Name) then {
+  if !discard && parent.kind == parse.Global then {
     put s source
     return ""
   }
@@ -135,9 +130,18 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     base = aggregate.slot f s bytes
     if !aggregate.transfer_bytes f s base 0 bytes imports.clear imports.move then return "array constructor capacity"
   }
-  if discard then put s base else {
-    if parent.kind != parse.Call && parent.kind != parse.Panic && parent.kind != parse.Field && parent.kind != parse.Index && parent.kind != parse.Assign then return "unsupported array use"
-    putwide s base (aggregate.literal f s (int item.b))
+  if discard then put s base else if next == 0 || parent.kind == parse.Return then {
+    if f.result < layout.FIRST then return "expected array result"
+    put s base
+  } else {
+    let wide = match parent.kind {
+      parse.Let => false
+      parse.Assign => (types.operand tree parent.a).kind == parse.Index
+      parse.If => s.top != 0 && s.frames[s.top - 1].ty == input.STR
+      parse.Call | parse.Panic | parse.Field | parse.Index => true
+      _ => { return "unsupported array use" }
+    }
+    if wide then putwide s base (aggregate.literal f s (int item.b)) else put s base
   }
   ""
 }
@@ -721,7 +725,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           lastset[locals] = if item.kind == types.Fixed then 0 else int writes[int n.b]
           let value = take s
           if item.kind == types.Fixed then {
-            if value != 0 && tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
+            if tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
             let bytes = array_size t item
             let base = aggregate.slot f s bytes
             if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
@@ -828,9 +832,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             } else checked_integer f s kind ty left right
           }
         } else if phase == 1 then {
-          if ty < 0 then return "unsupported runtime branch result"
+          let fixed = entry == 0 && (instance.outer t inferred[int step.node]).kind == types.Fixed
+          if ty < 0 && !fixed then return "unsupported runtime branch result"
           s.top = instance.save s.frames s.top Frame { }
-          branch f s s.frames[s.top - 1] ty
+          branch f s s.frames[s.top - 1] (if fixed then layout.FIRST else ty)
           depth = instance.save stack depth Step { step.node, 2 }
           if entry == 0 && !logical then depth = instance.save stack depth Step { 0, locals }
           if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = schedule stack depth n.b s.count (ty == input.UNIT)
@@ -845,6 +850,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         } else {
           s.top = s.top - 1
           join f s s.frames[s.top]
+          if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
+            let base = take s
+            let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) base
+            if why.len != 0 then return why
+          }
         }
       }
       parse.Break | parse.Continue => {
@@ -927,6 +937,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   }
   if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
+  if f.storage > 0 then aggregate.copies f imports.move imports.clear None result_addr result_size
   simplify f
   verify f
 }
