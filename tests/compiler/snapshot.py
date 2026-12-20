@@ -1735,6 +1735,9 @@ def bad_bindings(peer):
         compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
     ignored = b"fn ignore x T, cb (fn slice T) = { }"
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = (select { default => it }).len }')
+    compare_order(b"fn ignore x T, cb (fn slice T -> slice T) = { }", b'fn main = @ignore "x" { return it }')
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = (copy it).len }')
     compare_order(ignored, b'fn main = @ignore "x" { let _ = { it }.len }')
     compare_order(ignored, b'fn main = @ignore "x" { let _ = (if true then it else it).len }')
     compare_order(ignored, b"fn take x T = { }", b'fn main = @ignore "x" { @take it }')
@@ -4062,6 +4065,8 @@ type Bit = packed Mode
 fn main x packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { }"""),
+                ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { { it } }"""),
                 ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { let _ = it.len }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),

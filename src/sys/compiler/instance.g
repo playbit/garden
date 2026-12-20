@@ -2847,7 +2847,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
 -- These expressions join their result before an enclosing
 -- assignment or push chooses the evaluation order of its operands.
 fn join_result t ref types.Table, kind parse.Kind, value u32 = {
-  if kind == parse.Block || kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
+  if kind == parse.Select || kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
     let _ = reserve_value t value t.uses.len
   }
   match kind {
@@ -3255,7 +3255,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           access = Access { }
           continue
         }
-        let result, place_access = prefix t tree.input.tokens[int n.token].kind value access
+        let op = tree.input.tokens[int n.token].kind
+        let result, place_access = prefix t op value access
+        if op == lex.Copy then { let _ = reserve_value t result (int frame.use_start) }
         value = result
         access = place_access
       }
@@ -3415,6 +3417,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Return => {
+        let _ = reserve_value t value t.uses.len
         let _ = join_use t value t.uses.len
         check_return t stack[0..depth] frame value access
         access = Access { }
@@ -3509,7 +3512,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if t.items[int frame.param].kind == types.Unit then discard t tree value
+          if t.items[int frame.param].kind == types.Unit then discard t tree value else {
+            let _ = reserve_value t value t.uses.len
+          }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
