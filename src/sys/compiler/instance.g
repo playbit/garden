@@ -2164,7 +2164,7 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
 
 -- A plain assignment does not read its local. Check other places
 -- as expressions before giving the right side its context.
-fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32 -> u32, u32 = {
+fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32, arity int -> u32, u32 = {
   let target = types.operand tree n.a
   if target.kind != parse.Name then return n.a, 0
   let index = fold.declaration tree target
@@ -2180,7 +2180,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   }
   frame.mark = slot + 1
   frame.param = refined tree facts n.a locals[slot].ty
-  if let result_types = inferred then result_types[int n.a] = frame.param
+  if let result_types = inferred then record_operand t result_types arity n.a frame.param
   var expected = frame.param
   if (outer t frame.param).kind == types.Function then types.reject t 15 "a function is not a value"
   if reference t frame.param then {
@@ -3734,7 +3734,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Assign => {
-          let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
+          let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred fnc.arity
           if t.error.len != 0 then return
           depth = save stack depth frame
           id = next

@@ -311,6 +311,11 @@ def main():
                              "fn relay n ref int = add n\n"
                              "fn main = { var x = 2; let p = ref x; x = 5; "
                              "for _ in 0..3 { relay p; x = x + 1 }; assert x == 11 && copy p == 11 }"),
+        ("scalar_specialization", "fn set x ref int = { x = 42 }\n"
+                                  "fn assign n T = { var m = n; set m }\n"
+                                  "fn main = { var x = 1; assign (ref x); assign 1; assert x == 42 }"),
+        ("assign_specialization", "fn assign n T = { var m = n; m = 42; let _ = m }\n"
+                                  "fn main = { var x = 1; assign 1; assign (ref x); assert x == 42 }"),
         ("scalar_places", "type Box = rec n i16\nglobal g i16\n"
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "

@@ -795,7 +795,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
 }
 
 fn bind_scalar f ref Func, s ref Builder, value int, write u32 -> int = {
-  if write & ADDRESS == 0 then return value
+  if write & ADDRESS == 0 || !input.scalar f.values[value].ty then return value
   let base = aggregate.slot f s (input.width f.values[value].ty / 8)
   aggregate.store_value f s base value
   base
