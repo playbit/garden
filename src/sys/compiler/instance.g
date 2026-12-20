@@ -597,15 +597,18 @@ fn bound_origin access Access -> Origin = {
   access.origin
 }
 
+-- A binding aliases its referent through at most one option.
+-- A fresh field can carry that borrow under further wrappers.
+fn reference t ref types.Table, ty u32 -> bool = {
+  var x = outer t ty
+  if x.kind == types.Optional then x = outer t x.a
+  x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
+}
+
 fn payload_kind t ref types.Table, ty u32 -> types.Kind = {
   var x = outer t ty
   while x.kind == types.Optional { x = outer t x.a }
   x.kind
-}
-
-fn reference t ref types.Table, ty u32 -> bool = {
-  let kind = payload_kind t ty
-  kind == types.Ref || kind == types.View || kind == types.Slice
 }
 
 -- Returning or passing a view borrows its backing storage for writing.
@@ -1886,7 +1889,8 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     if reference t item then {
       let slot = int (access.root & PARTIAL - 1)
       let closed = slot > start && slot <= resolve.LOCALS
-      if t.recording_body && list == 0 && (closed || access.temporary && access.expires) && tree.input.tokens[int locals[count].token].kind != lex.Blank then push t.uses Use { t.statement, u16 item, EscapingResult, false }
+      let bound = list != 0 || tree.input.tokens[int locals[count].token].kind != lex.Blank
+      if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
     }
@@ -1986,10 +1990,9 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
 -- of references can carry a pin too, but copying it creates
 -- one only when the tuple itself owns links.
 fn copied_part t ref types.Table, tree ref types.Source, ty u32 -> bool = {
-  var x = outer t ty
-  while x.kind == types.Optional { x = outer t x.a }
-  if x.kind == types.Tuple then return contains t tree ty AnyLinks
-  x.kind != types.Ref && x.kind != types.View && x.kind != types.Slice
+  let kind = payload_kind t ty
+  if kind == types.Tuple then return contains t tree ty AnyLinks
+  kind != types.Ref && kind != types.View && kind != types.Slice
 }
 
 -- A reference may itself reach a stored optional reference.
@@ -3348,7 +3351,9 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- Keep pin diagnostics ahead of lifetime checks at the same return.
 fn function_result t ref types.Table, value u32, target u32, access Access = {
   copy_use t value target access
-  if t.recording_body && access.expires && reference t target then push t.uses Use { t.statement, u16 value, EscapingResult, false }
+  if !t.recording_body || !access.expires then return
+  let kind = payload_kind t target
+  if kind == types.Ref || kind == types.View || reference t target then push t.uses Use { t.statement, u16 value, EscapingResult, false }
 }
 
 fn check_return t ref types.Table, stack view Frame, frame ref Frame, value u32, access Access = {
@@ -3514,7 +3519,10 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   var item = value
   if n.kind == parse.Multi then {
     if index == 0 then frame.access.root = ABSENT
-    if access.expires && reference t value then frame.access.expires = true
+    if reference t value then {
+      if access.expires then frame.access.expires = true
+      if access.temporary then frame.access.temporary = true
+    } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
     let root = result_root t tree value (copy access)
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {

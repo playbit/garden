@@ -1822,6 +1822,16 @@ def bad_bindings(peer):
                       b"fn main = { let _ = @pick () }")
     compare_order(b"fn pick x ref int -> ref int = {\n  var n = 1\n  let r, _ = { x, ref n }\n  r\n}",
                   b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick -> ref int = {\n  let r, _ = {\n    var n = 1\n    ref n, 0\n  }\n  r\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn main = { let _, _ = { (arr 3 int)[0..1], 0 } }")
+    compare_order(b"type Box = rec p ref int",
+                  b"fn pick x ref int -> ref int = {\n  var n = 1\n  let r, _ = { x, @Box { p = ref n } }\n  r\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick x ref int -> ref int = {\n  let y = Some (Some x)\n  try try y\n}",
+                  b"fn main = {\n  var n = 1\n  let _ = @pick n\n}")
+    compare_order(b"fn pick -> opt opt ref int = {\n  var n = 1\n  Some (Some (ref n))\n}",
+                  b"fn main = { let _ = @pick () }")
     compare_order(b"type Box = rec p opt opt ref int",
                   b"fn pick -> ref int = {\n  var n = 1\n  try try @Box { p = Some (Some (ref n)) }.p\n}",
                   b"fn main = { let _ = @pick () }")
@@ -4501,6 +4511,13 @@ fn main = {
   let _, _ = pair w
   run { select { default => w.xs, 1 } }
 }"""),
+                ("optional_rebind", """fn pick x ref int, y ref int -> ref int = {
+  var r = Some (Some x)
+  r = Some (Some y)
+  let _ = r
+  x
+}
+fn main = { var n = 1; var m = 2; let _ = pick n m }"""),
                 ("caller_tuple", """fn pick x ref int -> ref int = { let y = 0; let r, _ = { x, y }; r }
 fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_optional", """type Box = rec p opt opt ref int
