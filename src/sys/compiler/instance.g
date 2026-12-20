@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4
 
 type Use = rec
   statement u32,
@@ -1572,16 +1572,40 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
 
 -- A program reference selects a hash dependency without making
 -- an ordinary call. A direct call can use the same instance.
-fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int -> u32 = {
-  if s.definitions[member].mark != 0 then return s.definitions[member].mark
+-- Repeat the signature reads in every specialization of the
+-- referencing body. Only the target instance is cached.
+fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int, checked bool -> u32 = {
   let decl = tree.nodes[int tree.definitions[member].node]
   if decl.kind != parse.Function || decl.c == 0 then {
-    types.fail t "prog needs a function"
+    types.reject t 8 "prog needs a function"
     return 0
   }
   let sig = types.declared t tree decl
   if t.error.len != 0 then return 0
-  if t.items[int sig].variable then {
+  if s.definitions[member].mark != 0 then return s.definitions[member].mark
+  let signature = t.items[int sig]
+  if checked then {
+    var param = signature.a
+    var generic = signature.variable
+    while param != 0 {
+      let item = t.items[int param]
+      if (outer t item.a).kind == types.Function then generic = true
+      param = item.b
+    }
+    if generic then {
+      types.reject t 11 "a program with type variables or block parameters has no code hash"
+      return 0
+    }
+    if !types.entry tree decl then {
+      types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+      return 0
+    }
+    let first = t.items[int signature.a].a
+    if first != 0 && !boot.transferable (outer t first).kind then {
+      types.reject t 8 "invalid program argument"
+      return 0
+    }
+  } else if signature.variable then {
     types.fail t "generic program"
     return 0
   }
@@ -1592,8 +1616,7 @@ fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 fn program_site q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, graph ref buffer Vertex, edges ref buffer Call, calls ref buffer u32, node u32 = {
   let member = fold.declaration tree tree.nodes[int tree.nodes[int node].b]
-  let target = program q t tree s member
-  if target == 0 then return
+  let target = s.definitions[member].mark
   if calls.len != 0 then calls[int node] = target
   let dest = q.functions[int target - 1].vertex
   while graph.len < int dest { push graph Vertex { } }
@@ -1628,7 +1651,7 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
-fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = types.operand tree args
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
@@ -1650,17 +1673,11 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return 0
   }
   if lex.same word "prog" then {
-    let start = t.items.len
-    t.in_declaration = true
-    let boot = types.argument t tree node
-    types.normalize t tree start
-    types.declared_at t boot index
-    if t.error.len != 0 then return 0
-    if !compiler.boot.transferable (outer t boot).kind then {
-      types.fail t "invalid program argument"
-      return 0
-    }
-    return types.intern t types.Prog boot 0
+    let target = program q t tree s index true
+    if target == 0 then return 0
+    let sig = t.items[int q.functions[int target - 1].signature]
+    let payload = if sig.a == 0 then types.intern t types.Unit 0 0 else t.items[int sig.a].a
+    return types.intern t types.Prog payload 0
   }
   if lex.same word "binary" then {
     if s.definitions[index].mark == 0 then {
@@ -2496,12 +2513,12 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
 fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32 -> u32 = {
   let program = outer t value
   if program.kind != types.Prog && program.kind != types.Program then {
-    types.fail t "spawn prog requires a program"
+    types.reject t 8 "spawn prog requires a program"
     return 0
   }
   if t.items[int program.a].kind == types.Unit then {
-    if arg != 0 then types.fail t "this program takes no arguments"
-  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.fail t "a program spawn takes one argument"
+    if arg != 0 then types.reject t 9 "this program takes no arguments"
+  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.reject t 9 "a program spawn takes one argument"
   program.a
 }
 
@@ -2890,6 +2907,14 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
+      if t.recording_body then {
+        var param = t.items[int sig].a
+        while param != 0 {
+          let item = t.items[int param]
+          push t.uses Use { t.statement, u16 item.a, Spawned, false }
+          param = item.b
+        }
+      }
       value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
     }
   }
@@ -3295,7 +3320,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             depth = save stack depth frame
             continue
           } else if builtin && (lex.same word "prog" || lex.same word "sourceof") then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             if t.error.len == 0 && lex.same word "prog" then {
               program_site q t tree s graph edges calls frame.node
             }
@@ -3437,7 +3462,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
           } else {
             lend t frame.param value access
-            if !fits t frame.param value true then types.fail t "incompatible program argument"
+            if !fits t frame.param value true then types.reject t 8 "incompatible program argument"
+            if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
           access = Access { }
@@ -3828,7 +3854,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             access = Access { }
             continue
           }
@@ -4561,7 +4587,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
           if t.error.len != 0 || cursor == s.definitions.len then break
           let d = s.definitions[cursor]
           if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
-            let _ = program q t tree s cursor
+            let _ = program q t tree s cursor false
           }
           cursor = cursor + 1
           continue

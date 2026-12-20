@@ -1068,6 +1068,11 @@ fn draft = {{ let _ = sourceof main }}
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
+        (tree / "prelude.g").write_text("""fn printflush = { }
+fn draft x int, y int = { }
+fn printbool x T = { let _ = prog draft }
+""")
+        yield "deferred_entry", "probe.main", freeze(tree, "probe.main")
         for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
                                   "prog (prog draft)", "prog (prog PIN)", "prog draft")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
@@ -1721,6 +1726,21 @@ def bad_bindings(peer):
     compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  if @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0) then { }\n}')
     compare_order(b"fn take -> opt str = loop { }", b'fn main = {\n  let _ = (try @take ()).len\n  let _, _ = channel str 1\n}')
     compare_order(b"fn take -> opt arr arr int = loop { }", b'fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}')
+    for ty in (b"str", b"arr 2 str", b"arr 17 cap Memory", b"arr cap Memory"):
+        work = b"fn work x " + ty + b" = { }"
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn prog @work x }")
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn cell @work x }")
+    for sig in (b"x int, cb (fn int) = cb x", b"cb (fn int), x int = cb x", b"cb (fn int) -> int = 1",
+                b"x int, y int = { }", b"x int -> int = x", b"x T = { }"):
+        for expr in (b"prog @work", b"spawn prog @work 0"):
+            compare_order(b"fn work " + sig, b"fn main = { let _ = " + expr + b" }")
+    compare_order(b"fn work cb (fn int) = cb 1",
+                  b"fn main = {\n  let _ = 1\n  let _ = spawn prog @work (loop { })\n}")
+    compare_order(b"fn work x view int = { }", b"fn main x view int = { let _ = spawn prog @work x }")
+    compare_order(b"fn main p cap prog str = { let _ = spawn prog p (loop { }) }")
+    compare_order(b"fn work x T = { }", b"fn main x arr byte = { let _ = spawn cell @work x }")
+    compare_order(b"fn work a int, x arr byte = { }",
+                  b"fn main x arr byte = { let _ = spawn cell @work 0 x }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
                b"arr 17 cap Memory", b"arr 2 str"):
         compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
@@ -2145,6 +2165,8 @@ def bad_bindings(peer):
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = prog @std.atomic.load', "E008 main:1"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
              b'let _ = @std.atomic.load u32 1', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
              b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
@@ -2191,6 +2213,11 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    compare_order(b"fn take x str = { }", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { let _ = spawn cell @take (try it) }')
+    compare_order(b"fn worker = { }", b'fn main = {\n  let _ = 1\n  let _ = spawn prog @worker 1\n}')
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker () }")
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker true }")
     for call, worker, reason in (
             (b"prog @worker 1", b"= { }", "this program takes no arguments"),
             (b"prog @worker ()", b"x byte = { }", "a program spawn takes one argument"),
@@ -4197,6 +4224,10 @@ fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
 fn main x arr int = ignore x { try send it (loop { }) }"""),
                 ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }
 fn main = ignore "x" { match it { Some y => { let _ = y }; None => { } } }"""),
+                ("repeated_program", """type Job = rec n int
+fn work x Job = { }
+fn run x T = { let _ = prog work }
+fn main = { run 1; run true }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),
