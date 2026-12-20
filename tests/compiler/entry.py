@@ -299,6 +299,14 @@ def main():
         ("enum_order", "type Kind = enum NoneHere | First | Second\n"
                        "fn main = { var k = First; k = Second; "
                        "assert (match k { NoneHere => 0; First => 1; Second => 2 }) == 2 }"),
+        ("enum_payload", "type Event = enum#u16 Skip#0 | Move#256 x int | Key#511 b byte, n i16, flag bool\n"
+                         "global event Event = Key { flag = true, n = -7, b = 2 }\n"
+                         "fn get e Event -> int = match e { Move x => x; Skip => 0; "
+                         "Key b n f => if f then int b - int n else 1 }\n"
+                         "fn main = { assert get event == 9; event = Move { 42 }; "
+                         "assert get event == 42 && get Skip == 0 && (u16 event) == 256 }"),
+        ("enum_generic", "type Holder T = enum Full v T | Empty\n"
+                         "fn main = { let x = Full { 42 }; assert (match x { Full v => v; Empty => 0 }) == 42 }"),
         ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
                          "fn main = { let x = match next () { Some v => v; None => 0 }; "
                          "assert x == 1 && count == 1 }"),
