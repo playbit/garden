@@ -1825,6 +1825,17 @@ def bad_bindings(peer):
                   b"fn main = { let _ = @pick () }")
     compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = if true then x.xs else x.xs",
                   b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
+    compare_order(b"type Inner = rec value ref int", b"type Outer = rec inner @Inner",
+                  b"fn pick -> ref int = {\n  var n = 1\n  @Outer { inner = @Inner { value = ref n } }.inner.value\n}",
+                  b"fn main = { let _ = @pick () }")
+    compare_order(b"fn pick x ref buffer int -> view int = copy x",
+                  b"fn main = {\n  var z = buffer int\n  let _ = @pick z\n}")
+    compare_order(b"type Wrap = rec xs arr 2 int", b"fn pick x ref @Wrap -> view int = (if true then copy x else copy x).xs",
+                  b"fn main = {\n  var x = @Wrap { xs = arr 2 int }\n  let _ = @pick x\n}")
+    compare_order(b"fn pick x ref int, z ref int -> ref int = {\n  var y = x\n  y = z\n  y\n}",
+                  b"fn main = {\n  var a = 1\n  var b = 2\n  let _ = @pick a b\n}")
+    compare_order(b"fn pick -> ref int = {\n  let y = {\n    var b = buffer 3 int\n    push b 1\n  }\n  y\n}",
+                  b"fn main = { let _ = @pick () }")
     compare_order(b"fn pick -> slice int = arr 2 int", b"fn main = { let _ = @pick () }")
     compare_order(b"type Wrap = rec xs arr 3 int", b"fn pick w @Wrap -> view int = w.xs",
                   b"fn main w @Wrap = { let _ = @pick w }")
