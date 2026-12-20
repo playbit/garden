@@ -79,6 +79,7 @@ type Loan = rec
   prior u32,
   source u32,
   retarget u32,
+  link_store bool,
   first_closed u16,
   last_local u16,
   last_fixed u16,
@@ -2352,7 +2353,7 @@ fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, t
 
 -- Retargeting a local cursor keeps any pin it has acquired.
 -- The read type is a reference. The field stores a relative offset.
-fn assign t ref types.Table, tree ref types.Source, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access, link_field bool = {
+fn assign t ref types.Table, tree ref types.Source, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access, destination Access = {
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -2384,8 +2385,14 @@ fn assign t ref types.Table, tree ref types.Source, locals ref arr resolve.LOCAL
     locals[slot - 1].loan = join_loan t prior.loan rhs
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
-  } else if link_field then {
+  } else if destination.link_field then {
     copy_use t value place access
+    if !t.recording_body || access.root == ABSENT || !reference t value then return
+    let rhs = stored_loan t value access
+    if destination.loan != 0 && rhs != 0 then {
+      let site = loan t { source = rhs, retarget = destination.loan, link_store = true, statement = t.statement }
+      push t.uses Use { site, u16 value, LoanCheck, false }
+    }
   } else if (outer t place).kind != types.Slice then stored_use t tree value place access
 }
 
@@ -4656,14 +4663,17 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !access.writable then types.reject t 14 "element is read-only"
           frame.use_split = u32 t.uses.len
           frame.param = value
-          frame.access.link_field = access.link_field
+          if access.link_field then {
+            frame.access.link_field = true
+            frame.access.loan = stored_loan t value access
+          }
           depth = save stack depth frame
           id = n.b
           context = value
         } else {
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
-          assign t tree locals frame.mark frame.param value access frame.access.link_field
+          assign t tree locals frame.mark frame.param value access frame.access
           access = Access { }
           value = types.intern t types.Unit 0 0
         }

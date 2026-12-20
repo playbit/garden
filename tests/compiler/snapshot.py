@@ -3368,6 +3368,9 @@ def bad_bindings(peer):
                   b"fn main x int = {\n  let _ = match @g {\n    Some _ => 0\n    None => x\n  }\n}")
     compare_order(b"global g opt opt cap Memory",
                   b"fn main = {\n  match try @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"global g buffer @H", b"global other buffer @H",
+                  b"fn main = {\n  let h = push @g @H { 1, None }\n  push @other @H { 2, None }\n"
+                  b"  h.p = ref @other[0].n\n}")
     compare_order(b"global g opt cap Space", b"fn main = { let _ = recordmount (try @g) }")
     compare_order(b"type A = " + b"opt " * 32 + b"cap Memory", b"type B = " + b"opt " * 33 + b"@A",
                   b"global g @B", b"fn main x @A = {\n  let _ = x\n  let _ = @g\n}")
