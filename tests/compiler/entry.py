@@ -140,6 +140,8 @@ def main():
                           "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
         ("counted_copy", "fn pair -> buffer 2 byte = { var a = buffer 2 byte; push a 8; a }\n"
                          "fn main = { var b = pair (); let c = b; b[0] = 2; assert c[0] == 8 && b[0] == 2 }"),
+        ("counted_return", "{ var a = buffer 3 byte; push a 42; push a (loop { return }); assert false }"),
+        ("counted_choice", "{ var a = buffer 3 byte; push a 42; push a (if true then return else return); assert false }"),
         ("counted_full", "{ var a = buffer 1 int; push a ({ push a 1; 2 }) }"),
         ("iterate_array", "{ var a = arr 3 int; var sum = 0; for x in a { a[2] = 5; sum = sum + x }; assert sum == 5 }"),
         ("iterate_view", "fn sum a view i16 -> int = { var n = 0; for x in a { n = n + int x }; n }\n"

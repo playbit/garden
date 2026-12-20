@@ -3157,6 +3157,17 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
 static bool body(struct writer* w, uint32_t n, bool discard) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
+    /* A fixed-size push evaluates the element before the buffer.
+     * If it never returns there is no address or reference to discard. */
+    if (w->program && discard && e->kind == N_CALL) {
+        uint32_t b = builtin_of(ck, n);
+        if (b && sys_at(b)->special == SB_PUSH) {
+            uint32_t arg = ck->u->nodes[e->b].next;
+            uint32_t base = type_through(ck, ck->ntype[e->b]);
+            if (ck->ntype[arg] == TY_NEVER && !is_varsize(w->st, ck->types[base].a))
+                return expression(w, arg);
+        }
+    }
     /* A discarded integer block may end in a batched nop, which
      * leaves no result for a DROP outside the block. */
     if (discard && e->kind == N_BLOCK && ck->ntype[n] == TY_INT)
