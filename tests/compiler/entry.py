@@ -233,6 +233,9 @@ def main():
                          "fn main = { var a = buffer int; push a 3; pass a; assert a[0] == 3 }"),
         ("array_interrupted", "fn f x arr byte, n int = { assert x.len == n }\n"
                               'fn main = { let a = copy "abc"; f a (if true then return else return) }'),
+        ("dead_sequence_call", "fn f a arr byte, n int = { assert a.len == n }\n"
+                       'fn main = { let a = copy "abc"; assert a.len == 3; return; '
+                       'f (if true then a else a) (if true then return else return) }'),
         ("interrupted", "fn f x int, y int, z int = { assert x + y == z }\nfn g -> int = 3\n"
                         "fn main = f 1 (if true then return else return) (g ())"),
         ("callee", "fn helper x int = { let y = x; assert y == 0 }\nfn main = helper 1"),

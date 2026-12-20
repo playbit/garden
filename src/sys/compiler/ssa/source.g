@@ -476,19 +476,19 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         let target = int targets[id] - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         var param = t.items[int functions[target].signature].a
+        var unsupported = false
         var operand = n.b
         while operand != arg && param != 0 {
           let item = t.items[int param]
           if instance.stack_sequence (instance.outer t item.a).kind then {
             let actual = tree.nodes[int operand]
-            if actual.kind != parse.Name || tree.refs[int actual.token] <= 0x80000000 then return "expected local sequence argument"
-            targets[int operand] = 1
+            if actual.kind == parse.Name && tree.refs[int actual.token] > 0x80000000 then targets[int operand] = 1 else unsupported = true
           }
           operand = tree.nodes[int operand].next
           param = item.b
         }
-        if arg != 0 then {
-          targets[id] = 0
+        if unsupported || arg != 0 then {
+          targets[id] = if unsupported then u32 input.FUNCTIONS + 1 else u32 0
           continue
         }
         if symbols[target] == 0 then {
