@@ -617,17 +617,9 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
 -- Normalize through constructors and type arguments before following
 -- field edges. A nominal declaration ends the search, so a recursive
 -- field can refer back to the same instance through an alias.
+-- A wrapper can be the first type requested even when its
+-- alias operand was interned before the start of this walk.
 fn normalize t ref Table, s ref Source, start int = {
-  var i = start
-  while i < t.items.len && t.error.len == 0 {
-    let x = t.items[i]
-    if x.kind == Alias then {
-      let body = s.nodes[int x.a].a
-      let value = read t s body x.b
-      t.items[i].first = value
-    }
-    i = i + 1
-  }
   var stack = buffer u32
   for root in start..t.items.len {
     if t.error.len != 0 then return
@@ -635,7 +627,12 @@ fn normalize t ref Table, s ref Source, start int = {
     var id = u32 root
     var depth = 0
     loop {
-      let x = t.items[int id]
+      var x = t.items[int id]
+      if x.kind == Alias && x.first == 0 then {
+        x.first = read t s s.nodes[int x.a].a x.b
+        if t.error.len != 0 then return
+        t.items[int id].first = x.first
+      }
       t.items[int id].plain = 0xffffffff
       let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap || x.kind == Variable then u32 0 else x.a
       let right = if x.kind == Named || x.kind == List || x.kind == Function then x.b else u32 0

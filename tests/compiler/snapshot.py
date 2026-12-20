@@ -3097,6 +3097,8 @@ def requirements(peer):
             return code, rows
 
         compare_rows("hello", None, "")
+        compare_rows("field_wrapped_alias", "type Count = int\ntype Box = rec x opt Count\n"
+                     "fn main a Box = { }", "")
         # An implicit printer signature reads N between two bodies of helper.
         prelude = tree / "prelude.g"
         prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"
