@@ -690,7 +690,7 @@ type Frame = rec
 -- appeared in a signature. Resolve it before the next literal.
 fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read_until t tree f.a bindings 0 (f.kind == parse.Global || f.kind == parse.Persist || f.kind == parse.Constant)
+  let ty = types.read_until t tree f.a bindings 0 (if f.kind == parse.Global || f.kind == parse.Persist || f.kind == parse.Constant then types.Written else types.Reuse)
   types.normalize t tree start
   ty
 }
@@ -1104,7 +1104,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
 
 fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read_until t tree node 0 0 true
+  let ty = types.read_until t tree node 0 0 types.Written
   types.normalize t tree start
   let kind = t.items[int ty].kind
   if kind == types.Array then types.reject t 8 "array needs a count"
@@ -1180,7 +1180,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     return 0
   }
   let start = t.items.len
-  let ty = types.read_until t tree n.b 0 rest true
+  let ty = types.read_until t tree n.b 0 rest types.Written
   types.normalize t tree start
   type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0
@@ -4450,13 +4450,6 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     }
     stack[depth - 1].cursor = item.cursor + 1
     let index = t.reads[item.cursor]
-    if index & fold.FIELD != 0 then {
-      trim t.error
-      t.code = 0
-      types.validate_node t tree (index - fold.FIELD)
-      if t.error.len != 0 then return
-      continue
-    }
     let data = tree.nodes[int tree.definitions[int index].node]
     let state = t.values[int index].mark
     if state != 0 then {
