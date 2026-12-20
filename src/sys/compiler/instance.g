@@ -4037,7 +4037,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32 = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32 = {
   let start = t.items.len
   q.clock = clock_type t tree b s
   var has_scrub = false
@@ -4154,6 +4154,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   types.normalize t tree start
+  if t.error.len == 0 then placement.definitions t tree fields executable
   if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
     select_live q s sites[0..sites.len]
     if has_scrub then {

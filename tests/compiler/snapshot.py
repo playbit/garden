@@ -1541,6 +1541,14 @@ def bad_bindings(peer):
         compare_site(b"fn main = { let _ = " + call + b" }", b"scrub fn wipe " + callee + b"\n",
                      dependency=dependency)
 
+    # Suspension precedes layout. Scrub signatures follow layout.
+    wipe = b"scrub fn wipe x int -> bool = true"
+    uses = b"fn main = {\n  let _ = @bad\n  let _ = @wipe 1\n}"
+    for ty in (b"int", b"arr arr byte"):
+        compare_order(b"global bad " + ty, wipe, uses)
+    compare_order(b"global bad arr arr byte", one, b"global a int = @one ()",
+                  b"fn main = {\n  let _ = @bad\n  let _ = @a\n}")
+
     compare_order(b"global a arr arr byte", b"global b buffer 4 arr int",
                   b"fn child = { let _ = @a }",
                   b"fn other = {\n  let _ = @b\n  let _ = @a\n}",
