@@ -314,6 +314,9 @@ struct inline_frame {
     const uint32_t*            local;
     uint32_t                   depth, floor;
 };
+struct tuple_extent {
+    uint32_t type, size, alignment, height;
+};
 struct writer {
     const struct inline_frame* caller;
     struct checker*            ck;
@@ -351,6 +354,8 @@ struct writer {
     uint32_t                   active;
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
+    uint32_t                   ntuples;
+    struct tuple_extent        tuples[UNSUPPORTED];
     struct stacks*             st;
     uint64_t                   direction;
     uint32_t                   last_child;
@@ -764,27 +769,37 @@ static bool tuple_payload(const struct checker* ck, uint32_t t) {
 /* A tuple header stores sized results by pointer, including under an
  * option. tinfo's tuple shape describes escape, not a byte layout. */
 static bool tuple_layout(
-    struct writer* w, uint32_t t, unsigned depth, bool emit, uint64_t* size, uint32_t* alignment) {
+    struct writer* w, uint32_t t, unsigned depth, bool emit, struct tuple_extent* out) {
     if (depth >= PARSE_DEPTH_MAX)
         return false;
-    struct checker*     ck = w->ck;
-    const struct type*  ty = &ck->types[t];
-    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    struct checker*    ck = w->ck;
+    const struct type* ty = &ck->types[t];
+    *out = (struct tuple_extent){ .type = t, .alignment = 1 };
     if (!tuple_payload(ck, t)) {
+        const struct tinfo* info = tinfo_get(w->st, t, 0);
         if (info->shape == SH_FIXED) {
-            *size = info->size;
-            *alignment = info->align;
-            return *alignment != 0;
+            out->size = info->size;
+            out->alignment = info->align;
+            return out->alignment != 0;
         }
         bool optional = ty->kind == TY_OPT && ck->types[ty->a].kind == TY_ARR;
         if ((!optional && ty->kind != TY_ARR && ty->kind != TY_VEC) || info->has_handle
             || info->has_slice)
             return false;
-        *size = *alignment = 8;
+        out->size = out->alignment = 8;
         return true;
     }
-    *size = 0;
-    *alignment = 1;
+    /* Two fields can name the same tuple at every level. Measure each
+     * type once, without interning wire IDs ahead of emission. */
+    if (!emit) {
+        for (uint32_t i = 0; i < w->ntuples; i++) {
+            if (w->tuples[i].type == t) {
+                *out = w->tuples[i];
+                return depth + out->height < PARSE_DEPTH_MAX;
+            }
+        }
+    }
+    uint64_t size = 0;
     bool     opt = ty->kind == TY_OPT;
     uint32_t index = 0;
     uint32_t l = ty->a;
@@ -792,22 +807,32 @@ static bool tuple_layout(
         uint32_t f = opt ? (index ? ty->a : TY_BOOL) : ck->types[l].a;
         if (!opt)
             l = ck->types[l].b;
-        uint32_t a;
-        uint64_t n;
-        if (!tuple_layout(w, f, depth + 1, false, &n, &a))
+        struct tuple_extent field;
+        if (!tuple_layout(w, f, depth + 1, false, &field))
             return false;
-        *size = (*size + a - 1) & -(uint64_t)a;
+        uint32_t a = field.alignment;
+        size = (size + a - 1) & -(uint64_t)a;
         index++;
-        if (emit && !put(w, a, PART, wire_type(w, f), index, *size))
+        if (emit && !put(w, a, PART, wire_type(w, f), index, size))
             return false;
-        *size += n;
-        if (*size > UINT32_MAX)
+        size += field.size;
+        if (size > UINT32_MAX)
             return false;
-        if (a > *alignment)
-            *alignment = a;
+        if (a > out->alignment)
+            out->alignment = a;
+        if (field.height >= out->height)
+            out->height = field.height + 1;
     }
-    *size = (*size + *alignment - 1) & -(uint64_t)*alignment;
-    return *size <= UINT32_MAX;
+    size = (size + out->alignment - 1) & -(uint64_t)out->alignment;
+    if (size > UINT32_MAX)
+        return false;
+    out->size = (uint32_t)size;
+    if (!emit) {
+        if (w->ntuples == UNSUPPORTED)
+            return false;
+        w->tuples[w->ntuples++] = *out;
+    }
+    return true;
 }
 
 /* TYPE carries the checked byte size and shape. Each PART has the
@@ -838,16 +863,15 @@ static bool layout(struct writer* w) {
         /* Even a tuple with no data stacks needs its real byte layout
          * under every option tag. tuple_parts counts only the stacks. */
         if (tuple_payload(ck, t)) {
-            uint64_t size;
-            uint32_t align;
+            struct tuple_extent tuple;
             if (info->tuple_parts)
                 id = ty->kind == TY_OPT ? 12 : 11;
             else if (ty->kind == TY_TUPLE)
                 for (uint32_t l = ty->a; l; l = ck->types[l].b)
                     if (ck->types[ck->types[l].a].kind == TY_SLICE)
                         id = 10;
-            if (!tuple_layout(w, t, 0, false, &size, &align) || !put(w, 1, TYPE, i, id, size)
-                || !tuple_layout(w, t, 0, true, &size, &align))
+            if (!tuple_layout(w, t, 0, false, &tuple) || !put(w, 1, TYPE, i, id, tuple.size)
+                || !tuple_layout(w, t, 0, true, &tuple))
                 return false;
             continue;
         }
@@ -912,9 +936,10 @@ static bool layout(struct writer* w) {
                 return false;
             uint32_t align = elem->align ? elem->align : 8;
             if (ty->kind == TY_REF && tuple_payload(ck, ty->a)) {
-                uint64_t size;
-                if (!tuple_layout(w, ty->a, 0, false, &size, &align))
+                struct tuple_extent tuple;
+                if (!tuple_layout(w, ty->a, 0, false, &tuple))
                     return false;
+                align = tuple.alignment;
             }
             if (!put(w, align, PART, wire_type(w, ty->a), 1, ty->b))
                 return false;
