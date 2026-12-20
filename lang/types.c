@@ -940,8 +940,8 @@ static int unify(
             return type_is_sized(ck, v) && unify_exact(ck, p->a, ck->types[v].a, bindings);
         }
         case TY_PACKED:
-            /* Infer from the same enum instance whether the argument
-             * is already packed or a variant to pack at the call. */
+            /* Both packed values and unpacked variants supply the
+             * enum instance. Placement checks where packing is allowed. */
             return a->kind == TY_PACKED
                      ? unify_exact(ck, p->a, a->a, bindings)
                      : a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
