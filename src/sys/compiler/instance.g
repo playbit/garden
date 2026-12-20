@@ -1823,7 +1823,8 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
     if list == 0 then locals[count].origin = bound_origin access else {
       let index = count - start
-      if index < 32 && access.pins & u32 1 << u32 index != 0 then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
+      let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
+      if pinned_result || access.part && contains t tree item AnyLinks then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
     }
     if t.error.len != 0 then return count
     count = count + 1
@@ -1954,9 +1955,9 @@ fn temporary_value access Access -> Access = {
 
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
-  if reference t value then result.part = false else if access.part && t.recording_body && !contains t tree value VariableSize && !contains t tree value Mapping then {
+  if !access.part || !t.recording_body then return result
+  if reference t value then result.part = false else if (outer t value).kind != types.Tuple && !contains t tree value VariableSize && !contains t tree value Mapping then {
     result.origin = Component
-    if result.pins == 0 then result.pins = stored_pins t tree value result.origin
     result.part = false
   }
   result
@@ -3334,7 +3335,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
             if t.recording_body then {
-              access.pins = stored_pins t tree value access.origin
               let target = placement.tracked t value (locals[at_slot].binding == BlockParam)
               if target != 0 then { let _ = layout_use t target t.uses.len }
             }
@@ -3602,7 +3602,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       types.reject t 19 "cannot copy an owned object"
       return
     }
-    if value != 0 then join_result t tree.nodes[int completed].kind value
+    if value != 0 then {
+      join_result t tree.nodes[int completed].kind value
+      if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
+    }
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
       check_result t tree decl completed body_result value access
