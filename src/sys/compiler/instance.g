@@ -11,6 +11,7 @@ type Function = rec
   first_loan u32,
   end_loan u32,
   sources u32,
+  definition u32,
   first int,
   end int,
   first_slot u32,
@@ -79,6 +80,7 @@ type Loan = rec
   source u32,
   retarget u32,
   sources u32,
+  definition u32,
   statement u32,
   callee u16,
   argument byte,
@@ -2540,7 +2542,9 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    if access.loan != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
+    if access.loan != 0 || t.returning_borrow && access.root == STATIC then {
+      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, static_data = access.root == STATIC }
+    }
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
     frame.access.temporary = frame.access.temporary || access.temporary
@@ -3596,6 +3600,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if data.kind == parse.Global || data.kind == parse.Persist then {
     access.place = true
+    if t.returning_borrow then access.loan = loan t { definition = u32 index + 1 }
     access.persistent = data.kind == parse.Persist
     access.writable = true
     t.in_declaration = true
@@ -3719,10 +3724,10 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
-    if access.loan != 0 && (borrows t value || borrows t target) then {
-      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
-    }
     let root = result_root t tree value (copy access)
+    if access.loan != 0 && (borrows t value || borrows t target) || t.returning_borrow && root == STATIC then {
+      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, static_data = root == STATIC }
+    }
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {
       frame.access.origin = Component
@@ -3754,9 +3759,6 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let items = values[frame.mark..end]
   let result = types.intern t types.Tuple (types.list_of t items) 0
   if n.kind == parse.Multi then reserve_items t result (int frame.use_start)
-  if frame.static_data && t.returning_borrow then {
-    frame.access.loan = loan t { prior = frame.access.loan, static_data = true }
-  }
   if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC
   if (frame.static_data || frame.access.loan != 0) && writable_result t tree result then {
     if frame.static_data && frame.access.root != STATIC then frame.access.root = join_root frame.access.root STATIC

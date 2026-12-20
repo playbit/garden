@@ -666,7 +666,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         t.statement = loan.statement
         if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
-          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
+          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
         } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
@@ -713,6 +713,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- contribute their individual masks without widening.
 -- At a call, distinct actual arguments can include a literal.
 -- Direct joins with a read-only literal keep their other root.
+-- Global storage is a distinct root even for a read-only
+-- slice. Equal lifetimes keep the first root in source order.
 -- Even a wide function can receive only absent options.
 -- Keep the first parameter at a join for retarget checks.
 -- A legal assignment keeps the binding's original root.
@@ -737,6 +739,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       let source = t.loans[int item.source - 1]
       if source.local != 0 then item.local = source.local
       item.sources = source.sources
+      item.definition = source.definition
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
     }
@@ -746,32 +749,44 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
         if item.local != 0 && item.local != prior.local then item.wide = true
         item.local = prior.local
       }
-      item.static_data = item.static_data || prior.static_data
+      if prior.definition != 0 || prior.static_data then {
+        if prior.definition != item.definition && (item.definition != 0 || item.static_data) then {
+          if item.callee != 0 || item.writable || !prior.static_data && !item.static_data then item.wide = true
+        }
+        item.static_data = prior.static_data
+        item.definition = prior.definition
+      }
       item.wide = item.wide || prior.wide
       if prior.sources != 0 then {
         if item.sources != 0 && item.sources != prior.sources then item.wide = true
         item.sources = prior.sources
       }
     }
-    if !item.static_data && item.local == 0 && item.sources == 0 then item.wide = false
+    if !item.static_data && item.definition == 0 && item.local == 0 && item.sources == 0 then item.wide = false
     if item.local != 0 && item.sources != 0 then item.wide = true
-    if item.static_data && item.sources != 0 then {
-      if item.callee != 0 || item.writable then item.wide = true
+    if (item.static_data || item.definition != 0) && item.sources != 0 then {
+      if item.callee != 0 || item.writable || item.definition != 0 then item.wide = true
+      item.definition = 0
       item.static_data = false
     }
     if item.complete then {
       let callee = q.functions[int item.callee - 1]
-      let actual = item.local != 0 || item.sources != 0 || item.static_data
+      let actual = item.local != 0 || item.sources != 0 || item.static_data || item.definition != 0
       var roots = if actual then 1 else 0
       if callee.wide then roots = roots + 1
+      if callee.definition != 0 then roots = roots + 1
       if callee.static_data && item.writable then roots = roots + 1
       if roots > 1 then item.wide = true
-      if !actual && callee.static_data then item.static_data = true
+      if !actual then {
+        item.definition = callee.definition
+        item.static_data = item.definition == 0 && callee.static_data
+      }
     }
     t.loans[i] = item
     if item.statement != 0 && item.retarget == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
+      if item.definition != 0 then q.functions[index].definition = item.definition
       if item.wide then q.functions[index].wide = true
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
       q.functions[index].sources = q.functions[index].sources | inputs

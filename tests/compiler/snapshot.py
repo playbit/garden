@@ -3355,6 +3355,16 @@ def bad_bindings(peer):
     compare_order(b"fn id s view int -> view int = s",
                   b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  var b = arr 2 int\n  var v = @id a\n  v = @id b\n  let _ = v.len\n  p\n}",
                   b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for choice in (b"if true then x else @g[0..2]", b"if true then @g[0..2] else x"):
+        compare_order(b"global g arr 2 int",
+                      b"fn relay x slice int, y slice int -> slice int = " + choice,
+                      b"fn take x slice int -> slice int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                      b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b"global g arr 2 int",
+                  b"fn choose p view int -> view int = {\n  if true then return p\n  @g[0..2]\n}",
+                  b"fn relay x view int, y view int -> view int = @choose x",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
     compare_order(b"fn choose a view int, b view int -> view int = if true then a else b",
                   b"fn relay x view int, y view int -> view int = @choose x x",
                   b"fn take x view int -> view int = {\n  var a = arr 2 int\n  @relay x a\n}",
@@ -5507,6 +5517,15 @@ fn main = { var a = arr 2 int; let _ = relay a }"""),
                 ("borrow_retarget", """fn choose a str, b str -> str = a
 fn relay x str -> str = { var s = x; s = choose x "b"; s }
 fn main = { let _ = relay "a" }"""),
+                ("borrow_literal_first", """global g arr 2 byte
+fn pick -> str = if true then "abc" else g[0..2]
+fn relay x str, y str -> str = if true then x else pick ()
+fn take x str -> str = { var a = arr 2 byte; relay x a }
+fn main = { let _ = take "x" }"""),
+                ("borrow_separate_global", """global g arr 2 int
+fn relay x view int, y view int -> view int = { if true then return x; g[0..2] }
+fn take x view int -> view int = { var a = arr 2 int; relay x a }
+fn main = { var b = arr 2 int; let _ = take b }"""),
                 ("borrow_static", """fn id a str -> str = a
 fn relay x str, y str -> str = id (if true then x else id "abc")
 fn take x str -> str = { var a = arr 2 byte; relay x a }
