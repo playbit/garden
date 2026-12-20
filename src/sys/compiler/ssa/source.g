@@ -482,7 +482,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
                 next = next - 1
               }
-              if next == 0 || stack[next - 1].phase != 1 then return "expected array projection"
+              if next == 0 then return "expected array projection"
+              if stack[next - 1].phase < 0 then {
+                put s base
+                continue
+              }
               let parent = tree.nodes[int stack[next - 1].node]
               let place = if parent.kind == parse.Assign then types.operand tree parent.a else parent
               let borrow = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] != 0 && (instance.outer t item.a).kind == types.Byte
