@@ -1542,6 +1542,7 @@ def bad_bindings(peer):
                      dependency=dependency)
 
     for ty in (b"rec x arr arr byte, x int", b"rec x arr arr byte, y int in x",
+               b"rec x arr arr byte, x int in x",
                b"enum#byte A#0 x arr arr byte | B#0"):
         compare_order(b"type Bad = " + ty, b"fn main a @Bad = { }")
     for ty in (b"ref str", b"slice ref int"):

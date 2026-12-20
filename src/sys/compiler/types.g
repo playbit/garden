@@ -449,14 +449,12 @@ fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool =
     normalize t s start
     if t.error.len != 0 then return
     var owner = u32 0
+    var duplicate = false
     let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
     var other = head
     while other != id {
       let field = s.nodes[int other]
-      if lex.same (spelling s field) name then {
-        reject t 6 "duplicate field name"
-        return
-      }
+      if lex.same (spelling s field) name then duplicate = true
       if f.b != 0 && lex.same (spelling s field) root then owner = other
       other = field.next
     }
@@ -472,6 +470,7 @@ fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool =
         return
       }
     }
+    if duplicate then reject t 6 "duplicate field name"
     id = f.next
   }
 }

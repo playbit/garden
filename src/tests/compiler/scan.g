@@ -226,12 +226,12 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       let argument = compiler.boot.check types tree s.definitions[s.root].node
       if types.error.len == 0 && op >= 0xfffffffc then {
         boot = compiler.boot.digest types tree fields argument
-        if types.error.len == 0 && !calls then compiler.shape.collect types tree roots
       }
     }
     if types.error.len == 0 then {
       if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else signatures declared types tree
     }
+    if types.error.len == 0 && op >= 0xfffffffc then compiler.shape.collect types tree roots
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {
