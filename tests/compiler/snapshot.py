@@ -1505,6 +1505,8 @@ def bad_bindings(peer):
 
     nested = (b"scrub fn one x int -> bool = true", b"scrub fn two x int -> bool = true",
               b"global b bool = @two 1", b"global a bool = {\n  let _ = @b\n  @one 1\n}")
+    compare_order(*nested[:2], b"fn ignore f (fn) = { }",
+                  b"fn main = {\n  @ignore {\n    let _ = @one 1\n    let _ = @two 2\n  }\n}")
     compare_order(*nested, main)
     compare_order(*nested, b"fn printflush = { }", b"fn printint x T = { let _ = @a }",
                   b'fn main = {\n  print "hi"\n  let _ = sourceof @printint\n}')

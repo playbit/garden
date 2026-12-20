@@ -2424,7 +2424,9 @@ fn block_vertex q ref Queue, graph ref buffer Vertex, t ref types.Table, site u3
 
 -- Check values first. A later argument can bind a type needed by
 -- an earlier block.
-fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool -> u32 = {
+-- A literal precedes the calls in its body even if never
+-- invoked. Record creation without a caller or a code edge.
+fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, edges ref buffer Call, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
       types.reject t 9 "wrong number of arguments"
@@ -2452,7 +2454,9 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.fail t "more than 4 block parameters"
       if t.error.len != 0 then return 0
+      let prior = q.count
       q.active = block_vertex q graph t frame.arg frame.caller
+      if q.count != prior then push edges Call { destination = u16 q.active, before = t.read_cursor }
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
       frame.fields = (outer t wanted).a
@@ -3459,7 +3463,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             count = frame.mark
           }
         }
-        let wanted = next_argument q graph t tree frame n start
+        let wanted = next_argument q graph t tree edges frame n start
         if t.error.len != 0 then return
         if frame.arg != 0 then {
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
