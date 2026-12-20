@@ -415,6 +415,8 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
 -- each element and the count of each fixed array or bounded buffer.
 -- An absent printer letter leaves the slot for a later argument.
 -- Under a supplied option tag the payload must already match.
+-- Matching the declaration infers its arguments through every
+-- name. Under a supplied tag only one outer name can be removed.
 fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
@@ -472,6 +474,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     whole = false
     if x.kind == types.Named then {
       if x.a != y.a then return false
+      if tags != 0 && t.items[int pair.actual].kind == types.Alias && !across t pair.actual (unnamed t pair.actual) true then return false
       work[top] = Pair { x.b, y.b }
     } else {
       if x.kind == types.Alias || x.kind == types.Cap then return false

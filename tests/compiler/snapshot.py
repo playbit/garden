@@ -1608,6 +1608,10 @@ def bad_bindings(peer):
     compare_order(b"type Px = int", b"type Flag T = enum#byte Off#0 | On#1",
                   b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
                   b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
+    generic = (b"type Flag T = enum#byte Off#0 | On#1", b"type Bit = packed @Flag int")
+    for tag in (b"opt ", b"opt opt "):
+        compare_order(*generic, b"type Bits = packed @Bit",
+                      b"fn take x " + tag + b"@Flag T = { }", b"fn main x " + tag + b"@Bits = @take x")
     tags = (b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag", b"type Bits = packed @Bit")
     for op in (b"<", b"<=", b"-"):
         compare_order(*tags, b"fn main x @Bits = { let _ = x " + op + b" x }")
@@ -4249,6 +4253,15 @@ fn main x Bits = { let _ = x == x; let _ = x != x }"""),
 type Bit = packed Flag
 fn helper y Flag = { }
 fn main y Bit = helper y"""),
+                ("packed_generic", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+type Bits = packed Bit
+fn take x Flag T = { }
+fn main x Bits = take x"""),
+                ("packed_option", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+fn take x opt Flag T = { }
+fn main x opt Bit = take x"""),
                 ("packed_element", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
 type Bits = packed Bit
