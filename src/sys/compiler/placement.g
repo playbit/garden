@@ -714,13 +714,16 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- A source is a complete expression. Its prior chain alone is
 -- only a prefix of the arguments. Fall back to a static result
 -- after filtering all actuals, never while joining the prefix.
+-- A wide static return affects the forwarded result.
+-- Only a wide parameter return borrows every argument.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
-      if callee.wide then item.wide = true else if callee.sources & u32 1 << u32 item.argument == 0 then {
+      if callee.wide then item.wide = true
+      if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = false
         item.static_data = false
         item.source = 0
@@ -751,8 +754,10 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     if item.statement != 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
-      q.functions[index].sources = q.functions[index].sources | mask
-      if mask != 0 && (item.wide || mask & mask - 1 != 0) then q.functions[index].wide = true
+      let wide = item.wide || mask != 0 && mask & mask - 1 != 0
+      if wide then q.functions[index].wide = true
+      let inputs = if wide && mask != 0 then u32 0xffffffff else mask
+      q.functions[index].sources = q.functions[index].sources | inputs
     }
   }
 }
