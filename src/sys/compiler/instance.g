@@ -3868,12 +3868,28 @@ fn shrink t ref types.Table, locals slice Local, slot int = {
   }
 }
 
+-- A block used as an operand can pass its last value to a
+-- loop or call after its local bindings go out of scope.
+fn discarded_scope tree ref types.Source, stack slice Frame -> bool = {
+  var i = stack.len
+  while i > 1 {
+    i = i - 1
+    let outer_node = tree.nodes[int stack[i - 1].node]
+    if outer_node.kind == parse.Block then {
+      if tree.nodes[int stack[i].node].next != 0 then return true
+    } else if outer_node.kind == parse.If || outer_node.kind == parse.IfLet then {
+      if outer_node.a == stack[i].node then return false
+    } else return outer_node.kind == parse.Loop || (outer_node.kind == parse.For || outer_node.kind == parse.While) && outer_node.b == stack[i].node
+  }
+  true
+}
+
 -- An owned local buffer has its own inline storage or data stack.
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
--- Placement checks a directly bound range through scope
--- exit. An explicit copy of a range owns its elements.
+-- Placement checks ranges in discarded blocks through
+-- scope exit. An explicit copy of a range owns its elements.
 -- A whole local copy leaves no loan into its source.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
   let seq = outer t local.ty
@@ -3889,7 +3905,8 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
     if tree.nodes[int parent.b].kind == parse.Range then {
-      if use_site.kind == parse.Let || use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
+      if use_site.kind == parse.Let && discarded_scope tree stack[0..stack.len - 2] then return
+      if use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
     } else if numeric element || element == types.Bool then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
