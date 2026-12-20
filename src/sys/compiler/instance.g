@@ -64,6 +64,16 @@ fn join_use t ref types.Table, ty u32, cursor int -> int = {
   layout_use t target cursor
 }
 
+-- Reserve storage for a binding, branch result or synchronous
+-- argument. Scalar values already have a known inline extent.
+fn reserve_value t ref types.Table, value u32, cursor int -> int = {
+  if !t.recording_body then return cursor
+  match (outer t value).kind {
+    types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => return layout_use t value cursor
+    _ => return cursor
+  }
+}
+
 -- Reserve binding storage before walking the initializer. A tuple
 -- lays out each result in order. Payloads still follow evaluation.
 fn layout_use t ref types.Table, target u32, cursor int -> int = {
@@ -2679,7 +2689,17 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       connect q t edges 0 0 frame.call.vertex
     }
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
-    if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
+    if frame.call.first_use != 0 then {
+      var cursor = join_use t value (int frame.call.first_use - 1)
+      if !start && t.recording_body then {
+        var list = t.items[int sig].a
+        while list != 0 {
+          let item = t.items[int list]
+          cursor = reserve_value t item.a cursor
+          list = item.b
+        }
+      }
+    }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
   } else if !frame.device && frame.call.arity == 1 then {
@@ -2827,6 +2847,9 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
 -- These expressions join their result before an enclosing
 -- assignment or push chooses the evaluation order of its operands.
 fn join_result t ref types.Table, kind parse.Kind, value u32 = {
+  if kind == parse.Block || kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
+    let _ = reserve_value t value t.uses.len
+  }
   match kind {
     parse.If | parse.IfLet | parse.Match | parse.Block | parse.Prefix | parse.Index | parse.Await => {
       let _ = join_use t value t.uses.len
@@ -3538,14 +3561,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         access = Access { }
-        if t.recording_body then {
-          match (outer t value).kind {
-            types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => {
-              let _ = layout_use t value (int frame.use_start)
-            }
-            _ => { }
-          }
-        }
+        let _ = reserve_value t value (int frame.use_start)
         count = bind_results t tree locals[0..locals.len] count narrowed n value
         value = types.intern t types.Unit 0 0
       }
