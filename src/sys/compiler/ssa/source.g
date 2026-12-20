@@ -39,7 +39,7 @@ fn fault_name tree ref types.Source, decl parse.Node -> str = {
 
 fn representation t ref types.Table, id u32 -> int = {
   let x = instance.outer t id
-  if x.kind == types.Slice && (instance.outer t x.a).kind == types.Byte then return input.STR
+  if (x.kind == types.Slice || x.kind == types.View) && (instance.outer t x.a).kind == types.Byte then return input.STR
   scalar x.kind
 }
 
@@ -275,7 +275,9 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         push callees (u16 symbols[target])
       }
       parse.Let | parse.Assign => {
-        if n.kind == parse.Assign then {
+        if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Index then {
+          if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
+        } else if n.kind == parse.Assign then {
           let place = types.operand tree n.a
           if place.kind != parse.Name then {
             if symbols.len > 1 then return "unsupported local assignment"
@@ -472,7 +474,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let offset = int imports.offsets[member]
             if offset == 0 then return "unsupported application global"
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
-            put s (aggregate.read f s base ty)
+            let item = instance.outer t inferred[int step.node]
+            if item.kind == types.Fixed then {
+              if depth == 0 then return "expected array projection"
+              let parent = tree.nodes[int stack[depth - 1].node]
+              if parent.kind != parse.Field && parent.kind != parse.Index && !(parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index) then return "expected array projection"
+              putwide s base (aggregate.literal f s (int item.b))
+            } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
             let why = text f s pool tree constant.b false
             if why.len != 0 then return why
@@ -620,9 +628,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Index | parse.Assign => {
-        let store_byte = n.kind == parse.Assign
-        let place = if store_byte then types.operand tree n.a else n
-        if entry == 0 && store_byte && place.kind == parse.Name then {
+        let storing = n.kind == parse.Assign
+        let place = if storing then types.operand tree n.a else n
+        if entry == 0 && storing && place.kind == parse.Name then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.b, 0 }
@@ -642,7 +650,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         } else if phase == 0 then {
           if place.kind != parse.Index then return "expected byte index"
           let index = tree.nodes[int place.b]
-          if entry == 0 && (store_byte || representation t inferred[int place.a] != input.STR) then return "expected a string"
+          if entry == 0 then {
+            let seq = instance.outer t inferred[int place.a]
+            if seq.kind == types.Fixed then {
+              if index.kind == parse.Range && (instance.outer t seq.a).kind != types.Byte then return "expected byte range"
+            } else if storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR then return "expected byte sequence"
+          }
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { place.a, 0 }
           if index.kind == parse.Range then {
@@ -650,19 +663,21 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             depth = instance.save stack depth Step { index.b, 0 }
             depth = instance.save stack depth Step { index.a, 0 }
           } else depth = instance.save stack depth Step { place.b, 0 }
-          if store_byte then depth = instance.save stack depth Step { n.b, 0 }
+          if storing then depth = instance.save stack depth Step { n.b, 0 }
         } else {
           let base = take s
           if entry == 0 then {
             let length = s.extra[s.count]
             if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length 1 else {
-              let ptr = aggregate.element f s base length 1
-              put s (aggregate.read f s ptr BYTE)
+              let seq = instance.outer t inferred[int place.a]
+              let element = if seq.kind == types.Fixed then representation t seq.a else BYTE
+              let ptr = aggregate.element f s base length (input.width element / 8)
+              if storing then aggregate.store_value f s ptr (take s) else put s (aggregate.read f s ptr element)
             }
           } else {
             let index = take s
-            if store_byte && (entry == 1 || base != s.path.slots[1]) then return "invalid runtime destination"
-            byte_access f s base index size store_byte
+            if storing && (entry == 1 || base != s.path.slots[1]) then return "invalid runtime destination"
+            byte_access f s base index size storing
           }
         }
       }

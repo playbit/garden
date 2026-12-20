@@ -84,6 +84,14 @@ def main():
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
+        ("array_index", "global a arr 3 int\nglobal b arr 7 byte\n"
+                        "fn main = { assert a.len == 3 && a[2] == 0; a[1] = 42; b[2] = byte a[1]; assert b[1..4][1] == 42 }"),
+        ("array_view", "global b arr 7 byte\nfn set v view byte = { v[0] = 42 }\n"
+                       "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
+        ("array_store", "global a arr 2 i16\nglobal n int\n"
+                        "fn index -> int = { assert n == 1; 1 }\nfn value -> i16 = { n = 1; -7 }\n"
+                        "fn main = { a[index ()] = value (); assert a[1] == -7 }"),
+        ("array_bounds", "global a arr 3 byte\nfn main = { let i = a.len; a[i] = 1 }"),
         ("global_loop", "global counter int\nfn bump = { counter = counter + 1 }\n"
                         "fn main = { assert counter == 0; for _ in 0..3 { bump () }; assert counter == 3 }"),
         ("global_fields", "global a byte\nglobal b int\nglobal c bool\nglobal d f32\n"
@@ -308,6 +316,7 @@ def main():
                           "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
+                          "array_bounds": b"index out of bounds",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
