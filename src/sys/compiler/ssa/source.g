@@ -37,9 +37,11 @@ fn fault_name tree ref types.Source, decl parse.Node -> str = {
   if word.len > 32 then word[0..32] else word
 }
 
+-- STR is the SSA address and element count pair. The checked
+-- element type determines the stride at each projection.
 fn representation t ref types.Table, id u32 -> int = {
   let x = instance.outer t id
-  if (x.kind == types.Slice || x.kind == types.View) && (instance.outer t x.a).kind == types.Byte then return input.STR
+  if (x.kind == types.Slice || x.kind == types.View) && input.scalar (scalar (instance.outer t x.a).kind) then return input.STR
   scalar x.kind
 }
 
@@ -107,7 +109,7 @@ fn array_size t ref types.Table, item types.Type -> int = {
   int item.b * (input.width ty / 8)
 }
 
--- Only a projection or an implicit byte view needs a length.
+-- Only a projection or an implicit view needs a length.
 -- Globals accept a direct zero. The shared copy pass redirects
 -- temporary clears once it can see every use, including joins.
 -- Other arguments may still be scheduled above their call.
@@ -417,6 +419,7 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes i
 -- Initializer names lead the literal pool in the same order.
 -- The initializer can end in nested blocks. Only scope restores
 -- may intervene between the zero value and its final store.
+-- Do not extend borrowed returns until calls track result roots.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -451,6 +454,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       f.result = layout.FIRST
     } else {
       f.result = representation t result
+      if f.result == input.STR && (instance.outer t output.a).kind != types.Byte then return "unsupported sequence result"
       if f.result < 0 then return "expected a scalar result"
     }
     var param = t.items[int signature].a
@@ -793,13 +797,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             } else aggregate.store_value f s base value
           }
         } else if phase == 0 then {
-          if place.kind != parse.Index then return "expected byte index"
+          if place.kind != parse.Index then return "expected index"
           let index = tree.nodes[int place.b]
           if entry == 0 then {
             let seq = instance.outer t inferred[int place.a]
-            if seq.kind == types.Fixed then {
-              if index.kind == parse.Range && (instance.outer t seq.a).kind != types.Byte then return "expected byte range"
-            } else if storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR then return "expected byte sequence"
+            if seq.kind != types.Fixed && (storing && seq.kind != types.View || representation t inferred[int place.a] != input.STR) then return "expected scalar sequence"
           }
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { place.a, 0 }
@@ -813,10 +815,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let base = take s
           if entry == 0 then {
             let length = s.extra[s.count]
-            if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length 1 else {
-              let seq = instance.outer t inferred[int place.a]
-              let element = if seq.kind == types.Fixed then representation t seq.a else BYTE
-              let ptr = aggregate.element f s base length (input.width element / 8)
+            let seq = instance.outer t inferred[int place.a]
+            let element = scalar (instance.outer t seq.a).kind
+            let stride = input.width element / 8
+            if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
+              let ptr = aggregate.element f s base length stride
               if storing then aggregate.store_value f s ptr (take s) else put s (aggregate.read f s ptr element)
             }
           } else {
