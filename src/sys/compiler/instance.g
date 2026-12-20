@@ -1773,6 +1773,7 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
 -- at depth 64 counts. Stop before expanding any deeper fields.
+-- A tuple carries sized parts by address in a fixed header.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
@@ -1809,7 +1810,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     if depth == 64 then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
-      types.Tuple => types.signature t work lex.MAX x.a
+      types.Tuple => if part != VariableSize then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
