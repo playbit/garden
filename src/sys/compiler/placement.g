@@ -661,10 +661,13 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
-      instance.ReturnedLoan => {
+      instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.local then types.reject t 21 "reference outlives its storage"
+        if loan.retarget != 0 then {
+          let original = t.loans[int loan.retarget - 1]
+          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
+        } else if loan.local then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
@@ -711,6 +714,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- At a call, distinct actual arguments can include a literal.
 -- Direct joins with a read-only literal keep their other root.
 -- Even a wide function can receive only absent options.
+-- Keep the first parameter at a join for retarget checks.
+-- A legal assignment keeps the binding's original root.
 -- Finish a call after its last argument. A later assignment
 -- may use that result on either side of a join. Neither a
 -- partial argument list nor that later join is the call.
@@ -740,7 +745,10 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       item.local = item.local || prior.local
       item.static_data = item.static_data || prior.static_data
       item.wide = item.wide || prior.wide
-      item.sources = item.sources | prior.sources
+      if prior.sources != 0 then {
+        if item.sources != 0 && item.sources != prior.sources then item.wide = true
+        item.sources = prior.sources
+      }
     }
     if !item.static_data && !item.local && item.sources == 0 then item.wide = false
     if item.static_data && item.sources != 0 then {
@@ -757,12 +765,11 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       if !actual && callee.static_data then item.static_data = true
     }
     t.loans[i] = item
-    if item.statement != 0 then {
+    if item.statement != 0 && item.retarget == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
-      let wide = item.wide || mask != 0 && mask & mask - 1 != 0
-      if wide then q.functions[index].wide = true
-      let inputs = if wide && mask != 0 then u32 0xffffffff else mask
+      if item.wide then q.functions[index].wide = true
+      let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
       q.functions[index].sources = q.functions[index].sources | inputs
     }
   }

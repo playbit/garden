@@ -60,9 +60,9 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | ReturnedLoan#11
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11
 
--- For ReturnedLoan the statement indexes the loan that carries
+-- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. Keep this check in order with other uses.
 type Use = rec
   statement u32,
@@ -77,6 +77,7 @@ type Use = rec
 type Loan = rec
   prior u32,
   source u32,
+  retarget u32,
   sources u32,
   statement u32,
   callee u16,
@@ -1959,7 +1960,10 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
       if pinned_result || access.part && contains t tree item AnyLinks then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
     }
-    if borrows t item then locals[count].loan = access.loan
+    if borrows t item then {
+      locals[count].loan = access.loan
+      if t.returning_borrow && access.loan == 0 && access.root == STATIC then locals[count].loan = loan t { static_data = true }
+    }
     if reference t item then {
       let slot = int (access.root & PARTIAL - 1)
       let closed = slot > start && slot <= resolve.LOCALS
@@ -2286,6 +2290,13 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
   if slot != 0 && reference t target && reference t value then {
     if access.origin == Component then locals[slot - 1].origin = Component
     let prior = locals[slot - 1]
+    var rhs = access.loan
+    if prior.loan != 0 && rhs == 0 && access.root == STATIC then rhs = loan t { static_data = true }
+    if prior.loan != 0 && rhs != 0 then {
+      let site = loan t { source = rhs, retarget = prior.loan, statement = t.statement }
+      push t.uses Use { site, u16 value, LoanCheck, false }
+      return
+    }
     locals[slot - 1].loan = join_loan t prior.loan access.loan
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
@@ -3484,7 +3495,7 @@ fn function_result t ref types.Table, value u32, target u32, access Access = {
   if !t.recording_body then return
   if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple) then {
     let site = loan t { source = access.loan, static_data = access.root == STATIC, statement = t.statement }
-    push t.uses Use { site, u16 value, ReturnedLoan, false }
+    push t.uses Use { site, u16 value, LoanCheck, false }
   }
   if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
     var dst = t.items[int target].a

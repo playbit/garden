@@ -3379,6 +3379,11 @@ def bad_bindings(peer):
                   b"fn relay x str, y str -> str = {\n  var s = @choose x x\n  s = x\n  s\n}",
                   b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
                   b'fn main = { let _ = @take "x" }')
+    for choice, args in ((b"a", b'"b" x'), (b"b", b'x "b"'), (b"if true then a else b", b"x x")):
+        compare_order(b"fn choose a str, b str -> str = " + choice,
+                      b"fn relay x str, y str -> str = {\n  var s = x\n  s = @choose " + args + b"\n  s\n}",
+                      b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                      b'fn main = { let _ = @take "x" }')
     optional_take = b"fn take x view byte -> opt view byte = {\n  var a = arr 2 byte\n  let v, _ = @relay x a\n  v\n}"
     byte_main = b"fn main = {\n  var b = arr 2 byte\n  let _ = @take b\n}"
     compare_order(b'fn relay x view byte, y view byte -> opt view byte, str = if true then { None, "abc" } else { x, x }',
@@ -5468,6 +5473,9 @@ fn main = { var a = arr 2 int; let _ = take a }"""),
 fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
 fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
 fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_retarget", """fn choose a str, b str -> str = a
+fn relay x str -> str = { var s = x; s = choose x "b"; s }
+fn main = { let _ = relay "a" }"""),
                 ("borrow_static", """fn id a str -> str = a
 fn relay x str, y str -> str = id (if true then x else id "abc")
 fn take x str -> str = { var a = arr 2 byte; relay x a }
