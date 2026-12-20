@@ -2005,7 +2005,10 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     let item = if list == 0 then value else t.items[int list].a
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
-    if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then locals[count].outer_count = u16 stack[stack.len - 1].mark
+    if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then {
+      let parent = if stack.len >= 2 && stack[stack.len - 2].callbacks then 2 else 1
+      locals[count].outer_count = u16 stack[stack.len - parent].mark
+    }
     if list == 0 then locals[count].origin = bound_origin access else {
       let index = count - start
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
@@ -3541,6 +3544,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    if t.recording_body && borrows t item.a then scope[end].loan = loan t { local = u16 (end + 1) }
     scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
     scope[end].origin = BoundValue
@@ -3776,6 +3780,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
+    if access.loan == 0 && access.expires && borrows t value then access.loan = stored_loan t value (copy access)
     if access.loan != 0 && (borrows t value || borrows t t.items[int frame.param].a) then {
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
     }
@@ -3971,10 +3976,20 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   let _ = reserve_value t ty t.uses.len
   locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
   if (outer t value).kind != types.Receive then {
-    locals[count].loan = access.loan
+    if borrows t ty then locals[count].loan = stored_loan t value access
     locals[count].origin = if copied_part t tree ty then Component else origin
     locals[count].expires = access.expires
   }
+}
+
+-- A pattern can unwrap Some without first binding the option.
+-- Keep a direct place just as a normal binding would.
+fn wrap_some t ref types.Table, expected u32, value u32, access ref Access -> u32 = {
+  lend t expected value (copy access)
+  if borrows t value then access.loan = stored_loan t value (copy access)
+  access = temporary_value (copy access)
+  if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
+  types.intern t types.Optional value 0
 }
 
 -- Body locals go out of scope before unifying the result.
@@ -4731,10 +4746,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Call => {
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
-          lend t frame.param value access
-          access = temporary_value access
-          if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
-          value = types.intern t types.Optional value 0
+          value = wrap_some t frame.param value access
           place_output t tree stack[0..depth] frame value global_init body_result
           let _ = join_use t value t.uses.len
           continue
