@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9
 
 type Use = rec
   statement u32,
@@ -707,6 +707,7 @@ type Frame = rec
   blank bool,
   deadline bool,
   pattern_origin Origin,
+  pattern_owner Origin,
   pattern_root u16,
   subject u32,
   heads int,
@@ -971,15 +972,18 @@ fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   ty
 }
 
--- Reading a stored link exposes a reference to the element.
-fn read_type t ref types.Table, ty u32 -> u32 = {
+-- A stored offset is relative to the original field. Check the
+-- owner before exposing a reference, even for a discarded read.
+-- Placement orders this refusal with the surrounding expressions.
+fn read_type t ref types.Table, ty u32, origin Origin -> u32 = {
   let x = outer t ty
-  if x.kind == types.Link then return types.intern t types.Ref x.a 0
-  if x.kind == types.Optional && (outer t x.a).kind == types.Link then {
-    let elem = types.intern t types.Ref (outer t x.a).a 0
-    return types.intern t types.Optional elem 0
+  let link = if x.kind == types.Optional then outer t x.a else x
+  if link.kind != types.Link then return ty
+  if t.recording_body && origin == Component then {
+    push t.uses Use { t.statement, u16 ty, ReadLink, false }
   }
-  ty
+  let elem = types.intern t types.Ref link.a 0
+  if x.kind == types.Optional then types.intern t types.Optional elem 0 else elem
 }
 
 -- A field position or constructor type can vary between instances.
@@ -1034,7 +1038,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then access.made = true
           other = f.next
         }
-        let field = read_type t (field_type t tree n x.b)
+        let field = read_type t (field_type t tree n x.b) access.origin
         access.part = !reference t field
         return field, position
       }
@@ -2414,7 +2418,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     }
     while name != 0 && t.error.len == 0 {
       let f = tree.nodes[int field]
-      let ty = read_type t (field_type t tree f subject.b)
+      let ty = read_type t (field_type t tree f subject.b) frame.pattern_origin
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
@@ -2431,6 +2435,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 -- Check the heads in source order, even when a leading literal
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
+-- The binding keeps the option element type.
 fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, patterns ref buffer u64, start int, locals view Local -> int, int = {
   let subject = outer t frame.subject
   let count = frame.mark - 1
@@ -2468,6 +2473,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       }
       if t.error.len != 0 then break
       if arm.a != 0 then {
+        let _ = read_type t subject.a frame.pattern_owner
         let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
@@ -2662,7 +2668,7 @@ fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32
   program.a
 }
 
-fn loop_element t ref types.Table, value u32, mutable bool -> u32 = {
+fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32 = {
   let source = outer t value
   if source.kind == types.Receive then return source.a
   if mutable then {
@@ -2671,7 +2677,7 @@ fn loop_element t ref types.Table, value u32, mutable bool -> u32 = {
   }
   if source.kind == types.Range then return types.intern t types.Int 0 0
   let base = through t value
-  if sized base.kind then return read_type t base.a
+  if sized base.kind then return read_type t base.a origin
   types.reject t 8 "expected a range, collection or receive channel"
   0
 }
@@ -2705,7 +2711,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     frame.param = types.intern t kind base.a 0
     return n.b
   } else {
-    frame.param = read_type t base.a
+    frame.param = read_type t base.a frame.access.origin
     frame.access.part = !reference t frame.param
     return n.b
   }
@@ -3634,8 +3640,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     match if start then parse.Call else n.kind {
       parse.Index => {
         if frame.param == 0 then {
-          frame.use_split = u32 t.uses.len
           id = index_base t tree frame n value access place
+          frame.use_split = u32 t.uses.len
           if id != 0 then {
             depth = save stack depth frame
             context = if frame.access.range then 0 else types.intern t types.Int 0 0
@@ -3816,7 +3822,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           lend t 0 value access
           frame.pattern_root = access.root
           frame.subject = match_subject t tree n.a value frame.use_start
-          frame.pattern_origin = if (outer t frame.subject).kind == types.Named then owner t tree value access.origin else bound_origin access
+          frame.pattern_owner = owner t tree value access.origin
+          frame.pattern_origin = if (outer t frame.subject).kind == types.Named then frame.pattern_owner else bound_origin access
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
@@ -3902,14 +3909,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.param == 0 then {
           let mutable = n.flags != 0
           if (outer t value).kind == types.Receive then suspend q graph t s
-          let ty = loop_element t value mutable
+          let origin = owner t tree value access.origin
+          let ty = loop_element t value mutable origin
           if t.error.len != 0 then return
           frame.mark = count
           frame.param = value
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           if (outer t value).kind != types.Receive then {
-            locals[count].origin = if reference t ty then owner t tree value access.origin else Component
+            locals[count].origin = if reference t ty then origin else Component
           }
           count = count + 1
           depth = save stack depth frame

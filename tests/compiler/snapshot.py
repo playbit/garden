@@ -1804,6 +1804,13 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main y @Node = { let _ = encode y.next }")
+    compare_order(node, b"fn main xs arr @Node = {\n  let n = xs[0]\n  let _ = n.next\n}")
+    compare_order(node, b"fn main xs arr @Node = { let _ = encode xs[0].next }")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  n.next = None\n}")
+    compare_order(b"fn main xs arr 2 opt link int = { let _ = xs[0] }")
+    compare_order(b"fn main xs buffer 2 opt link int = { for n in xs { let _ = n } }")
+    compare_order(b'fn main x opt link int = {\n  match x {\n    Some y => { let _ = y }\n    None => { }\n  }\n}')
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some (Some (ref n)))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some ({ ref n, 1 }))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
@@ -4280,6 +4287,8 @@ fn main = {
   let _, x = if true then try held else try held
   let _ = encode x
 }"""),
+                ("read_whole", """type Node = rec next opt link int
+fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int
