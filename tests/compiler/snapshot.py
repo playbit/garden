@@ -3377,6 +3377,10 @@ def bad_bindings(peer):
     compare_order(b"type M = rec mem cap Memory, bytes view byte in mem",
                   b"fn main = {\n  let other = try memcreate 64\n  let mem = try memcreate 64\n"
                   b"  let _ = @M { mem, try map other }\n}")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem",
+                  b"fn build m cap Memory, f (fn view byte -> view byte) -> @M = @M { m, f (try map m) }",
+                  b"fn main = {\n  let other = try memcreate 64\n"
+                  b"  let _ = @build (try memcreate 64) { try map other }\n}")
     compare_order(b"type M = rec mem cap Memory, bytes view byte in mem", b"global g buffer byte",
                   b"fn main = {\n  let mem = try memcreate 64\n  let _ = @M { mem, @g[0..0] }\n}")
     compare_order(b"type H = rec r opt view int", b"global g buffer @H",

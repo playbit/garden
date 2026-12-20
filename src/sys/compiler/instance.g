@@ -3136,6 +3136,7 @@ fn mapping_owner tree ref types.Source, frame ref Frame, locals slice Local -> u
   while arg != 0 {
     let init = tree.nodes[int arg]
     let named = init.kind == parse.Named
+    if !named && field == 0 then return ABSENT
     let key = if named then init else tree.nodes[int field]
     if lex.same (types.spelling tree key) name then {
       let value = if named then tree.nodes[int init.a] else init
@@ -3168,7 +3169,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     copy_use t value target access
     if t.recording_body then {
       let owner = mapping_owner tree frame locals
-      let site = loan t { source = stored_loan t value access, statement = t.statement, mapping_owner = owner }
+      let site = loan t { source = stored_loan t value access, statement = t.statement, stored = true, mapping_owner = owner }
       push t.uses Use { site, u16 value, LoanCheck, false }
     }
     return
@@ -3237,6 +3238,8 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
 -- The caller keeps the written block and its captures.
 -- A function-typed parameter of an uncalled literal has a
 -- signature to check but no block bound to it.
+-- A callback can return a capture instead of an argument.
+-- Its own binding is the root visible to the caller.
 fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, scope view Local, facts slice Narrowing = {
   let index = local_slot tree scope tree.nodes[int n.a]
   let ty = if index < 0 then u32 0 else refined tree facts n.a scope[index].ty
@@ -3250,6 +3253,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   scope[index].unused = 0
   frame.local_call = true
+  if t.recording_body && index < 32 then frame.access.loan = loan t { sources = u32 1 << u32 index }
   if scope[index].binding == BlockParam then {
     frame.fields = unnamed t (u32 scope[index].target)
     frame.subject = t.items[int frame.fields].a
@@ -3294,7 +3298,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t value access
-    } else if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    } else if !frame.local_call && t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t value access
       input.prior = frame.access.loan
