@@ -2108,7 +2108,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | InlineSlice#8
 
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
@@ -2166,10 +2166,11 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       types.Link => { if links then return true }
       types.Ref | types.View => { if indirect || part == Roots then return true }
       types.Array | types.Buffer | types.Packed => { if sized_part then return true }
-      types.Slice => { if sized_part && depth != 0 then return true }
+      types.Slice => { if part == InlineSlice || sized_part && depth != 0 then return true }
       _ => { }
     }
     if depth == 64 && (part == Objects || part == Handles) then continue
+    if part == InlineSlice && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Packed || x.kind == types.Tuple) then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
@@ -3484,6 +3485,8 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- A move through try takes the option after the operand completes.
 -- An arm can acquire its option only at the join. Only unwrap
 -- known options here. The prefix checks the joined operand later.
+-- A record owning slice bytes needs separate backing for the
+-- option before try copies the payload into its destination.
 fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
   var implied = value
   var child = node
@@ -3512,7 +3515,10 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !borrows t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
         let operand = outer t implied
-        if operand.kind == types.Optional then implied = operand.a
+        if operand.kind == types.Optional then {
+          implied = operand.a
+          if (outer t implied).kind == types.Named && contains t tree implied InlineSlice then return wrapped, Move
+        }
       }
       parse.Construct => {
         let field = outer t stack[depth].expected
