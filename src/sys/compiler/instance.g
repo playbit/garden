@@ -1035,7 +1035,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           other = f.next
         }
         let field = read_type t (field_type t tree n x.b)
-        access.part = !reference t field
+        access.part = !projects_address t field
         return field, position
       }
       id = n.next
@@ -1854,7 +1854,7 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
 -- at depth 64 counts. Cached layouts may admit longer paths,
--- so link checks visit each reachable type once regardless of depth.
+-- so pin and address checks visit every reachable type once.
 -- A tuple carries sized parts by address in a fixed header.
 -- A pinned tuple can carry its pin through a reference
 -- even when none of the results stores a link inline.
@@ -1902,7 +1902,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       types.Slice => { if sized_part && depth != 0 then return true }
       _ => { }
     }
-    if depth == 64 && part != DirectLinks && part != AnyLinks then continue
+    if depth == 64 && part != DirectLinks && part != AnyLinks && part != ByAddress then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
@@ -1923,6 +1923,14 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     }
   }
   false
+}
+
+-- An option around a reference carries the same address at
+-- every depth. Projecting it does not copy the referent.
+fn projects_address t ref types.Table, ty u32 -> bool = {
+  var x = outer t ty
+  while x.kind == types.Optional { x = outer t x.a }
+  x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
 }
 
 -- A reference may itself reach a stored optional reference.
@@ -2418,7 +2426,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
-      locals[end].origin = if reference t ty then frame.pattern_origin else Component
+      locals[end].origin = if projects_address t ty then frame.pattern_origin else Component
       end = end + 1
       field = f.next
       name = binding.next
@@ -2706,7 +2714,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return n.b
   } else {
     frame.param = read_type t base.a
-    frame.access.part = !reference t frame.param
+    frame.access.part = !projects_address t frame.param
     return n.b
   }
 }
@@ -3909,7 +3917,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           if (outer t value).kind != types.Receive then {
-            locals[count].origin = if reference t ty then owner t tree value access.origin else Component
+            locals[count].origin = if projects_address t ty then owner t tree value access.origin else Component
           }
           count = count + 1
           depth = save stack depth frame

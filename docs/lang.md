@@ -1197,8 +1197,14 @@ reference whose target may be a part. A direct reference to a whole local
 binding permits a whole-value copy. From a pinned copy one can read ordinary
 fields, but cannot follow its links, store or forward the copy, or pass a
 reference to it to a callee. The restriction follows fields, elements and
-derived references, including `push` results and retargeted cursors. Each of
-two results retains its own restriction. [Link cases](../lang/test/err_link.g)
+derived references, including `push` results and retargeted cursors.
+
+Binding results separately keeps each restriction independent. For example,
+in `let _, r = { pool[0], ref pool[1] }` the copy of the first node leaves
+`r` free to follow the second node's links. Storing the results together,
+as in `let held = Some ({ pool[0], ref pool[1] })`, pins the whole value.
+After `let _, r = try held`, the restriction applies to every result that
+can reach links, including `r`. [Link cases](../lang/test/err_link.g)
 
 ### Slices
 
