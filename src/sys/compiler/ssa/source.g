@@ -103,18 +103,23 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         put s s.path.slots[int (slot - 0x80000000)]
       }
       parse.Integer | parse.Decimal | parse.Unary => {
-        if token.kind == lex.Bang then {
+        let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
+        let negate = entry == 0 && token.kind == lex.Minus && (atom.kind != parse.Integer || atom.a != 0)
+        if token.kind == lex.Bang || negate then {
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { n.a, 0 }
           } else {
             let operand = take s
-            put s (emit f s { op = NOT, ty = BOOL, a = operand })
+            if negate then {
+              if ty != INT then return "unsupported application negation"
+              let zero = emit f s { op = CONST, ty = ty }
+              checked_integer f s SUB ty zero operand
+            } else put s (emit f s { op = NOT, ty = BOOL, a = operand })
             if s.failed != 0 then return "runtime SSA capacity"
           }
           continue
         }
-        let atom, negative = resolve.signed_atom tree.nodes tree.input step.node
         if ty != INT && ty != BYTE then return "invalid runtime literal"
         var value = 0
         if n.kind != parse.Unary && atom.a != 0 then {
@@ -188,8 +193,20 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           let right = take s
           let left = take s
           let op = EQ + int (byte token.kind) - int (byte lex.Eq)
-          if op < EQ || op > GE then return "unsupported runtime arithmetic"
-          put s (emit f s { op = op, ty = BOOL, a = left, b = right })
+          if op >= EQ && op <= GE then put s (emit f s { op = op, ty = BOOL, a = left, b = right }) else {
+            if entry != 0 then return "unsupported runtime arithmetic"
+            if ty != INT && ty != BYTE then return "unsupported application arithmetic"
+            let kind = match token.kind {
+              lex.Plus => ADD
+              lex.Minus => SUB
+              lex.Star => MUL
+              lex.Slash => DIV
+              lex.Percent => REM
+              _ => 0
+            }
+            if kind == 0 then return "unsupported application arithmetic"
+            checked_integer f s kind ty left right
+          }
         } else if phase == 1 then {
           if ty < 0 then return "unsupported runtime branch result"
           s.top = instance.save s.frames s.top Frame { }
