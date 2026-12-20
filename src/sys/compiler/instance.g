@@ -1653,6 +1653,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   }
   while name != 0 {
     let item = if list == 0 then value else t.items[int list].a
+    let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
     if t.error.len != 0 then return count
     count = count + 1
@@ -2594,6 +2595,13 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     return 0
   }
   if frame.local_call then {
+    var input = t.items[int sig].a
+    while input != 0 {
+      let param = t.items[int input]
+      let _ = join_use t param.a t.uses.len
+      input = param.b
+    }
+    let _ = join_use t value t.uses.len
     if frame.call.vertex != 0 then connect q t edges 0 0 frame.call.vertex
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
     if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
@@ -2731,6 +2739,17 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
   } else if !fits t expected value true then {
     if decl.kind == parse.Constant then types.reject t 8 "incompatible constant initializer" else types.reject t 8 "wrong function result"
+  }
+}
+
+-- These expressions join their result before an enclosing
+-- assignment or push chooses the evaluation order of its operands.
+fn join_result t ref types.Table, kind parse.Kind, value u32 = {
+  match kind {
+    parse.If | parse.IfLet | parse.Match | parse.Select | parse.Block | parse.Prefix | parse.Index | parse.Await => {
+      let _ = join_use t value t.uses.len
+    }
+    _ => { }
   }
 }
 
@@ -3117,6 +3136,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       types.reject t 19 "cannot copy an owned object"
       return
     }
+    if value != 0 then join_result t tree.nodes[int completed].kind value
     if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
     if depth == 0 then {
       check_result t tree decl completed body_result value access
@@ -3146,7 +3166,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
           value_first t frame.use_start frame.use_split
           value = frame.param
-          let _ = join_use t value t.uses.len
           access = frame.access
           place = frame.place
         }
@@ -3323,6 +3342,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Return => {
+        let _ = join_use t value t.uses.len
         check_return t stack[0..depth] frame value access
         access = Access { }
         value = types.intern t types.Never 0 0
@@ -3404,6 +3424,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           context = value
         } else {
           order_assignment t tree frame n.a
+          let _ = join_use t value t.uses.len
           assign t locals frame.mark frame.param value access
           access = Access { }
           value = types.intern t types.Unit 0 0
@@ -3496,6 +3517,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           access = Access { }
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
+          let _ = join_use t value t.uses.len
           continue
         }
         if frame.call.signature == 0 && frame.expected != 0 then {
