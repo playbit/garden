@@ -1811,6 +1811,22 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(b"fn main x arr 2 link link arr arr int = { let _ = x[0] }")
+    compare_order(b"fn main x arr 2 link opt slice ref int = { let _ = x[0] }")
+    compare_order(b"type Doc = rec bad link slice arr int", b"fn main x @Doc = { let _ = encode x.bad }")
+    compare_order(b"type Doc = rec bad opt link arr arr int", b"fn main x @Doc = { let _ = x.bad }")
+    compare_order(b"fn main x arr 2 opt link arr arr int = { let _ = x[0] }")
+    compare_order(b"fn main x arr 2 opt link arr arr int = { for v in x { let _ = v } }")
+    compare_order(b'fn main xs arr 2 opt link int = {\n  var k = 1\n  let _ = xs[{\n    let _ = encode (ref k)\n    0\n  }]\n}')
+    compare_site(b"fn main x @Choice = {\n  match x {\n    @A y => { let _ = y }\n    @B => { }\n  }\n}",
+                 b"type Choice = enum A x opt link int | B\n")
+    compare_order(node, b"fn main y @Node = { let _ = encode y.next }")
+    compare_order(node, b"fn main xs arr @Node = {\n  let n = xs[0]\n  let _ = n.next\n}")
+    compare_order(node, b"fn main xs arr @Node = { let _ = encode xs[0].next }")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  n.next = None\n}")
+    compare_order(b"fn main xs arr 2 opt link int = { let _ = xs[0] }")
+    compare_order(b"fn main xs buffer 2 opt link int = { for n in xs { let _ = n } }")
+    compare_order(b'fn main x opt link int = {\n  match x {\n    Some y => { let _ = y }\n    None => { }\n  }\n}')
     compare_order(node, b"fn main = {\n  var v = Some ({ @Node { next = None }, 1 })\n"
                   b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
@@ -4362,6 +4378,8 @@ fn main = {
   let _, x = if true then try held else try held
   let _ = encode x
 }"""),
+                ("read_whole", """type Node = rec next opt link int
+fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int
