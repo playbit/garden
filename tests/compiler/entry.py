@@ -86,6 +86,9 @@ def main():
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
         ("array_index", "global a arr 3 int\nglobal b arr 7 byte\n"
                         "fn main = { assert a.len == 3 && a[2] == 0; a[1] = 42; b[2] = byte a[1]; assert b[1..4][1] == 42 }"),
+        ("array_borrow", "global a arr 2 byte\nfn use_bytes v view byte, n int = { assert v.len == n }\n"
+                         "fn main = { let v = a[0..2]; assert v.len == 2; use_bytes a a.len; use_bytes a v.len; "
+                         "use_bytes a 2; use_bytes a (a.len + 0) }"),
         ("array_view", "global b arr 7 byte\nfn set v view byte = { v[0] = 42 }\n"
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
         ("array_store", "global a arr 2 i16\nglobal n int\n"

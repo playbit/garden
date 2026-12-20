@@ -325,6 +325,8 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
 -- A pushed nop produces no value to discard.
 -- Execute in program order before reporting entry readiness.
 -- Initializer names lead the literal pool in the same order.
+-- Skip unevaluated sibling arguments and scope restores.
+-- A direct call can borrow the whole array as a byte view.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -476,9 +478,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
             let item = instance.outer t inferred[int step.node]
             if item.kind == types.Fixed then {
-              if depth == 0 then return "expected array projection"
-              let parent = tree.nodes[int stack[depth - 1].node]
-              if parent.kind != parse.Field && parent.kind != parse.Index && !(parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index) then return "expected array projection"
+              var next = depth
+              while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
+                next = next - 1
+              }
+              if next == 0 || stack[next - 1].phase != 1 then return "expected array projection"
+              let parent = tree.nodes[int stack[next - 1].node]
+              let place = if parent.kind == parse.Assign then types.operand tree parent.a else parent
+              let borrow = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] != 0 && (instance.outer t item.a).kind == types.Byte
+              if !borrow && place.kind != parse.Field && place.kind != parse.Index then return "expected array projection"
               putwide s base (aggregate.literal f s (int item.b))
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
