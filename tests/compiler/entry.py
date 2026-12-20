@@ -226,6 +226,13 @@ def main():
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("sequence_args", "fn f a arr byte, b buffer byte, c arr byte -> int = int a[0] + b.len + int c[0]\n"
+                          'fn main = { assert f (copy "A") (buffer byte) (copy "B") == 131 }'),
+        ("sequence_scope", "fn f a arr i32 -> int = int a[0]\n"
+                           "fn main = { assert f (copy { var b = buffer i32; push b 42; b[0..1] }) == 42 }"),
+        ("dead_copy", "fn f a arr byte, n int = { assert a.len == n }\n"
+                      "fn g = { var a = buffer int; push a 42; assert a[0] == 42 }\n"
+                      'fn main = { g (); return; f (copy "x") (if true then return else return) }'),
         ("array_params", "fn sum n int, x arr i16, y arr i16 -> int = n + int x[0] + int y[0]\n"
                          "fn main = { var b = buffer i16; push b 3; let a = copy b[0..1]; assert sum 36 a a == 42 }"),
         ("buffer_param", "fn check a buffer int = { var b = a; b[0] = 4; assert b[0] == 4 && a[0] == 3 }\n"

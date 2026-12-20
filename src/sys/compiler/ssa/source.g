@@ -363,15 +363,21 @@ type Scope = rec
   result u16,
   wide bool
 
+-- A sequence constructed for an argument lasts through
+-- the statement. Its stack belongs to no local binding.
+const TEMPORARY u32 = 0xffffffff
+
 fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u32 = {
   var mask = u64 1
   for i in 0..input.STACKS {
     if copy active & mask == 0 then {
-      if scopes.len == 0 then return 0
-      let scope = ref scopes[scopes.len - 1]
       active = copy active | mask
-      scope.owned = scope.owned | mask
-      if binding != 0 && u32 scope.result == binding then scope.held = mask
+      if binding != TEMPORARY then {
+        if scopes.len == 0 then return 0
+        let scope = ref scopes[scopes.len - 1]
+        scope.owned = scope.owned | mask
+        if binding != 0 && u32 scope.result == binding then scope.held = mask
+      }
       if copy need <= i then need = i + 1
       return u32 (i + 1)
     }
@@ -441,6 +447,12 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       initializing = false
     }
     let n = tree.nodes[id]
+    if (n.kind == parse.Prefix || n.kind == parse.Call) && targets[id] == TEMPORARY then {
+      if initializing then return "unsupported buffer in initializer"
+      targets[id] = take_stack scopes[0..open] TEMPORARY active need
+      if targets[id] == 0 then return "data stack capacity"
+      if n.kind == parse.Call then continue
+    }
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
@@ -482,7 +494,13 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           let item = t.items[int param]
           if instance.stack_sequence (instance.outer t item.a).kind then {
             let actual = tree.nodes[int operand]
-            if actual.kind == parse.Name && tree.refs[int actual.token] > 0x80000000 then targets[int operand] = 1 else unsupported = true
+            if actual.kind == parse.Name && tree.refs[int actual.token] > 0x80000000 then {
+              targets[int operand] = 1
+            } else if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Copy && representation t inferred[int actual.a] == input.STR then {
+              targets[int operand] = TEMPORARY
+            } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int actual.a]) "buffer" then {
+              targets[int operand] = TEMPORARY
+            } else unsupported = true
           }
           operand = tree.nodes[int operand].next
           param = item.b
@@ -491,7 +509,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           targets[id] = if unsupported then u32 input.FUNCTIONS + 1 else u32 0
           continue
         }
-        if unsupported then return "expected local sequence argument"
+        if unsupported then return "unsupported sequence argument"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
@@ -642,6 +660,21 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
     local = local + 1
     param = item.b
   }
+  ""
+}
+
+fn lower_prefix f ref Func, s ref Builder, imports ref Imports, t ref types.Table, inferred slice u32, step Step, operand u32, op lex.Kind, ty int, target u32 -> str = {
+  if op == lex.Copy && target != 0 then {
+    let item = instance.outer t inferred[int step.node]
+    let source = take s
+    return fill_stack f s imports (int target) (scalar (instance.outer t item.a).kind) source s.extra[s.count] true
+  }
+  if op != lex.Try || !input.scalar ty || (instance.outer t inferred[int operand]).kind != types.Optional then return "unsupported application prefix"
+  let width = input.width ty / 8
+  let base = aggregate.slot f s (2 * width)
+  if !aggregate.transfer_bytes f s base (take s) (2 * width) imports.clear imports.move then return "option capacity"
+  guard f s (aggregate.read f s base BOOL) true 10
+  put s (aggregate.read f s (aggregate.address f s base width) ty)
   ""
 }
 
@@ -967,16 +1000,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if why.len != 0 then return why
       }
       parse.Prefix => {
-        if entry != 0 || token.kind != lex.Try || !input.scalar ty || (instance.outer t inferred[int n.a]).kind != types.Optional then return "unsupported application prefix"
+        if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else {
-          let width = input.width ty / 8
-          let base = aggregate.slot f s (2 * width)
-          if !aggregate.transfer_bytes f s base (take s) (2 * width) imports.clear imports.move then return "option capacity"
-          guard f s (aggregate.read f s base BOOL) true 10
-          put s (aggregate.read f s (aggregate.address f s base width) ty)
+          let why = lower_prefix f s imports t inferred step n.a token.kind ty targets[int step.node]
+          if why.len != 0 then return why
         }
       }
       parse.Name => {
@@ -1028,6 +1058,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
         let direct = tree.refs[int head.token] != 0
+        if !direct && targets[int step.node] != 0 && (instance.outer t inferred[int step.node]).kind == types.Buffer then {
+          let why = fill_stack f s imports (int targets[int step.node]) 0 0 0 false
+          if why.len != 0 then return why
+          continue
+        }
         if !direct && inline_array (instance.outer t inferred[int step.node]).kind && (lex.same (types.spelling tree head) "arr" || lex.same (types.spelling tree head) "buffer") then {
           let why = array_value f s imports tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0 false
           if why.len != 0 then return why
