@@ -3349,10 +3349,14 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
-    compare_order(b"fn id s view int -> view int = s",
-                  b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
-                  b"  v = if true then b[0..1] else p\n  v\n}",
-                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for choice in (b"b", b"b[0..1]"):
+        compare_order(b"fn id s view int -> view int = s",
+                      b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
+                      b"  v = if true then " + choice + b" else p\n  v\n}",
+                      b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for body in (b"  let v = {\n    var b = buffer 1 byte\n    push b 77\n    @relay b\n  }",
+                 b"  var a = buffer 1 byte\n  var b = buffer 1 byte\n  var v = @relay a\n  v = @relay b"):
+        compare_order(b"fn relay s str -> str = s", b"fn main = {\n" + body + b"\n  assert v[0] == 77\n}")
     compare_order(b"fn id s view int -> view int = s",
                   b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  @id (if true then a[0..2] else p)\n}",
                   b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
