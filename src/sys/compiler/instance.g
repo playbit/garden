@@ -806,8 +806,19 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
       }
     }
   }
-  types.fail t "expected a numeric unit"
+  types.reject t 10 "expected a numeric unit"
   return 0, fold.Number { }
+}
+
+fn unit_type q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads opt ref buffer u32 -> u32 = {
+  let ty, _ = quantity t tree n
+  if t.error.len != 0 then {
+    let unit = fold.declaration tree tree.nodes[int n.a]
+    if unit >= 0 && tree.nodes[int tree.definitions[unit].node].kind == parse.Constant then {
+      if let used_data = reads then push used_data (u32 unit) else q.bad_pin = u32 (unit + 1)
+    }
+  }
+  ty
 }
 
 fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32, negative bool -> u32 = {
@@ -827,7 +838,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
   }
   if negative && kind != types.Float && kind != types.F32 then {
     if !fold.signed (outer t target).kind then {
-      types.fail t "expected a signed integer"
+      types.reject t 10 "expected a signed integer"
       return 0
     }
     limit = limit + 1
@@ -2567,8 +2578,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Boolean => value = types.intern t types.Bool 0 0
         parse.Integer | parse.Decimal => {
           if n.a != 0 then {
-            let ty, _ = quantity t tree n
-            value = ty
+            value = unit_type q t tree n reads
           } else {
             value = literal t tree n context false
             all_literal = true
@@ -2832,7 +2842,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       } else if !fits t expected value true then {
         if decl.kind == parse.Constant then types.reject t 8 "incompatible constant initializer" else types.reject t 8 "wrong function result"
       }
-      if decl.kind == parse.Constant then fold.constant t tree decl
       return
     }
     depth = depth - 1
@@ -3410,17 +3419,6 @@ fn select_pins q ref Queue, s ref snapshot.Snapshot, b ref bind.Bindings, sites 
   }
 }
 
--- Arithmetic folding establishes the magnitude, not whether the
--- initializer has the declared type. Check each folded declaration
--- once, including dependencies already cached by an array bound.
-fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
-  for i in 0..tree.definitions.len {
-    if t.error.len != 0 then return
-    let d = tree.nodes[int tree.definitions[i].node]
-    if d.kind == parse.Constant && !byte_constant tree d && t.values[i].state != fold.NEW then body q graph t tree { member = u32 i } b s sites calls pins None None
-  }
-}
-
 -- Aliases can repeat an entire set of overrides before erasure.
 -- The declaration slot links only distinct runs for this body.
 -- Reuse the scratch tail when an earlier run matches.
@@ -3634,16 +3632,25 @@ fn device_signature t ref types.Table, word str -> u32 = {
 
 type Initializer = rec member u32, cursor int, end int
 
--- A rejected binary name can refer to a bad initializer. Give each
--- initializer its own locals and control flow. Only reads reached
--- before its first error can take precedence over that diagnostic.
--- Only type declarations have a pending link. Here it marks an
--- active (1) or completed (2) data initializer on the refusal path.
-fn pin_error q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
+-- Type each constant in its own scope before folding it. Follow
+-- reads in program order, including reads before a bad unit or
+-- binary operand. An earlier dependency failure wins over the
+-- saved error. The runtime leaf walk has no program list.
+-- Only type declarations have a pending link. Here it marks
+-- active (1) and completed (2) initializers.
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
   var reads = buffer u32
-  push reads (q.bad_pin - 1)
+  if q.bad_pin != 0 then push reads (q.bad_pin - 1) else {
+    if t.error.len != 0 then return
+    let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
+    for i in 0..count {
+      let index = if tree.program.len == 0 then i else int tree.program[i]
+      let d = tree.nodes[int tree.definitions[index].node]
+      if d.kind == parse.Constant && !byte_constant tree d && t.values[index].state != fold.NEW then push reads (u32 index)
+    }
+  }
   var stack = buffer Initializer
-  var depth = save stack 0 Initializer { end = 1 }
+  var depth = save stack 0 Initializer { end = reads.len }
   var message = t.error
   var code = t.code
   var member = t.member
@@ -3651,7 +3658,16 @@ fn pin_error q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   while depth != 0 {
     let item = stack[depth - 1]
     if item.cursor == item.end then {
-      if depth != 1 then t.values[int item.member].next = 2
+      if depth != 1 then {
+        let decl = tree.nodes[int tree.definitions[int item.member].node]
+        if decl.kind == parse.Constant then {
+          t.member = item.member
+          t.statement = 1
+          fold.constant t tree decl
+          if t.error.len != 0 then return
+        }
+        t.values[int item.member].next = 2
+      }
       depth = depth - 1
       continue
     }
@@ -3743,10 +3759,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     i = i + 1
   }
   constants q graph t tree b s sites calls pins
-  if q.bad_pin != 0 then {
-    pin_error q graph t tree b s sites calls pins
-    return
-  }
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]

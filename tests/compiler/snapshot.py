@@ -1458,17 +1458,28 @@ def bad_bindings(peer):
     for expr in (b"1 / 0 == 0", b"1 % 0 == 0", b"9223372036854775807 + 1 == 0",
                  b"-(-9223372036854775807 - 1) == 0"):
         compare_site(b"fn main = { let _ = @FLAG }", b"const FLAG bool = " + expr + b"\n")
+    compare_site(b"fn main = { let _ = @PIN }", b"const PIN bool = @Z == -1\n",
+                 dependency=b"const Z byte = 0\n")
     compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = @Z == 255 + 1\n",
                  dependency=b"const Z byte = 0\n")
     compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = -@Z == 0\n",
                  dependency=b"const Z i8 = -128\n")
+    for prefix in (b"", b"binary "):
+        compare_site(b"fn main = { let _ = " + prefix + b"@PIN }", b'const PIN bool = { panic "x" }\n')
+        compare_site(b"fn main = { let _ = " + prefix + b"@A }", b"const A bool = @B\n",
+                     dependency=b"const B bool = !1\n")
+    for expr in (b"!false", b"1 == 1", b"1 / 0 == 0"):
+        compare_site(b"fn main = { let _ = 1@pin }", b"const pin bool = " + expr + b"\n")
     a, b = b"\x01const A bool = @B\n", b"\x01const B bool = @A\n"
     pair = group(member(b"A", a, (b"B", bytes(32))), member(b"B", b, (b"A", bytes(32))))
-    source = b"\x01fn main = { let _ = binary @A }\n"
-    selector = b"\x05" + digest(pair) + bytes(4)
-    root = group(member(b"main", source, (b"A", digest(selector))))
-    data = lex.unit(root, source, selector, pair, a, b)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + data, 0, "E017 A:1 ")
+    for index, key in enumerate((b"A", b"B")):
+        selector = b"\x05" + digest(pair) + struct.pack("<I", index)
+        for prefix in (b"", b"binary "):
+            source = b"\x01fn main = { let _ = " + prefix + b"@" + key + b" }\n"
+            root = group(member(b"main", source, (key, digest(selector))))
+            data = lex.unit(root, source, selector, pair, a, b)
+            for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+                test.exchange(peer, struct.pack("<I", op) + digest(root) + data, 0, b"E017 " + key + b":1 ")
     cycle = b"\x01const PIN bool = @PIN\n"
     callee = group(member(b"PIN", cycle, (b"PIN", bytes(32))))
     source = b"\x01fn main = { let _ = binary @PIN }\n"

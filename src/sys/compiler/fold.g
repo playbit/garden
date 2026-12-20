@@ -718,7 +718,6 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
   var depth = 0
   var id = decl.b
   var value = Number { }
-  t.values[int t.member].state = EVALUATING
   while t.error.len == 0 {
     if id != 0 then {
       let n = s.nodes[int id]
@@ -731,24 +730,10 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
             types.reject t 10 "expected a constant"
             return
           }
-          let d = s.nodes[int s.definitions[i].node]
           let item = t.values[i]
-          if item.state == EVALUATING then {
-            t.member = u32 i
-            types.reject t 17 "constant contains itself"
-            return
-          }
-          let kind = scalar t s d.a 0 false
           if item.state != FOLDED then {
-            if kind != types.Bool then {
-              types.reject t 10 "expected a scalar constant"
-              return
-            }
-            t.values[i].state = EVALUATING
-            depth = instance.save stack depth Frame { id = node, member = int t.member }
-            t.member = u32 i
-            id = d.b
-            continue
+            types.reject t 10 "expected a scalar constant"
+            return
           }
           value = Number { item.magnitude, item.negative }
         }
@@ -786,10 +771,7 @@ fn constant t ref types.Table, s ref types.Source, decl parse.Node = {
     let frame = stack[depth]
     let n = s.nodes[int frame.id]
     let op = s.input.tokens[int n.token].kind
-    if n.kind == parse.Name then {
-      t.values[int t.member] = Entry { magnitude = value.magnitude, state = FOLDED }
-      t.member = u32 frame.member
-    } else if n.kind == parse.Unary then {
+    if n.kind == parse.Unary then {
       value = truth (value.magnitude == 0)
     } else if !frame.right then {
       stack[depth].left = value
