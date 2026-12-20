@@ -1464,6 +1464,12 @@ def bad_bindings(peer):
                  dependency=b"const Z byte = 0\n")
     compare_site(b"fn main = { let _ = binary @PIN }", b"const PIN bool = -@Z == 0\n",
                  dependency=b"const Z i8 = -128\n")
+    compare_site(b"fn main = {\n  let _ = @PIN\n  let _ = binary print\n}",
+                 b"const PIN bool = !1\n")
+    compare_site(b"fn main = {\n  let _ = @key\n  let _ = binary print\n}",
+                 b"global key int = true\n")
+    compare_site(b"fn main = { let _ = binary @FLAG }", b"const FLAG bool = 128@pair == 1\n",
+                 dependency=b"const pair byte = 2\n")
     for prefix in (b"", b"binary "):
         compare_site(b"fn main = { let _ = " + prefix + b"@PIN }", b'const PIN bool = { panic "x" }\n')
         compare_site(b"fn main = { let _ = " + prefix + b"@A }", b"const A bool = @B\n",
@@ -2640,12 +2646,7 @@ def bad_bindings(peer):
     packet = lex.unit(entry, source, bad, init, binding, unit)
     test.exchange(peer, struct.pack("<I", 0xfffffffb) + digest(entry) + packet, 0, "incompatible constant initializer")
     for literal, reason in ((b"0.1", "unit literal is not whole"), (b"128", "integer constant overflow")):
-        unit = b"\x01const pair byte = 2\n"
-        binding = group(member(b"pair", unit))
-        source = b"\x01fn main = { let _ = " + literal + b"@pair }\n"
-        entry = group(member(b"main", source, (b"pair", digest(binding))))
-        packet = lex.unit(entry, source, binding, unit)
-        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+        compare_site(b"fn main = { let _ = " + literal + b"@pair }", b"const pair byte = 2\n", reason)
     unit = b"\x01const pair int = 2\n"
     binding = group(member(b"pair", unit))
     for expr in (b"arr @pair byte", b"buffer @pair byte", b"arr 2 arr @pair byte"):

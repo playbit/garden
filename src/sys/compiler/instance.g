@@ -37,7 +37,7 @@ type Queue = rec
   edge_count int,
   used int,
   cursor int,
-  bad_pin u32,
+  checking_data bool,
   buckets arr BUCKETS u32,
   literals arr BUCKETS u16,
   functions buffer Function
@@ -810,14 +810,25 @@ fn quantity t ref types.Table, tree ref types.Source, n parse.Node -> u32, fold.
   return 0, fold.Number { }
 }
 
-fn unit_type q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads opt ref buffer u32 -> u32 = {
-  let ty, _ = quantity t tree n
-  if t.error.len != 0 then {
-    let unit = fold.declaration tree tree.nodes[int n.a]
-    if unit >= 0 && tree.nodes[int tree.definitions[unit].node].kind == parse.Constant then {
-      if let used_data = reads then push used_data (u32 unit) else q.bad_pin = u32 (unit + 1)
-    }
+-- Retain first uses until the body check succeeds. A later
+-- diagnostic must not hide an earlier initializer failure.
+-- During initializer traversal, keep each body's own reads.
+fn read_data q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32 = {
+  let index = fold.declaration tree n
+  if index < 0 then return
+  let d = tree.nodes[int tree.definitions[index].node]
+  if d.b == 0 || !(d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then return
+  if !q.checking_data then {
+    if t.values[index].next != 0 then return
+    t.values[index].next = 3
   }
+  push reads (u32 index)
+}
+
+fn unit_type q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node, reads ref buffer u32 -> u32 = {
+  read_data q t tree tree.nodes[int n.a] reads
+  let ty, _ = quantity t tree n
+  if t.error.len != 0 && t.code == 0 then t.code = 10
   ty
 }
 
@@ -2460,7 +2471,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
 
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
-fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32, reads opt ref buffer u32 = {
+fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32, reads ref buffer u32 = {
   var targets = buffer types.Kind
   var top = 0
   var access = Access { }
@@ -2504,13 +2515,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let slot = tree.refs[int n.token]
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
-            if let used_data = reads then {
-              let index = fold.declaration tree n
-              if index >= 0 then {
-                let d = tree.nodes[int tree.definitions[index].node]
-                if d.b != 0 && (d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then push used_data (u32 index)
-              }
-            }
+            read_data q t tree n reads
             if access.place then place = Rooted
           } else {
             let at_slot = local_slot tree locals[0..count] n
@@ -3239,11 +3244,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            let index = fold.declaration tree (types.operand tree n.b)
-            if index >= 0 then {
-              let d = tree.nodes[int tree.definitions[index].node]
-              if d.b != 0 && (d.kind == parse.Global || d.kind == parse.Constant && !byte_constant tree d) then q.bad_pin = u32 (index + 1)
-            }
+            read_data q t tree (types.operand tree n.b) reads
             value = operand pins s t tree word n.b
             access = Access { }
             continue
@@ -3342,7 +3343,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 -- Discovery order selects the final instance after name erasure.
 -- Hashing needs the full program before separating named children.
 -- Only the executable instance probe filters by the final live set.
-fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int -> bool = {
+fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, index int, reads ref buffer u32 -> bool = {
   while index == q.functions.len && q.cursor < tree.program.len && t.error.len == 0 {
     let member = tree.program[q.cursor]
     q.cursor = q.cursor + 1
@@ -3360,7 +3361,7 @@ fn pending q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref typ
         global_zero t tree member (field_type t tree n 0)
       } else {
         let first = sites.len
-        body q graph t tree { member = member } b s sites calls pins None None
+        body q graph t tree { member = member } b s sites calls pins None reads
         for edge in sites[first..sites.len] {
           if edge.target == 0 then continue
           if d.roles & resolve.LIVE != 0 then q.functions[int edge.target - 1].live = true
@@ -3637,11 +3638,12 @@ type Initializer = rec member u32, cursor int, end int
 -- binary operand. An earlier dependency failure wins over the
 -- saved error. The runtime leaf walk has no program list.
 -- Only type declarations have a pending link. Here it marks
--- active (1) and completed (2) initializers.
-fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte = {
-  var reads = buffer u32
-  if q.bad_pin != 0 then push reads (q.bad_pin - 1) else {
-    if t.error.len != 0 then return
+-- active (1), completed (2) and queued (3) initializers.
+fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32 = {
+  for index in reads { t.values[int index].next = 0 }
+  q.checking_data = true
+  if t.error.len == 0 then {
+    trim reads
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len
     for i in 0..count {
       let index = if tree.program.len == 0 then i else int tree.program[i]
@@ -3689,7 +3691,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     trim t.error
     t.code = 0
     let start = reads.len
-    body q graph t tree { member = index } b s sites calls pins None (ref reads)
+    body q graph t tree { member = index } b s sites calls pins None reads
     if t.error.len != 0 then {
       message = t.error
       code = t.code
@@ -3730,12 +3732,13 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       return
     }
   }
+  var reads = buffer u32
   var graph = buffer Vertex
   q.used = calls.len
   var i = 0
   var cursor = 0
   while t.error.len == 0 {
-    if !pending q graph t tree b s sites calls pins i then {
+    if !pending q graph t tree b s sites calls pins i reads then {
       if t.error.len != 0 || calls.len == 0 || cursor == s.definitions.len then break
       let d = s.definitions[cursor]
       if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then { let _ = program q t tree s cursor }
@@ -3752,13 +3755,13 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     graph[int f.vertex - 1].parent = u16 (i + 1)
     q.functions[i].first = sites.len
     let start_slot = q.used
-    body q graph t tree f b s sites calls pins None None
+    body q graph t tree f b s sites calls pins None reads
     q.active = 0
     q.functions[i].end = sites.len
     selections q calls (int tree.definitions[int f.member].node) i start_slot
     i = i + 1
   }
-  constants q graph t tree b s sites calls pins
+  constants q graph t tree b s sites calls pins reads
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len]
   if t.error.len == 0 && calls.len != 0 && pins.len != 0 then select_pins q s b sites[0..sites.len]
