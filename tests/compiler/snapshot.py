@@ -1734,6 +1734,7 @@ def bad_bindings(peer):
     for message in (b"str", b"arr 17 cap Memory"):
         compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
+    compare_order(b"fn ignore x T, cb (fn arr T) = { }", b"fn main x arr int = @ignore x { let _ = it.len }")
     compare_order(b"fn ignore x T, cb (fn slice T) = { }", b"fn main x str = @ignore x { let _ = it }")
     for param in (b"arr arr int", b"slice obj int"):
         compare_order(b"fn ignore cb (fn " + param + b") = { }", b"fn main = @ignore { }")
@@ -4055,6 +4056,8 @@ type Bit = packed Mode
 fn main x packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { }"""),
+                ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { let _ = it.len }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),

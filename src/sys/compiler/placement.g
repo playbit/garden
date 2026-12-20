@@ -577,11 +577,11 @@ fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.
 
 -- A link ends inline storage. Joining a use to its declaration
 -- still needs the layout reached through the wrappers, as in
--- lang/placement.c tracked. Only a link, view or reference can
--- leave that layout unchecked after placing the declaration.
+-- lang/placement.c tracked. A block binds the declared pattern,
+-- so its specialized layout can also be new at a read.
 -- Reading a linked field yields a reference. A slice
 -- must be passed directly, never through that reference.
-fn tracked t ref types.Table, ty u32 -> u32 = {
+fn tracked t ref types.Table, ty u32, block bool -> u32 = {
   var id = ty
   var indirect = false
   loop {
@@ -594,7 +594,7 @@ fn tracked t ref types.Table, ty u32 -> u32 = {
       }
       types.Link | types.View => indirect = true
       types.Optional | types.Slice => { }
-      _ => return if indirect then id else 0
+      _ => return if block || indirect then id else 0
     }
     id = x.a
   }

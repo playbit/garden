@@ -59,8 +59,14 @@ type Use = rec statement u32, ty u16, last bool
 -- at the call's cursor. Ordinary reads append at the end.
 fn join_use t ref types.Table, ty u32, cursor int -> int = {
   if !t.recording_body then return cursor
-  let target = placement.tracked t ty
+  let target = placement.tracked t ty false
   if target == 0 then return cursor
+  layout_use t target cursor
+}
+
+-- Reserve binding storage before walking the initializer. A tuple
+-- lays out each result in order. Payloads still follow evaluation.
+fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
   let site = Use { t.statement, u16 target, false }
   if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
@@ -2888,7 +2894,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
             read_data t tree n false
-            if access.place then place = Rooted
+            if access.place then {
+              place = Rooted
+              let _ = join_use t value t.uses.len
+            }
           } else {
             let at_slot = local_slot tree locals[0..count] n
             if at_slot < 0 then {
@@ -2897,13 +2906,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
             value = refined tree facts[0..narrowed] frame.node locals[at_slot].ty
             if (outer t value).kind == types.Function then types.reject t 15 "a function is not a value"
-            if t.recording_body && locals[at_slot].binding == BlockParam then push t.uses Use { t.statement, u16 value, false }
             locals[at_slot].unused = 0
             access.place = true
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
+            if t.recording_body then {
+              let target = placement.tracked t value (locals[at_slot].binding == BlockParam)
+              if target != 0 then { let _ = layout_use t target t.uses.len }
+            }
           }
-          if access.place then { let _ = join_use t value t.uses.len }
         }
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
@@ -3527,6 +3538,14 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         access = Access { }
+        if t.recording_body then {
+          match (outer t value).kind {
+            types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => {
+              let _ = layout_use t value (int frame.use_start)
+            }
+            _ => { }
+          }
+        }
         count = bind_results t tree locals[0..locals.len] count narrowed n value
         value = types.intern t types.Unit 0 0
       }
