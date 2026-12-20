@@ -3331,6 +3331,90 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = @take () }",
                  b"fn take -> opt opt ref int = {\n  var n = 1\n  @relay n\n}\n",
                  dependency=b"fn relay x opt opt ref int -> opt opt ref int = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> view int = {\n  var a = arr 3 int\n  let v = @relay a\n  v[1..2]\n}\n",
+                 dependency=b"fn relay x view T -> view T = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b'fn take -> str = {\n  var a = arr 2 byte\n  return @choose "ok" a\n}\n',
+                 dependency=b"fn choose p str, q str -> str = if true then p else q\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> ref int = {\n  var a = buffer int\n  @relay a\n}\n",
+                 dependency=b"fn relay x ref buffer int -> ref int = push x 1\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> slice int = {\n  var a = arr 2 int\n  @relay a\n}\n",
+                 dependency=b"fn relay x ref arr 2 int -> slice int = copy x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> view int = {\n  var a = arr 2 int\n  if true then return @relay a\n  a\n}\n",
+                 dependency=b"fn relay x view int -> view int = x\n")
+    compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
+                 b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
+                 dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    compare_order(b"fn relay s str -> str = s",
+                  b"fn make -> str = {\n  var a = buffer 1 byte\n  push a 42\n  @relay a\n}",
+                  b"fn main = {\n  let s = @make ()\n  assert s[0] == 42\n}")
+    compare_order(b"fn id s view int -> view int = s",
+                  b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  @id (if true then a[0..2] else p)\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    compare_order(b"fn id s view int -> view int = s",
+                  b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  var b = arr 2 int\n  var v = @id a\n  v = @id b\n  let _ = v.len\n  p\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    compare_order(b"fn choose a view int, b view int -> view int = if true then a else b",
+                  b"fn relay x view int, y view int -> view int = @choose x x",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}")
+    compare_order(b'fn relay x view int, y view int -> view int, str = x, "abc"',
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let v, _ = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b'fn literal -> str = "abc"',
+                  b'fn relay x view int, y view int -> str, view int = @literal (), x',
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let _, v = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b'fn pick p opt view byte -> str = {\n  if let z = p then return z\n  "abc"\n}',
+                  b"fn relay x view int, y view int -> view int, str = x, @pick None",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let v, _ = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    for initial, last in ((b'@choose "a" "b"', b"x"), (b"x", b'@choose "a" "a"')):
+        compare_order(b"fn choose a str, b str -> str = if true then a else b",
+                      b"fn relay x str -> str = {\n  if true then return " + initial + b"\n  " + last + b"\n}",
+                      b"fn forward x str, y str -> str = @relay x",
+                      b"fn take x str -> str = {\n  var a = arr 2 byte\n  @forward x a\n}",
+                      b'fn main = { let _ = @take "x" }')
+    compare_order(b'fn choose s str -> opt view int, str = {\n  if true then return None, "abc"\n  None, s\n}',
+                  b'fn relay x str -> str = {\n  let _, s = @choose "a"\n  if true then return s\n  x\n}',
+                  b"fn forward x str, y str -> str = @relay x",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @forward x a\n}",
+                  b'fn main = { let _ = @take "x" }')
+    compare_order(b"fn choose a str, b str -> str = if true then a else b",
+                  b"fn relay x str, y str -> str = {\n  var s = @choose x x\n  s = x\n  s\n}",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b'fn main = { let _ = @take "x" }')
+    for choice, args in ((b"a", b'"b" x'), (b"b", b'x "b"'), (b"if true then a else b", b"x x")):
+        compare_order(b"fn choose a str, b str -> str = " + choice,
+                      b"fn relay x str, y str -> str = {\n  var s = x\n  s = @choose " + args + b"\n  s\n}",
+                      b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                      b'fn main = { let _ = @take "x" }')
+    optional_take = b"fn take x view byte -> opt view byte = {\n  var a = arr 2 byte\n  let v, _ = @relay x a\n  v\n}"
+    byte_main = b"fn main = {\n  var b = arr 2 byte\n  let _ = @take b\n}"
+    compare_order(b'fn relay x view byte, y view byte -> opt view byte, str = if true then { None, "abc" } else { x, x }',
+                  optional_take, byte_main)
+    compare_order(b'fn choose x view byte -> opt view byte, str = {\n  if true then return None, "abc"\n  x, x\n}',
+                  b"fn relay x view byte, y view byte -> opt view byte, str = @choose x", optional_take, byte_main)
+    compare_order(b"fn relay a ref arr 2 int -> slice int, int = copy a, 1",
+                  b"fn take -> slice int = {\n  var c = arr 2 int\n  let p, _ = @relay c\n  p\n}",
+                  b"fn main = { let _ = @take () }")
+    compare_order(b"fn choose a str, b str -> str = {\n  if true then return a\n  b\n}",
+                  b'fn relay x str, y str -> str = @choose x "abc"',
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    compare_order(b'fn literal -> str = "abc"',
+                  b"fn choose a str, b str -> str = {\n  if true then return a\n  b\n}",
+                  b"fn relay x str, y str -> str = @choose x (@literal ())",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    for args in (b"a None", b"None a"):
+        compare_order(b"fn choose a opt view int, b opt view int -> opt view int = {\n  if true then return a\n  b\n}",
+                      b"fn take -> opt view int = {\n  var a = arr 2 int\n  @choose " + args + b"\n}",
+                      b"fn main = { let _ = @take () }")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -5390,6 +5474,41 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_one", """fn choose a opt view int, b opt view int -> opt view int = { if true then return a; b }
+fn relay x opt view int, y opt view int -> opt view int = choose x None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_absent", """fn choose a opt view int, b opt view int -> opt view int = if true then a else b
+fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_cursor", """fn id s view int -> view int = s
+fn relay p view int -> view int = { var a = arr 2 int; var v = id a; v = a[0..1]; v = id a; let _ = v.len; p }
+fn main = { var a = arr 2 int; let _ = relay a }"""),
+                ("borrow_retarget", """fn choose a str, b str -> str = a
+fn relay x str -> str = { var s = x; s = choose x "b"; s }
+fn main = { let _ = relay "a" }"""),
+                ("borrow_static", """fn id a str -> str = a
+fn relay x str, y str -> str = id (if true then x else id "abc")
+fn take x str -> str = { var a = arr 2 byte; relay x a }
+fn main = { var a = arr 2 byte; let _ = take a }"""),
+                ("borrow_separate", """fn relay x view byte, y view byte -> opt view byte, str = { if true then return None, "abc"; x, x }
+fn take x view byte -> opt view byte = { var a = arr 2 byte; let v, _ = relay x a; v }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
+                ("borrow_readonly", """fn literal -> str = "abc"
+fn relay x view byte, y view byte -> str = if true then literal () else x
+fn take x view byte -> str = { var a = arr 2 byte; relay x a }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
+                ("borrow_slices", """fn pick p opt view byte -> str = { if let z = p then return z; "abc" }
+fn relay x slice int, y slice int -> slice int, str = x, pick None
+fn take x slice int -> slice int = { var a = arr 2 int; let v, _ = relay x a; v }
+fn main = { var b = arr 2 int; let _ = take b }"""),
+                ("borrow_source", """fn second p view int, q view int -> view int = q
+fn forward p view int -> view int = {
+  var a = arr 2 int
+  second a (second a p)
+}
+fn main = { var b = arr 2 int; let v = forward b; v[0] = 1 }"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
 fn relay p opt opt ref int -> opt opt ref int = p

@@ -661,6 +661,14 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.LoanCheck => {
+        let loan = t.loans[int site.statement - 1]
+        t.statement = loan.statement
+        if loan.retarget != 0 then {
+          let original = t.loans[int loan.retarget - 1]
+          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
+        } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
+      }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
       instance.ExplicitCopy => {
@@ -698,6 +706,79 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   }
 }
 
+-- Each source precedes the use that depends on it. Only an
+-- argument that can reach the result contributes to its lifetime.
+-- A single result with distinct possible roots is wide.
+-- It can borrow any reference parameter. Separate returns
+-- contribute their individual masks without widening.
+-- At a call, distinct actual arguments can include a literal.
+-- Direct joins with a read-only literal keep their other root.
+-- Even a wide function can receive only absent options.
+-- Keep the first parameter at a join for retarget checks.
+-- A legal assignment keeps the binding's original root.
+-- Finish a call after its last argument. A later assignment
+-- may use that result on either side of a join. Neither a
+-- partial argument list nor that later join is the call.
+-- A wide static return affects the forwarded result.
+-- Only a wide parameter return borrows every argument.
+fn results q ref instance.Queue, t ref types.Table, index int = {
+  let f = q.functions[index]
+  for i in int f.first_loan..int f.end_loan {
+    var item = t.loans[i]
+    if item.callee != 0 then {
+      let callee = q.functions[int item.callee - 1]
+      if callee.sources & u32 1 << u32 item.argument == 0 then {
+        item.local = 0
+        item.static_data = false
+        item.source = 0
+      }
+    }
+    if item.source != 0 then {
+      let source = t.loans[int item.source - 1]
+      if source.local != 0 then item.local = source.local
+      item.sources = source.sources
+      item.static_data = item.static_data || source.static_data
+      item.wide = item.wide || source.wide
+    }
+    if item.prior != 0 then {
+      let prior = t.loans[int item.prior - 1]
+      if prior.local != 0 then {
+        if item.local != 0 && item.local != prior.local then item.wide = true
+        item.local = prior.local
+      }
+      item.static_data = item.static_data || prior.static_data
+      item.wide = item.wide || prior.wide
+      if prior.sources != 0 then {
+        if item.sources != 0 && item.sources != prior.sources then item.wide = true
+        item.sources = prior.sources
+      }
+    }
+    if !item.static_data && item.local == 0 && item.sources == 0 then item.wide = false
+    if item.local != 0 && item.sources != 0 then item.wide = true
+    if item.static_data && item.sources != 0 then {
+      if item.callee != 0 || item.writable then item.wide = true
+      item.static_data = false
+    }
+    if item.complete then {
+      let callee = q.functions[int item.callee - 1]
+      let actual = item.local != 0 || item.sources != 0 || item.static_data
+      var roots = if actual then 1 else 0
+      if callee.wide then roots = roots + 1
+      if callee.static_data && item.writable then roots = roots + 1
+      if roots > 1 then item.wide = true
+      if !actual && callee.static_data then item.static_data = true
+    }
+    t.loans[i] = item
+    if item.statement != 0 && item.retarget == 0 then {
+      let mask = item.sources
+      if item.static_data then q.functions[index].static_data = true
+      if item.wide then q.functions[index].wide = true
+      let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
+      q.functions[index].sources = q.functions[index].sources | inputs
+    }
+  }
+}
+
 -- Place the concrete signature of each executable instance in
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
@@ -717,6 +798,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       param = item.b
     }
+    if f.first_loan != f.end_loan then results q t (int index)
     if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
     if t.error.len != 0 then return
   }
