@@ -139,6 +139,8 @@ def main():
                         "fn pick a slice i16 -> slice i16 = { return if a.len == 2 then a else a[1..2] }\n"
                         "fn main = { var a = arr 4 i16; let v = tail a[0..4]; v[1] = -7; "
                         "let r = pick v; assert r.len == 2 && r[1] == -7 && a[2] == -7 }"),
+        ("block_view_result", "global a arr 3 u32\nfn get -> view u32 = { a }\n"
+                             "fn main = { let v = get (); v[1] = 42; assert a[1] == 42 }"),
         ("array_slice_result", "global a arr 3 u32\nfn get -> slice u32 = a\n"
                                "fn main = { a[1] = 42; let v = get (); assert v.len == 3 && v[1] == 42 }"),
         ("scalar_view", "fn put x view i16 = { x[1] = -123 }\nfn read x slice i16 -> i16 = x[1..3][1]\n"

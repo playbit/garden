@@ -1206,6 +1206,11 @@ static bool read_base(struct writer* w, uint32_t n) {
      * A direct name still borrows the original array. */
     if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
         const struct node* e = &ck->u->nodes[n];
+        /* As in body, an implicit array-to-slice return lends the
+         * original storage. A callee temporary would die on return. */
+        if (e->kind == N_BLOCK && !w->inline_depth && n == w->top
+            && type_is_reference(ck, w->result))
+            return true;
         if (e->kind == N_BLOCK || e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH
             || e->kind == N_SELECT)
         {
