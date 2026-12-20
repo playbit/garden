@@ -70,7 +70,8 @@ type Queue = rec
 type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | BindingStack#12 | ReleaseStack#13 | HoldStack#14 | NextArm#15 | JoinArms#16 | EndStatement#17
 
 -- For LoanCheck the statement indexes the loan that carries
--- the actual statement. For NextArm, JoinArms and EndStatement
+-- the actual statement. HoldStack uses zero for a known place
+-- or a loan index to resolve a choice. For NextArm, JoinArms and EndStatement
 -- it counts pending places contributed by this expression.
 type Use = rec
   statement u32,
@@ -1157,7 +1158,7 @@ const LENGTH u32 = 0xffffffff
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32, u32 = {
   let x = through t base
   if sized x.kind && lex.same name "len" then {
-    access = Access { storage = borrow_root t base (copy access), loan = access.loan }
+    access = Access { storage = borrow_root t base (copy access) | PARTIAL, loan = access.loan }
     return types.intern t types.Int 0 0, LENGTH
   }
   if x.kind != types.Named then {
@@ -2015,9 +2016,10 @@ fn open_binding t ref types.Table, ty u32, cursor int -> int = {
 -- In a destructuring binding the variable-size results
 -- reserve their stacks before the initializer. Tuple parts
 -- follow it. Pop the two groups in reverse allocation order.
-fn close_bindings t ref types.Table, locals slice Local, message str, keep int = {
+fn close_bindings t ref types.Table, locals slice Local, message str, keep int, source u32, mark int -> int = {
   for local in locals { check_used t local message }
-  if !t.recording_body then return
+  if !t.recording_body then return 0
+  var pending = 0
   var end = locals.len
   while end > 0 {
     let group = int locals[end - 1].group
@@ -2027,11 +2029,19 @@ fn close_bindings t ref types.Table, locals slice Local, message str, keep int =
         let j = first + end - i - 1
         let local = locals[j]
         if group != 0 && local.late != (pass == 0) then continue
-        if stack_binding t local.ty then push t.uses Use { t.statement, u16 local.ty, (if keep == j then HoldStack else ReleaseStack), false }
+        if !stack_binding t local.ty then continue
+        if source == 0 && keep != j then {
+          push t.uses Use { t.statement, u16 local.ty, ReleaseStack, false }
+        } else {
+          let site = if source == 0 then u32 0 else loan t { source = source, first_closed = u16 (mark + 1), receiver = u16 (mark + j + 1) }
+          push t.uses Use { site, u16 local.ty, HoldStack, false }
+          pending = pending + 1
+        }
       }
     }
     end = first
   }
+  pending
 }
 
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, first int -> int = {
@@ -2887,7 +2897,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       end = enum_heads q t tree frame calls locals
     } else if !frame.blank then heads = number_heads t tree frame patterns heads
     if frame.order == InOrder || !literal then return heads, end
-    close_bindings t locals[count..end] "unused binding" (-1)
+    let _ = close_bindings t locals[count..end] "unused binding" (-1) 0 0
     frame.arg = arm.next
   }
   if frame.arg == 0 then {
@@ -4063,12 +4073,17 @@ fn binary_input t ref types.Table, tree ref types.Source, frame ref Frame, n par
 -- Its backing stack stays live while later operands run, even
 -- though the binding itself is out of scope. Nested statements
 -- release only the places they acquired.
+-- Choices can erase the single slot. A call's result
+-- can also depend on a subset of the actual arguments.
 fn close_scope t ref types.Table, mark int, locals slice Local, value u32, access Access, held int, statement bool -> int = {
   let slot = int (borrow_root t value access & PARTIAL - 1)
   var keep = -1
-  if t.recording_body && !statement && slot > mark && slot <= locals.len && stack_binding t locals[slot - 1].ty then keep = slot - 1 - mark
-  close_bindings t locals[mark..locals.len] "unused binding" keep
-  held + (if keep < 0 then 0 else 1)
+  var source = u32 0
+  if !statement then {
+    if slot > mark && slot <= locals.len then keep = slot - 1 - mark
+    if slot == 0 && (access.storage == PARTIAL || reference t value || sized (outer t value).kind) then source = access.loan
+  }
+  held + close_bindings t locals[mark..locals.len] "unused binding" keep source mark
 }
 
 -- Earlier arms release their stacks for the next arm. Keep the
@@ -4648,7 +4663,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = if reverse then n.c else n.b
           frame.arg = if reverse then n.b else n.c
           if reverse then {
-            if n.kind == parse.IfLet then close_bindings t locals[count - 1..count] "unused binding" (-1)
+            if n.kind == parse.IfLet then {
+              let _ = close_bindings t locals[count - 1..count] "unused binding" (-1) 0 0
+            }
             count = frame.mark - 1
             narrowed = frame.narrowed
           }
@@ -4815,7 +4832,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           discard t tree value
           let source = outer t frame.param
           let _ = join_use t (if source.kind == types.Receive then source.a else frame.param) t.uses.len
-          close_bindings t locals[frame.mark..count] "unused loop variable" (-1)
+          let _ = close_bindings t locals[frame.mark..count] "unused loop variable" (-1) 0 0
           count = frame.mark
           narrowed = frame.narrowed
           value = types.intern t types.Unit 0 0

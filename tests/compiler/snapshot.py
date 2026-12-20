@@ -3380,6 +3380,11 @@ def bad_bindings(peer):
     place = b"    var a = buffer int\n    push a 42\n    a[0]\n"
     compare_site(b"fn main = {\n" + stacks * 62 + b"  assert (if true then {\n" + place +
                  b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  } == 42\n}")
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    var b = buffer int\n    (if true then a else b).len\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 42\n    (@relay a)[0]\n  } + {\n" + place + b"  }\n}",
+                 b"fn relay a view int -> view int = a\n")
     compare_site(b"fn main x opt buffer int = {\n" + stacks * 62 +
                  b"  let _ = (if let y = x then y.len else 0) + {\n" + place + b"  }\n}")
     compare_site(b"fn main x buffer int = {\n" + stacks * 62 +

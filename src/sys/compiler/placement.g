@@ -712,7 +712,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             mask = mask | slots[depth]
           }
         }
-        if site.kind == instance.HoldStack then held = instance.save pending held mask else used = used ^ mask
+        if site.kind == instance.HoldStack then {
+          var keep = true
+          if site.statement != 0 then {
+            let choice = t.loans[int site.statement - 1]
+            keep = choice.local == choice.receiver || choice.wide && choice.last_local >= choice.first_closed
+          }
+          held = instance.save pending held (if keep then mask else u64 0)
+          if !keep then used = used ^ mask
+        } else used = used ^ mask
       }
       instance.NextArm | instance.JoinArms | instance.EndStatement => {
         let mark = held - int site.statement
