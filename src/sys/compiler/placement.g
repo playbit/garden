@@ -17,6 +17,12 @@ const CAPABILITY byte = 32
 -- making the tuple itself a reference for slice element checks.
 const ADDRESS byte = 64
 
+-- A completed tuple has a fixed header even when its components
+-- need separate stacks. Only an optional preserves that distinction.
+const COMPLETE byte = 2
+
+const SPLIT byte = 3
+
 type Value = rec
   size u32,
   alignment byte,
@@ -84,7 +90,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
     while v.field != 0 {
       let child = fields[int v.cursor]
       let item = values[int child]
-      if item.state != 2 then return child
+      if item.state < COMPLETE then return child
       v.cursor = v.cursor + 1
       v.field = tree.nodes[int v.field].next
       if item.shape >= SIZED && v.field != 0 then {
@@ -134,6 +140,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
+      if item.state == SPLIT && (k == types.Slice || k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer) then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -173,7 +180,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     out.size = 0
     out.alignment = 0
   }
-  out.state = 2
+  if out.state != SPLIT || k != types.Tuple && k != types.Optional then out.state = COMPLETE
   out
 }
 
@@ -182,7 +189,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
-  if int id < values.len && values[int id].state == 2 then return
+  if int id < values.len && values[int id].state >= COMPLETE then return
   types.expand t tree fields id
   while values.len < t.items.len { push values Value { } }
   var stack = arr 65 Visit
@@ -200,16 +207,18 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
         part.value.alignment = 1
         while part.cursor < ty.count {
           let entry = fields[int (ty.first + part.cursor)]
-          if values[int entry].state != 2 then {
+          if values[int entry].state < COMPLETE then {
             child = entry
             break
           }
-          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS)
+          let item = values[int entry]
+          if item.shape != FIXED || item.state == SPLIT then part.value.state = SPLIT
+          part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS)
           part.cursor = part.cursor + 1
         }
       }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
-        if values[int ty.a].state != 2 then child = ty.a
+        if values[int ty.a].state < COMPLETE then child = ty.a
       }
       _ => { }
     }
@@ -276,6 +285,34 @@ fn attachments t ref types.Table, tree ref types.Source, fields slice u32, value
       path[depth] = child
       next[depth] = 0
       depth = depth + 1
+    }
+  }
+}
+
+-- A generic field or parameter can receive multiple results.
+-- Check channels in tuple order after placing the whole tuple.
+fn channels t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, id u32 = {
+  let root = t.items[int id]
+  if root.kind != types.Tuple then {
+    channel t tree fields values seen id
+    return
+  }
+  var rest = buffer u32
+  var depth = 0
+  var list = root.a
+  while (list != 0 || depth != 0) && t.error.len == 0 {
+    if list == 0 then {
+      depth = depth - 1
+      list = rest[depth]
+    }
+    let item = t.items[int list]
+    let ty = t.items[int item.a]
+    if ty.kind == types.Tuple then {
+      if item.b != 0 then depth = instance.save rest depth item.b
+      list = ty.a
+    } else {
+      channel t tree fields values seen item.a
+      list = item.b
     }
   }
 }
@@ -395,7 +432,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
   for j in 0..int aggregate_type.count {
     let field = fields[int aggregate_type.first + j]
     if aggregate_type.b != 0 then instances t tree Instance { field, u16 t.member, VisitType } queued pending
-    channel t tree fields values seen field
+    channels t tree fields values seen field
     if t.error.len != 0 then return
   }
 }
@@ -474,7 +511,7 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
         persistent t tree id item objects schemas
         if item.shape >= SIZED then objects = objects + 1
         t.values[int member].placement = u16 schemas.len
-      } else if n.kind == parse.Global then channel t tree fields values seen id
+      } else if n.kind == parse.Global then channels t tree fields values seen id
     }
     if t.error.len != 0 then return
   }
@@ -578,32 +615,18 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
--- A generic parameter can receive multiple results as a tuple.
--- Each component must satisfy the same message rules.
 fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16 = {
-  var rest = buffer u32
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
     var param = signature.a
-    var depth = 0
-    while param != 0 || depth != 0 {
-      if param == 0 then {
-        depth = depth - 1
-        param = rest[depth]
-      }
+    while param != 0 {
       let item = t.items[int param]
       layout t tree fields values item.a
       if t.error.len != 0 then return
-      let ty = t.items[int item.a]
-      if ty.kind == types.Tuple then {
-        if item.b != 0 then depth = instance.save rest depth item.b
-        param = ty.a
-        continue
-      }
-      channel t tree fields values seen item.a
+      channels t tree fields values seen item.a
       if t.error.len != 0 then return
       param = item.b
     }

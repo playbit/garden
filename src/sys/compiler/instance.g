@@ -2695,6 +2695,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    if t.recording_body then push t.uses Use { t.statement, u16 item.a, false }
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b

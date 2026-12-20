@@ -1724,6 +1724,14 @@ def bad_bindings(peer):
                   b"fn main = {\n  let _ = prog @child\n  @helper ()\n}")
     compare_order(b"type Inner T = rec x arr T", b"fn helper x @Inner (arr int) = { }",
                   b"fn main x @Inner (arr int) = @helper x")
+    for container in (b"slice", b"buffer"):
+        compare_order(b"fn pair -> arr int, bool = { loop { } }", b"fn show ys " + container + b" T = { }",
+                      b"fn relay x T = @show (buffer T)", b"fn main = @relay (@pair ())")
+    for message in (b"str", b"arr 17 cap Memory"):
+        compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
+                      b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
+    for param in (b"arr arr int", b"slice obj int"):
+        compare_order(b"fn ignore cb (fn " + param + b") = { }", b"fn main = @ignore { }")
     compare_order(b"fn pair -> wchan str, arr arr int = { loop { } }", b"fn take x T = { }",
                   b"fn main = @take (@pair ())")
     compare_order(b"fn pair -> view int, bool = { loop { } }", b"fn show tx wchan T = { }",
