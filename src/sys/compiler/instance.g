@@ -120,7 +120,8 @@ fn local_loan t ref types.Table, tree ref types.Source, value u32, access Access
   let local = if slot == 0 && access.temporary then PARTIAL else slot
   let owner = if access.owner != 0 then access.owner else value
   let held = contains t tree owner VariableSize
-  let rank = 2 * access.scope + (if held then u32 0 else u32 1)
+  let depth = if local == PARTIAL then t.scope + 1 else access.scope
+  let rank = 3 * depth + (if local == PARTIAL then u32 0 else if held then u32 1 else u32 2)
   Loan { local = local, rank = rank, last_fixed = (if held then u16 0 else local) }
 }
 

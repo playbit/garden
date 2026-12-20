@@ -3364,6 +3364,9 @@ def bad_bindings(peer):
     compare_order(b"fn id x str -> str = x",
                   b'fn get -> str = {\n  var b = arr 2 str\n  for row in b {\n    let _ = row\n    return @id row\n  }\n  "none"\n}',
                   b"fn main = { let _ = @get () }")
+    compare_order(b"fn first a view str, b view str -> str = if true then a[0] else b[0]",
+                  b"fn main = {\n  let _ = {\n    var b = arr 2 str\n    @first b (arr 2 str)\n  }.len\n"
+                  b"  let _, _ = channel str 1\n}")
     compare_order(b"fn first a view str -> str = a[0]",
                   b"fn main = {\n  let _ = {\n    let _ = 1\n    @first (arr 2 str)\n  }.len\n  let _, _ = channel str 1\n}")
     compare_order(b"type Box = rec r ref int, xs buffer int", b"fn get b ref @Box -> ref int = b.r",
