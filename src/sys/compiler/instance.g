@@ -58,8 +58,10 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | ReturnedLoan#11
 
+-- For ReturnedLoan the statement indexes the loan that carries
+-- the actual statement. Keep this check in order with other uses.
 type Use = rec
   statement u32,
   ty u16,
@@ -3009,7 +3011,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
   if operand.kind == types.Ref then {
     let whole = access.root != 0 && access.root & PARTIAL == 0
     let links = if whole then DirectLinks else AnyLinks
-    var result = Access { expires = access.expires }
+    var result = Access { loan = access.loan, expires = access.expires }
     if reference t operand.a || contains t tree operand.a Roots then result.root = access.root | PARTIAL
     if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL else {
       result.expires = true
@@ -3439,7 +3441,8 @@ fn function_result t ref types.Table, value u32, target u32, access Access = {
   copy_use t value target access
   if !t.recording_body then return
   if access.loan != 0 && (borrows t target || t.items[int target].kind == types.Tuple) then {
-    let _ = loan t { source = access.loan, statement = t.statement }
+    let site = loan t { source = access.loan, statement = t.statement }
+    push t.uses Use { site, u16 value, ReturnedLoan, false }
   }
   if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
     var dst = t.items[int target].a
@@ -4473,6 +4476,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               frame.param = buffer_element t value access
               if lex.same word "push" then {
                 frame.access.origin = owner t tree value access.origin
+                frame.access.loan = access.loan
                 frame.access.expires = access.expires
                 frame.access.root = borrow_root t value access | PARTIAL
                 frame.use_split = u32 t.uses.len

@@ -661,6 +661,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
+      instance.ReturnedLoan => {
+        let loan = t.loans[int site.statement - 1]
+        t.statement = loan.statement
+        if loan.local then types.reject t 21 "reference outlives its storage"
+      }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
       instance.ExplicitCopy => {
@@ -700,6 +705,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 
 -- Each source precedes the use that depends on it. Only an
 -- argument that can reach the result contributes to its lifetime.
+-- A single result with distinct possible roots is wide.
+-- It can borrow any reference parameter. Separate returns
+-- contribute their individual masks without widening.
 fn results q ref instance.Queue, t ref types.Table, index int = {
   let f = q.functions[index]
   for i in int f.first_loan..int f.end_loan {
@@ -718,13 +726,8 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     t.loans[i] = item
     if item.statement != 0 then {
-      if item.local then {
-        t.statement = item.statement
-        t.member = f.member
-        types.reject t 21 "reference outlives its storage"
-        return
-      }
-      q.functions[index].sources = q.functions[index].sources | item.sources
+      let mask = item.sources
+      if mask != 0 && mask & mask - 1 != 0 then q.functions[index].sources = 0xffffffff else q.functions[index].sources = q.functions[index].sources | mask
     }
   }
 }
@@ -748,8 +751,8 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       param = item.b
     }
+    if f.first_loan != f.end_loan then results q t (int index)
     if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
-    if t.error.len == 0 && f.first_loan != f.end_loan then results q t (int index)
     if t.error.len != 0 then return
   }
 }
