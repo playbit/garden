@@ -221,5 +221,9 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     types.normalize t tree start
     layout t tree fields values ty
     if t.error.len != 0 then return
+    if n.kind == parse.Persist && !instance.has_zero t tree ty false then {
+      types.fail t "persistent root has no zero value"
+      return
+    }
   }
 }

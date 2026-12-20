@@ -3513,8 +3513,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if member == q.functions[0].member then continue
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
-      let ty = field_type t tree n 0
-      if d.roles & resolve.LIVE != 0 && !has_zero t tree ty false then types.fail t "persistent root has no zero value"
+      let _ = field_type t tree n 0
       continue
     }
     if n.kind == parse.Global then {
@@ -4154,6 +4153,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   trim t.variables
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   types.normalize t tree start
+  types.validate t tree
   if t.error.len == 0 then placement.definitions t tree fields executable
   if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
     select_live q s sites[0..sites.len]

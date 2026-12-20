@@ -454,7 +454,7 @@ fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool =
     while other != id {
       let field = s.nodes[int other]
       if lex.same (spelling s field) name then {
-        fail t "duplicate field name"
+        reject t 6 "duplicate field name"
         return
       }
       if f.b != 0 && lex.same (spelling s field) root then owner = other
@@ -462,13 +462,13 @@ fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool =
     }
     if f.b != 0 then {
       if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
-        fail t "in needs a view rooted in an earlier Memory field"
+        reject t 8 "in needs a view rooted in an earlier Memory field"
         return
       }
       let handle = read t s s.nodes[int owner].a bindings
       let cap_type = t.items[int t.items[int handle].plain]
       if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
-        fail t "in needs a view rooted in an earlier Memory field"
+        reject t 8 "in needs a view rooted in an earlier Memory field"
         return
       }
     }
@@ -499,7 +499,7 @@ fn check_nominal t ref Table, s ref Source, decl parse.Node = {
       }
       for i in 0..variants {
         if tags[i] == tag then {
-          fail t "duplicate enum tag"
+          reject t 8 "duplicate enum tag"
           return
         }
       }
@@ -517,6 +517,8 @@ fn validate t ref Table, s ref Source = {
   while t.pending != 0 && t.error.len == 0 {
     let i = int t.pending - 1
     t.pending = t.values[i].next
+    t.member = u32 i
+    t.statement = 0
     check_nominal t s s.nodes[int s.definitions[i].node]
   }
 }
