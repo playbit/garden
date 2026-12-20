@@ -413,6 +413,8 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
 -- while nested operands choose their stacks.
 -- Each arm starts with the stacks live after the condition.
 -- The join holds the union until the enclosing statement ends.
+-- Discovery also sees dead suffixes. A returned sequence
+-- needs the receiving binding's stack even there.
 fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
   let statement_end = tree.nodes.len
   let scope_end = statement_end + 1
@@ -429,6 +431,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
     }
     if !sequence_source tree t inferred targets last then return "unsupported sequence result"
   }
+  var initializer = u32 0
   var initializing = root
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
@@ -527,6 +530,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           continue
         }
         if unsupported then return "unsupported sequence argument"
+        if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then return "expected sequence binding"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
@@ -537,6 +541,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       parse.Let | parse.Assign => {
         if n.kind == parse.Let && instance.stack_sequence (instance.outer t inferred[int n.b]).kind then {
           if initializing then return "unsupported buffer in initializer"
+          initializer = n.b
           if targets[id] == 0 then {
             open = instance.save scopes open Scope { before = active }
             depth = instance.save stack depth scope_end
@@ -1119,7 +1124,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let item = instance.outer t inferred[int step.node]
           let sequence = instance.stack_sequence item.kind
           if target == 1 || target > input.FUNCTIONS || ty < 0 && !inline_array item.kind && !sequence then return "unsupported direct call"
-          if sequence && (depth == 0 || tree.nodes[int stack[depth - 1].node].kind != parse.Let) then return "expected sequence binding"
           if phase == 0 then {
             var interrupted = direct && target == 0
             var args = arr 32 u32
