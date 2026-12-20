@@ -3420,6 +3420,7 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- A move through try takes the option after the operand completes.
 -- An arm can acquire its option only at the join. Only unwrap
 -- known options here. The prefix checks the joined operand later.
+-- Only a place can survive a match that binds nothing.
 fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
   var implied = value
   var child = node
@@ -3435,7 +3436,21 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
       parse.Multi => { }
       parse.Block => if tree.nodes[int child].next != 0 then return wrapped, Discard
       parse.If | parse.IfLet | parse.Match => {
-        if child == parent.a then return wrapped, if parent.kind == parse.IfLet then Move else Read
+        if child == parent.a then {
+          if parent.kind == parse.Match then {
+            var subject = tree.nodes[int child]
+            while subject.kind == parse.Prefix && tree.input.tokens[int subject.token].kind == lex.Try {
+              subject = tree.nodes[int subject.a]
+            }
+            if subject.kind != parse.Name && subject.kind != parse.Field && subject.kind != parse.Index then return wrapped, Move
+            var arm = parent.b
+            while arm != 0 {
+              if tree.nodes[int arm].a != 0 then return wrapped, Move
+              arm = tree.nodes[int arm].next
+            }
+          }
+          return wrapped, if parent.kind == parse.IfLet then Move else Read
+        }
         if parent.kind != parse.Match && parent.c == 0 then return wrapped, Discard
       }
       parse.Loop | parse.For | parse.While => return wrapped, if child == parent.b || parent.kind == parse.Loop then Discard else Read
@@ -3460,11 +3475,17 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         let head = tree.nodes[int parent.a]
         if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
           let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
-          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !borrows t t.items[int param].a
+          if stack[depth].device then {
+            let d = tree.definitions[int stack[depth].call.member]
+            let name = tree.input.source[d.name..d.end]
+            if !belongs name "std.mailbox." && !belongs name "std.replica." && !belongs name "std.kvts." then return wrapped, Read
+          }
+          let moved = param != 0 && !borrows t t.items[int param].a
           return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
         if lex.same name "Some" then wrapped = true else {
+          if child == parent.b && (lex.same name "recordmount" || lex.same name "recordmap") then return wrapped, Move
           if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
           return wrapped, if lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0 then Move else Read
         }
@@ -3480,7 +3501,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
 -- Defer the diagnostic until placement, before the result of
 -- a surrounding choice joins its possible roots.
 fn global_use t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 = {
-  if !t.recording_body || !contains t tree value Handles then return
+  if !t.recording_body then return
   let _, usage = destination t tree stack node value global_init result_type
   if usage == Move then push t.uses Use { t.statement, u16 value, GlobalMove, false }
 }

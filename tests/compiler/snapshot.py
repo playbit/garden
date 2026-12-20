@@ -3362,6 +3362,11 @@ def bad_bindings(peer):
                   b"fn main = { let _ = @H { @g[0..0] } }")
     compare_order(b"global g cap Memory = try memcreate 4096",
                   b"fn main = {\n  var m = try memcreate 4096\n  let _ = if true then @g else m\n}")
+    compare_order(b"global g opt cap Memory",
+                  b"fn main = {\n  match @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"global g opt cap Space", b"fn main = { let _ = recordmount (try @g) }")
+    compare_order(b"type A = " + b"opt " * 32 + b"cap Memory", b"type B = " + b"opt " * 33 + b"@A",
+                  b"global g @B", b"fn main x @A = {\n  let _ = x\n  let _ = @g\n}")
     compare_order(b"global g opt cap Memory", b"fn main = { if let m = @g then drop m }")
     compare_order(b"global g cap Memory = try memcreate 4096",
                   b"fn take m cap Memory = drop m", b"fn main = @take @g")

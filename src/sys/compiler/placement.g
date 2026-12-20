@@ -661,7 +661,6 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     let id = t.items[int site.ty].plain
     match site.kind {
       instance.Layout => layout t tree fields values id
-      instance.GlobalMove => types.reject t 27 "cannot move a handle out of a global"
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
@@ -677,10 +676,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
-      instance.ExplicitCopy => {
+      instance.ExplicitCopy | instance.GlobalMove => {
         layout t tree fields values id
         if t.error.len != 0 then return
-        if values[int id].flags & HANDLE != 0 then types.reject t 27 "copy holds a handle"
+        if values[int id].flags & HANDLE != 0 then types.reject t 27 (if site.kind == instance.GlobalMove then "cannot move a handle out of a global" else "copy holds a handle")
       }
       instance.BoundCopy | instance.PartCopy => {
         layout t tree fields values id
