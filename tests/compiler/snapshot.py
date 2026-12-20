@@ -1790,6 +1790,9 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
+                  b"  let _ = encode (Some ({ ref n, @Node { next = None } }))\n}")
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let r = ref n\n  let _ = encode r\n}")
     compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
     compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
     compare_order(node, b"fn main y @Node = { let _ = encode (if true then { y, 1 } else { y, 1 }) }")
@@ -4233,6 +4236,13 @@ fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = 
                 ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
                 ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
+                ("fresh_reference", """type Node = rec next opt link int
+fn main = {
+  var n = Node { next = None }
+  let held = Some ({ ref n, Node { next = None } })
+  let _, x = if true then try held else try held
+  let _ = encode x
+}"""),
                 ("whole_pair", """type Node = rec next opt link int
 fn main y Node = { let _, x = { y, Node { next = None } }; let _ = encode x }"""),
                 ("whole_try", """type Node = rec next opt link int

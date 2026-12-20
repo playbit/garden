@@ -560,19 +560,25 @@ type Access = rec
   persistent bool,
   range bool,
   origin Origin,
+  part bool,
   unwrapped_place bool,
   root u16,
   pins u32
 
+-- Projecting a field or element does not copy it. Borrowing
+-- the part keeps the owner's pin. Taking its value can add one.
+fn copied access Access -> Origin = if access.part then Component else access.origin
+
 -- A try on a place keeps the source for a later binding,
 -- without making the unwrapped value assignable.
 fn bound_origin access Access -> Origin = {
+  if access.part then return Component
   if access.origin == Whole && (access.place || access.unwrapped_place) then return BoundValue
   access.origin
 }
 
 fn temporary_value access Access -> Access = {
-  Access { origin = access.origin, root = access.root, pins = access.pins }
+  Access { origin = copied access, root = access.root, pins = access.pins }
 }
 
 fn reference t ref types.Table, ty u32 -> bool = {
@@ -1012,7 +1018,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
       let n = tree.nodes[int id]
       if lex.same (types.spelling tree n) name then {
         access.place = true
-        access.origin = Component
+        project t tree base access
         access.root = 0
         if n.flags & 2 != 0 then access.deprecated = true
         if n.b != 0 then access.made = true
@@ -1900,6 +1906,22 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
   false
 }
 
+fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> bool = {
+  if origin == Whole then return false
+  if origin == BoundValue then return contains t tree ty DirectLinks
+  var x = outer t ty
+  if x.kind == types.Optional then x = outer t x.a
+  if x.kind == types.Ref || x.kind == types.View then return contains t tree x.a AnyLinks
+  contains t tree ty AnyLinks
+}
+
+fn project t ref types.Table, tree ref types.Source, base u32, access ref Access = {
+  if access.origin == BoundValue && t.recording_body then {
+    access.origin = if pinned t tree base BoundValue then Component else Whole
+  }
+  access.part = true
+}
+
 -- A stored tuple has a single owner. Unwrapping it across a
 -- branch can lose its place but must keep the owner's pin on
 -- every link-bearing part. Fresh tuples keep individual pins.
@@ -1908,7 +1930,7 @@ fn stored_pins t ref types.Table, tree ref types.Source, ty u32, origin Origin -
   var target = outer t ty
   while target.kind == types.Optional { target = outer t target.a }
   if target.kind != types.Tuple then return 0
-  if contains t tree ty (if origin == Component then AnyLinks else DirectLinks) then 0xffffffff else 0
+  if pinned t tree ty origin then 0xffffffff else 0
 }
 
 fn persistent_call word str -> bool = lex.same word "commit" || lex.same word "openobj" || lex.same word "newobj" || lex.same word "moveobj" || lex.same word "objref"
@@ -2218,7 +2240,7 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 -- An if starts with its then value. Match and select accumulate
 -- possible roots without promising a whole referent.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool, access Access = {
-  if access.origin == Component || frame.access.origin == Whole then frame.access.origin = access.origin
+  if copied access == Component || frame.access.origin == Whole then frame.access.origin = copied access
   frame.access.pins = frame.access.pins | access.pins
   let prior = frame.fields
   let root = if t.items[int value].kind == types.Never then ABSENT else access.root
@@ -2624,7 +2646,8 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.access = access
   frame.access.root = 0
   frame.access.place = !range
-  if !range then frame.access.origin = Component
+  project t tree value frame.access
+  frame.access.part = !range
   frame.access.range = range
   if range then frame.access.persistent = false
   let via = base.kind == types.View || (outer t value).kind == types.Ref
@@ -2665,12 +2688,13 @@ fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32,
       let slot = local_slot tree scope source
       if slot >= 0 && scope[slot].binding == Var then target = u16 (slot + 1)
     }
-    return types.intern t types.Ref value 0, Access { root = target }
+    let holds = t.recording_body && pinned t tree value access.origin
+    return types.intern t types.Ref value 0, Access { root = target, origin = (if holds then Component else Whole) }
   }
   if op == lex.Try then {
     lend t 0 value access
     if operand.kind == types.Bool then return types.intern t types.Unit 0 0, temporary
-    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
+    if operand.kind == types.Optional then return operand.a, Access { origin = access.origin, root = access.root, part = access.part, unwrapped_place = access.place || access.unwrapped_place, pins = access.pins }
     types.reject t 8 "try needs a boolean or option"
     return 0, temporary
   }
@@ -2739,9 +2763,14 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if frame.serialize && item.b == 0 && access.origin != Whole && t.recording_body then {
-      let kind = if access.origin == Component then PartCopy else BoundCopy
-      push t.uses Use { t.statement, u16 value, kind, false }
+    if frame.serialize && item.b == 0 && copied access != Whole && t.recording_body then {
+      let kind = if copied access == Component then PartCopy else BoundCopy
+      var target = value
+      if kind == PartCopy && reference t value then {
+        let x = outer t value
+        target = if x.kind == types.Optional then (outer t x.a).a else x.a
+      }
+      push t.uses Use { t.statement, u16 target, kind, false }
     }
     if frame.raw_send then {
       if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
@@ -3169,7 +3198,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
-    if t.recording_body && access.origin != Whole && contains t tree value (if access.origin == Component then AnyLinks else DirectLinks) then {
+    if t.recording_body && pinned t tree value (copied (copy access)) then {
       frame.access.origin = Component
       frame.access.pins = frame.access.pins | u32 1 << u32 index
     }
