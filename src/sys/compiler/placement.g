@@ -725,7 +725,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           var keep = true
           if site.statement != 0 then {
             let choice = t.loans[int site.statement - 1]
-            keep = choice.local == choice.receiver || choice.wide && choice.last_local >= choice.first_closed
+            keep = choice.local == choice.receiver || !t.loans[int choice.source - 1].single_place && choice.wide && choice.last_local >= choice.first_closed
           }
           held = instance.save pending held (if keep then mask else u64 0)
           if !keep then used = used ^ mask

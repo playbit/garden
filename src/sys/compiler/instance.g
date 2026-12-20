@@ -113,6 +113,7 @@ type Loan = rec
   before_scope u32,
   rank u32,
   scope_end bool,
+  single_place bool,
   conflict bool,
   joining bool,
   stored bool,
@@ -3292,7 +3293,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if !frame.read || !access.range then lend t frame.expected value access
       let statement = t.items[int frame.param].kind == types.Unit
       if statement then discard t tree value
-      held = close_scope t frame.mark locals[0..count] value access (copy held) statement
+      held = close_scope t tree frame.mark locals[0..count] value access (copy held) statement
       if !statement then {
         join_arm t tree frame value literal (leave_scope t tree value access frame.mark frame.before_scope)
       }
@@ -3519,7 +3520,10 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     let links = if whole then DirectLinks else AnyLinks
     var result = Access { loan = access.loan, scope = access.scope, owner = access.owner, expires = access.expires }
     if reference t operand.a || contains t tree operand.a Roots then result.root = access.root | PARTIAL
-    if !contains t tree operand.a VariableSize then result.storage = access.root | PARTIAL else {
+    if !contains t tree operand.a VariableSize then {
+      result.storage = access.root | PARTIAL
+      if access.loan != 0 && !reference t operand.a then result.loan = loan t { source = access.loan, single_place = true }
+    } else {
       result.expires = true
       result.temporary = true
       if !contains t tree operand.a Roots then result.loan = 0
@@ -4549,13 +4553,13 @@ fn writable_target t ref types.Table, tree ref types.Source, frame ref Frame, va
 -- release only the places they acquired.
 -- Choices can erase the single slot. A call's result
 -- can also depend on a subset of the actual arguments.
-fn close_scope t ref types.Table, mark int, locals slice Local, value u32, access Access, held int, statement bool -> int = {
+fn close_scope t ref types.Table, tree ref types.Source, mark int, locals slice Local, value u32, access Access, held int, statement bool -> int = {
   let slot = int (borrow_root t value access & PARTIAL - 1)
   var keep = -1
   var source = u32 0
   if !statement then {
     if slot > mark && slot <= locals.len then keep = slot - 1 - mark
-    if slot == 0 && (access.storage == PARTIAL || reference t value || sized (outer t value).kind) then source = access.loan
+    if slot == 0 && access.loan != 0 && (access.storage == PARTIAL || reference t value || sized (outer t value).kind || contains t tree value VariableSize) then source = access.loan
   }
   held + close_bindings t locals[mark..locals.len] "unused binding" keep source mark
 }
@@ -5148,7 +5152,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           place = Temporary
           if statement then discard t tree value
           narrowed = frame.narrowed
-          held = close_scope t (frame.mark - 1) locals[0..count] value access held statement
+          held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
           if !statement then access = leave_scope t tree value access count frame.before_scope
           if frame.arg != 0 then {
@@ -5217,7 +5221,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.expected value access
           if statement then discard t tree value
           narrowed = frame.narrowed
-          held = close_scope t (frame.mark - 1) locals[0..count] value access held statement
+          held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
           frame.dropped_arm = frame.dropped_arm || dropped
           dropped = frame.dropped_before
@@ -5328,9 +5332,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 || global_init then access = leave_scope t tree value access frame.mark frame.before_scope
           }
-          held = close_scope t frame.mark locals[0..count] value access held (t.items[int frame.param].kind == types.Unit)
+          held = close_scope t tree frame.mark locals[0..count] value access held (t.items[int frame.param].kind == types.Unit)
+          if (depth != 0 || global_init) && t.items[int frame.param].kind != types.Unit then access = leave_scope t tree value access frame.mark frame.before_scope
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access

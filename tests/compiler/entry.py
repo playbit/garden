@@ -151,6 +151,21 @@ def main():
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
                           "fn show x ref arr byte = { check x 2; print x x.len }\n"
                           'fn main = { var a = copy "AB"; show a }'),
+        ("buffer_ref_copy", "fn clone x ref buffer int -> buffer int = copy x\n"
+                            "fn test x ref buffer int = { var y = copy x; push y 2; assert x.len == 1 && y.len == 2 }\n"
+                            "fn main = { var a = buffer int; push a 1; test a; let y = clone a; a[0] = 3; "
+                            "assert y[0] == 1 }"),
+        ("array_ref_copy", "fn clone x ref arr int -> arr int = copy x\n"
+                           "fn check y arr int = { assert y.len == 1 && y[0] == 7 }\n"
+                           "fn test x ref arr int = { var y = copy ref x; y[0] = 42; check (copy x); "
+                           "assert x[0] == 7 && y[0] == 42 }\n"
+                           "fn main = { var b = buffer int; push b 7; var a = copy b[0..1]; "
+                           "test a; let z = clone a; a[0] = 1; assert z[0] == 7 }"),
+        ("array_ref_dead", '{ var a = copy "x"; return; let _ = copy { ref a } }'),
+        ("array_ref_dead_call", "fn f x ref arr byte = { return; let _ = copy { x } }\n"
+                                'fn main = { var a = copy "x"; f a }'),
+        ("array_ref_empty", 'fn clone x ref arr byte -> arr byte = copy x\n'
+                            'fn main = { var a = copy ""; let b = clone a; assert b.len == 0 }'),
         ("array_ref", "fn set x ref arr int = { x[0] = 42 }\n"
                       "fn relay y ref arr int = set (ref y)\n"
                       "fn main = { var b = buffer int; push b 1; var a = copy b[0..1]; "
@@ -676,6 +691,8 @@ def main():
         (nested, "constructor capacity"),
         ('fn f -> arr byte = copy "x"\nfn main = { return; assert (f ()).len == 1 }',
          "expected sequence binding"),
+        ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
+         "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn f a buffer str, n int = { assert a.len == n }\n"
          "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),

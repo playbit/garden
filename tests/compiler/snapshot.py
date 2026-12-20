@@ -3393,6 +3393,27 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
                  b"    push a 42\n    (@relay a)[0]\n  } + {\n" + place + b"  }\n}",
                  b"fn relay a view int -> view int = a\n")
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    (if true then a else b).n\n  } + {\n" + place + b"  }\n}",
+                 b"type R = rec n int, a buffer int\n")
+    # The scalar copy keeps one place. The third later buffer
+    # should fail, not the sibling operand.
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 1\n    var b = buffer int\n    push b 2\n"
+                 b"    copy (if true then ref a[0] else ref b[0])\n  } + {\n" + place + b"  }\n" + stacks * 3 + b"}")
+    sibling = b" + {\n    let c = buffer int\n    c.len\n  }\n" + stacks * 4 + b"}"
+    for then_ref, else_ref in [(b"ref a[0]", b"ref b[0]"), (b"ref b[0]", b"ref a[0]")]:
+        compare_site(b"fn main = {\n" + stacks * 62 + b"  var a = buffer int\n  push a 0\n"
+                     b"  let _ = {\n    var b = buffer int\n    push b 1\n    copy (if true then " + then_ref +
+                     b" else " + else_ref + b")\n  }" + sibling)
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 0\n    var b = 0\n    copy (if true then ref a[0] else ref b)\n  }" + sibling)
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    if true then a else b\n  }.n" + sibling,
+                 b"type R = rec n int, a buffer int\n")
+    compare_site(b"fn main = {\n" + stacks * 61 + b"  let _ = {\n    let _ = buffer int\n"
+                 b"    (if true then {\n      let a = buffer int\n      a\n    } else {\n"
+                 b"      let _ = buffer int\n      let b = buffer int\n      b\n    }).len\n  }" + sibling)
     compare_site(b"fn main x opt buffer int = {\n" + stacks * 62 +
                  b"  let _ = (if let y = x then y.len else 0) + {\n" + place + b"  }\n}")
     compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
