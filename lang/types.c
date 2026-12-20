@@ -939,7 +939,12 @@ static int unify(
             uint32_t v = type_through(ck, actual);
             return type_is_sized(ck, v) && unify_exact(ck, p->a, ck->types[v].a, bindings);
         }
-        case TY_PACKED: return a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
+        case TY_PACKED:
+            /* Infer from the same enum instance whether the argument
+             * is already packed or a variant to pack at the call. */
+            return a->kind == TY_PACKED
+                     ? unify_exact(ck, p->a, a->a, bindings)
+                     : a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
         case TY_FIX:
         case TY_BOUND:
             return a->kind == p->kind && a->b == p->b && unify_exact(ck, p->a, a->a, bindings);
