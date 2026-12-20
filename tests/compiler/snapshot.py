@@ -1766,6 +1766,9 @@ def bad_bindings(peer):
     for ty in (b"bool", b"slice bool", b"arr 2 bool", b"buffer 2 int", b"opt link int", b"cap Memory",
                b"slice arr int", b"slice buffer int"):
         compare_order(b"fn main m cap Memory = {\n  let _ = 1\n  let _ = map " + ty + b" m\n}")
+    nested = b"arr 1 " * 32
+    compare_order(b"type Leaf = rec a " + nested + b"int",
+                  b"fn main m cap Memory = {\n  let _ = map " + nested + b"@Leaf m\n}")
     compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
     compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")
     for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
@@ -4184,6 +4187,8 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("map_cached", "type Leaf = rec a " + "arr 1 " * 32 + "int\n"
+                 "fn main m cap Memory = { let _ = map Leaf m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
                 ("map_plain_record", """type Point = rec x i8, y u64
 fn main m cap Memory = { let _ = map arr 2 Point m }"""),
                 ("alias_plain", """fn main m cap Memory = { let data = map slice byte m; write data }"""),

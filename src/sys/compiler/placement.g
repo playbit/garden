@@ -610,6 +610,40 @@ fn tracked t ref types.Table, ty u32, concrete bool -> u32 = {
   }
 }
 
+-- Layout can be cached by a declaration before a mapping
+-- reaches it. Only a previous mapping cuts off this walk.
+-- Plain elements have edges only to array elements and
+-- record fields, already in declaration order.
+const MAPPED byte = 16
+
+fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 = {
+  if values[int root].state & MAPPED != 0 then return
+  var path = arr 65 u32
+  var next = arr 65 u32
+  var depth = 1
+  path[0] = root
+  values[int root].state = values[int root].state | MAPPED
+  while depth != 0 {
+    let slot = depth - 1
+    let ty = t.items[int path[slot]]
+    if next[slot] == ty.count then {
+      depth = slot
+      continue
+    }
+    let child = fields[int (ty.first + next[slot])]
+    next[slot] = next[slot] + 1
+    if values[int child].state & MAPPED != 0 then continue
+    if depth == path.len then {
+      types.reject t 4 "mapped types nest deeper than 64"
+      return
+    }
+    values[int child].state = values[int child].state | MAPPED
+    path[depth] = child
+    next[depth] = 0
+    depth = depth + 1
+  }
+}
+
 -- An initializer joins its global before entering statement one.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
@@ -624,7 +658,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         if t.error.len != 0 then return
         let ty = t.items[int id]
         let element = if ty.kind == types.Slice then ty.a else id
-        if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements"
+        if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements" else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
       instance.Message => check_message t tree fields values seen id
       instance.Encoded | instance.Stored | instance.Spawned => {
