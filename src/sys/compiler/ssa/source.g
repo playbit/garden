@@ -1168,6 +1168,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
 -- The initializer can end in nested blocks. Only scope restores
 -- may intervene between the zero value and its final store.
 -- Do not extend borrowed returns until calls track result roots.
+-- A block cursor and a constructor field offset can exceed
+-- one without denoting a branch that must rejoin the path.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -1282,7 +1284,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       continue
     }
-    if entry == 0 && s.path.current == 0 && n.kind != parse.Global && (phase < 2 || n.kind == parse.Block) then continue
+    if entry == 0 && s.path.current == 0 && n.kind != parse.Global && (phase < 2 || n.kind == parse.Block || n.kind == parse.Construct) then continue
     if entry != 0 && s.path.current == 0 && n.kind != parse.Block && n.kind != parse.Return && phase < 2 then return "unreachable runtime expression"
     match n.kind {
       parse.Block => {

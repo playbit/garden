@@ -305,6 +305,8 @@ def main():
                          "Key b n f => if f then int b - int n else 1 }\n"
                          "fn main = { assert get event == 9; event = Move { 42 }; "
                          "assert get event == 42 && get Skip == 0 && (u16 event) == 256 }"),
+        ("enum_return", "type E = enum A v int | B w int\n"
+                        "fn main = { let _ = B { { return; 1 } }; assert false }"),
         ("enum_generic", "type Holder T = enum Full v T | Empty\n"
                          "fn main = { let x = Full { 42 }; assert (match x { Full v => v; Empty => 0 }) == 42 }"),
         ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
