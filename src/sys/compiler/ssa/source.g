@@ -487,10 +487,11 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           operand = tree.nodes[int operand].next
           param = item.b
         }
-        if unsupported || arg != 0 then {
+        if arg != 0 then {
           targets[id] = if unsupported then u32 input.FUNCTIONS + 1 else u32 0
           continue
         }
+        if unsupported then return "expected local sequence argument"
         if symbols[target] == 0 then {
           push order target
           symbols[target] = u32 order.len
