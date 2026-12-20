@@ -2024,7 +2024,13 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
             out->stacks = wb->parts;
         }
         out->is_place = 1;
-        out->pinned = wb->pinned;
+        /* The declared block parameter can still be T. Only its
+         * concrete use tells us whether the value copies links.
+         * A borrowed view or slice copies no elements. */
+        out->pinned =
+            wb->pinned
+            || (wb->bparam && ty(st, wb->type)->has_var && !is_ref_type(st, out->type)
+                && has_link(st, out->type));
         out->root = wb->root;
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
         out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */

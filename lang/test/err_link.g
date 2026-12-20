@@ -34,6 +34,8 @@
 -- expect: E023 refs:6 Link v[].left is read from a copy
 -- expect: E023 refs:7 Link a is a copy of arr 2 Node, which holds links
 -- expect: E023 blocks:1 Link it.left is read from a copy
+-- expect: E023 genericblock:1 Link it.left is read from a copy
+-- expect: E023 namedblock:1 Link n.left is read from a copy
 -- expect: E023 rd:1 Link t.nodes[].left is read from a copy
 -- expect: E023 under:2 Link x.nodes[].left is read from a copy
 -- expect: E023 under:3 Link f.t.nodes is a copy of buffer Node, which holds links
@@ -175,6 +177,9 @@ fn refs pool view Node, a arr 2 Node = {
 }
 fn each pool view Node, f (fn Node) = f pool[0]
 fn blocks pool view Node = each pool { let _ = it.left; }
+fn visit pool arr T, f (fn T) = f pool[0]
+fn genericblock pool arr Node = visit pool { let _ = it.left; }
+fn namedblock pool arr Node = visit pool { n => let _ = n.left; }
 fn keys a arr 2 Node, c bool -> int = {
   let n = a[0]
   n.key + a[1].key + (if c then a[0] else a[1]).key
