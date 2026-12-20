@@ -3349,6 +3349,13 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
                  b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
                  dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    for arg in (b"arr 2 byte", b"buffer 1 byte"):
+        compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
+    compare_order(b"fn id x str -> str = x",
+                  b"fn main = {\n  var a = buffer 1 byte\n  let v = @id (if true then a else a)\n  let _ = v.len\n}")
+    compare_order(b"fn choose x view int, y view int -> view int = if true then x else y",
+                  b"fn main = {\n  var a = arr 2 int\n  let v = {\n    var b = arr 2 int\n"
+                  b"    @choose a b\n  }\n  let _ = v.len\n}")
     for choice in (b"b", b"b[0..1]"):
         compare_order(b"fn id s view int -> view int = s",
                       b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
@@ -3435,6 +3442,12 @@ def bad_bindings(peer):
                       b"    x\n  }, 1\n  loop { }\n}",
                       b'fn main = {\n  var y, _ = { { Some "x", 1 }, 1 }\n  let _, _ = @relay (if true then { '
                       + part + b", 1 } else { " + part + b", 1 }) y\n}")
+    compare_order(b'fn relay y ref U -> int, U = {\n  if true then return 1, {\n    {\n      let _, _ = channel str 1\n'
+                  b'      arr 1 byte\n    }, "x"\n  }\n  loop { }\n}',
+                  b'fn main = {\n  var y, _ = { { Some "x", "x" }, 1 }\n  let _, _ = @relay y\n}')
+    compare_order(b'fn relay y ref U -> U, int = {\n  if true then return {\n    {\n      let _, _ = channel str 1\n'
+                  b'      1\n    }, "x"\n  }, 1\n  loop { }\n}',
+                  b'fn main = {\n  var y, _ = { { 1, Some "x" }, 1 }\n  let _, _ = @relay y\n}')
     for scalar in (b"byte", b"int"):
         compare_order(b"fn relay x view T -> " + scalar + b", " + b"opt " * 63 + b"T = {\n  if true then return 1, {\n"
                       b"    let _, _ = channel str 1\n    None\n  }\n  2, None\n}",

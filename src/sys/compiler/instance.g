@@ -79,6 +79,7 @@ type Loan = rec
   source u32,
   retarget u32,
   first_closed u16,
+  last_local u16,
   sources u32,
   statement u32,
   callee u16,
@@ -105,10 +106,12 @@ fn loan t ref types.Table, item Loan -> u32 = {
 }
 
 -- A loan of a local keeps its slot through projections and calls.
--- PARTIAL alone denotes temporary storage without a named slot.
+-- A temporary outlives no binding, so it sorts above every
+-- named slot when testing which loans cross a scope boundary.
 fn local_root t ref types.Table, value u32, access Access -> u16 = {
   if !access.expires then return 0
-  borrow_root t value access | PARTIAL
+  let slot = borrow_root t value access & PARTIAL - 1
+  if slot == 0 && access.temporary then PARTIAL else slot
 }
 
 fn stored_loan t ref types.Table, value u32, access Access -> u32 = {
@@ -1983,7 +1986,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
-      if bound && access.loan != 0 then {
+      if access.loan != 0 then {
         let site = loan t { source = access.loan, first_closed = u16 (start + 1), statement = t.statement }
         push t.uses Use { site, u16 item, LoanCheck, false }
       }
@@ -2509,7 +2512,15 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 
 -- Wait for the common result type. A later arm can turn an
 -- earlier view into a slice. Only mark this choice's own joins.
+-- When both arms produce arrays, the choice owns a copy.
+-- Only a conversion to a view keeps the selected arm's loan.
 fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
+  let kind = (outer t value).kind
+  if kind == types.Fixed || kind == types.Bound then {
+    var result = yielded t tree value access
+    result.loan = 0
+    return result
+  }
   if access.loan != 0 && writable_result t tree value then {
     var id = access.loan
     while id != 0 {
@@ -3700,6 +3711,23 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- same position. The whole tuple carries any of its pins.
 -- A string literal beside a read-only result adds no alternative
 -- root. Decide only once every member of the tuple is known.
+-- The type checker passes each tuple part its own expected type.
+-- Placement keeps the enclosing result list through tuples and
+-- their branches (roots.c xwalk). Each nested tuple restarts it.
+fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
+  var depth = stack.len
+  while depth != 0 {
+    depth = depth - 1
+    let parent = stack[depth]
+    match tree.nodes[int parent.node].kind {
+      parse.Multi => return parent.fields
+      parse.Block | parse.If | parse.IfLet | parse.Match | parse.Select => { }
+      _ => break
+    }
+  }
+  own
+}
+
 -- A call can also supply static data during placement. Mark the
 -- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
@@ -3715,9 +3743,11 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
-    if t.recording_body && target != 0 && target != value then {
+    let layout = t.items[int frame.expected].a
+    frame.expected = t.items[int frame.expected].b
+    if t.recording_body && layout != 0 && layout != value then {
       let supplies = contains t tree value StackResult
-      let _ = layout_use t target (if supplies then t.uses.len else int frame.use_split)
+      let _ = layout_use t layout (if supplies then t.uses.len else int frame.use_split)
     }
     frame.use_split = u32 t.uses.len
     if index == 0 then frame.access.root = ABSENT
@@ -4127,6 +4157,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if n.kind == parse.Multi then {
             frame.use_split = frame.use_start
             if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
+            frame.fields = tuple_layout tree stack[0..depth] frame.param
+            frame.expected = frame.fields
           }
           depth = save stack depth frame
           context = t.items[int frame.param].a
