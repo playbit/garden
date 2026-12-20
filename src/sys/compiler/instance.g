@@ -52,7 +52,13 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type Use = rec statement u32, ty u16, last bool
+type UseKind = enum#byte Indirect#0 | Message#1 | Decoded#2
+
+type Use = rec
+  statement u32,
+  ty u16,
+  kind UseKind,
+  last bool
 
 -- The placement walk joins arguments and the result before it
 -- enters the argument expressions. Insert the tracked targets
@@ -78,8 +84,8 @@ fn reserve_value t ref types.Table, value u32, cursor int -> int = {
 -- lays out each result in order. Payloads still follow evaluation.
 fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
-  let site = Use { t.statement, u16 target, false }
-  if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  let site = Use { t.statement, u16 target, Indirect, false }
+  if cursor < i && t.uses[cursor].kind == Indirect && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
   push t.uses site
   while i > cursor {
     t.uses[i] = t.uses[i - 1]
@@ -1155,6 +1161,11 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
+    } else if t.recording_body then {
+      if lex.same word "std.display.info" then {
+        let value = types.intern t types.Optional ty 0
+        push t.uses Use { t.statement, u16 value, Decoded, false }
+      } else push t.uses Use { t.statement, u16 ty, Message, false }
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -1173,6 +1184,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
       frame.arg = tree.nodes[int rest].next
     }
+    if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
     push results (types.intern t types.Send ty 0)
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
@@ -1185,7 +1197,11 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
-    } else push results (types.intern t types.Optional ty 0)
+    } else {
+      let value = types.intern t types.Optional ty 0
+      if t.recording_body then push t.uses Use { t.statement, u16 value, Decoded, false }
+      push results value
+    }
   }
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
@@ -4476,7 +4492,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       let member = if executable.len == 0 then tree.program[k] else executable[k]
       let d = s.definitions[int member]
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
-        placement.uses t tree fields values member d.reverse
+        placement.uses t tree fields values messages member d.reverse
         if t.error.len != 0 then return
       }
     }

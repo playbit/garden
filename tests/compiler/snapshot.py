@@ -1699,6 +1699,16 @@ def bad_bindings(peer):
     compare_order(b"type Text = str", b"fn helper x rchan @Text = { }", b"fn main x rchan @Text = @helper x")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
+    for payload in (b"str", b"arr 17 cap Memory", b"arr cap Memory", b"opt arr 2 cap Memory"):
+        compare_order(b"fn main = { let _, _ = channel " + payload + b" 1 }")
+        compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode ' + payload + b' "x"\n}')
+    compare_order(b'fn helper = { let _ = decode str "x" }',
+                  b"fn main = {\n  let _, _ = channel str 1\n  @helper ()\n}")
+    compare_order(b"fn helper x T = { let _, _ = channel T 1 }", b'fn main = @helper "a"')
+    compare_order(b"global init int = {\n  let _, _ = channel str 1\n  1\n}",
+                  b"fn main = { let _ = @init }")
+    compare_order(b"fn main = {\n  let _, _ = channel str 1\n  let _ = !1\n}")
+
     generic = b"type Inner T = rec tx wchan T"
     compare_order(generic, b"fn main x @Inner str = { }")
     for ty in (b"str", b"view int"):

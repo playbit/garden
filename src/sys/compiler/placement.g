@@ -322,7 +322,10 @@ fn channels t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, id u32 = {
   let ty = t.items[int id]
   if ty.kind != types.Send && ty.kind != types.Receive then return
-  let message = ty.a
+  check_message t tree fields values seen ty.a
+}
+
+fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, message u32 = {
   for prior in seen { if prior == message then return }
   layout t tree fields values message
   if t.error.len != 0 then return
@@ -601,12 +604,22 @@ fn tracked t ref types.Table, ty u32, concrete bool -> u32 = {
 }
 
 -- An initializer joins its global before entering statement one.
-fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, member u32, first u32 = {
+-- Decode and display.info yield an option. Its storage has to
+-- be valid before examining the payload as a message.
+fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
     if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
-    layout t tree fields values (u32 site.ty)
+    let id = t.items[int site.ty].plain
+    match site.kind {
+      instance.Indirect => layout t tree fields values id
+      instance.Message => check_message t tree fields values seen id
+      instance.Decoded => {
+        layout t tree fields values id
+        if t.error.len == 0 then check_message t tree fields values seen t.items[int id].a
+      }
+    }
     if site.last || t.error.len != 0 then return
   }
 }
@@ -630,7 +643,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
       if t.error.len != 0 then return
       param = item.b
     }
-    if f.first_use != 0 then uses t tree fields values f.member f.first_use
+    if f.first_use != 0 then uses t tree fields values seen f.member f.first_use
     if t.error.len != 0 then return
   }
 }
