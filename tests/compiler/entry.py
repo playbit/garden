@@ -151,6 +151,10 @@ def main():
                           "fn main = { var a = buffer R; push a R { 1, 42 }; push a R { }; "
                           "a[1] = a[0]; a[0].x = 7; let r = a[1]; var b = a; trim a; "
                           "assert r.x == 42 && b[0].x == 7 && b[1].tag == 1 && b[1].x == 42 }"),
+        ("generic_buffer", "type Box T = rec v T\n"
+                           "fn wrap x T -> buffer (Box T) = { var a = buffer (Box T); push a Box { x }; a }\n"
+                           "fn main = { var a = buffer (Box int); push a Box { 42 }; "
+                           "let b = wrap (byte 7); assert a[0].v == 42 && b[0].v == 7 }"),
         ("record_iterator", "type R = rec x int\n"
                             "fn main = { var b = buffer R; push b R { 42 }; "
                             "for p in b { b[0].x = 9; assert p.x == 42 }; assert b[0].x == 9 }"),

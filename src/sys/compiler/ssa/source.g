@@ -944,9 +944,12 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           depth = instance.save stack depth scope_end
         }
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
-        if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
-          let word = types.spelling tree tree.nodes[int n.a]
-          if lex.same word "arr" || lex.same word "buffer" then continue
+        if n.kind == parse.Call && !direct then {
+          let kind = (instance.outer t inferred[id]).kind
+          if inline_array kind || kind == types.Buffer then {
+            let word = types.spelling tree tree.nodes[int n.a]
+            if lex.same word "arr" || lex.same word "buffer" then continue
+          }
         }
         let printing = printers.len != 0 && n.kind == parse.Call && !direct && lex.same (types.spelling tree tree.nodes[int n.a]) "print" && pushable tree (u32 id) false == 0
         if printing then depth = instance.save stack depth (tree.nodes.len + id)
