@@ -116,10 +116,11 @@ fn array_size t ref types.Table, item types.Type -> int = {
 -- An if arm has its own restore, even without a block.
 fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   var next = stack.len
+  var later = 0
   var scopes = 0
   while next > 0 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase > 0) {
     next = next - 1
-    if stack[next].node == 0 then scopes = scopes + 1
+    if stack[next].node == 0 then scopes = scopes + 1 else later = later + 1
   }
   let bytes = array_size t item
   if bytes == 0 then return "unsupported array element"
@@ -130,12 +131,24 @@ fn array_value f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     put s source
     return ""
   }
-  var base = source
-  if base == 0 then {
-    base = aggregate.slot f s bytes
-    if !aggregate.transfer_bytes f s base 0 bytes imports.clear imports.move then return "array constructor capacity"
+  var capture = false
+  if !discard && parent.kind == parse.Call then {
+    let member = compiler.fold.declaration tree tree.nodes[int parent.a]
+    if member >= 0 then {
+      let signature = t.values[member].placement
+      var param = t.items[int signature].a
+      let index = int (types.count t param) - later - 1
+      if index < 0 then return "missing array parameter"
+      for _ in 0..index { param = t.items[int param].b }
+      capture = (instance.outer t t.items[int param].a).kind == types.Fixed
+    }
   }
-  if discard then put s base else if next == 0 || parent.kind == parse.Return then {
+  var base = source
+  if base == 0 || capture then {
+    base = aggregate.slot f s bytes
+    if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array argument capacity"
+  }
+  if discard || capture then put s base else if next == 0 || parent.kind == parse.Return then {
     if f.result < layout.FIRST then return "expected array result"
     put s base
   } else {
@@ -442,10 +455,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     var arg = 0
     while param != 0 {
       let item = t.items[int param]
+      let value = instance.outer t item.a
+      let fixed = value.kind == types.Fixed && array_size t value != 0
       let ty = representation t item.a
-      if ty <= input.UNIT || locals == input.PARAMETERS then return "expected scalar parameters"
+      if !fixed && ty <= input.UNIT || locals == input.PARAMETERS then return "unsupported parameter"
       locals = locals + 1
-      s.path.slots[locals] = emit f s { op = ARG, ty = (if ty == input.STR then PTR else ty), imm = arg }
+      s.path.slots[locals] = emit f s { op = ARG, ty = (if fixed || ty == input.STR then PTR else ty), imm = arg }
       arg = arg + 1
       if ty == input.STR then {
         s.path.slots[locals + input.LOCALS] = emit f s { op = ARG, ty = INT, imm = arg }
