@@ -712,6 +712,7 @@ type Frame = rec
   pattern_origin Origin,
   pattern_owner Origin,
   pattern_root u16,
+  static_data bool,
   subject u32,
   heads int,
   arg u32,
@@ -1767,6 +1768,8 @@ const PARTIAL u16 = 0x8000
 -- arms contribute no storage and cannot widen another root.
 const ABSENT u16 = 0xffff
 
+const STATIC u16 = 0xfffe
+
 -- Target is the bound vertex for a function, a declared type
 -- for a block parameter, or a root slot for a reference.
 type Local = rec
@@ -2761,6 +2764,35 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
 }
 
+fn borrow_root t ref types.Table, tree ref types.Source, scope slice Local, child u32, value u32, access Access -> u16 = {
+  if reference t value then return access.root
+  let source = tree.nodes[int child]
+  if source.kind == parse.Name && access.origin != Component then {
+    let slot = local_slot tree scope source
+    if slot >= 0 && scope[slot].binding == Var then return u16 (slot + 1)
+  }
+  0
+}
+
+-- A slice field copies its elements. A view keeps a borrow of
+-- the original array even if there is no explicit ref expression.
+fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, scope slice Local, value u32, access Access = {
+  var actual = access
+  actual.place = false
+  if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value actual then {
+    types.fail t "incompatible field"
+    return
+  }
+  let target = subst t frame.call frame.param
+  if (outer t target).kind == types.Slice then return
+  var root = result_root t tree value access
+  if reference t target && !reference t value then {
+    let arg = tree.nodes[int frame.arg]
+    root = borrow_root t tree scope (if arg.kind == parse.Named then arg.a else frame.arg) value access
+  }
+  frame.access.root = join_root frame.access.root root
+}
+
 -- Copying a stored address preserves its existing pin. It does
 -- not copy the referent. A pinned whole pins each result on use.
 fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32, op lex.Kind, value u32, access Access -> u32, Access = {
@@ -2777,12 +2809,7 @@ fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32,
     if !access.writable then types.reject t 14 "element is read-only"
     if access.deprecated then types.reject t 37 "deprecated field"
     if access.made then types.fail t "field only set at construction"
-    let source = tree.nodes[int child]
-    var target = u16 0
-    if reference t value then target = access.root else if source.kind == parse.Name && access.origin != Component then {
-      let slot = local_slot tree scope source
-      if slot >= 0 && scope[slot].binding == Var then target = u16 (slot + 1)
-    }
+    let target = borrow_root t tree scope child value access
     let holds = t.recording_body && pinned t tree value access.origin
     return types.intern t types.Ref value 0, Access { root = target, origin = (if holds then Component else Whole) }
   }
@@ -3252,6 +3279,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
+    access.root = STATIC
     return string_type t tree data
   }
   construct t tree frame n context
@@ -3294,13 +3322,16 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
 -- Keep one pin per result until the matching let. A nested
 -- tuple can pin its containing result, never a sibling at the
 -- same position. The whole tuple carries any of its pins.
+-- A string literal beside a read-only result adds no alternative
+-- root. Decide only once every member of the tuple is known.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
   lend t t.items[int frame.param].a value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
     if index == 0 then frame.access.root = ABSENT
-    frame.access.root = join_root frame.access.root (result_root t tree value (copy access))
+    let root = result_root t tree value (copy access)
+    if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value (copied (copy access)) then {
       frame.access.origin = Component
       frame.access.pins = frame.access.pins | u32 1 << u32 index
@@ -3327,6 +3358,16 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return end, 0
   }
   let items = values[frame.mark..end]
+  if frame.static_data then {
+    for ty in items {
+      let x = outer t ty
+      let part = if x.kind == types.Ref then x.a else ty
+      if (outer t part).kind != types.Slice && (reference t part || contains t tree part Roots) then {
+        frame.access.root = join_root frame.access.root STATIC
+        break
+      }
+    }
+  }
   for ty in items {
     if t.items[int ty].kind == types.Unit || t.items[int ty].kind == types.Never then types.reject t 8 "tuple element has no value"
   }
@@ -3465,7 +3506,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.String => {
-          access.root = ABSENT
+          access.root = STATIC
           let elem = types.intern t types.Byte 0 0
           value = types.intern t types.Slice elem 0
         }
@@ -4055,12 +4096,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Construct => {
         if value != 0 then {
-          frame.access.root = join_root frame.access.root (result_root t tree value access)
-          access.place = false
-          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
-            types.fail t "incompatible field"
-            return
-          }
+          accept_field t tree frame locals[0..count] value access
+          if t.error.len != 0 then return
           if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }

@@ -1828,6 +1828,9 @@ def bad_bindings(peer):
                   b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
                   b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  let r, _, _ = { ref y, Some (ref y), "a" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
+    compare_order(b"type List = rec item view opt link int",
+                  b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, @List { item = z } }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
     for other in (b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
         compare_order(b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, "
                       + other + b" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
@@ -4307,14 +4310,18 @@ fn main = {
                 ("copy_none", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else None; if let p = r then { let _ = encode (copy p) } }"),
                 ("copy_alias", "fn main x arr opt link int = { var y = x; let r = ref y; var s = r; let _ = encode (copy (if true then r else s)) }"),
                 ("copy_option", "fn main x arr opt link int = { var y = x; if let r = Some (ref y) then { let _ = encode (copy r) } }"),
-                ("tuple_same_root", """fn main x arr opt link int = {
+                ("tuple_same_root", """const WORD str = "a"
+type List = rec item view opt link int
+fn main x arr opt link int = {
   var y = x
   let r, _ = { ref y, 1 }
   let p = if true then ref y else r
   let _ = encode (copy p)
-  let _, s = { "a", ref y }
+  let _, s = { WORD, ref y }
   let q = if true then ref y else s
   let _ = encode (copy q)
+  let u, _ = { ref y, List { item = y } }
+  let _ = encode (copy (if true then ref y else u))
 }"""),
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
                 ("copy_join", "fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else ref y)) }"),
