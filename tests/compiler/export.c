@@ -3080,6 +3080,10 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
 static bool body(struct writer* w, uint32_t n, bool discard) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
+    /* A discarded integer block may end in a batched nop, which
+     * leaves no result for a DROP outside the block. */
+    if (discard && e->kind == N_BLOCK && ck->ntype[n] == TY_INT)
+        return block(w, n, TY_UNIT, 0);
     if (!expression(w, n))
         return false;
     return !discard || wire_type(w, ck->ntype[n]) == UNIT || record(w, e, DROP, UNIT, 0, 0);
@@ -3134,10 +3138,10 @@ static bool binary(struct writer* w, const struct node* e, enum kind type) {
 
 /* lang/ccall.c run_emit: push adjacent calls whose result is ignored.
  * Only immutable literal data can be queued until the doorbell. */
-static enum intrinsic pushable(struct writer* w, uint32_t n) {
+static enum intrinsic pushable(struct writer* w, uint32_t n, bool keep_last) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
-    if (!w->program || e->kind != N_CALL)
+    if (!w->program || e->kind != N_CALL || (keep_last && !e->next))
         return 0;
     uint32_t b = builtin_of(ck, n);
     if (!b)
@@ -3156,9 +3160,10 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
-    bool               discard = w->inline_depth && result == TY_UNIT;
+    bool               discard = result == TY_UNIT;
+    bool               keep_last = !discard && w->ck->ntype[n] == TY_INT;
     if (discard)
-        result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
+        result = 0;
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
         i++;
         if (n == w->top)
@@ -3184,14 +3189,14 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
                 continue;
             }
         }
-        if (pushable(w, s) && pushable(w, nodes[s].next)) {
+        if (pushable(w, s, keep_last) && pushable(w, nodes[s].next, keep_last)) {
             for (;;) {
-                enum intrinsic push = pushable(w, s);
+                enum intrinsic push = pushable(w, s, keep_last);
                 if (push == PUSH_WRITE && !string_literal(w, &nodes[s], nodes[s].b, true))
                     return false;
                 if (!record(w, &nodes[s], BUILTIN, UNIT, push, push == PUSH_WRITE))
                     return false;
-                if (!pushable(w, nodes[s].next))
+                if (!pushable(w, nodes[s].next, keep_last))
                     break;
                 s = nodes[s].next;
                 i++;
@@ -3390,7 +3395,7 @@ static bool loop(struct writer* w, const struct node* e) {
     uint32_t first = nodes[block].b;
     bool     pushed = first != 0;
     for (uint32_t s = first; pushed && s; s = nodes[s].next)
-        pushed = pushable(w, s) == PUSH_NOP;
+        pushed = pushable(w, s, false) == PUSH_NOP;
     if (pushed) {
         for (uint32_t s = first; s; s = nodes[s].next)
             if (!record(w, &nodes[s], BUILTIN, UNIT, PUSH_NOP, 0))

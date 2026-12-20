@@ -8,6 +8,9 @@
 -- adjacent writes; hcall_push keeps its ring-full and final-flush behavior.
 -- So is a loop of nops; a nop whose result is read is synchronous, then
 -- memcreate and drop, monotime, and cpuTicks and cpuHz from the counter.
+-- A batch starting before the final call must leave its value available.
+fn final_nop -> int = { nop (); nop (); nop () }
+
 fn main = {
   write "a"
   write "b\n"
@@ -19,6 +22,9 @@ fn main = {
   for _ in 0..3 { nop () }
   let r = nop ()
   assert r == 0
+  assert final_nop () == 0
+  let last = { nop (); nop () }
+  assert last == 0
   let c = monotime ()
   let t = cpuTicks ()
   let f = cpuHz ()

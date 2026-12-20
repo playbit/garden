@@ -528,7 +528,7 @@ void push_emit(struct emitter* em, uint32_t n);
 uint32_t sys_stmt(struct emitter* em, uint32_t n);
 /* A run of pushable sys calls: statements s.. that are pushed and flushed
  * with one doorbell; returns the count taken, 0 when s begins no run. */
-uint32_t run_emit(struct emitter* em, uint32_t s);
+uint32_t run_emit(struct emitter* em, uint32_t s, bool keep_last);
 /* The body of an instance, inlined or as a C function: parameters bound. */
 void emit_body(struct emitter* em, uint32_t g, const char* dest);
 /* A block filling a fn-typed parameter, called with args. */

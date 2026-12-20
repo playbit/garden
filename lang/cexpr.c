@@ -2381,7 +2381,7 @@ void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t w
         if (!transfer) {
             em->statement = &statement;
         }
-        uint32_t run = !last || dest == NULL ? run_emit(em, s) : 0;
+        uint32_t run = !last || dest == NULL ? run_emit(em, s, dest != NULL) : 0;
         if (run) {
             skip = run - 1;
         } else {

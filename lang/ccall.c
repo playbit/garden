@@ -477,9 +477,11 @@ static int loop_is_run(struct emitter* em, uint32_t n) {
  * the flush after the loop; a single call is a plain hcall with its
  * result checked. So "for i in 0..n { nop (); }" is one doorbell per
  * loop and "assert nop () == 0" one per call. */
-uint32_t run_emit(struct emitter* em, uint32_t s) {
+uint32_t run_emit(struct emitter* em, uint32_t s, bool keep_last) {
     uint32_t k = 0;
     for (uint32_t n = s; n != 0 && sys_stmt(em, n) != 0; n = at(em, n)->next) {
+        if (keep_last && !at(em, n)->next)
+            break; /* The enclosing expression reads this call's result. */
         k++;
     }
     if (k >= 2) {
