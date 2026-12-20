@@ -41,6 +41,10 @@ def main():
         ("interrupted", "fn f x int, y int, z int = { assert x + y == z }\nfn g -> int = 3\n"
                         "fn main = f 1 (if true then return else return) (g ())"),
         ("callee", "fn helper x int = { let y = x; assert y == 0 }\nfn main = helper 1"),
+        ("abandoned", "fn f x int -> int = 1 + { return x; 2 }\nfn main = { assert f 1 == 1 }"),
+        ("deadtext", 'fn f = { }\nfn main = { f (); return; let _ = "unused" }'),
+        ("deadmatch", "{ return; assert match 1 { 1 => true; _ => false } }"),
+        ("deadcall", "fn f x int -> int = x\nfn main = { return; assert match 1 { 1 => f 2 == 2; _ => false } }"),
         ("empty", "{ }"),
         ("early", "{ if true then return }"),
         ("dead", "{ if true then return else return; assert false }"),

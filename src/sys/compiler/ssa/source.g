@@ -38,6 +38,8 @@ fn literal_bits bits u64, negative bool -> int = {
 -- finishes the arguments first. If an argument never returns, only
 -- visit the prefix through that argument. There is no call to emit.
 -- Record the last assignment by initializer, since slots are reused.
+-- With no callees, leave unsupported expressions to lowering.
+-- A dead suffix may never need them.
 fn discover tree ref types.Source, t ref types.Table, functions slice instance.Function, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer u32 -> str = {
   for _ in tree.nodes { push writes 0 }
   var symbols = arr input.FUNCTIONS u32
@@ -83,21 +85,32 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         parse.Let | parse.Assign => {
           if n.kind == parse.Assign then {
             let place = tree.nodes[int n.a]
-            if place.kind != parse.Name then return "unsupported local assignment"
+            if place.kind != parse.Name then {
+              if functions.len > 1 then return "unsupported local assignment"
+              continue
+            }
             let source = tree.refs[tree.input.tokens.len + int place.token]
             if source == 0 || int source >= writes.len then return "unsupported local assignment"
             writes[int source] = n.token
           }
           depth = instance.save stack depth n.b
         }
-        parse.Binary | parse.If | parse.For | parse.While | parse.Range => {
+        parse.Arm => {
+          depth = instance.save stack depth n.next
+          depth = instance.save stack depth n.b
+        }
+        parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
           if n.kind == parse.If then depth = instance.save stack depth n.c
           depth = instance.save stack depth n.b
           depth = instance.save stack depth n.a
         }
-        parse.Unary | parse.Assert | parse.Return | parse.Loop => depth = instance.save stack depth n.a
-        parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue => { }
-        _ => return "unsupported application expression"
+        parse.Index => {
+          depth = instance.save stack depth n.a
+          depth = instance.save stack depth n.b
+        }
+        parse.Unary | parse.Assert | parse.Panic | parse.Return | parse.Loop | parse.Field => depth = instance.save stack depth n.a
+        parse.Boolean | parse.Integer | parse.Decimal | parse.Name | parse.Break | parse.Continue | parse.String | parse.Blob | parse.Use => { }
+        _ => if functions.len > 1 then return "unsupported application expression"
       }
     }
   }
@@ -420,7 +433,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if s.count > f.operands then f.operands = s.count
   }
   if s.path.current != 0 then finish f s RETURN (if f.result != input.UNIT then take s else if entry == 0 then 0 else s.path.slots[1]) 0 0
-  if s.top != 0 || s.count != 0 || s.failed != 0 then return "invalid runtime result"
+  if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
   simplify f
   verify f
