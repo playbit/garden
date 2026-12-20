@@ -84,6 +84,7 @@ type Loan = rec
   last_fixed u16,
   scope_end bool,
   conflict bool,
+  joining bool,
   sources u32,
   definition u32,
   shrinking bool,
@@ -2035,7 +2036,9 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
-    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
+    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+      if part != Mapping then return part == Handles
+    }
     types.Object => return part == Objects
     types.Ref | types.View => return part == Roots || part == StackResult
     types.Slice => return part == StackResult
@@ -2532,12 +2535,18 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 -- earlier view into a slice. Only mark this choice's own joins.
 -- When both arms produce arrays, the choice owns a copy.
 -- Only a conversion to a view keeps the selected arm's loan.
+-- A conflicting join fails here even when a later call
+-- discards this argument or a projection reads just its length.
 fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   let kind = (outer t value).kind
   if kind == types.Fixed || kind == types.Bound then {
     var result = yielded t tree value access
     result.loan = 0
     return result
+  }
+  if access.loan != 0 && borrows t value && t.loans[int access.loan - 1].prior != 0 then {
+    let site = loan t { source = access.loan, statement = t.statement, joining = true }
+    push t.uses Use { site, u16 value, LoanCheck, false }
   }
   if access.loan != 0 && writable_result t tree value then {
     var id = access.loan
@@ -3009,6 +3018,8 @@ fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32
 }
 
 -- Keep the collection's place while checking the bounds.
+-- A range borrows the original storage. A view alone
+-- cannot distinguish a held data stack from a fixed array.
 fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, place Place -> u32 = {
   let index = tree.nodes[int n.b]
   let range = index.kind == parse.Range
@@ -3019,7 +3030,10 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.access = access
   frame.access.storage = borrow_root t value access | PARTIAL
-  if range then frame.access.root = frame.access.storage
+  if range then {
+    frame.access.root = frame.access.storage
+    frame.access.loan = stored_loan t value access
+  }
   frame.access.place = !range
   frame.access.origin = owner t tree value access.origin
   frame.access.part = false
@@ -3679,7 +3693,10 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     }
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then function_result t value expected access
-  } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then copy_use t value expected access
+  } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
+    copy_use t value expected access
+    if reference t expected then close_loan t expected (stored_loan t value access) 0 false
+  }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
@@ -3736,20 +3753,21 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
   access.parts = 0
 }
 
--- Keep one pin per result until the matching let. A nested
--- tuple can pin its containing result, never a sibling at the
--- same position. The whole tuple carries any of its pins.
--- A string literal beside a read-only result adds no alternative
--- root. Decide only once every member of the tuple is known.
 -- The type checker passes each tuple part its own expected type.
 -- Placement keeps the enclosing result list through tuples and
 -- their branches (roots.c xwalk). Each nested tuple restarts it.
-fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
+fn tuple_layout t ref types.Table, tree ref types.Source, stack slice Frame, own u32 -> u32 = {
   var depth = stack.len
   while depth != 0 {
     depth = depth - 1
     let parent = stack[depth]
-    match tree.nodes[int parent.node].kind {
+    let kind = tree.nodes[int parent.node].kind
+    if parent.callbacks || kind == parse.Return && parent.mark != 0 then {
+      let call = if parent.callbacks then parent.param else stack[parent.mark - 1].param
+      let declared = t.items[int (block_result t call)]
+      return if declared.kind == types.Tuple then declared.a else u32 0
+    }
+    match kind {
       parse.Multi => return parent.fields
       parse.Block | parse.If | parse.IfLet | parse.Match | parse.Select => { }
       _ => break
@@ -3758,6 +3776,11 @@ fn tuple_layout tree ref types.Source, stack slice Frame, own u32 -> u32 = {
   own
 }
 
+-- Keep one pin per result until the matching let. A nested
+-- tuple can pin its containing result, never a sibling at the
+-- same position. The whole tuple carries any of its pins.
+-- A string literal beside a read-only result adds no alternative
+-- root. Decide only once every member of the tuple is known.
 -- A call can also supply static data during placement. Mark the
 -- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
@@ -4184,7 +4207,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if n.kind == parse.Multi then {
             frame.use_split = frame.use_start
             if t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
-            frame.fields = tuple_layout tree stack[0..depth] frame.param
+            frame.fields = tuple_layout t tree stack[0..depth] frame.param
             frame.expected = frame.fields
           }
           depth = save stack depth frame
@@ -4553,7 +4576,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
             place_output t tree stack[0..depth] frame value global_init body_result
-            if depth != 0 then close_loan t value access.loan frame.mark true
+            if depth != 0 || global_init then close_loan t value access.loan frame.mark true
           }
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark

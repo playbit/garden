@@ -3356,6 +3356,12 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn relay x ref cap Memory -> ref cap Memory = if true then ref @g else x",
+                  b"fn main = {\n  var m = try memcreate 4096\n  let _ = @relay m\n}")
+    compare_order(b"global g buffer int", b"fn pick x view int, y view int -> view int = y",
+                  b"fn relay x view int -> view int = @pick (if true then @g[0..0] else x) x",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @relay b\n}")
     for expr in (b"if true then @g[0..0] else x", b"{\n  if true then return x\n  @g[0..0]\n}",
                  b"{\n  if true then return @g[0..0]\n  x\n}"):
         compare_order(b"global g buffer int", b"fn relay x view int -> view int = " + expr,
@@ -3363,6 +3369,12 @@ def bad_bindings(peer):
     compare_order(b"global g arr 2 int", b"persist h arr 2 int",
                   b"fn pick -> view int = {\n  if true then return @g[0..0]\n  @h[0..0]\n}",
                   b"fn main = {\n  var x = @pick ()\n  x = @h[0..0]\n  let _ = x.len\n}")
+    for source in (b"@id (arr 2 int)", b"{\n  var b = buffer int\n  @id b\n}"):
+        compare_order(b"fn id x view int -> view int = x", b"global g view int = " + source,
+                      b"fn main = { let _ = @g }")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = {\n  let _ = {\n    var b = buffer int\n    push b 7\n    @id b[0..1]\n  }[0]\n"
+                  b"  let _, _ = channel str 1\n}")
     for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
         compare_order(b"fn id x view int -> view int = x",
                       b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")
@@ -5838,6 +5850,10 @@ fn main b Bag = {
                 ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
+                ("callback_tuple_layout", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore "x" { "x", 1 }"""),
+                ("callback_tuple_return", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore "x" { return "x", 1 }"""),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),

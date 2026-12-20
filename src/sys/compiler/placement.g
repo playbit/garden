@@ -670,7 +670,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.definition != original.definition || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
-        } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
+        } else if !loan.joining && loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
@@ -806,7 +806,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.static_data = item.definition == 0 && callee.static_data
       }
     }
-    if index >= 0 && item.statement != 0 && item.retarget == 0 && item.first_closed == 0 then {
+    if index >= 0 && item.statement != 0 && !item.joining && item.retarget == 0 && item.first_closed == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       let prior = q.functions[index]
