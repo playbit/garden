@@ -2170,6 +2170,9 @@ def bad_bindings(peer):
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
                   0, "at most one transferable argument")
     main = b"\x01fn main x @Choice = { }\n"
+    tagged = b" | ".join(f"V{i}#{i}".encode() for i in range(256))
+    for last in (b"0", b"256"):
+        compare_order(b"type Choice = enum#u32 " + tagged + b" | Final#" + last, b"fn main x @Choice = { }")
     variants = b" | ".join(f"V{i}".encode() for i in range(257))
     text = b"\x01type Choice = enum " + variants + b"\n"
     choice = group(member(b"Choice", text))

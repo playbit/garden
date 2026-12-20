@@ -481,21 +481,20 @@ fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
   }
   var v = body.a
   var variants = 0
+  var duplicate = false
   while v != id {
     variants = variants + 1
     if variants == 256 then {
-      fail t "more than 256 variants"
+      reject t 4 "more than 256 variants"
       return
     }
     if body.b != 0 then {
       let prior, _ = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
-      if prior == current then {
-        reject t 8 "duplicate enum tag"
-        return
-      }
+      if prior == current then duplicate = true
     }
     v = s.nodes[int v].next
   }
+  if duplicate then reject t 8 "duplicate enum tag"
 }
 
 -- Each declaration contributes its fields and tags once, interleaved
