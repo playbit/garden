@@ -359,11 +359,8 @@ fn float_bits value float, ty int -> u64 = {
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
--- Local growable buffers take the lowest free stack. A block
--- restore sits outside the node range. Only a let node uses
--- the scratch word for a destination instead of a write site.
-fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int -> str = {
-  var live = 0
+fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int, first_body_call ref int -> str = {
+  var initializing = root
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
   if root then {
@@ -378,20 +375,19 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
-    if id >= tree.nodes.len then {
-      live = id - tree.nodes.len
-      continue
-    }
     if id < 0 then {
       position = position + 1
       writes[-id] = position
       continue
     }
+    if initializing && id == int body then {
+      first_body_call = callees.len
+      initializing = false
+    }
     let n = tree.nodes[id]
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
-        if n.kind == parse.Block then depth = instance.save stack depth (tree.nodes.len + live)
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
           let word = types.spelling tree tree.nodes[int n.a]
@@ -425,9 +421,10 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
       }
       parse.Let | parse.Assign => {
         if n.kind == parse.Let && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
-          live = live + 1
-          writes[id] = u32 live
-          if copy need < live then need = live
+          if initializing then return "unsupported buffer in initializer"
+          let home = int targets[id]
+          if home == 0 || home > input.STACKS then return "missing buffer stack"
+          if copy need < home then need = home
         }
         if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Index then {
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
@@ -884,7 +881,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let item = instance.outer t inferred[int n.b]
           if item.kind == types.Buffer then {
             if locals == limit then return "local capacity"
-            let why = new_buffer f s imports tree t n item (int writes[int step.node])
+            let why = new_buffer f s imports tree t n item (int targets[int step.node])
             if why.len != 0 then return why
             locals = locals + 1
             lastset[locals] = 0

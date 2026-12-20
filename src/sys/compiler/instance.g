@@ -797,6 +797,8 @@ type ArmOrder = enum#byte InOrder#0 | TypedFirst#1 | LiteralsLast#2
 
 type Frame = rec
   node u32,
+  active u64,
+  owned u64,
   use_start u32,
   use_split u32,
   first_arm u32,
@@ -1920,6 +1922,7 @@ type Local = rec
   origin Origin,
   lent bool,
   trimmed bool,
+  home u64,
   unused u32
 
 -- The opening brace is the binding site for an implicit parameter.
@@ -1967,7 +1970,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
   }
   if scope.len + narrowed + 1 >= resolve.LOCALS then types.fail t "too many visible bindings"
   let implicit = blank || tree.input.tokens[int token].kind == lex.Lbrace
-  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, (if implicit then u32 0 else t.statement) }
+  Local { 0, ty, token, 0, (if mutable then Var else Let), false, Whole, false, false, 0, (if implicit then u32 0 else t.statement) }
 }
 
 -- Scope exit points back to the declaration's outer statement.
@@ -3835,13 +3838,13 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
   if local.binding == Var then Rooted else Immutable
 }
 
--- Only an owned local counted buffer has its own inline storage.
+-- An owned local buffer has its own inline storage or data stack.
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
   let seq = outer t local.ty
-  if seq.kind != types.Bound || stack.len == 0 then return
+  if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
   if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind != parse.Range && stack.len >= 2 then {
@@ -3886,6 +3889,62 @@ fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack 
   if stack.len == 0 && trims && copy borrowed then types.fail t "unsupported trim with buffer borrow"
 }
 
+-- Growable scalar locals take the lowest free data stack.
+-- A let has no call target. Keep its one-based slot there so
+-- discovery can count the stacks before assigning caller bases.
+fn place_local t ref types.Table, local ref Local, active ref u64, calls ref buffer u32, node u32 = {
+  if (outer t local.ty).kind != types.Buffer then return
+  var mask = u64 1
+  for i in 0..input.STACKS {
+    if copy active & mask == 0 then {
+      active = copy active | mask
+      local.home = mask
+      calls[int node] = u32 (i + 1)
+      return
+    }
+    mask = mask << 1
+  }
+  types.fail t "data stack capacity"
+}
+
+-- Previous statements can leave bindings but no temporaries.
+-- The last expression may lend one binding to the enclosing
+-- statement. A join with no single root can keep all of them.
+fn block_stacks t ref types.Table, frame ref Frame, locals slice Local, last bool, value u32, access Access, active u64 -> u64 = {
+  if !last then {
+    if locals.len > frame.mark then frame.owned = frame.owned | locals[locals.len - 1].home
+    return frame.active | frame.owned
+  }
+  if t.items[int frame.param].kind == types.Unit || !borrows t value then return frame.active
+  let root = int (access.root & PARTIAL - 1)
+  if root == 0 || active != frame.active | frame.owned then return active
+  if root > frame.mark && root <= locals.len then return frame.active | locals[root - 1].home
+  frame.active
+}
+
+fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, trims ref bool -> u32 = {
+  if frame.param != 0 then {
+    lend t frame.param value access
+    if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
+    let result = push_result t tree frame value
+    if (outer t frame.param).kind != types.Slice then copy_use t value frame.param access
+    return result
+  }
+  lend t 0 value access
+  frame.param = buffer_element t value access
+  if !pushing then {
+    let receiver = (outer t value).kind
+    if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || receiver != types.Bound && receiver != types.Buffer then trims = true
+    return types.intern t types.Unit 0 0
+  }
+  frame.access.origin = owner t tree value access.origin
+  frame.access.loan = access.loan
+  frame.access.expires = access.expires
+  frame.access.root = borrow_root t value access | PARTIAL
+  frame.use_split = u32 t.uses.len
+  0
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -3899,6 +3958,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
+  var active = u64 0
   var trims = false
   var borrowed = false
   let inputs = parameters t tree fnc decl locals ordinals
@@ -4179,6 +4239,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Block => {
           frame.mark = count
+          frame.active = active
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
             count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1]
@@ -4582,6 +4643,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
+        if active != 0 then active = block_stacks t frame locals[0..count] (frame.arg == 0) value access active
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
           if t.items[int frame.param].kind == types.Unit then discard t tree value else {
@@ -4618,6 +4680,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
         count = bind_results t tree locals[0..locals.len] count narrowed n value access
+        if let _ = inferred then {
+          if t.error.len == 0 && count > 0 then place_local t locals[count - 1] active calls frame.node
+        }
         access = Access { }
         value = types.intern t types.Unit 0 0
       }
@@ -4665,29 +4730,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 then {
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "push" || lex.same word "trim" then {
-            if frame.param == 0 then {
-              lend t 0 value access
-              frame.param = buffer_element t value access
-              if lex.same word "push" then {
-                frame.access.origin = owner t tree value access.origin
-                frame.access.loan = access.loan
-                frame.access.expires = access.expires
-                frame.access.root = borrow_root t value access | PARTIAL
-                frame.use_split = u32 t.uses.len
-                id = tree.nodes[int n.b].next
-                context = frame.param
-                depth = save stack depth frame
-                continue
-              }
-              let dst = tree.nodes[int n.b]
-              if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || (outer t value).kind != types.Bound then trims = true
-              value = types.intern t types.Unit 0 0
-            } else {
-              lend t frame.param value access
-              if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
-              let result = push_result t tree frame value
-              if (outer t frame.param).kind != types.Slice then copy_use t value frame.param access
-              value = result
+            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] trims
+            if value == 0 then {
+              id = tree.nodes[int n.b].next
+              context = frame.param
+              depth = save stack depth frame
+              continue
             }
             access = frame.access
             continue

@@ -129,6 +129,15 @@ def main():
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
         ("iterate_choice", "{ var a = arr 2 int; a[0] = 1; a[1] = 2; var sum = 0; "
                            "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
+        ("grow_held", "fn verify a view int, b int = { assert a[0] == 42 && b == 12 }\n"
+                      "fn main = { var x = arr 1 int; verify (if true then { var a = buffer int; push a 42; "
+                      "a[0..1] } else x[0..1]) (if true then { var b = buffer int; push b 12; b[0] } else 0) }"),
+        ("grow_iterable", "{ for x in { var z = buffer int; push z 3; var a = buffer int; push a 1; push a 2; a[0..2] } "
+                          "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
+        ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
+                          "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
+        ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
+                      "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
                        "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
                        "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),

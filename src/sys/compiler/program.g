@@ -490,6 +490,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- visit those as independent roots, so finish the entry last.
 -- Callers precede callees in reverse postorder. Every callee
 -- needs disjoint data stacks above its deepest caller.
+-- Initializers finish before main takes its local stacks.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -509,12 +510,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   push order 0
   symbols[0] = 1
   var index = 0
+  var first_body_call = 0
   while index < order.len {
     let member = functions[order[index]].member
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need
+    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
     if error.len != 0 then return error
     index = index + 1
   }
@@ -524,7 +526,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if id == 0 || id == 1 && i != 0 then continue
     let end = paths[id].base + paths[id].need
     if end > input.STACKS then return "data stack capacity"
-    for target in callees[paths[id].cursor..paths[id + 1].cursor] {
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for target in callees[start..paths[id + 1].cursor] {
       if paths[int target].base < end then paths[int target].base = end
     }
   }
