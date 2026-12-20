@@ -1794,6 +1794,7 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some (Some (ref n)))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n  let _ = encode (Some ({ ref n, 1 }))\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var n = xs[0]\n"
                   b"  let _ = encode (Some ({ ref n, @Node { next = None } }))\n}")
@@ -4234,10 +4235,22 @@ fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
 fn main y int = { let x, _ = { Node { next = None }, Some ({ y, 1 }) }; let _ = encode x }"""),
                 ("fresh_reference_field", """type Node = rec next opt link int
 type Box = rec item ref Node
+type Wrap = rec box Box
 fn main = {
   var n = Node { next = None }
-  let b = Box { ref n }
+  let w = Wrap { Box { ref n } }
+  let b = w.box
   let held = Some ({ b.item, Node { next = None } })
+  let _, x = select { default => try held }
+  let _ = encode x
+}"""),
+                ("fresh_choice_field", """type Node = rec next opt link int
+type Box = rec item ref Node, other buffer Node
+type Wrap = rec box Box
+fn main = {
+  var n = Node { next = None }
+  let w = Wrap { Box { ref n, buffer Node } }
+  let held = Some ({ (if true then w.box else w.box).item, Node { next = None } })
   let _, x = select { default => try held }
   let _ = encode x
 }"""),
