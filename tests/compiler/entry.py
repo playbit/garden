@@ -23,6 +23,11 @@ def main():
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
     profiles = [inputs(d) for d in (test.BUILD, linker.WEB)]
+    # A later scope reuses the same slots. Carrying all 100 bindings
+    # through 90 unrelated loops would exceed the SSA value limit.
+    earlier = "".join(f"let a{i} = {i}; let _ = a{i}; " for i in range(100))
+    later = "".join(f"var b{i} = 0; b{i} = 1; let _ = b{i}; " for i in range(100))
+    loops = "for _ in 0..1 { }; " * 90
     cases = {}
     for name, body in [
         ("empty", "{ }"),
@@ -36,6 +41,8 @@ def main():
         ("reuse", "{ var x = 1; { let y = 2; x = y }; let b = x == 2; assert b }"),
         ("carry", "{ var x = 0; for i in 0..4 { let y = i; x = y }; assert x == 3 }"),
         ("nested", "{ var x = false; for i in 0..2 { for j in 0..2 { if i != j then { x = true } } }; assert x }"),
+        ("disjoint", "{ { " + earlier + loops + " }; { " + later + " } }"),
+        ("bare", "{ if true then let _ = 1 else return; let x = 2; assert x == 2 }"),
         ("fault", "{ assert true; assert false }"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -50,6 +57,7 @@ def main():
     refusals = []
     for text, why in [
         ("fn main x int = { }", "unsupported application entry"),
+        ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
         ("fn helper = { }\nfn main = helper ()", "expected a single application leaf"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,7 +84,8 @@ def main():
                 assert actual == expected[name, target], (name, target)
                 images[name, target] = actual
         for raw, error in refusals:
-            test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+            for target, sdk, page in profiles:
+                test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
         print(len(images), "complete application images matched")

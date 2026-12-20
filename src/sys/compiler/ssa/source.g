@@ -22,9 +22,9 @@ fn scalar kind types.Kind -> int = match kind {
 
 -- G evaluates a store value first, then the index and
 -- finally the base. Schedule in reverse on the work stack.
--- Loop headers need a back edge only for bindings with a later
--- assignment. Source token order supplies the same test as the
--- instruction offsets in the checked stream.
+-- The resolver records the initializer node with each use of a
+-- single binding. Track writes there until the binding takes its
+-- slot, which can be reused by a later scope.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
 fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
@@ -45,15 +45,18 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
     if !invoke f s ready 2 input.UNIT then return "entry call capacity"
   }
   var lastset = arr input.BINDINGS int
+  var writes = buffer u32
   if entry == 0 then {
+    for _ in tree.nodes { push writes 0 }
     for item in tree.nodes {
       if item.kind != parse.Assign then continue
       let place = tree.nodes[int item.a]
       if place.kind != parse.Name then continue
       let slot = tree.refs[int place.token]
       if slot <= 0x80000000 || slot > 0x80000000 + u32 input.LOCALS then return "unsupported local assignment"
-      let index = int (slot - 0x80000000)
-      if lastset[index] < int item.token then lastset[index] = int item.token
+      let source = tree.refs[tree.input.tokens.len + int place.token]
+      if source == 0 || int source >= writes.len then return "unsupported local assignment"
+      if writes[int source] < item.token then writes[int source] = item.token
     }
   }
   var locals = if entry == 0 then 0 else 2
@@ -145,6 +148,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         } else {
           if locals == input.LOCALS then return "local capacity"
           locals = locals + 1
+          lastset[locals] = int writes[int n.b]
           s.path.slots[locals] = take s
         }
       }
@@ -190,10 +194,12 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           s.top = instance.save s.frames s.top Frame { }
           branch f s s.frames[s.top - 1] ty
           depth = instance.save stack depth Step { step.node, 2 }
+          if entry == 0 && !logical then depth = instance.save stack depth Step { 0, locals }
           if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
           other f s s.frames[s.top - 1]
           depth = instance.save stack depth Step { step.node, 3 }
+          if entry == 0 && !logical then depth = instance.save stack depth Step { 0, locals }
           if token.kind == lex.And then put s (emit f s { op = CONST, ty = BOOL }) else {
             let arm = if logical then n.b else n.c
             if arm != 0 then depth = schedule stack depth arm s.count (ty == input.UNIT)
