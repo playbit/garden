@@ -3161,7 +3161,9 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           i = 0;
     uint32_t           returns = 0;
     bool               discard = result == TY_UNIT;
-    bool               keep_last = !discard && w->ck->ntype[n] == TY_INT;
+    /* Inline callbacks carry their result here, even when the checker
+     * checked the statements directly and left the block untyped. */
+    bool keep_last = !discard && (result || w->ck->ntype[n] == TY_INT);
     if (discard)
         result = 0;
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
