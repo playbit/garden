@@ -1821,6 +1821,9 @@ def bad_bindings(peer):
     compare_order(node, b'fn main xs arr @Node = {\n  var b = buffer @Node\n  push b xs[0]\n}')
     compare_order(node, b'fn main xs arr @Node = {\n  var b = arr 2 @Node\n  b[0] = xs[0]\n}')
     compare_order(node, b'fn main xs arr @Node = {\n  var n = @Node { next = None }\n  let r = ref n\n  r = xs[0]\n}')
+    compare_order(b"fn main x arr 2 link link arr arr int = { let _ = x[0] }")
+    compare_order(b"fn main x arr 2 link opt slice ref int = { let _ = x[0] }")
+    compare_order(b"type Doc = rec bad link slice arr int", b"fn main x @Doc = { let _ = encode x.bad }")
     compare_order(b"type Doc = rec bad opt link arr arr int", b"fn main x @Doc = { let _ = x.bad }")
     compare_order(b"fn main x arr 2 opt link arr arr int = { let _ = x[0] }")
     compare_order(b"fn main x arr 2 opt link arr arr int = { for v in x { let _ = v } }")
@@ -1838,7 +1841,7 @@ def bad_bindings(peer):
                   b"  let x, _ = try copy ref v\n  let _ = encode x\n}")
     compare_order(node, b"fn main xs arr @Node = {\n  var v = Some ({ xs, 1 })\n"
                   b"  var r = ref v\n  let x, _ = try copy r\n  let _ = encode x\n}")
-    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  let r, _, _ = { ref y, Some (ref y), "a" }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
+    compare_order(b'fn main x arr opt link int = {\n  var y = x\n  let r, _, _ = { ref y, Some (ref y), Some ({ 1, "a" }) }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}')
     compare_order(b"type List = rec item view opt link int",
                   b"fn main x arr opt link int = {\n  var y = x\n  var z = x\n  let r, _ = { ref y, @List { item = z } }\n  let p = if true then ref y else r\n  let _ = encode (copy p)\n}")
     for other in (b"Some ({ 1, ref z })", b"Some (Some (ref z))"):
@@ -4330,7 +4333,9 @@ fn main x arr opt link int = {
   let _, s = { WORD, ref y }
   let q = if true then ref y else s
   let _ = encode (copy q)
-  let u, _ = { ref y, List { item = y } }
+  let u, _ = { ref y, List { item = (if true then y else y) } }
+  let v, _ = { ref y, List { item = y[0..y.len] } }
+  let _ = encode (copy (if true then ref y else v))
   let _ = encode (copy (if true then ref y else u))
 }"""),
                 ("copy_local", "fn main x arr opt link int = { var y = x; let r = ref y; let _ = encode (copy r) }"),
