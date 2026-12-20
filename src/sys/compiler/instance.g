@@ -52,7 +52,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Decoded#2
+type UseKind = enum#byte Layout#0 | Message#1
 
 type Use = rec
   statement u32,
@@ -1177,10 +1177,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
     } else if t.recording_body then {
-      if lex.same word "std.display.info" then {
-        let value = types.intern t types.Optional ty 0
-        push t.uses Use { t.statement, u16 value, Decoded, false }
-      } else push t.uses Use { t.statement, u16 ty, Message, false }
+      push t.uses Use { t.statement, u16 ty, Message, false }
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -1214,7 +1211,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       push results ty
     } else {
       let value = types.intern t types.Optional ty 0
-      if t.recording_body then push t.uses Use { t.statement, u16 value, Decoded, false }
+      if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
       push results value
     }
   }
@@ -2733,6 +2730,36 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
+-- A binding or assignment supplies the destination through a
+-- block's last expression, a branch or try. Other calls need
+-- their own result storage before the first operand is evaluated.
+fn call_sink t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool -> bool = {
+  var child = node
+  var depth = stack.len
+  while depth != 0 {
+    depth = depth - 1
+    let parent = tree.nodes[int stack[depth].node]
+    match parent.kind {
+      parse.Let => return tree.nodes[int parent.a].next == 0
+      parse.Assign => return parent.b == child && (outer t stack[depth].param).kind != types.Slice
+      parse.Block => if tree.nodes[int child].next != 0 then return false
+      parse.If | parse.IfLet | parse.Match => if child == parent.a then return false
+      parse.Select => if tree.nodes[int stack[depth].arg].c != child then return false
+      parse.Prefix => if tree.input.tokens[int parent.token].kind != lex.Try then return false
+      parse.Construct => return (outer t stack[depth].param).kind != types.Slice
+      parse.Call => {
+        let head = tree.nodes[int parent.a]
+        if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
+        let name = types.spelling tree head
+        return lex.same name "Some" || lex.same name "push" && child != parent.b
+      }
+      _ => return false
+    }
+    child = stack[depth].node
+  }
+  global_init
+}
+
 -- Inside a literal, its own callback parameter has no bound
 -- vertex. Its declared pattern determines argument storage.
 -- A load or store evaluates the offset and values before
@@ -3786,6 +3813,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             used = frame.mark
           }
           value = finish_call q t tree frame n start edges
+          if !start && t.recording_body && t.error.len == 0 && !call_sink t tree stack[0..depth] frame.node global_init then {
+            let _ = reserve_value t value (int frame.use_start)
+          }
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
             if belongs tree.input.source[d.name..d.end] "std.instance." then {

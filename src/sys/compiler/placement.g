@@ -604,8 +604,6 @@ fn tracked t ref types.Table, ty u32, concrete bool -> u32 = {
 }
 
 -- An initializer joins its global before entering statement one.
--- Decode and display.info yield an option. Its storage has to
--- be valid before examining the payload as a message.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32 = {
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
@@ -615,10 +613,6 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     match site.kind {
       instance.Layout => layout t tree fields values id
       instance.Message => check_message t tree fields values seen id
-      instance.Decoded => {
-        layout t tree fields values id
-        if t.error.len == 0 then check_message t tree fields values seen t.items[int id].a
-      }
     }
     if site.last || t.error.len != 0 then return
   }
