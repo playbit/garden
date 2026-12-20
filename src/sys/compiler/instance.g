@@ -4023,9 +4023,14 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
   }
-  if parent.kind == parse.Call then {
-    let call = stack[stack.len - 1].call
-    if call.first_use != 0 && t.items[int call.signature].b == 0 then return
+  var caller = stack.len - 1
+  if parent.kind == parse.Index && parent.a == id && tree.nodes[int parent.b].kind == parse.Range then caller = caller - 1
+  while caller >= 0 {
+    let frame = stack[caller]
+    let n = tree.nodes[int frame.node]
+    if n.kind == parse.Call && frame.call.first_use != 0 && t.items[int frame.call.signature].b == 0 then return
+    if n.kind != parse.Prefix || tree.input.tokens[int n.token].kind != lex.Ref then break
+    caller = caller - 1
   }
   if parent.kind == parse.Call && parent.b == id then {
     let head = tree.nodes[int parent.a]
