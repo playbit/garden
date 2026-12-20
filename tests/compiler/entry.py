@@ -84,6 +84,14 @@ def main():
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
+        ("array_local", "fn set b view byte, x byte = { b[1] = x }\n"
+                        "fn main = { var a = arr 3 byte; set a 42; let b = a; set a 7; "
+                        "assert b[1] == 42 && a[1] == 7 && b.len == 3 }"),
+        ("array_copy", "global data arr 2 int\nfn main = { var a = arr 2 int; a[1] = 42; data = a; "
+                       "a = arr 2 int; assert a[1] == 0; a = data; data = arr 2 int; "
+                       "assert a[1] == 42 && data[1] == 0 }"),
+        ("array_loop", "{ for i in 0..4 { var a = arr 3 int; assert a[0] == 0; a[0] = i } }"),
+        ("local_bounds", "{ var a = arr 2 i16; a[a.len] = 0 }"),
         ("array_init", "global a arr 8192 int = arr 8192 int\nfn main = { assert a[8191] == 0 }"),
         ("array_reset", "global later arr 3 byte = { count = count + 1; arr 3 byte }\nglobal count int\n"
                         "global early byte = { later[2] = 7; later[2] }\n"
@@ -326,7 +334,7 @@ def main():
                           "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
-                          "array_bounds": b"index out of bounds",
+                          "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}

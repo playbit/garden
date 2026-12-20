@@ -520,7 +520,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   let ready = object.symbol obj "app_root_ready"
   var offsets = buffer u32
   for _ in tree.definitions { push offsets 0 }
-  var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset" }
+  var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
   imports.builtin[input.TICKS] = object.symbol obj "app_ticks"
