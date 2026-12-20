@@ -1045,7 +1045,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           other = f.next
         }
         let field = read_type t (field_type t tree n x.b) access.origin
-        access.part = !projects_address t field
+        access.part = copied_part t tree field
         return field, position
       }
       id = n.next
@@ -1936,12 +1936,14 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
   false
 }
 
--- An option around a reference carries the same address at
--- every depth. Projecting it does not copy the referent.
-fn projects_address t ref types.Table, ty u32 -> bool = {
+-- Projecting an address preserves any existing pin. A tuple
+-- of references can carry a pin too, but copying it creates
+-- one only when the tuple itself owns links.
+fn copied_part t ref types.Table, tree ref types.Source, ty u32 -> bool = {
   var x = outer t ty
   while x.kind == types.Optional { x = outer t x.a }
-  x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
+  if x.kind == types.Tuple then return contains t tree ty AnyLinks
+  x.kind != types.Ref && x.kind != types.View && x.kind != types.Slice
 }
 
 -- A reference may itself reach a stored optional reference.
@@ -1986,7 +1988,7 @@ fn temporary_value access Access -> Access = {
 
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
-  if access.part && t.recording_body && !contains t tree value ByAddress then {
+  if reference t value then result.part = false else if access.part && t.recording_body && !contains t tree value ByAddress then {
     result.origin = Component
     result.part = false
   }
@@ -2452,7 +2454,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
-      locals[end].origin = if projects_address t ty then frame.pattern_owner else Component
+      locals[end].origin = if copied_part t tree ty then Component else frame.pattern_owner
       end = end + 1
       field = f.next
       name = binding.next
@@ -2742,7 +2744,7 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return n.b
   } else {
     frame.param = read_type t base.a frame.access.origin
-    frame.access.part = !projects_address t frame.param
+    frame.access.part = copied_part t tree frame.param
     return n.b
   }
 }
@@ -3963,7 +3965,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           if (outer t value).kind != types.Receive then {
-            locals[count].origin = if projects_address t ty then origin else Component
+            locals[count].origin = if copied_part t tree ty then Component else origin
           }
           count = count + 1
           depth = save stack depth frame
