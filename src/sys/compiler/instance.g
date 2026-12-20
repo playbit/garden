@@ -3301,8 +3301,8 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
   }
 }
 
--- A generic tuple can still supply the destination of an
--- individual result. Withhold unresolved hints at each leaf.
+-- A generic tuple can specify a borrow destination but gives
+-- no type hint to any of its members, including concrete ones.
 fn result_hint t ref types.Table, target u32 -> u32 = {
   let x = t.items[int target]
   if x.variable && x.kind != types.Tuple then u32 0 else target
@@ -3313,7 +3313,7 @@ fn result_hint t ref types.Table, target u32 -> u32 = {
 -- same position. The whole tuple carries any of its pins.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
   let target = t.items[int frame.param].a
-  lend t target value (copy access)
+  if !t.items[int frame.expected].variable then lend t target value (copy access)
   let index = used - frame.mark
   var item = value
   if n.kind == parse.Multi then {
@@ -3682,9 +3682,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
           frame.arg = n.a
           frame.mark = used
-          if n.kind == parse.Multi && t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
+          if n.kind == parse.Multi && t.items[int context].kind == types.Tuple then {
+            frame.expected = context
+            frame.param = t.items[int context].a
+          }
           depth = save stack depth frame
-          context = result_hint t t.items[int frame.param].a
+          context = if t.items[int frame.expected].variable then u32 0 else t.items[int frame.param].a
           id = n.a
           continue
         }
@@ -4060,7 +4063,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         used = next
         value = output
         if frame.arg != 0 then {
-          context = result_hint t t.items[int frame.param].a
+          context = if t.items[int frame.expected].variable then u32 0 else t.items[int frame.param].a
           depth = save stack depth frame
           id = frame.arg
         }

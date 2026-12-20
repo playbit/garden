@@ -1804,6 +1804,10 @@ def bad_bindings(peer):
                   b"type Box = rec mid @Inner, x " + layers + b"@Inner",
                   b'fn main b @Box = {\n  let x, _ = { b.x, 0 }\n  let _ = encode x\n}')
     node = b"type Node = rec next opt link int"
+    compare_order(b"fn run cb (fn -> opt int, T) = { let _, _ = cb () }",
+                  b"fn main = @run { None, 1 }")
+    compare_order(b"fn run cb (fn -> byte, T) = { let _, _ = cb () }",
+                  b"fn main = @run { return 1, 1 }")
     compare_order(node, b"type Wrap = rec xs arr 3 @Node",
                   b"fn run cb (fn -> view @Node, @Node) = { let _, _ = cb () }",
                   b"fn main = {\n  var w = @Wrap { xs = arr 3 @Node }\n  @run { w.xs, w.xs[0] }\n}")
