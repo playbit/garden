@@ -274,6 +274,12 @@ def main():
                          "fn main = { assert pick (-1) == 7 && pick 2 == 8 && pick 0 == 10 }"),
         ("match_return", "fn run x int -> int = match x { 0 => return 7; _ => x }\n"
                          "fn main = { assert run 0 == 7 && run 1 == 1 }"),
+        ("match_total", "fn pick x int -> int = match x { "
+                        + "".join(f"{i} => return {i}; " for i in range(16))
+                        + "_ => return -1 }\nfn main = { assert pick 7 == 7 && pick 20 == -1 }"),
+        ("match_view", '{ var a = arr 3 byte; let v = match a[0] { 1 => "hi"; _ => a }; assert v.len == 3 }'),
+        ("match_fixed", "{ var a = arr 3 int; a[0] = 2; let b = match a[0] { 2 => a; _ => arr 3 int }; "
+                        "a[0] = 0; assert b[0] == 2 }"),
         ("match_groups", "fn pick x int -> int = { var y = 0; match x { "
                          + "".join(f"{i} => y = {i + 1}; " for i in range(18))
                          + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),

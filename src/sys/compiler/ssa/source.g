@@ -214,11 +214,11 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     let wide = match parent.kind {
       parse.Let | parse.For => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
-      parse.If => s.top != 0 && s.frames[s.top - 1].ty == input.STR
+      parse.If | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Call | parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
     }
-    let block = scopes > (if parent.kind == parse.If then 1 else 0)
+    let block = scopes > (if parent.kind == parse.If || parent.kind == parse.Match then 1 else 0)
     if wide && (choice || block) && source != 0 then {
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
@@ -694,6 +694,78 @@ fn next_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table,
   ""
 }
 
+-- The subject and group flag survive nested matches. Reserve the
+-- hidden local from the same end as a loop's hidden index.
+fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table, choices ref buffer Choice, open ref int, limit ref int, lastset ref arr input.BINDINGS int, locals int, result u32, n parse.Node, first bool -> u32, str = {
+  if first then {
+    var pending = 0
+    if (instance.outer t result).kind == types.Unit && boot.count tree n.b > 16 then {
+      if locals == copy limit then return 0, "local capacity"
+      pending = copy limit
+      limit = pending - 1
+      lastset[pending] = 0
+      s.path.slots[pending] = emit f s { op = CONST, ty = BOOL, imm = 1 }
+    }
+    open = instance.save choices (copy open) Choice { subject = take s, arm = n.b, mark = s.top, pending = pending }
+  } else {
+    let index = copy open - 1
+    let prev = tree.nodes[int choices[index].arm]
+    if prev.next == 0 then {
+      open = index
+      close_arms f s choices[index]
+      if choices[index].pending != 0 then {
+        limit = choices[index].pending
+        s.path.slots[copy limit] = 0
+      }
+      return 0, ""
+    }
+    other f s s.frames[s.top - 1]
+    choices[index].arm = prev.next
+  }
+  let index = copy open - 1
+  let ty = if inline_value (instance.outer t result) then layout.FIRST else representation t result
+  let why = next_arm f s tree t choices[index] ty
+  tree.nodes[int choices[index].arm].b, why
+}
+
+fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, n parse.Node, value u32, locals int, stack slice Step, targets slice u32 -> str = {
+  let ty = representation t value
+  let slot = tree.refs[int n.token]
+  if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
+    let local = int (slot - 0x80000000)
+    let item = instance.outer t value
+    if inline_value item then {
+      let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
+      if why.len != 0 then return why
+    } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
+  } else {
+    if f.entry != 0 then return "runtime needs a local"
+    let member = compiler.fold.declaration tree n
+    if member < 0 then return "expected a constant"
+    let constant = tree.nodes[int tree.definitions[member].node]
+    if constant.kind == parse.Global then {
+      let offset = int imports.offsets[member]
+      if offset == 0 then return "unsupported application global"
+      let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
+      let item = instance.outer t value
+      if inline_value item then {
+        let why = inline_result f s imports targets tree stack t item base false
+        if why.len != 0 then return why
+      } else put s (aggregate.read f s base ty)
+    } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
+      let why = text f s pool tree constant.b false
+      if why.len != 0 then return why
+    } else {
+      if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
+      let v = t.values[member]
+      if v.state != compiler.fold.FOLDED then return "unchecked constant"
+      let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
+      put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
+    }
+  }
+  ""
+}
+
 -- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
@@ -784,7 +856,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     }
   }
   while depth > 0 {
-    use compiler.fold
     depth = depth - 1
     let step = stack[depth]
     if step.node == 0 then {
@@ -864,39 +935,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if why.len != 0 then return why
       }
       parse.Name => {
-        let slot = tree.refs[int n.token]
-        if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
-          let local = int (slot - 0x80000000)
-          let item = instance.outer t inferred[int step.node]
-          if inline_value item then {
-            let why = inline_result f s imports targets tree stack[0..depth] t item s.path.slots[local] false
-            if why.len != 0 then return why
-          } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
-        } else {
-          if entry != 0 then return "runtime needs a local"
-          let member = fold.declaration tree n
-          if member < 0 then return "expected a constant"
-          let constant = tree.nodes[int tree.definitions[member].node]
-          if constant.kind == parse.Global then {
-            let offset = int imports.offsets[member]
-            if offset == 0 then return "unsupported application global"
-            let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
-            let item = instance.outer t inferred[int step.node]
-            if inline_value item then {
-              let why = inline_result f s imports targets tree stack[0..depth] t item base false
-              if why.len != 0 then return why
-            } else put s (aggregate.read f s base ty)
-          } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
-            let why = text f s pool tree constant.b false
-            if why.len != 0 then return why
-          } else {
-            if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
-            let v = t.values[member]
-            if v.state != fold.FOLDED then return "unchecked constant"
-            let bits = if input.floating ty then float_bits (decimal.value v.magnitude) ty else v.magnitude
-            put s (emit f s { op = CONST, ty = ty, imm = literal_bits bits (v.negative != 0) })
-          }
-        }
+        let why = read_name f s imports pool tree t n inferred[int step.node] locals stack[0..depth] targets
+        if why.len != 0 then return why
       }
       parse.Integer | parse.Decimal | parse.Unary => {
         let why = number f s t tree stack depth step n ty
@@ -1058,7 +1098,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               }
               base = s.path.slots[local]
             } else {
-              let member = fold.declaration tree place
+              let member = compiler.fold.declaration tree place
               if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
               base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
             }
@@ -1113,41 +1153,22 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Match => {
         if phase == 0 then {
-          if !input.integer (representation t inferred[int n.a]) || ty < 0 then return "unsupported match type"
+          if !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value (instance.outer t inferred[int step.node]) then return "unsupported match type"
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
           continue
         }
-        if phase == 1 then {
-          var pending = 0
-          if ty == input.UNIT && boot.count tree n.b > 16 then {
-            if locals == limit then return "local capacity"
-            pending = limit
-            limit = limit - 1
-            lastset[pending] = 0
-            s.path.slots[pending] = emit f s { op = CONST, ty = BOOL, imm = 1 }
-          }
-          open = instance.save choices open Choice { subject = take s, arm = n.b, mark = s.top, pending = pending }
-        } else {
-          let prev = tree.nodes[int choices[open - 1].arm]
-          if prev.next == 0 then {
-            open = open - 1
-            close_arms f s choices[open]
-            if choices[open].pending != 0 then {
-              limit = limit + 1
-              s.path.slots[limit] = 0
-            }
-            continue
-          }
-          other f s s.frames[s.top - 1]
-          choices[open - 1].arm = prev.next
-        }
-        let why = next_arm f s tree t choices[open - 1] ty
+        let body, why = match_arm f s tree t choices open limit lastset locals inferred[int step.node] n (phase == 1)
         if why.len != 0 then return why
-        let arm = tree.nodes[int choices[open - 1].arm]
-        depth = instance.save stack depth Step { step.node, 2 }
-        depth = instance.save stack depth Step { 0, locals }
-        depth = schedule stack depth arm.b s.count (ty == input.UNIT)
+        if body != 0 then {
+          depth = instance.save stack depth Step { step.node, 2 }
+          depth = instance.save stack depth Step { 0, locals }
+          depth = schedule stack depth body s.count (ty == input.UNIT)
+        } else if s.path.current != 0 && ty < 0 then {
+          let base = take s
+          let issue = inline_result f s imports targets tree stack[0..depth] t (instance.outer t inferred[int step.node]) base true
+          if issue.len != 0 then return issue
+        }
       }
       parse.Binary | parse.If => {
         let logical = token.kind == lex.And || token.kind == lex.Or
