@@ -3388,6 +3388,16 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
                  b"    let b = @R { }\n    (if true then a else b).n\n  } + {\n" + place + b"  }\n}",
                  b"type R = rec n int, a buffer int\n")
+    # A variable-size projection needs an extra stack unless
+    # the base is a place or the binding supplies the destination.
+    row = b"type R = rec n int, a buffer int\n"
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let a = @R { }\n  let _ = a.a.len\n"
+                 b"  let _ = { a }.a.len\n" + stacks + b"}", row)
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let a = @R { }\n  let _ = { a }.a\n" + stacks + b"}", row)
+    compare_site(b"fn main = {\n" + stacks * 61 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    (if true then a else b).a.len\n  } + {\n" + place + b"  }\n}", row)
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let a = buffer buffer int\n"
+                 b"  let _ = a[0].len\n  let _ = { a }[0].len\n" + stacks + b"}")
     # The scalar copy keeps one place. The third later buffer
     # should fail, not the sibling operand.
     compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
