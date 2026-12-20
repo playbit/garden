@@ -667,7 +667,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
-        } else if loan.local then types.reject t 21 "reference outlives its storage"
+        } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
       instance.ReadLink => types.reject t 23 "link read from a copy"
@@ -728,21 +728,24 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     if item.callee != 0 then {
       let callee = q.functions[int item.callee - 1]
       if callee.sources & u32 1 << u32 item.argument == 0 then {
-        item.local = false
+        item.local = 0
         item.static_data = false
         item.source = 0
       }
     }
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
-      item.local = item.local || source.local
+      if source.local != 0 then item.local = source.local
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
-      item.local = item.local || prior.local
+      if prior.local != 0 then {
+        if item.local != 0 && item.local != prior.local then item.wide = true
+        item.local = prior.local
+      }
       item.static_data = item.static_data || prior.static_data
       item.wide = item.wide || prior.wide
       if prior.sources != 0 then {
@@ -750,14 +753,15 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
         item.sources = prior.sources
       }
     }
-    if !item.static_data && !item.local && item.sources == 0 then item.wide = false
+    if !item.static_data && item.local == 0 && item.sources == 0 then item.wide = false
+    if item.local != 0 && item.sources != 0 then item.wide = true
     if item.static_data && item.sources != 0 then {
       if item.callee != 0 || item.writable then item.wide = true
       item.static_data = false
     }
     if item.complete then {
       let callee = q.functions[int item.callee - 1]
-      let actual = item.local || item.sources != 0 || item.static_data
+      let actual = item.local != 0 || item.sources != 0 || item.static_data
       var roots = if actual then 1 else 0
       if callee.wide then roots = roots + 1
       if callee.static_data && item.writable then roots = roots + 1

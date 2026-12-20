@@ -86,7 +86,7 @@ type Loan = rec
   writable bool,
   static_data bool,
   wide bool,
-  local bool
+  local u16
 
 fn returns_borrow t ref types.Table, signature u32 -> bool = {
   var list = t.items[int signature].b
@@ -101,6 +101,20 @@ fn returns_borrow t ref types.Table, signature u32 -> bool = {
 fn loan t ref types.Table, item Loan -> u32 = {
   push t.loans item
   u32 t.loans.len
+}
+
+-- A loan of a local keeps its slot through projections and calls.
+-- PARTIAL alone denotes temporary storage without a named slot.
+fn local_root t ref types.Table, value u32, access Access -> u16 = {
+  if !access.expires then return 0
+  borrow_root t value access | PARTIAL
+}
+
+fn stored_loan t ref types.Table, value u32, access Access -> u32 = {
+  if !t.returning_borrow || access.loan != 0 then return access.loan
+  if access.root == STATIC then return loan t { static_data = true }
+  if access.expires then return loan t { local = local_root t value access }
+  0
 }
 
 fn join_loan t ref types.Table, prior u32, source u32 -> u32 = {
@@ -1960,10 +1974,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       let pinned_result = index < 32 && access.pins & u32 1 << u32 index != 0
       if pinned_result || access.part && contains t tree item AnyLinks then locals[count].origin = Component else if access.place || access.unwrapped_place then locals[count].origin = BoundValue
     }
-    if borrows t item then {
-      locals[count].loan = access.loan
-      if t.returning_borrow && access.loan == 0 && access.root == STATIC then locals[count].loan = loan t { static_data = true }
-    }
+    if borrows t item then { locals[count].loan = stored_loan t item access }
     if reference t item then {
       let slot = int (access.root & PARTIAL - 1)
       let closed = slot > start && slot <= resolve.LOCALS
@@ -2290,14 +2301,13 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
   if slot != 0 && reference t target && reference t value then {
     if access.origin == Component then locals[slot - 1].origin = Component
     let prior = locals[slot - 1]
-    var rhs = access.loan
-    if prior.loan != 0 && rhs == 0 && access.root == STATIC then rhs = loan t { static_data = true }
+    let rhs = stored_loan t value access
     if prior.loan != 0 && rhs != 0 then {
       let site = loan t { source = rhs, retarget = prior.loan, statement = t.statement }
       push t.uses Use { site, u16 value, LoanCheck, false }
       return
     }
-    locals[slot - 1].loan = join_loan t prior.loan access.loan
+    locals[slot - 1].loan = join_loan t prior.loan rhs
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
   } else if (outer t place).kind != types.Slice then copy_use t value place access
@@ -3135,7 +3145,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if t.returning_borrow && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
-      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, local = access.expires, static_data = access.root == STATIC, argument = byte index }
+      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, local = local_root t value access, static_data = access.root == STATIC, argument = byte index }
     }
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
