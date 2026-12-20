@@ -1383,7 +1383,7 @@ def bad_bindings(peer):
             keys = set(re.findall(rb"@(\w+)", line))
             if b"print " in line and b"printflush" in groups:
                 keys.update((b"printint", b"printflush"))
-            edges = [(key, digest(groups[key])) for key in sorted(keys)]
+            edges = [(key, bytes(32) if key == name else digest(groups[key])) for key in sorted(keys)]
             text = b"\x01" + line + b"\n"
             groups[name] = group(member(name, text, *edges))
             objects.extend((groups[name], text))
@@ -1622,6 +1622,46 @@ def bad_bindings(peer):
             b"rec xs opt arr 4294967295 byte", b"rec xs arr 4294967287 byte, z int",
             b"enum#u32 One#1 xs arr 4294967292 byte | Two#2"):
         compare_site(b"fn main x @Bad = { }", b"type Bad = " + body + b"\n")
+
+    for message in (b"ref int", b"view int", b"str", b"arr 2 str", b"obj int", b"arr ref int",
+                    b"arr 17 cap Memory", b"arr cap Memory", b"buffer 1 cap Memory",
+                    b"opt arr 1 cap Memory"):
+        compare_site(b"fn main x @Bad = { }", b"type Bad = rec tx wchan " + message + b"\n")
+    compare_site(b"fn main = { let _ = @tx }", b"global tx wchan str\n")
+    compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
+
+    generic = b"type Inner T = rec tx wchan T"
+    entry = b"fn main x @Box = { }"
+    for arg in (b"str", b"(arr 17 cap Memory)", b"(arr cap Memory)"):
+        compare_order(generic, b"type Box = rec value @Inner " + arg, entry)
+    compare_order(generic, b"type Box = rec value ref @Inner str", entry)
+    compare_order(generic, b"type Outer T = rec x int", b"type Box = rec x @Outer (@Inner str)", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str", b"type Box = rec x @Outer int", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str, tx wchan T",
+                  b"type Box = rec x @Outer (arr 17 cap Memory)", entry)
+    compare_order(generic, b"type Left T = rec x @Inner str",
+                  b"type Right T = rec x @Inner (arr 17 cap Memory)",
+                  b"type Box = rec a @Left int, b @Right int", entry)
+    for outer in (b"rec x @Inner str", b"ref @Inner str"):
+        compare_order(generic, b"type Outer = " + outer,
+                      b"type Box = rec x @Outer, z @Inner (arr 17 cap Memory)", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str", b"type Wrap = ref @Outer int",
+                  b"type Box = rec x @Wrap, z @Inner (arr 17 cap Memory)", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str, tx wchan T",
+                  b"type Box = rec x @Outer (@Outer (arr 17 cap Memory))", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner str", b"type Wrap = ref @Outer int",
+                  b"type Box = rec x @Wrap", entry)
+    for wrapper in (b"", b"ref "):
+        compare_order(b"type Outer T = rec x ref @Outer str, tx wchan T",
+                      b"type Box = rec x " + wrapper + b"@Outer str", entry)
+    compare_order(generic, b"type Outer T = rec x @Inner T", b"type Box = rec x @Outer str", entry)
+    compare_order(generic, b"type Box = rec x @Inner str, tx wchan arr 17 cap Memory", entry)
+
+    # The first field caches Inner. The second reaches depth 65.
+    layers = b"arr 1 " * 32
+    for leaf in (b"cap Memory", b"ref int", b"opened int"):
+        compare_order(b"type Inner = rec y " + layers + leaf,
+                      b"type Box = rec mid @Inner, tx wchan " + layers + b"@Inner", entry)
 
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
@@ -4084,6 +4124,9 @@ fn main x u32 = { take (match x { 1 => 0; TWO => x; _ => 1 }) }"""),
                 ("match_never", "fn main x int = { let _ = match x { 0 => return; _ => x } }"),
                 ("match_nested", "fn main x int = { match x { 1 => match x { 1 => { }; _ => { } }; 2 => { }; _ => { } } }"),
                 ("match_scope", "fn main x int = { match x { 0 => assert x == 0; _ => { } } }"),
+                ("channel_limit", "type Box = rec tx wchan arr 16 cap Memory\nfn main x Box = { }"),
+                ("channel_option", "type Box = rec rx rchan opt cap Memory\nfn main x Box = { }"),
+                ("channel_held", "type Msg = rec s str\ntype Box = rec rx rchan Msg\nfn main x Box = { }"),
                 ("layout_limit", "type Big = rec xs arr 4294967295 byte\nfn main x Big = { }"),
                 ("layout_tail", "type Tail = rec start int, rest buffer byte\nglobal x Tail\nfn main = { let _ = x.start }"),
                 ("layout_link", "type Node = rec next link Node\nfn main x Node = { }"),

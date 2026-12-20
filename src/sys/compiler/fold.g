@@ -8,12 +8,14 @@ const FOLDED byte = 1
 const VISITED byte = 2
 const SIGNATURE byte = 3
 
+-- A type records whether placement has visited its declaration.
 -- Keep each mapped entry at 16 bytes.
 type Entry = rec
   magnitude u64,
   negative u32,
   state byte,
-  mark byte
+  mark byte,
+  placement u16
 
 fn maximum kind types.Kind -> u64 = match kind {
   types.Byte => 255
@@ -354,7 +356,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
         return Number { }
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].mark, 0 }
       kind = frame.kind
       continue
     }

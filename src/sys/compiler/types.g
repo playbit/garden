@@ -552,6 +552,16 @@ fn fields t ref Table, s ref Source, values ref buffer u32, limit int, head u32,
   }
 }
 
+fn nominal_fields t ref Table, s ref Source, values ref buffer u32, limit int, body parse.Node, bindings u32 = {
+  if body.kind == parse.Record then fields t s values limit body.a bindings else {
+    var v = body.a
+    while v != 0 && t.error.len == 0 {
+      fields t s values limit s.nodes[int v].a bindings
+      v = s.nodes[int v].next
+    }
+  }
+}
+
 fn signature t ref Table, values ref buffer u32, limit int, head u32 = {
   var list = head
   while list != 0 && t.error.len == 0 {
@@ -585,13 +595,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         if t.values[index].state != fold.VISITED then fold.require t s x.a 0
         let before = t.items.len
         let body = s.nodes[int s.nodes[int x.a].a]
-        if body.kind == parse.Record then fields t s values limit body.a x.b else {
-          var v = body.a
-          while v != 0 && t.error.len == 0 {
-            fields t s values limit s.nodes[int v].a x.b
-            v = s.nodes[int v].next
-          }
-        }
+        nominal_fields t s values limit body x.b
         normalize t s before
         if t.error.len != 0 then return
         for j in first..values.len { values[j] = t.items[int values[j]].plain }
