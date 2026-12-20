@@ -3904,10 +3904,12 @@ fn block_loan t ref types.Table, calls ref buffer u32, frame ref Frame, value u3
   }
 }
 
+fn stack_sequence kind types.Kind -> bool = kind == types.Buffer || kind == types.Array
+
 -- An unbraced arm has no following statement in its scope.
 -- Only a binding directly inside a block keeps its stack.
-fn buffer_binding t ref types.Table, tree ref types.Source, stack slice Frame, calls ref buffer u32, id u32, value u32, count int = {
-  if calls.len == 0 || (outer t value).kind != types.Buffer then return
+fn sequence_binding t ref types.Table, tree ref types.Source, stack slice Frame, calls ref buffer u32, id u32, value u32, count int = {
+  if calls.len == 0 || !stack_sequence (outer t value).kind then return
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
@@ -4673,7 +4675,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
         count = bind_results t tree locals[0..locals.len] count narrowed n value access
-        if let _ = inferred then buffer_binding t tree stack[0..depth] calls frame.node value count
+        if let _ = inferred then sequence_binding t tree stack[0..depth] calls frame.node value count
         access = Access { }
         value = types.intern t types.Unit 0 0
       }

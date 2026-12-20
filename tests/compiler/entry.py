@@ -147,6 +147,10 @@ def main():
                        "[{ var b = buffer int; push b 0; b[0] }] == 42 }"),
         ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
                       "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
+        ("array_from_slice", '{ var a = copy "abcd"; let b = copy a[1..3]; a[1] = 65; '
+                             'assert a.len == 4 && b.len == 2 && b[0] == 98; let empty = copy ""; assert empty.len == 0 }'),
+        ("array_clone", "{ var a = buffer i16; push a (-7); var b = copy a[0..1]; let c = b; b[0] = 2; "
+                        "for x in c { assert x == -7 }; assert b[0] == 2 && a[0] == -7 }"),
         ("grow_copy", "{ var a = buffer int; push a 1; var b = a; push b 2; assert a.len == 1; "
                       "a = b; b[0] = 7; assert a.len == 2 && a[0] == 1; a = buffer int; assert a.len == 0 }"),
         ("grow_copy_trim", "{ var a = buffer int; push a 42; var b = a; var c = buffer int; c = a; let v = b[0..1]; "
