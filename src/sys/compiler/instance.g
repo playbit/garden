@@ -656,6 +656,7 @@ type Frame = rec
   use_start u32,
   use_split u32,
   first_arm u32,
+  owner_uses u32,
   access Access,
   read bool,
   broke bool,
@@ -865,6 +866,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
       if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
+      frame.subject = f.token
       frame.param = field_type t tree f t.items[int frame.call.signature].b
       return if named then a.a else frame.arg
     }
@@ -875,15 +877,27 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
--- The explicit field joins its storage even for None. Fixed
--- fields are evaluated before the variable tail of a constructor.
+-- A construction evaluates ordinary fields, then the handles
+-- named by in clauses, then its variable tail. Insert each
+-- recorded range after the last range in its own group.
 fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame = {
   if !t.recording_body then return
   let ty = subst t frame.call frame.param
   let _ = join_use t ty (int frame.use_split)
-  if int frame.use_split == t.uses.len || contains t tree ty VariableSize then return
+  let count = u32 t.uses.len - frame.use_split
+  if count == 0 || contains t tree ty VariableSize then return
+  var field = frame.fields
+  while field != 0 {
+    let f = tree.nodes[int field]
+    if f.b != 0 && lex.same (parse.spelling tree.input (int f.b)) (parse.spelling tree.input (int frame.subject)) then {
+      value_first t (frame.use_start + frame.owner_uses) frame.use_split
+      frame.owner_uses = frame.owner_uses + count
+      return
+    }
+    field = f.next
+  }
   value_first t frame.use_start frame.use_split
-  frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
+  frame.use_start = frame.use_start + count
 }
 
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {

@@ -1706,6 +1706,9 @@ def bad_bindings(peer):
     compare_order(b'fn main = {\n  let _ = decode link arr arr int {\n    let _, _ = channel str 1\n    "x"\n  }\n}')
     compare_order(b'fn main = {\n  let _ = load int {\n    let _, _ = channel str 1\n    ""\n  } {\n    let _ = decode str ""\n    0\n  }\n}')
     compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    "x"\n  }[{\n    let _ = decode str ""\n    0\n  }]\n}')
+    compare_order(b'fn main = {\n  var xs = arr 1 buffer 1 int\n  push xs[{\n    let _, _ = channel str 1\n    0\n  }] {\n    let _ = decode str "x"\n    1\n  }\n}')
+    compare_order(b"type Mapped = rec mem cap Memory, bytes view byte in mem",
+                  b'fn main m cap Memory = {\n  if let v = map m then {\n    let _ = @Mapped { mem = {\n      let _, _ = channel str 1\n      m\n    }, bytes = {\n      let _ = decode str "x"\n      v\n    } }\n  }\n}')
     compare_order(b'type Row = rec y int, xs arr byte',
                   b'fn main data arr byte = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    data\n  }, y = {\n    let _ = decode str "x"\n    1\n  } }\n}')
     compare_order(b'fn main = {\n  let tx, rx = channel int\n  select {\n    recv rx _ => { let _, _ = channel str 1 }\n    send tx {\n      let _ = decode str "x"\n      1\n    } _ => { }\n  }\n}')
@@ -4039,6 +4042,8 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_record", """type Reply = rec id int
 fn main data arr 8 byte = { let _ = decode Reply data }"""),
+                ("typed_link", """type Target = link ref str
+fn main = { let _ = decode Target "x" }"""),
                 ("typed_enum", """type Mode = enum Off | On
 fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
                 ("typed_box", """type Box T = rec value T
