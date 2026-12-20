@@ -226,6 +226,13 @@ def main():
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("sequence_return", "fn twice a arr byte -> arr byte = { var out = buffer byte; "
+                            "for b in a { push out b }; for b in a { push out b }; copy out[0..out.len] }\n"
+                            'fn main = { let d = twice (copy "abc"); assert d.len == 6 && d[3] == 97 }'),
+        ("buffer_return", "fn make n int -> buffer int = { var a = buffer int; push a n; return a }\n"
+                          "fn main = { var x = make 41; let y = make 42; push x 1; assert x[0] + x[1] == y[0] }"),
+        ("tail_copy", "fn tail s str -> arr byte = copy s[1..s.len]\n"
+                         'fn main = { let t = tail "abcd"; assert t.len == 3 && t[0] == 98 }'),
         ("sequence_args", "fn f a arr byte, b buffer byte, c arr byte -> int = int a[0] + b.len + int c[0]\n"
                           'fn main = { assert f (copy "A") (buffer byte) (copy "B") == 131 }'),
         ("sequence_scope", "fn f a arr i32 -> int = int a[0]\n"
