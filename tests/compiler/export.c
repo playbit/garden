@@ -2888,7 +2888,7 @@ static bool direct(
         /* Even the last value argument needs a private copy. The
          * callee can write through another argument, a global, or
          * a view of its own parameter. A borrow still aliases. */
-        bool capture = nodes[arg].next != 0 || (op == CALL && ck->ntype[arg] != TY_NEVER);
+        bool capture = op == CALL || nodes[arg].next != 0;
         if (!value(w, arg, pt, capture) || (!type_borrows(ck, pt) && !transfer(w, arg))
             || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
