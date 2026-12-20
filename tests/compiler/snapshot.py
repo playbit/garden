@@ -155,7 +155,7 @@ fn main rx rchan Check = { }"""),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
                 ("packed_alias", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("packed_program", """type Flag = enum#byte Off#0 | On#1
 type Bit = packed Flag
 fn main x prog packed Bit = { }"""),
@@ -1068,6 +1068,11 @@ fn draft = {{ let _ = sourceof main }}
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
+        (tree / "prelude.g").write_text("""fn printflush = { }
+fn draft x int, y int = { }
+fn printbool x T = { let _ = prog draft }
+""")
+        yield "deferred_entry", "probe.main", freeze(tree, "probe.main")
         for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
                                   "prog (prog draft)", "prog (prog PIN)", "prog draft")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
@@ -1585,6 +1590,42 @@ def bad_bindings(peer):
 
     for params in (b"x @Pair, y arr 0 byte", b"y arr 0 byte, x @Pair"):
         compare_order(b"type Pair = rec x int, x int", b"fn f " + params + b" = { }", b"fn main = @f 1 2")
+    compare_order(b"type Span = int", b"fn helper x (fn packed @Span, arr 0 int) = { }", b"fn main = @helper { }")
+    compare_order(b"type Span = int", b"fn helper x packed @Span, y arr 0 int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Span = packed int", b"fn helper x @Span, y packed int = { }", b"fn main = @helper 1 2")
+    compare_order(b"type Pair T = enum A x T | B", b"fn main x packed @Pair = { }")
+    for field in (b"packed @Thing int", b"(fn packed int, @Thing)", b"(fn @Thing, packed int)"):
+        compare_order(b"type Thing = rec x arr 0 int", b"type Doc = rec x " + field, b"fn main x @Doc = { }")
+    compare_order(b"type Doc = (fn packed int, arr 0 int)", b"fn main x @Doc = { }")
+    compare_order(b"const BAD int = 1 / 0", b"type Doc = (fn packed int, arr @BAD int)", b"fn main x @Doc = { }")
+    compare_order(b"type Thing = arr 0 int", b"type Doc = packed @Thing int", b"fn main x @Doc = { }")
+    compare_order(b"type Loop = packed @Loop", b"fn main x @Loop = { }")
+    compare_order(b"type Pair T = rec x arr 0 byte", b"fn main x packed @Pair = { }")
+    compare_order(b"type Pair T = rec x packed int", b"fn main x packed @Pair = { }")
+    compare_order(b"fn main x packed cap Unknown = { }")
+    compare_order(b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag",
+                  b"fn helper x arr 1 packed @Bit = { }", b"fn main y arr 1 @Flag = @helper y")
+    compare_order(b"type Px = int", b"type Flag T = enum#byte Off#0 | On#1",
+                  b"type Bit = packed @Flag @Px", b"type Bits = packed @Bit",
+                  b"fn take a @Flag T, b T = { }", b'fn main x @Bits = {\n  let n = 1\n  @take x n\n}')
+    generic = (b"type Flag T = enum#byte Off#0 | On#1", b"type Bit = packed @Flag int")
+    compare_order(*generic, b"type Bits = packed @Bit", b"type Pair = rec x opt @Bits, y bool",
+                  b"fn take y T, x opt @Flag T = { }", b"fn main p @Pair = @take p.y p.x")
+    for tag in (b"opt ", b"opt opt "):
+        compare_order(*generic, b"type Bits = packed @Bit",
+                      b"fn take x " + tag + b"@Flag T = { }", b"fn main x " + tag + b"@Bits = @take x")
+    tags = (b"type Flag = enum#byte Off#0 | On#1", b"type Bit = packed @Flag", b"type Bits = packed @Bit")
+    for op in (b"<", b"<=", b"-"):
+        compare_order(*tags, b"fn main x @Bits = { let _ = x " + op + b" x }")
+    for target, source in ((b"Flag", b"Bits"), (b"Bits", b"Flag")):
+        compare_order(*tags, b"fn helper y @" + target + b" = { }", b"fn main x @" + source + b" = @helper x")
+    compare_order(b"type Span = int", b"type Doc = packed @Span", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = packed int", b"fn main x @Doc = { }")
+    compare_order(b"type Doc = rec x packed int", b"fn main x @Doc = { }")
+    compare_order(b"fn helper x packed int = { }", b"fn main = @helper (loop { })")
+    compare_order(b"const ZERO int = 0", b"fn main = {\n  let _ = 1\n  let _ = arr @ZERO byte\n}")
+    compare_order(b"fn main = { let _, _ = channel arr 0 int 1 }")
+    compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode buffer 0 int "x"\n}')
     compare_order(b"type Row = arr 0 int", b"fn main a @Row = { }")
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn main a @Row = { }")
 
@@ -1698,6 +1739,73 @@ def bad_bindings(peer):
     compare_order(b"fn helper x wchan T = { }", b"fn main x wchan str = @helper x")
     compare_order(b"type Text = str", b"fn helper x rchan @Text = { }", b"fn main x rchan @Text = @helper x")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
+
+    for payload in (b"str", b"arr 17 cap Memory", b"arr cap Memory", b"opt arr 2 cap Memory"):
+        compare_order(b"fn main = { let _, _ = channel " + payload + b" 1 }")
+        compare_order(b'fn main = {\n  let _ = 1\n  let _ = decode ' + payload + b' "x"\n}')
+    compare_order(b'fn main = {\n  var xs = buffer str\n  push xs (try decode str "x")\n}')
+    compare_order(b'fn main = { let _ = try decode arr 4294967295 byte "x" }')
+    compare_order(b"fn take -> opt str = loop { }", b"fn main = { let _ = try @take () }")
+    compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  let _ = try @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0)\n}')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try decode str "x" } }')
+    compare_order(b"type Box T = rec x T", b'fn main = { let _ = @Box { x = try (if true then decode str "x" else None) } }')
+    compare_order(b"type Box T = rec x T", b"type Item = rec y int", b"fn make -> @Item = @Item { 0 }",
+                  b"fn main = { let _ = @Box { x = try @make () } }")
+    compare_order(b"type Row T = rec y T, z int, xs T", b"fn pair -> arr int, int = loop { }",
+                  b'fn main = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, z = {\n    let _ = decode str "x"\n    0\n  }, y = @pair () }\n}')
+    for element in (b"arr int", b"int"):
+        compare_order(b"type Row T = rec y wchan T, xs T",
+                      b'fn main y wchan ' + element + b' = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    loop { }\n  }, y = {\n    let _ = decode str "x"\n    y\n  } }\n}')
+    compare_order(b'fn main = { let _ = try decode str "x" }')
+    compare_order(b'fn main = { let _ = try { decode str "x" } }')
+    compare_order(b"fn take x int -> opt str = loop { }", b"fn main = { if @take 0 then { } }")
+    compare_order(b"fn take x int -> opt str = loop { }", b'fn main = {\n  if @take (if true then {\n    let _, _ = channel str 1\n    0\n  } else 0) then { }\n}')
+    compare_order(b"fn take -> opt str = loop { }", b'fn main = {\n  let _ = (try @take ()).len\n  let _, _ = channel str 1\n}')
+    compare_order(b"fn take -> opt arr arr int = loop { }", b'fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}')
+    for ty in (b"str", b"arr 2 str", b"arr 17 cap Memory", b"arr cap Memory"):
+        work = b"fn work x " + ty + b" = { }"
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn prog @work x }")
+        compare_order(work, b"fn main x " + ty + b" = { let _ = spawn cell @work x }")
+    for sig in (b"x int, cb (fn int) = cb x", b"cb (fn int), x int = cb x", b"cb (fn int) -> int = 1",
+                b"x int, y int = { }", b"x int -> int = x", b"x T = { }"):
+        for expr in (b"prog @work", b"spawn prog @work 0"):
+            compare_order(b"fn work " + sig, b"fn main = { let _ = " + expr + b" }")
+    compare_order(b"fn work cb (fn int) = cb 1",
+                  b"fn main = {\n  let _ = 1\n  let _ = spawn prog @work (loop { })\n}")
+    compare_order(b"fn work x view int = { }", b"fn main x view int = { let _ = spawn prog @work x }")
+    compare_order(b"fn main p cap prog str = { let _ = spawn prog p (loop { }) }")
+    compare_order(b"fn work x T = { }", b"fn main x arr byte = { let _ = spawn cell @work x }")
+    compare_order(b"fn work a int, x arr byte = { }",
+                  b"fn main x arr byte = { let _ = spawn cell @work 0 x }")
+    for ty in (b"str", b"cap Memory", b"opt cap Memory", b"wchan int", b"arr cap Memory",
+               b"arr 17 cap Memory", b"arr 2 str"):
+        compare_order(b"fn main x " + ty + b" = { let _ = encode x }")
+        compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
+    compare_order(b"fn main x arr byte = {\n  var b = arr 64 byte\n  store b 0 x\n}")
+    compare_order(b"fn helper x T = { let _ = encode x }", b"fn main x cap Memory = @helper x")
+    compare_order(b"fn take -> opt str = None", b"fn main = {\n  let _, _ = channel str 1\n  let _ = @take ()\n}")
+    compare_order(b"fn take cb (fn -> opt str) -> opt str = cb ()",
+                  b'fn main = { let _ = @take { decode str "x" } }')
+    compare_order(b"fn take -> opt str = loop { }", b"fn main = { let _ = @take () }")
+    compare_order(b'fn main = { let _ = decode link arr arr int "x" }')
+    compare_order(b'fn main = {\n  let _ = decode link arr arr int {\n    let _, _ = channel str 1\n    "x"\n  }\n}')
+    for ty in (b"str", b"int"):
+        compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    decode ' + ty + b' "x"\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = if true then {\n    let _, _ = channel str 1\n    decode str "x"\n  } else None\n}')
+    compare_order(b'fn main = {\n  let _ = load int {\n    let _, _ = channel str 1\n    ""\n  } {\n    let _ = decode str ""\n    0\n  }\n}')
+    compare_order(b'fn main = {\n  let _ = {\n    let _, _ = channel str 1\n    "x"\n  }[{\n    let _ = decode str ""\n    0\n  }]\n}')
+    compare_order(b'fn main = {\n  var xs = arr 1 buffer 1 int\n  push xs[{\n    let _, _ = channel str 1\n    0\n  }] {\n    let _ = decode str "x"\n    1\n  }\n}')
+    compare_order(b"type Mapped = rec mem cap Memory, bytes view byte in mem",
+                  b'fn main m cap Memory = {\n  if let v = map m then {\n    let _ = @Mapped { mem = {\n      let _, _ = channel str 1\n      m\n    }, bytes = {\n      let _ = decode str "x"\n      v\n    } }\n  }\n}')
+    compare_order(b'type Row = rec y int, xs arr byte',
+                  b'fn main data arr byte = {\n  let _ = @Row { xs = {\n    let _, _ = channel str 1\n    data\n  }, y = {\n    let _ = decode str "x"\n    1\n  } }\n}')
+    compare_order(b'fn main = {\n  let tx, rx = channel int\n  select {\n    recv rx _ => { let _, _ = channel str 1 }\n    send tx {\n      let _ = decode str "x"\n      1\n    } _ => { }\n  }\n}')
+    compare_order(b'fn helper = { let _ = decode str "x" }',
+                  b"fn main = {\n  let _, _ = channel str 1\n  @helper ()\n}")
+    compare_order(b"fn helper x T = { let _, _ = channel T 1 }", b'fn main = @helper "a"')
+    compare_order(b"global init int = {\n  let _, _ = channel str 1\n  1\n}",
+                  b"fn main = { let _ = @init }")
+    compare_order(b"fn main = {\n  let _, _ = channel str 1\n  let _ = !1\n}")
 
     generic = b"type Inner T = rec tx wchan T"
     compare_order(generic, b"fn main x @Inner str = { }")
@@ -1825,6 +1933,19 @@ def bad_bindings(peer):
     for leaf in (b"cap Memory", b"ref int", b"opened int"):
         compare_order(b"type Inner = rec y " + layers + leaf,
                       b"type Box = rec mid @Inner, tx wchan " + layers + b"@Inner", entry)
+
+    # Blame the repeated declaration, whichever side was reached first.
+    for form in (b"packed", b"opt"):
+        one = b"\x01type One = " + form + b" @Two\n"
+        two = b"\x01type Two = " + form + b" @One\n"
+        cycle = group(member(b"One", one, (b"Two", bytes(32))), member(b"Two", two, (b"One", bytes(32))))
+        for index, name in enumerate((b"One", b"Two")):
+            selector = b"\x05" + digest(cycle) + struct.pack("<I", index)
+            main = b"\x01fn main x @" + name + b" = { }\n"
+            root = group(member(b"main", main, (name, digest(selector))))
+            packet = lex.unit(root, main, selector, cycle, one, two)
+            for op in (0xfffffffc, 0xfffffffb, 0xfffffffa):
+                test.exchange(peer, struct.pack("<I", op) + digest(root) + packet, 0, "E025 " + name.decode() + ":0 ")
 
     inline = b"\x01type Bad = rec next @Bad\n"
     cycle = group(member(b"Bad", inline, (b"Bad", bytes(32))))
@@ -2025,6 +2146,7 @@ def bad_bindings(peer):
     for decl, call, error in (
             (b"fn events -> rchan int", b"bool", "wrong builtin signature"),
             (b"fn events -> rchan T", b"bool 0", "wrong number of arguments"),
+            (b"fn events -> rchan T", b"str", "E024 main:1 "),
             (b"fn events -> rchan T", b"()", "expected a type")):
         device = b"\x01" + decl + b"\n"
         binding = group(member(b"std.input.events", device))
@@ -2092,6 +2214,8 @@ def bad_bindings(peer):
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x" "y"', "incompatible argument"),
             (b"std.blit", b"fn blit dst view byte, src str", b'@std.blit "x"', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
+             b'let _ = prog @std.atomic.load', "E008 main:1"),
+            (b"std.atomic.load", b"fn load bytes str, off int -> T",
              b'let _ = @std.atomic.load u32 1', "wrong number of arguments"),
             (b"std.atomic.load", b"fn load bytes str, off int -> T",
              b'let _ = @std.atomic.load f32 "abcd" 0', "atomic load takes an integer type"),
@@ -2138,6 +2262,11 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    compare_order(b"fn take x str = { }", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { let _ = spawn cell @take (try it) }')
+    compare_order(b"fn worker = { }", b'fn main = {\n  let _ = 1\n  let _ = spawn prog @worker 1\n}')
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker () }")
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker true }")
     for call, worker, reason in (
             (b"prog @worker 1", b"= { }", "this program takes no arguments"),
             (b"prog @worker ()", b"x byte = { }", "a program spawn takes one argument"),
@@ -4050,11 +4179,17 @@ fn main = { let a = own "hello"; let b = copy a[1..3]; write b }"""),
 fn main = { var a = arr 4 byte; write (bytes a) }"""),
                 ("typed_record", """type Reply = rec id int
 fn main data arr 8 byte = { let _ = decode Reply data }"""),
+                ("typed_link", """type Target = link ref str
+fn main = { let _ = decode Target "x" }"""),
                 ("typed_enum", """type Mode = enum Off | On
 fn main = { let _, _ = channel Mode 2; let _ = buffer Mode }"""),
                 ("typed_box", """type Box T = rec value T
 fn make x T = { let _ = arr 2 (Box T); let _, _ = channel (Box T) }
 fn main = { make true; make 1 }"""),
+                ("try_join", """type Box T = rec x T
+type Item = rec y int
+fn make -> Item = Item { 0 }
+fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }"""),
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
@@ -4112,9 +4247,31 @@ fn main x Size = { let _ = size x; let _ = size "abc" }"""),
 type Pair = rec one Box int, two Box bool
 fn save x T = { }
 fn main x Pair = save x"""),
+                ("packed_comparison", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+type Bits = packed Bit
+fn main x Bits = { let _ = x == x; let _ = x != x }"""),
+                ("packed_single", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn helper y Flag = { }
+fn main y Bit = helper y"""),
+                ("packed_generic", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+type Bits = packed Bit
+fn take x Flag T = { }
+fn main x Bits = take x"""),
+                ("packed_option", """type Flag T = enum#byte Off#0 | On#1
+type Bit = packed Flag int
+fn take x opt Flag T = { }
+fn main x opt Bit = take x"""),
+                ("packed_element", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+type Bits = packed Bit
+fn helper x arr 1 packed Bits = { }
+fn main y arr 1 Bits = helper y"""),
                 ("named_packed", """type Mode = enum#byte Off#0 | On#3
 type Bit = packed Mode
-fn main x packed Bit = { }"""),
+fn main x packed packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { }"""),
                 ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
@@ -4138,6 +4295,10 @@ fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
 fn main x arr int = ignore x { try send it (loop { }) }"""),
                 ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }
 fn main = ignore "x" { match it { Some y => { let _ = y }; None => { } } }"""),
+                ("repeated_program", """type Job = rec n int
+fn work x Job = { }
+fn run x T = { let _ = prog work }
+fn main = { run 1; run true }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),

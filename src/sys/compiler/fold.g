@@ -407,9 +407,6 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
 -- Counts depend on the order declarations first need one another.
 -- Check them once in the written type, before concrete field expansion
 -- can reorder or repeat them. Visit type arguments before their owner.
--- Initializer dependencies are declaration indices (at most 65534).
--- The high bit marks a count, field or variant in the same walk.
-const FIELD u32 = 0x80000000
 
 type Visit = rec
   node u32,
@@ -425,18 +422,9 @@ fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
 
 -- A record behind a named constructor waits for its own turn in
 -- program order. Ordinary type arguments are needed immediately.
-fn require t ref types.Table, s ref types.Source, node u32, depth int = walk_type t s node depth false
-
--- Replay the same demand order when checking initializer reads.
--- Binding order names a constructor before its arguments.
--- Finish dependencies before the enclosing declaration.
--- Sibling fields retain their written order.
--- A failed count in a type waits for the reads before it,
--- including its constant's initializer. Keep the original
--- depth check here, before a later use can cache the count.
--- A tag precedes its payload. A field follows its type,
--- including any declarations first reached through it.
-fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads bool = {
+-- Keep the initial depth check here, before a later use can
+-- cache the count. The type reader records initializer reads.
+fn require t ref types.Table, s ref types.Source, node u32, depth int = {
   if node == 0 then return
   var stack = buffer Visit
   push stack Visit { node, depth, false, false }
@@ -447,23 +435,16 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
     let n = s.nodes[int v.node]
     var next = Visit { depth = v.depth, alias = v.alias }
     if v.owner && n.kind == parse.Parameter then {
-      if reads then push t.reads (FIELD | v.node) else {
-        let index = types.member s.definitions n.token
-        if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
-      }
+      let index = types.member s.definitions n.token
+      if s.nodes[int s.definitions[index].node].kind == parse.Type then push t.pending v.node
       continue
     }
     if v.owner then {
       let target = declaration s n
-      if target < 0 || !reads && t.values[target].state == VISITED then continue
+      if target < 0 || t.values[target].state == VISITED then continue
       next.node = s.definitions[target].node
       let d = s.nodes[int next.node]
       if d.kind != parse.Type then continue
-      if reads then {
-        let body = s.nodes[int d.a]
-        if !v.alias || body.kind != parse.Record && body.kind != parse.Enumeration then instance.read_index t target
-        continue
-      }
     } else {
       if n.next != 0 && n.kind != parse.Type then {
         top = enqueue stack top Visit { n.next, v.depth, v.alias, false }
@@ -477,11 +458,9 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
             types.fail t "definitions nest deeper than 64"
             return
           }
-          if !reads then {
-            let index = types.member s.definitions n.token
-            if !nominal then check_alias t s n body
-            t.values[index].state = VISITED
-          }
+          let index = types.member s.definitions n.token
+          if !nominal then check_alias t s n body
+          t.values[index].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
@@ -490,17 +469,11 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           next.node = if n.kind == parse.NamedType then n.b else n.a
         }
         parse.Fixed => {
-          if reads then {
-            let length = s.nodes[int n.a]
-            if length.kind == parse.Name then instance.read_data t s length true
-            push t.reads (FIELD | v.node)
-          } else {
-            let _ = count t s n.a v.depth
-            if t.error.len != 0 && t.code != 4 then {
-              t.error = buffer 128 byte
-              t.code = 0
-              push t.pending v.node
-            }
+          let _ = count t s n.a v.depth
+          if t.error.len != 0 && t.code != 4 then {
+            t.error = buffer 128 byte
+            t.code = 0
+            push t.pending v.node
           }
           next.node = n.b
         }
@@ -510,9 +483,7 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
         }
         parse.Record | parse.Enumeration => next.node = n.a
         parse.Variant | parse.Parameter => {
-          if n.kind == parse.Variant then {
-            if reads then push t.reads (FIELD | v.node) else push t.pending v.node
-          } else top = enqueue stack top Visit { v.node, v.depth, false, true }
+          if n.kind == parse.Variant then push t.pending v.node else top = enqueue stack top Visit { v.node, v.depth, false, true }
           next.node = n.a
         }
         _ => { }

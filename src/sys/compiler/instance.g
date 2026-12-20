@@ -52,7 +52,13 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type Use = rec statement u32, ty u16, last bool
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4
+
+type Use = rec
+  statement u32,
+  ty u16,
+  kind UseKind,
+  last bool
 
 -- The placement walk joins arguments and the result before it
 -- enters the argument expressions. Insert the tracked targets
@@ -78,8 +84,8 @@ fn reserve_value t ref types.Table, value u32, cursor int -> int = {
 -- lays out each result in order. Payloads still follow evaluation.
 fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
-  let site = Use { t.statement, u16 target, false }
-  if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
+  let site = Use { t.statement, u16 target, Layout, false }
+  if cursor < i && t.uses[cursor].kind == Layout && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
   push t.uses site
   while i > cursor {
     t.uses[i] = t.uses[i - 1]
@@ -101,11 +107,13 @@ fn reverse_uses sites view Use = {
 -- The checker needs the destination's type before checking the
 -- value, and the base before its index. Placement follows evaluation
 -- order. Rotate the two adjacent ranges without changing either one.
-fn value_first t ref types.Table, first u32, split u32 = {
-  if first >= split || int split == t.uses.len then return
+fn value_first t ref types.Table, first u32, split u32 = rotate t first split (u32 t.uses.len)
+
+fn rotate t ref types.Table, first u32, split u32, end u32 = {
+  if first >= split || split == end then return
   reverse_uses t.uses[int first..int split]
-  reverse_uses t.uses[int split..t.uses.len]
-  reverse_uses t.uses[int first..t.uses.len]
+  reverse_uses t.uses[int split..int end]
+  reverse_uses t.uses[int first..int end]
 }
 
 fn finish_uses t ref types.Table, first int -> u32 = {
@@ -352,10 +360,12 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
   }
 }
 
+-- Follow outer names only. A packed tag can lead to another
+-- name, but its enum arguments retain their nominal types.
 fn unnamed t ref types.Table, ty u32 -> u32 = {
-  let x = t.items[int ty]
-  if x.kind != types.Alias then return ty
-  if t.items[int x.first].kind == types.Alias then x.plain else x.first
+  var id = ty
+  while t.items[int id].kind == types.Alias && t.error.len == 0 { id = t.items[int id].first }
+  id
 }
 
 fn outer t ref types.Table, ty u32 -> types.Type = t.items[int (unnamed t ty)]
@@ -368,13 +378,16 @@ fn through t ref types.Table, ty u32 -> types.Type = {
 fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
 
 -- Across a single outer name, the two types have the same
--- representation. Only a quantity can supply an unnamed number.
+-- representation. A point names its scalar, keeping the span
+-- for arithmetic. A packed enum retains the next inner name.
 fn across t ref types.Table, src u32, dst u32, wanted bool -> bool = {
-  let a = unnamed t src
-  let b = unnamed t dst
-  if a != b || a == src == (b == dst) then return false
-  let k = t.items[int a].kind
-  wanted && src != a || fold.maximum k == 0 && k != types.Float && k != types.F32
+  let source = t.items[int src]
+  let target = t.items[int dst]
+  if source.kind == types.Alias then {
+    let body = if span t src != 0 then source.plain else source.first
+    return body == dst && target.kind != types.Alias && (wanted || !numeric target.kind)
+  }
+  target.kind == types.Alias && target.first == src && !numeric source.kind
 }
 
 type Pair = rec pattern u32, actual u32
@@ -402,11 +415,15 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
 -- each element and the count of each fixed array or bounded buffer.
 -- An absent printer letter leaves the slot for a later argument.
 -- Under a supplied option tag the payload must already match.
+-- Matching the declaration infers its arguments through every
+-- name. Under a supplied tag only one outer name can be removed.
+-- A conflict while inferring arguments takes precedence.
 fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
   var work = arr 65 Pair
   work[0] = Pair { pattern, actual }
   var top = 1
   var whole = true
+  var keeps = true
   var tags = 0
   while top != 0 {
     top = top - 1
@@ -459,6 +476,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     whole = false
     if x.kind == types.Named then {
       if x.a != y.a then return false
+      if tags != 0 && t.items[int pair.actual].kind == types.Alias && !across t pair.actual (unnamed t pair.actual) true then keeps = false
       work[top] = Pair { x.b, y.b }
     } else {
       if x.kind == types.Alias || x.kind == types.Cap then return false
@@ -471,7 +489,7 @@ fn unify_one t ref types.Table, f ref Function, pattern u32, actual u32 -> bool 
     }
     top = top + 1
   }
-  true
+  keeps
 }
 
 -- A result can itself be a tuple. Each component is a value,
@@ -658,6 +676,7 @@ type Frame = rec
   atomic bool,
   send bool,
   raw_send bool,
+  bytes_last bool,
   callbacks bool,
   local_call bool,
   caller u32,
@@ -681,7 +700,7 @@ type Frame = rec
 -- appeared in a signature. Resolve it before the next literal.
 fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read_until t tree f.a bindings 0 (f.kind == parse.Global || f.kind == parse.Persist || f.kind == parse.Constant)
+  let ty = types.read_until t tree f.a bindings 0 (if f.kind == parse.Global || f.kind == parse.Persist || f.kind == parse.Constant then types.Written else types.Reuse)
   types.normalize t tree start
   ty
 }
@@ -858,6 +877,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
       if named && calls.len != 0 then calls[int frame.arg] = u32 (i + 1)
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
+      frame.subject = f.token
       frame.param = field_type t tree f t.items[int frame.call.signature].b
       return if named then a.a else frame.arg
     }
@@ -868,15 +888,38 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls r
   0
 }
 
--- The explicit field joins its storage even for None. Fixed
--- fields are evaluated before the variable tail of a constructor.
-fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame = {
-  if !t.recording_body then return
-  let ty = subst t frame.call frame.param
-  let _ = join_use t ty (int frame.use_split)
-  if int frame.use_split == t.uses.len || contains t tree ty VariableSize then return
-  value_first t frame.use_start frame.use_split
-  frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
+-- A later initializer can supply the type of an earlier field.
+-- Keep each operand's range until the constructor is specialized.
+type FieldUse = rec token u32, pattern u32, count u32
+
+-- Move ordinary fields before owners named by in clauses.
+-- Variable fields stay at the end, in written order.
+fn field_uses t ref types.Table, tree ref types.Source, frame ref Frame, ranges slice FieldUse = {
+  var fixed = frame.use_start
+  var owners = u32 0
+  var cursor = fixed
+  for span in ranges {
+    let ty = subst t frame.call span.pattern
+    let prior = u32 t.uses.len
+    let _ = join_use t ty (int cursor)
+    let count = span.count + (u32 t.uses.len - prior)
+    let start = cursor
+    cursor = cursor + count
+    if count == 0 || contains t tree ty VariableSize then continue
+    var field = frame.fields
+    while field != 0 {
+      let f = tree.nodes[int field]
+      if f.b != 0 && lex.same (parse.spelling tree.input (int f.b)) (parse.spelling tree.input (int span.token)) then break
+      field = f.next
+    }
+    if field == 0 then {
+      rotate t fixed start cursor
+      fixed = fixed + count
+    } else {
+      rotate t (fixed + owners) start cursor
+      owners = owners + count
+    }
+  }
 }
 
 fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
@@ -1071,7 +1114,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32,
 
 fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
   let start = t.items.len
-  let ty = types.read_until t tree node 0 0 true
+  let ty = types.read_until t tree node 0 0 types.Written
   types.normalize t tree start
   let kind = t.items[int ty].kind
   if kind == types.Array then types.reject t 8 "array needs a count"
@@ -1147,7 +1190,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     return 0
   }
   let start = t.items.len
-  let ty = types.read_until t tree n.b 0 rest true
+  let ty = types.read_until t tree n.b 0 rest types.Written
   types.normalize t tree start
   type_word q t tree ordinals calls n.b rest ty
   if t.error.len != 0 then return 0
@@ -1155,6 +1198,8 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
+    } else if t.recording_body then {
+      push t.uses Use { t.statement, u16 ty, Message, false }
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -1173,6 +1218,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
       frame.arg = tree.nodes[int rest].next
     }
+    if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
     push results (types.intern t types.Send ty 0)
     push results (types.intern t types.Receive ty 0)
   } else if lex.same word "map" then {
@@ -1185,7 +1231,11 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
       push args (types.intern t types.Int 0 0)
       push results ty
-    } else push results (types.intern t types.Optional ty 0)
+    } else {
+      let value = types.intern t types.Optional ty 0
+      if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
+      push results value
+    }
   }
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
@@ -1402,6 +1452,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   if head.kind == parse.Name && token == 0 then {
     frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
+    frame.bytes_last = lex.same word "load" || lex.same word "store"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
@@ -1431,6 +1482,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.device = true
       frame.send = lex.same name "std.mailbox.post"
       frame.atomic = belongs name "std.atomic."
+      frame.bytes_last = frame.atomic
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
     }
@@ -1530,16 +1582,40 @@ fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> 
 
 -- A program reference selects a hash dependency without making
 -- an ordinary call. A direct call can use the same instance.
-fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int -> u32 = {
-  if s.definitions[member].mark != 0 then return s.definitions[member].mark
+-- Repeat the signature reads in every specialization of the
+-- referencing body. Only the target instance is cached.
+fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, member int, checked bool -> u32 = {
   let decl = tree.nodes[int tree.definitions[member].node]
   if decl.kind != parse.Function || decl.c == 0 then {
-    types.fail t "prog needs a function"
+    types.reject t 8 "prog needs a function"
     return 0
   }
   let sig = types.declared t tree decl
   if t.error.len != 0 then return 0
-  if t.items[int sig].variable then {
+  if s.definitions[member].mark != 0 then return s.definitions[member].mark
+  let signature = t.items[int sig]
+  if checked then {
+    var param = signature.a
+    var generic = signature.variable
+    while param != 0 {
+      let item = t.items[int param]
+      if (outer t item.a).kind == types.Function then generic = true
+      param = item.b
+    }
+    if generic then {
+      types.reject t 11 "a program with type variables or block parameters has no code hash"
+      return 0
+    }
+    if !types.entry tree decl then {
+      types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+      return 0
+    }
+    let first = t.items[int signature.a].a
+    if first != 0 && !boot.transferable (outer t first).kind then {
+      types.reject t 8 "invalid program argument"
+      return 0
+    }
+  } else if signature.variable then {
     types.fail t "generic program"
     return 0
   }
@@ -1550,8 +1626,7 @@ fn program q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 fn program_site q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, graph ref buffer Vertex, edges ref buffer Call, calls ref buffer u32, node u32 = {
   let member = fold.declaration tree tree.nodes[int tree.nodes[int node].b]
-  let target = program q t tree s member
-  if target == 0 then return
+  let target = s.definitions[member].mark
   if calls.len != 0 then calls[int node] = target
   let dest = q.functions[int target - 1].vertex
   while graph.len < int dest { push graph Vertex { } }
@@ -1586,7 +1661,7 @@ fn foundation_digest t ref types.Table, tree ref types.Source, args u32 = {
 
 -- These operands name declarations. No call or argument evaluation
 -- enters the named body. A direct call can still check it separately.
-fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
+fn operand q ref Queue, pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Table, tree ref types.Source, word str, args u32 -> u32 = {
   let arg = types.operand tree args
   let index = fold.declaration tree arg
   if args == 0 || arg.next != 0 || arg.kind != parse.Name then {
@@ -1608,17 +1683,11 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
     return 0
   }
   if lex.same word "prog" then {
-    let start = t.items.len
-    t.in_declaration = true
-    let boot = types.argument t tree node
-    types.normalize t tree start
-    types.declared_at t boot index
-    if t.error.len != 0 then return 0
-    if !compiler.boot.transferable (outer t boot).kind then {
-      types.fail t "invalid program argument"
-      return 0
-    }
-    return types.intern t types.Prog boot 0
+    let target = program q t tree s index true
+    if target == 0 then return 0
+    let sig = t.items[int q.functions[int target - 1].signature]
+    let payload = if sig.a == 0 then types.intern t types.Unit 0 0 else t.items[int sig.a].a
+    return types.intern t types.Prog payload 0
   }
   if lex.same word "binary" then {
     if s.definitions[index].mark == 0 then {
@@ -1731,6 +1800,7 @@ type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2
 -- object fields, which must move even when their container is copied.
 -- Breadth first visits each type on its shortest path. A handle
 -- at depth 64 counts. Stop before expanding any deeper fields.
+-- A tuple carries sized parts by address in a fixed header.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => return part == Handles
@@ -1767,7 +1837,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     if depth == 64 then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
-      types.Tuple => types.signature t work lex.MAX x.a
+      types.Tuple => if part != VariableSize then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
         let body = tree.nodes[int tree.nodes[int x.a].a]
@@ -2032,7 +2102,7 @@ fn convertible t ref types.Table, tree ref types.Source, target u32, value u32 -
 
 fn span t ref types.Table, ty u32 -> u32 = {
   let x = t.items[int ty]
-  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias then x.first else u32 0
+  if x.kind == types.Alias && t.items[int x.first].kind == types.Alias && numeric t.items[int x.plain].kind then x.first else u32 0
 }
 
 fn comparison op lex.Kind -> bool = op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge
@@ -2453,12 +2523,12 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
 fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32 -> u32 = {
   let program = outer t value
   if program.kind != types.Prog && program.kind != types.Program then {
-    types.fail t "spawn prog requires a program"
+    types.reject t 8 "spawn prog requires a program"
     return 0
   }
   if t.items[int program.a].kind == types.Unit then {
-    if arg != 0 then types.fail t "this program takes no arguments"
-  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.fail t "a program spawn takes one argument"
+    if arg != 0 then types.reject t 9 "this program takes no arguments"
+  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.reject t 9 "a program spawn takes one argument"
   program.a
 }
 
@@ -2593,7 +2663,12 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let _ = reserve_value t message t.uses.len
       }
     }
-    if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    if frame.raw_send then {
+      if frame.arg == tree.nodes[int frame.node].b then frame.use_start = u32 t.uses.len else if item.b != 0 then frame.use_split = u32 t.uses.len else if tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
+    } else if frame.bytes_last then {
+      frame.use_split = u32 t.uses.len
+      frame.bytes_last = false
+    }
   }
   frame.param = item.b
   frame.arg = tree.nodes[int frame.arg].next
@@ -2682,7 +2757,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
         var list = (outer t item.a).a
         while list != 0 {
           let part = t.items[int list]
-          push t.uses Use { t.statement, u16 part.a, false }
+          push t.uses Use { t.statement, u16 part.a, Layout, false }
           list = part.b
         }
       }
@@ -2718,7 +2793,10 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- The destination may supply storage, take ownership or both.
 -- A call without storage needs its result before its operands.
 -- A move through try takes the option after the operand completes.
-fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
+-- An arm can acquire its option only at the join. Only unwrap
+-- known options here. The prefix checks the joined operand later.
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
+  var implied = value
   var child = node
   var depth = stack.len
   var wrapped = false
@@ -2744,8 +2822,14 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
+        let operand = outer t implied
+        if operand.kind == types.Optional then implied = operand.a
       }
-      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+      parse.Construct => {
+        let field = outer t stack[depth].expected
+        let kind = if field.kind == types.Variable then (outer t implied).kind else field.kind
+        return wrapped || kind != types.Slice, Move
+      }
       parse.Call => {
         if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
         let head = tree.nodes[int parent.a]
@@ -2769,7 +2853,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
 
 fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 then return
-  let sink, usage = destination t tree stack frame.node global_init result_type
+  let sink, usage = destination t tree stack frame.node value global_init result_type
   match tree.nodes[int frame.node].kind {
     parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
     parse.Block => if usage != Discard || !reference t value then {
@@ -2781,6 +2865,8 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 
 -- Inside a literal, its own callback parameter has no bound
 -- vertex. Its declared pattern determines argument storage.
+-- A load or store evaluates the offset and values before
+-- the bytes. A raw send evaluates the channel, gift, then bytes.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2804,6 +2890,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     types.fail t "atomic operation takes an integer"
     return 0
   }
+  value_first t frame.use_start frame.use_split
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
     reserve_arguments t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
@@ -2818,15 +2905,26 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
-  } else if !frame.device && frame.call.arity == 1 then {
+  } else if t.recording_body && !frame.device && frame.call.arity == 1 then {
     let word = types.spelling tree tree.nodes[int n.a]
     if lex.same word "send" || lex.same word "recv" then {
       let _ = join_use t frame.call.bindings[0] t.uses.len
+    } else if lex.same word "encode" || lex.same word "store" then {
+      let kind = if lex.same word "store" then Stored else Encoded
+      push t.uses Use { t.statement, u16 frame.call.bindings[0], kind, false }
     }
   }
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
       if t.items[int value].kind != types.Unit then types.fail t "spawn cell starts a function with no result"
+      if t.recording_body then {
+        var param = t.items[int sig].a
+        while param != 0 {
+          let item = t.items[int param]
+          push t.uses Use { t.statement, u16 item.a, Spawned, false }
+          param = item.b
+        }
+      }
       value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
     }
   }
@@ -2948,6 +3046,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   constructed q t tree frame calls
 }
 
+-- A bare expression has no enclosing block to place its result.
 fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, completed u32, expected u32, value u32, access Access = {
   var actual = access
   lend t expected value actual
@@ -2955,7 +3054,12 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     types.reject t 10 "a string constant needs a string literal"
     return
   }
-  if decl.kind == parse.Function then { let _ = join_use t expected t.uses.len }
+  if decl.kind == parse.Function then {
+    if tree.nodes[int completed].kind != parse.Block && t.items[int expected].kind != types.Unit then {
+      let _ = reserve_value t value t.uses.len
+    }
+    let _ = join_use t expected t.uses.len
+  }
   if t.items[int value].kind == types.Never then return
   if t.items[int expected].kind == types.Unit then {
     if tree.nodes[int completed].kind != parse.Block then discard t tree value
@@ -2990,6 +3094,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   if t.error.len != 0 then return
   t.statement = 1
   var all_literal = false
+  var ranges = buffer FieldUse
+  var range_count = 0
   var values = buffer u32
   var used = 0
   var patterns = buffer u64
@@ -3224,7 +3330,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             depth = save stack depth frame
             continue
           } else if builtin && (lex.same word "prog" || lex.same word "sourceof") then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             if t.error.len == 0 && lex.same word "prog" then {
               program_site q t tree s graph edges calls frame.node
             }
@@ -3366,7 +3472,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
           } else {
             lend t frame.param value access
-            if !fits t frame.param value true then types.fail t "incompatible program argument"
+            if !fits t frame.param value true then types.reject t 8 "incompatible program argument"
+            if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
           access = Access { }
@@ -3697,19 +3804,24 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             types.fail t "incompatible field"
             return
           }
-          field_uses t tree frame
+          if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
           frame.arg = tree.nodes[int frame.arg].next
         }
         if frame.arg != 0 then {
           frame.use_split = u32 t.uses.len
           id = next_field t tree frame calls
-          let wanted = subst t frame.call frame.param
-          reading = (outer t wanted).kind == types.Slice
-          context = if t.items[int wanted].variable then u32 0 else wanted
+          frame.expected = subst t frame.call frame.param
+          reading = (outer t frame.expected).kind == types.Slice
+          context = if t.items[int frame.expected].variable then u32 0 else frame.expected
           depth = save stack depth frame
         } else {
           access = Access { }
           value = constructed q t tree frame calls
+          if t.recording_body && t.error.len == 0 then {
+            let first = range_count - frame.mark
+            field_uses t tree frame ranges[first..range_count]
+            range_count = first
+          }
         }
       }
       parse.Call => {
@@ -3752,7 +3864,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             continue
           }
           if lex.same word "binary" then {
-            value = operand pins s t tree word n.b
+            value = operand q pins s t tree word n.b
             access = Access { }
             continue
           }
@@ -4348,13 +4460,6 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     }
     stack[depth - 1].cursor = item.cursor + 1
     let index = t.reads[item.cursor]
-    if index & fold.FIELD != 0 then {
-      trim t.error
-      t.code = 0
-      types.validate_node t tree (index - fold.FIELD)
-      if t.error.len != 0 then return
-      continue
-    }
     let data = tree.nodes[int tree.definitions[int index].node]
     let state = t.values[int index].mark
     if state != 0 then {
@@ -4381,12 +4486,6 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
     t.values[int index].mark = 1
     trim t.error
     t.code = 0
-    if data.kind == parse.Type then {
-      let start = t.reads.len
-      fold.walk_type t tree tree.definitions[int index].node 0 true
-      depth = save stack depth Initializer { index, start, t.reads.len }
-      continue
-    }
     let cached = s.definitions[int index].mark
     if data.kind == parse.Global && cached != 0 then {
       let body_info = bodies[int cached - 1]
@@ -4394,7 +4493,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       continue
     }
     let start = t.reads.len
-    body q graph t tree { member = index } b s sites calls pins None
+    if data.kind == parse.Type then {
+      types.demand t tree index
+    } else body q graph t tree { member = index } b s sites calls pins None
     if t.error.len != 0 then {
       message = t.error
       code = t.code
@@ -4485,7 +4586,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
           if t.error.len != 0 || cursor == s.definitions.len then break
           let d = s.definitions[cursor]
           if d.roles & resolve.PROGRAM != 0 && d.mark == 0 then {
-            let _ = program q t tree s cursor
+            let _ = program q t tree s cursor false
           }
           cursor = cursor + 1
           continue
@@ -4560,7 +4661,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       let member = if executable.len == 0 then tree.program[k] else executable[k]
       let d = s.definitions[int member]
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
-        placement.uses t tree fields values member d.reverse
+        placement.uses t tree fields values messages member d.reverse
         if t.error.len != 0 then return
       }
     }

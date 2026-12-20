@@ -223,7 +223,9 @@ fn list_of t ref Table, args slice u32 -> u32 = {
 
 -- Reading an alias can name a record whose fields are still
 -- deferred. A signature needs only its name and type arguments.
-fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
+type Reads = enum#byte Reuse#0 | Written#1 | AliasBody#2
+
+fn named t ref Table, s ref Source, frame ref Frame, reads Reads -> u32 = {
   let n = s.nodes[int frame.node]
   let target = s.refs[int n.token]
   if target == 0 || target >= 0x80000000 then {
@@ -243,14 +245,15 @@ fn named t ref Table, s ref Source, frame ref Frame, counts bool -> u32 = {
     arity = arity + 1
     arg = s.nodes[int arg].next
   }
-  if arity != frame.count then {
-    fail t "wrong number of type arguments"
-    return 0
-  }
-  if counts then instance.read_index t index
-  let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
+  if reads != Reuse && !(reads == AliasBody && nominal) && (arity != 0 || frame.count == 0) then instance.read_index t index
+  if arity != frame.count then {
+    fail t "wrong number of type arguments"
+    type_error t s frame.node 9
+    return 0
+  }
+  let list = list_of t frame.args[0..arity]
   if !nominal && t.values[index].state != fold.VISITED then fold.require t s def 0
   intern t (if nominal then Named else Alias) def list
 }
@@ -302,12 +305,29 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
 -- Record and enum fields are expanded later, once per concrete type,
 -- so a channel carrying its enclosing record closes a graph edge.
 -- Packing only changes an enum that has payloads or implicit tags.
-fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0 t.pattern
+fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t s start bindings 0 (if t.pattern then Written else Reuse)
+
+-- Written types belong to a declaration. A type read from
+-- expression words keeps the enclosing statement. A failing
+-- constant may already have supplied its own diagnostic site.
+fn type_error t ref Table, s ref Source, id u32, code byte = {
+  if t.error.len == 0 || t.code != 0 then return
+  let n = s.nodes[int id]
+  if n.kind == parse.Fixed || n.kind == parse.Constructor || n.kind == parse.NamedType then {
+    t.member = u32 (member s.definitions n.token)
+    t.statement = 0
+  }
+  t.code = code
+}
 
 -- Reads belong to the written signature, value or operand.
 -- Looking up a field of a specialization does not reread its count.
-fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, counts bool -> u32 = {
-  var frames = arr 64 Frame
+-- Resolve a named operand before reading its siblings.
+-- A record or enum ends this walk. Its fields stay lazy.
+fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads Reads -> u32 = {
+  var frames = buffer Frame
+  var aliases = 0
+  var base = 0
   var depth = 0
   var id = start
   var result = u32 0
@@ -334,7 +354,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         parse.NamedType => {
           let slot = s.refs[int n.token]
           if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
-            if t.pattern then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
+            if t.pattern && aliases == 0 then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
               result = t.letters[int word[0] - 65]
               if result == 0 then fail t "unbound type"
             } else fail t "unbound type"
@@ -349,7 +369,33 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               result = t.items[int list].a
               if t.items[int result].kind == Unbound then fail t "unbound type argument"
             }
-          } else if n.b == 0 then result = named t s f counts else {
+          } else if n.b == 0 then {
+            result = named t s f (if aliases == 0 then reads else Reuse)
+            let x = t.items[int result]
+            if x.kind == Alias && x.first == 0 then {
+              var parent = base
+              while parent != 0 {
+                let alias = frames[parent - 1]
+                if alias.size == result then {
+                  t.member = u32 (member s.definitions (slot - 1))
+                  t.statement = 0
+                  reject t 25 "type contains itself"
+                  return 0
+                }
+                parent = alias.count
+              }
+              if aliases == 64 then {
+                fail t "definitions nest deeper than 64"
+                return 0
+              }
+              f.kind = Alias
+              f.count = base
+              base = depth + 1
+              f.size = result
+              f.child = s.nodes[int x.a].a
+              aliases = aliases + 1
+            }
+          } else {
             f.kind = Named
             f.child = n.b
           }
@@ -375,7 +421,10 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
               result = intern t Program elem 0
             } else {
               let code = capability name
-              if arg.kind != parse.NamedType || code == 0 then fail t "unknown capability kind" else result = intern t Cap code 0
+              if arg.kind != parse.NamedType || code == 0 then {
+                fail t "unknown capability kind"
+                type_error t s f.node 5
+              } else result = intern t Cap code 0
             }
           } else {
             f.kind = constructor word
@@ -391,28 +440,25 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
-          f.size = fold.count t s n.a (if t.pattern then 0 else 1)
-          if t.error.len != 0 && t.code == 0 && s.nodes[int f.node].kind == parse.Fixed then {
-            t.member = u32 (member s.definitions n.token)
-            t.statement = 0
-            t.code = 10
-          }
+          if reads != Reuse && aliases == 0 && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
+          f.size = fold.count t s n.a (if t.pattern && aliases == 0 then 0 else 1)
+          type_error t s f.node 10
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
       }
       if f.child != 0 then {
-        if depth == frames.len then {
+        if depth - base == 64 then {
           fail t "type too deep"
           return 0
         }
-        frames[depth] = f
+        if depth == frames.len then push frames f else frames[depth] = f
         depth = depth + 1
         id = f.child
         continue
       }
     }
+    if t.error.len != 0 then return 0
     if depth == 0 then return result
     depth = depth - 1
     var f = frames[depth]
@@ -429,7 +475,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
       f.count = f.count + 1
       f.child = s.nodes[int f.child].next
       if f.child == 0 then {
-        if f.kind == Named then result = named t s f counts else if f.results then {
+        if f.kind == Named then result = named t s f (if aliases == 0 then reads else Reuse) else if f.results then {
           let outputs = list_of t f.args[0..f.count]
           result = intern t Function f.size outputs
         } else {
@@ -445,8 +491,14 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
         depth = depth + 1
         id = f.child
       }
-    } else if f.kind == Packed && t.items[int result].kind == Named then {
+    } else if f.kind == Alias then {
+      t.items[int f.size].first = result
+      result = f.size
+      aliases = aliases - 1
+      base = f.count
+    } else if f.kind == Packed then {
       result = packed_type t s result
+      type_error t s f.node 8
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
@@ -472,10 +524,10 @@ fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
 
 -- Validate the declaration pattern even for omitted fields and
 -- variants never selected by a constructor.
-fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32 = {
+fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, id u32, reads Reads = {
   let f = s.nodes[int id]
   let name = spelling s f
-  let ty = read t s f.a bindings
+  let ty = read_until t s f.a bindings 0 reads
   if t.items[int ty].plain == 0 then normalize_range t s (int ty) (int ty + 1)
   if t.error.len != 0 then return
   var owner = u32 0
@@ -529,6 +581,37 @@ fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
   if duplicate then reject t 8 "duplicate enum tag"
 }
 
+-- Check the pattern once at first demand. Only the reads before
+-- the first failure can take precedence over its diagnostic.
+fn demand t ref Table, s ref Source, index u32 = {
+  let node = s.definitions[int index].node
+  let decl = s.nodes[int node]
+  let body = s.nodes[int decl.a]
+  let record = body.kind == parse.Record
+  t.member = index
+  t.statement = 0
+  if !record && body.kind != parse.Enumeration then {
+    let _ = read_until t s decl.a 0 0 AliasBody
+    return
+  }
+  let bindings = parameters t s decl
+  var head = body.a
+  while head != 0 && t.error.len == 0 {
+    var first = head
+    if !record then {
+      check_variant t s body head
+      first = s.nodes[int head].a
+    }
+    var id = first
+    while id != 0 && t.error.len == 0 {
+      check_field t s first bindings record id Written
+      id = s.nodes[int id].next
+    }
+    if record then return
+    head = s.nodes[int head].next
+  }
+}
+
 -- A completed type has already checked its pattern at first use.
 fn validate_node t ref Table, s ref Source, id u32 = {
   let node = s.nodes[int id]
@@ -556,7 +639,7 @@ fn validate_node t ref Table, s ref Source, id u32 = {
     }
     head = s.nodes[int head].a
   }
-  check_field t s head (parameters t s decl) (body.kind == parse.Record) id
+  check_field t s head (parameters t s decl) (body.kind == parse.Record) id Reuse
 }
 
 -- Signature-only queries and declarations never instantiated still
@@ -640,8 +723,11 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
   }
 }
 
+-- Validate the representation. If packing has no effect, preserve
+-- the original name for invariant positions such as array elements.
 fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
-  let elem = t.items[int id]
+  var elem = t.items[int id]
+  while elem.kind == Alias { elem = t.items[int elem.first] }
   if elem.kind == Named then {
     let body = s.nodes[int s.nodes[int elem.a].a]
     if body.kind == parse.Enumeration then {
@@ -694,9 +780,7 @@ fn normalize_range t ref Table, s ref Source, start int, end int = {
         continue
       }
       var plain = id
-      if x.kind == Alias then plain = a else if x.kind == Packed then {
-        plain = packed_type t s a
-      } else if a != left || b != right then {
+      if x.kind == Alias then plain = a else if a != left || b != right then {
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
       }
       if t.error.len != 0 then return
@@ -719,7 +803,7 @@ fn argument t ref Table, s ref Source, root u32 -> u32 = {
   }
   if d.a == 0 then return intern t Unit 0 0
   let ty = s.nodes[int d.a].a
-  read_until t s ty 0 0 true
+  read_until t s ty 0 0 Written
 }
 
 -- Variables are numbered by their first occurrence in the signature.

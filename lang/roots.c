@@ -86,11 +86,14 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
  * value that holds one at any depth, a buffer's or an arr's elements' too,
  * or a reference to what does (has_any_link). */
 static int holds_links(struct stacks* st, uint32_t t) {
-    const struct type* x = ty(st, t);
-    if (x->kind == TY_OPT && is_ref_type(st, t)) {
-        x = ty(st, x->a);
-    }
-    if (x->kind == TY_REF || x->kind == TY_VIEW) {
+    /* Each wrapper refers to a previously interned type. A reference
+     * can reach a stored optional reference before it reaches the copy. */
+    while (is_ref_type(st, t)) {
+        const struct type* x = ty(st, t);
+        if (x->kind == TY_OPT)
+            x = ty(st, x->a);
+        if (x->kind == TY_SLICE)
+            break;
         t = x->a;
     }
     if (t == TY_ERR)
