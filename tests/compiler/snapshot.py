@@ -1692,9 +1692,108 @@ def bad_bindings(peer):
                     b"opt arr 1 cap Memory"):
         compare_site(b"fn main x @Bad = { }", b"type Bad = rec tx wchan " + message + b"\n")
     compare_site(b"fn main = { let _ = @tx }", b"global tx wchan str\n")
+    for arg in (b"wchan str", b"rchan ref int", b"wchan arr 17 cap Memory", b"rchan arr cap Memory", b"arr arr int"):
+        compare_order(b"fn main x " + arg + b" = { }")
+    compare_order(b"fn helper x wchan str = { }", b"fn main x wchan str = @helper x")
+    compare_order(b"fn helper x wchan T = { }", b"fn main x wchan str = @helper x")
+    compare_order(b"type Text = str", b"fn helper x rchan @Text = { }", b"fn main x rchan @Text = @helper x")
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
     generic = b"type Inner T = rec tx wchan T"
+    compare_order(generic, b"fn main x @Inner str = { }")
+    for ty in (b"str", b"view int"):
+        compare_order(generic, b"fn create x T -> @Inner T = { loop { } }", b"fn take x @Inner T = { }",
+                      b"fn main x " + ty + b" = @take (@create x)")
+    compare_order(generic, b"fn main x wchan @Inner str = { }")
+    create = b"fn create x T -> @Inner T = { loop { } }"
+    take = b"fn take x @Inner T = { }"
+    compare_order(generic, create, take, b"global g opt @Inner (arr 17 cap Memory)",
+                  b'fn main x str = {\n  @take (@create x)\n  let _ = @g\n}')
+    compare_order(generic, create, take, b'global g int = {\n  @take (@create "g")\n  1\n}',
+                  b'fn main x str = {\n  let _ = @g\n  @take (@create x)\n}')
+    compare_order(generic, create, take, b'fn left = @take (@create "a")', b'fn right = @take (@create "b")',
+                  b"fn child = @right ()", b'fn helper = {\n  @left ()\n  @right ()\n}',
+                  b'fn main = {\n  let _ = prog @child\n  @helper ()\n}')
+    other = b"fn other x @Inner str = { }"
+    compare_order(generic, create, take, b"type Box = rec v @Inner (arr 17 cap Memory)",
+                  b"fn other x opt @Box = { }", b'fn main x str = {\n  @other None\n  @take (@create x)\n}')
+    alias = b"type BoxRef = ref @Inner str"
+    compare_order(generic, alias, b"fn other x opt @BoxRef = { }", b"fn main = @other None")
+    compare_order(generic, alias, b"global g opt @BoxRef", b"fn main = { let _ = @g }")
+    compare_order(generic, alias, b"fn child x opt @BoxRef = { }", b"fn main = { let _ = prog @child }")
+    compare_order(generic, create, other, b"fn main x str = {\n  let a = @create x\n  @other a\n}")
+    compare_order(generic, create, other, b"fn main x str = @other (@create x)")
+    compare_order(generic, b"fn child x @Inner str = { }", b"fn main = { let _ = prog @child }")
+    compare_order(generic, create, take, b'fn child = @take (@create "a")', b'fn helper = @take (@create "a")',
+                  b"fn main = {\n  let _ = prog @child\n  @helper ()\n}")
+    compare_order(b"type Inner T = rec x arr T", b"fn helper x @Inner (arr int) = { }",
+                  b"fn main x @Inner (arr int) = @helper x")
+    for payload in (b"obj T", b"obj opt T"):
+        compare_order(b"fn pair -> arr int, bool = { loop { } }", b"fn show tx wchan T = { }",
+                      b"fn relay x T = {\n  let tx, _ = channel " + payload + b" 1\n  @show tx\n}",
+                      b"fn main = @relay (@pair ())")
+    for container in (b"slice", b"buffer"):
+        compare_order(b"fn pair -> arr int, bool = { loop { } }", b"fn show ys " + container + b" T = { }",
+                      b"fn relay x T = @show (buffer T)", b"fn main = @relay (@pair ())")
+    for message in (b"str", b"arr 17 cap Memory"):
+        compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
+                      b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
+    compare_order(b"fn take x T, cb (fn arr T) = cb (loop { })", b"fn main x arr int = @take x { }")
+    compare_order(b"fn take cb (fn arr arr int) = cb (loop { })", b"fn main = @take { }")
+    compare_order(b"fn ignore x T, cb (fn (fn arr arr T)) = { }", b"fn main = @ignore 1 { it (loop { }) }")
+    compare_order(b"fn ignore x T, cb (fn (fn opt T), opt T) = { }", b'fn main = @ignore "x" { f v => f v }')
+    compare_order(b"fn ignore x T, cb (fn (fn -> slice T)) = { }", b'fn main = @ignore "x" { let _ = (it ()).len }')
+    compare_order(b'fn main = { if Some "x" then { } }')
+    compare_order(b'fn main = { let _ = try Some "x" }')
+    compare_order(b"fn give x T -> opt T = { loop { } }", b'fn main = { let _ = try @give "x" }')
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _ = try it }')
+    compare_order(b"fn ignore x T, cb (fn rchan T) = { }", b'fn main = @ignore "x" { let _ = try recv it }')
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _, _ = { try it, 0 } }')
+    compare_order(b"fn ignore x T, cb (fn (fn T), opt T) = { }", b'fn main = @ignore "x" { f v => f (try v) }')
+    compare_order(b"fn take x T = { }", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { let _ = spawn coro @take (try it) }')
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }", b'fn main = @ignore "x" { let _ = try { it } }')
+    pair = b"fn ignore x T, cb (fn wchan slice T, slice T) = { }"
+    compare_order(pair, b'fn main = @ignore "x" { tx v => try send tx v }')
+    compare_order(pair, b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
+    compare_order(b"persist doc opt link arr arr int", pair, b'fn main = @ignore "x" { tx v =>\n  select {\n    default => { let _ = @doc }\n    send tx v _ => { }\n  }\n}')
+    compare_order(b"fn take x T -> slice T = { loop { } }", b'fn main = { let _ = (@take "x").len }')
+    compare_order(b"fn take x T, cb (fn -> slice T) = { let _ = (cb ()).len }", b'fn main = @take "x" { loop { } }')
+    compare_order(b"fn ignore x T, cb (fn wchan opt T) = { }", b'fn main = @ignore "x" { try send it (loop { }) }')
+    compare_order(b"fn ignore x T, cb (fn wchan opt T, T) = { }", b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
+    compare_order(b"persist bad opt link obj str", b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" {\n  match if @bad then it else it {\n    None => { }\n    _ => { }\n  }\n}')
+    sender = b"fn ignore x T, cb (fn wchan arr T) = { }"
+    compare_order(sender, b"fn main x arr int = @ignore x { try send it (loop { }) }")
+    compare_order(sender, b"fn main x arr int = @ignore x { select { send it (loop { }) _ => { } } }")
+    channel_arg = b"fn ignore x T, cb (fn rchan slice T) = { }"
+    compare_order(channel_arg, b"fn main x str = @ignore x { for v in it { let _ = v.len } }")
+    compare_order(channel_arg, b"fn main x str = @ignore x { select { recv it _ => { } } }")
+    compare_order(b"fn ignore x T, cb (fn opt T) = { }",
+                  b'fn main = @ignore "x" { if let v = it then { let _ = v.len } }')
+    ignored = b"fn ignore x T, cb (fn slice T) = { }"
+    compare_order(b"persist doc opt link arr arr int", ignored,
+                  b'fn main = @ignore "x" { let _ = (if true then it else if @doc then it else it).len }')
+    compare_order(b"persist doc opt link arr arr int", ignored,
+                  b'fn main = @ignore "x" {\n  let _ = (match 0 {\n    0 => it\n    _ => if @doc then it else it\n  }).len\n}')
+    compare_order(ignored, b'fn main = @ignore "x" {\n  let _, rx = channel opt link arr arr int\n  let _ = (select {\n    default => it\n    recv rx _ => it\n  }).len\n}')
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = (select { default => it }).len }')
+    compare_order(b"fn ignore x T, cb (fn slice T -> slice T) = { }", b'fn main = @ignore "x" { return it }')
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = (copy it).len }')
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = { it }.len }')
+    compare_order(ignored, b'fn main = @ignore "x" { let _ = (if true then it else it).len }')
+    compare_order(ignored, b"fn take x T = { }", b'fn main = @ignore "x" { @take it }')
+    compare_order(b"fn ignore cb (fn) = { }", b"fn take x arr arr int = { }",
+                  b"fn main = @ignore { @take (loop { }) }")
+    compare_order(b"fn ignore x T, cb (fn arr T) = { }", b"fn main x arr int = @ignore x { let _ = it.len }")
+    compare_order(b"fn ignore x T, cb (fn slice T) = { }", b"fn main x str = @ignore x { let _ = it }")
+    for param in (b"arr arr int", b"slice obj int"):
+        compare_order(b"fn ignore cb (fn " + param + b") = { }", b"fn main = @ignore { }")
+    compare_order(b"fn pair -> wchan str, arr arr int = { loop { } }", b"fn take x T = { }",
+                  b"fn main = @take (@pair ())")
+    compare_order(b"fn pair -> view int, bool = { loop { } }", b"fn show tx wchan T = { }",
+                  b"fn relay x T = {\n  let tx, _ = channel T 1\n  @show tx\n}",
+                  b"fn main = @relay (@pair ())")
     entry = b"fn main x @Box = { }"
     for arg in (b"str", b"(arr 17 cap Memory)", b"(arr cap Memory)"):
         compare_order(generic, b"type Box = rec value @Inner " + arg, entry)
@@ -2009,6 +2108,16 @@ def bad_bindings(peer):
         root = group(member(b"main", main, (name, digest(binding))))
         packet = lex.unit(root, main, binding, fn)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, reason)
+
+    # A mailbox post moves its message just like a channel send.
+    device = b"\x01fn post output wchan T, message T -> bool\n"
+    binding = group(member(b"std.mailbox.post", device))
+    helper = b"\x01fn ignore x T, cb (fn wchan slice T, slice T) = { }\n"
+    target = group(member(b"ignore", helper))
+    main = b'\x01fn main = @ignore "x" { tx v => let _ = @std.mailbox.post tx v }\n'
+    root = group(member(b"main", main, (b"ignore", digest(target)), (b"std.mailbox.post", digest(binding))))
+    packet = lex.unit(root, main, target, helper, binding, device)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "E025 main:1")
 
     gift = b"\x01fn gift -> cap Any = loop { }\n"
     grant = group(member(b"gift", gift))
@@ -2669,11 +2778,7 @@ def bad_bindings(peer):
     root = group(member(b"main", source, (b"get", digest(callee))))
     packet = lex.unit(root, source, bag, record, callee, helper)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "cannot copy an owned object")
-    # The C expression check accepts the length. The later layout
-    # restriction on slices of objects belongs to placement.
-    source = b"\x01fn main x slice obj int = { let _ = (copy x).len }\n"
-    entry = group(member(b"main", source))
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + lex.unit(entry, source), 1 << 20)
+    compare_order(b"fn main x slice obj int = { let _ = (copy x).len }")
     for source, reason in (
             (b'fn main x i8 = { let _ = x == - -128 }', "integer literal out of range"),
             (b'fn main = { let _ = await 1 }', "await takes a task"),
@@ -3372,6 +3477,14 @@ def requirements(peer):
         compare_rows("hello", None, "")
         compare_rows("field_wrapped_alias", "type Count = int\ntype Box = rec x opt Count\n"
                      "fn main a Box = { }", "")
+        compare_rows("child_specialization", """type Inner T = rec tx wchan T
+fn create x T -> Inner T = { loop { } }
+fn take x Inner T = { }
+fn wrap x T = take (create x)
+fn child = wrap "x"
+fn main = { let _ = prog child; wrap 1 }""", "P")
+        compare_rows("tuple_slice", "fn pair -> view int, bool = { loop { } }\nfn show ys slice T = { }\n"
+                     "fn relay x T = show (buffer T)\nfn main = relay (pair ())", "")
         # An implicit printer signature reads N between two bodies of helper.
         prelude = tree / "prelude.g"
         prelude.write_text("const N int = 2\nfn helper x T = { let _ = N }\n"
@@ -4002,6 +4115,29 @@ fn main x Pair = save x"""),
                 ("named_packed", """type Mode = enum#byte Off#0 | On#3
 type Bit = packed Mode
 fn main x packed Bit = { }"""),
+                ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { }"""),
+                ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { { it } }"""),
+                ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
+fn main = ignore "x" { let _ = it.len }"""),
+                ("borrow_block_pattern", """fn ignore x T, cb (fn (fn slice T), slice T) = { }
+fn main = ignore "x" { f v => f v }"""),
+                ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
+fn main x arr int = ignore x { it (loop { }) }"""),
+                ("borrow_try_coro", """fn take x str = { }
+fn ignore x T, cb (fn opt T) = { }
+fn main = ignore "x" { let _ = spawn coro take (try it) }"""),
+                ("borrow_try_block", """fn ignore x T, cb (fn (fn str), opt T) = { }
+fn main = ignore "x" { f v => f (try v) }"""),
+                ("discard_try_block", """fn ignore x T, cb (fn opt T) = { }
+fn main = ignore "x" { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
+                ("select_never_optional", """fn ignore x T, cb (fn wchan opt T) = { }
+fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
+                ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
+fn main x arr int = ignore x { try send it (loop { }) }"""),
+                ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }
+fn main = ignore "x" { match it { Some y => { let _ = y }; None => { } } }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),
@@ -4598,6 +4734,8 @@ fn main x Flag = { let _ = both x }"""),
 fn main x f32 = { let _ = low x }"""),
                 ("branches", """fn save x T = { }
 fn main x byte = { save (if 1 < x then 0 else x); save (if x == 1 then -1 else 0) }"""),
+                ("optional_tuple_binding", "fn take x T = { }\nfn pair -> int, bool = 1, true\n"
+                 "fn main = take (Some (pair ()))"),
                 ("range_binding", "fn take x T = { }\nfn main = take (0..1)"),
                 ("source_scope", "fn draft = {\n" + "  let _ = 0\n" * 4096 + "}\nfn main = { let _ = sourceof draft }"),
                 ("scope_limit", "fn main x int = {\n" + "  let _ = 0\n" * 4093 + "  for _ in 0..x { }\n}"),

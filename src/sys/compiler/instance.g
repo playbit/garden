@@ -55,12 +55,28 @@ type Queue = rec
 type Use = rec statement u32, ty u16, last bool
 
 -- The placement walk joins arguments and the result before it
--- enters the argument expressions. Insert only indirect targets
+-- enters the argument expressions. Insert the tracked targets
 -- at the call's cursor. Ordinary reads append at the end.
 fn join_use t ref types.Table, ty u32, cursor int -> int = {
   if !t.recording_body then return cursor
-  let target = placement.tracked t ty
+  let target = placement.tracked t ty true
   if target == 0 then return cursor
+  reserve_value t target cursor
+}
+
+-- Reserve storage for a binding, branch result or synchronous
+-- argument. Scalar values already have a known inline extent.
+fn reserve_value t ref types.Table, value u32, cursor int -> int = {
+  if !t.recording_body then return cursor
+  match (outer t value).kind {
+    types.Tuple | types.Named | types.Optional | types.Array | types.Fixed | types.Bound | types.Buffer | types.Slice | types.Object | types.Ref | types.Packed => return layout_use t value cursor
+    _ => return cursor
+  }
+}
+
+-- Reserve binding storage before walking the initializer. A tuple
+-- lays out each result in order. Payloads still follow evaluation.
+fn layout_use t ref types.Table, target u32, cursor int -> int = {
   var i = t.uses.len
   let site = Use { t.statement, u16 target, false }
   if cursor < i && t.uses[cursor].ty == site.ty && t.uses[cursor].statement == site.statement then return cursor + 1
@@ -174,7 +190,9 @@ type Body = rec
   edge u32,
   end u32,
   read u32,
-  stop u32
+  stop u32,
+  first_type u32,
+  end_type u32
 
 -- A read checks the global immediately. Calls queue their bodies.
 -- Pause the enclosing body at each new global, then resume after
@@ -182,12 +200,16 @@ type Body = rec
 -- belong to its enclosing syntax, even when it is never called.
 -- A function destination without a call target marks prog. Queue
 -- it for type checking only. It contributes no call or effect.
-fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, reads slice u32, order ref buffer u16, replay bool -> int, u32 = {
+-- Specializations before a read precede the initializer it demands.
+fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, edges slice Call, t ref types.Table, demanded ref buffer u32, order ref buffer u16, replay bool -> int, u32 = {
   var depth = count
   while depth != 0 {
     let v = stack[depth - 1]
-    if v.read < v.stop && (v.edge == v.end || v.read < edges[int v.edge].before) then {
-      let member = reads[int v.read]
+    if v.first_type < v.end_type && t.concrete[int v.first_type].before <= v.read then {
+      push demanded v.first_type
+      stack[depth - 1].first_type = v.first_type + 1
+    } else if v.read < v.stop && (v.edge == v.end || v.read < edges[int v.edge].before) then {
+      let member = t.reads[int v.read]
       stack[depth - 1].read = v.read + 1
       let d = s.definitions[int member]
       if d.mark != 0 == replay && nodes[int d.node].kind == parse.Global && nodes[int d.node].b != 0 then return depth, member + 1
@@ -208,14 +230,15 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
 -- A child can introduce a shared callee before an implicit printer.
 -- The complete graph picks type errors. After that, replay just the
 -- executable's checked calls and reads to order suspension errors.
-fn executable_order graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, executable slice u32, sites slice Call, bodies slice Body, reads slice u32, order ref buffer u16, stack ref buffer Body = {
+fn executable_order graph view Vertex, s ref snapshot.Snapshot, nodes slice parse.Node, executable slice u32, sites slice Call, bodies slice Body, t ref types.Table, demanded ref buffer u32, order ref buffer u16, stack ref buffer Body = {
   trim order
+  trim demanded
   for i in 0..graph.len { graph[i].color = 0 }
   var head = 0
   var depth = 0
   var cursor = 0
   loop {
-    let remaining, demand = discover stack depth graph s nodes sites reads order true
+    let remaining, demand = discover stack depth graph s nodes sites t demanded order true
     depth = remaining
     var member = demand
     if member == 0 then {
@@ -626,12 +649,14 @@ type Frame = rec
   node u32,
   use_start u32,
   use_split u32,
+  first_arm u32,
   access Access,
   read bool,
   broke bool,
   device bool,
   explicit bool,
   atomic bool,
+  send bool,
   raw_send bool,
   callbacks bool,
   local_call bool,
@@ -1375,6 +1400,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
+    frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
@@ -1403,6 +1429,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     frame.call.arity = t.variables.len
     if callee.c == 0 then {
       frame.device = true
+      frame.send = lex.same name "std.mailbox.post"
       frame.atomic = belongs name "std.atomic."
       frame.explicit = resolve.typed_device name
       if frame.explicit then { let _ = typed_signature q t tree frame n name ordinals calls }
@@ -1582,8 +1609,10 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
   }
   if lex.same word "prog" then {
     let start = t.items.len
+    t.in_declaration = true
     let boot = types.argument t tree node
     types.normalize t tree start
+    types.declared_at t boot index
     if t.error.len != 0 then return 0
     if !compiler.boot.transferable (outer t boot).kind then {
       types.fail t "invalid program argument"
@@ -1608,6 +1637,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
 
 type Binding = enum#byte Let#0 | Var#1 | BlockParam#2
 
+-- bound vertex, or the declared type for a block parameter
 type Local = rec
   ty u32,
   token u32,
@@ -2058,8 +2088,11 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 
 -- A divergent arm supplies no value. A literal can take the
 -- nominal type of a producing arm with the same representation.
+-- The first arm needs storage even if a later arm determines
+-- its type. Select moves later operands before all the bodies.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool = {
   let prior = frame.fields
+  if prior == 0 then frame.first_arm = u32 t.uses.len - frame.use_start
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.fields = value
     frame.literal = all_literal
@@ -2128,7 +2161,16 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
   top
 }
 
-fn match_subject t ref types.Table, tree ref types.Source, value u32 -> u32 = {
+-- A place is taken only by an arm that binds a handle. Other
+-- subjects need a layout up front to decide whether to move.
+fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32, first u32 -> u32 = {
+  var source = tree.nodes[int node]
+  while source.kind == parse.Prefix && tree.input.tokens[int source.token].kind == lex.Try {
+    source = tree.nodes[int source.a]
+  }
+  if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
+    let _ = reserve_value t value (int first)
+  }
   var ty = if (outer t value).kind == types.Ref then (outer t value).a else value
   if (outer t ty).kind == types.Packed then ty = (outer t ty).a
   let subject = outer t ty
@@ -2178,6 +2220,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let f = tree.nodes[int field]
       let ty = read_type t (field_type t tree f subject.b)
       let binding = tree.nodes[int name]
+      let _ = reserve_value t ty t.uses.len
       locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
       end = end + 1
       field = f.next
@@ -2228,6 +2271,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
       }
       if t.error.len != 0 then break
       if arm.a != 0 then {
+        let _ = reserve_value t subject.a t.uses.len
         locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         end = count + 1
       }
@@ -2347,6 +2391,12 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
   var arm = tree.nodes[int frame.arg]
   let previous = frame.subject
   if previous != 0 && previous != arm.c then {
+    if previous == arm.b then {
+      let _ = reserve_value t value t.uses.len
+      if t.items[int value].kind != types.Never && frame.expected != value then {
+        let _ = reserve_value t frame.expected t.uses.len
+      }
+    }
     value_first t frame.use_start frame.use_split
     frame.use_start = frame.use_start + (u32 t.uses.len - frame.use_split)
   }
@@ -2392,6 +2442,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
       } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+      let _ = reserve_value t binding t.uses.len
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
   }
@@ -2496,13 +2547,16 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     types.reject t 8 "expected a function parameter"
     return
   }
-  if scope[index].block == 0 && (scope[index].binding != BlockParam || ty != scope[index].ty) then {
+  if ty != scope[index].ty || scope[index].binding != BlockParam && scope[index].block == 0 then {
     types.reject t 15 "a function-typed value has no block to call"
     return
   }
   scope[index].unused = 0
   frame.local_call = true
-  frame.call.vertex = u32 scope[index].block
+  if scope[index].binding == BlockParam then {
+    frame.fields = unnamed t (u32 scope[index].block)
+    frame.subject = t.items[int frame.fields].a
+  } else frame.call.vertex = u32 scope[index].block
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -2526,6 +2580,18 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
       frame.call.first_use = u32 (next + 1)
+    }
+    if frame.local_call && frame.subject != 0 then {
+      let formal = t.items[int frame.subject]
+      if !reference t formal.a then { let _ = reserve_value t value t.uses.len }
+      frame.subject = formal.b
+    }
+    if frame.send && item.b == 0 then {
+      let _ = reserve_value t value t.uses.len
+      let message = frame.call.bindings[0]
+      if message != value && (outer t message).kind == types.Optional then {
+        let _ = reserve_value t message t.uses.len
+      }
     }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
   }
@@ -2577,6 +2643,8 @@ fn block_vertex q ref Queue, graph ref buffer Vertex, t ref types.Table, site u3
 -- an earlier block.
 -- A literal precedes the calls in its body even if never
 -- invoked. Record creation without a caller or a code edge.
+-- The block binds its declared parameters. A read of a
+-- parameter in the body uses its specialized layout.
 fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, edges ref buffer Call, frame ref Frame, n parse.Node, start bool -> u32 = {
   loop {
     if frame.param == 0 != (frame.arg == 0) then {
@@ -2610,6 +2678,14 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       if q.count != prior then push edges Call { destination = u16 q.active, before = t.read_cursor }
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
+      if t.recording_body then {
+        var list = (outer t item.a).a
+        while list != 0 {
+          let part = t.items[int list]
+          push t.uses Use { t.statement, u16 part.a, false }
+          list = part.b
+        }
+      }
       frame.fields = (outer t wanted).a
       if t.items[int frame.fields].variable then types.reject t 11 "unknown block parameter type"
       frame.subject = result t (unnamed t wanted)
@@ -2624,6 +2700,87 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
   }
 }
 
+-- A synchronous call reserves each formal before evaluating the
+-- arguments, even when an argument never produces its value.
+fn reserve_arguments t ref types.Table, sig u32, first int = {
+  if !t.recording_body then return
+  var cursor = first
+  var list = t.items[int sig].a
+  while list != 0 {
+    let item = t.items[int list]
+    cursor = reserve_value t item.a cursor
+    list = item.b
+  }
+}
+
+type Consumption = enum#byte Read#0 | Move#1 | Discard#2
+
+-- The destination may supply storage, take ownership or both.
+-- A call without storage needs its result before its operands.
+-- A move through try takes the option after the operand completes.
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, Consumption = {
+  var child = node
+  var depth = stack.len
+  var wrapped = false
+  while depth != 0 {
+    depth = depth - 1
+    let parent = tree.nodes[int stack[depth].node]
+    match parent.kind {
+      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, Move
+      parse.Return => return wrapped, Move
+      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, if parent.b == child then Move else Read
+      parse.Multi => { }
+      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, Discard
+      parse.If | parse.IfLet | parse.Match => {
+        if child == parent.a then return wrapped, if parent.kind == parse.IfLet then Move else Read
+        if parent.kind != parse.Match && parent.c == 0 then return wrapped, Discard
+      }
+      parse.Loop | parse.For | parse.While => return wrapped, if child == parent.b || parent.kind == parse.Loop then Discard else Read
+      parse.Select => {
+        let arm = tree.nodes[int stack[depth].arg]
+        if arm.c != child then return wrapped, if arm.b == child then Move else Read
+      }
+      parse.Prefix => {
+        if parent.flags == 3 then return wrapped, if stack[depth].param != 0 then Move else Read
+        if parent.flags == 1 || parent.flags == 2 then return wrapped, if !reference t t.items[int stack[depth].param].a then Move else Read
+        if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
+      }
+      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+      parse.Call => {
+        if stack[depth].callbacks then return wrapped, if t.items[int stack[depth].subject].kind == types.Unit then Discard else Move
+        let head = tree.nodes[int parent.a]
+        if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
+          let param = if stack[depth].local_call && stack[depth].subject != 0 then stack[depth].subject else stack[depth].param
+          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
+          return wrapped, if moved then Move else Read
+        }
+        let name = types.spelling tree head
+        if lex.same name "Some" then wrapped = true else {
+          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, Move
+          return wrapped, if lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0 then Move else Read
+        }
+      }
+      _ => return wrapped, Read
+    }
+    child = stack[depth].node
+  }
+  return wrapped || global_init, if global_init || t.items[int result_type].kind != types.Unit then Move else Discard
+}
+
+fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
+  if !t.recording_body || t.error.len != 0 then return
+  let sink, usage = destination t tree stack frame.node global_init result_type
+  match tree.nodes[int frame.node].kind {
+    parse.Prefix => if usage == Move then { let _ = reserve_value t value t.uses.len }
+    parse.Block => if usage != Discard || !reference t value then {
+      let _ = reserve_value t value t.uses.len
+    }
+    _ => if !sink then { let _ = reserve_value t value (int frame.use_start) }
+  }
+}
+
+-- Inside a literal, its own callback parameter has no bound
+-- vertex. Its declared pattern determines argument storage.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2649,12 +2806,16 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
+    reserve_arguments t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       connect q t edges 0 0 frame.call.vertex
     }
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
-    if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
+    if frame.call.first_use != 0 then {
+      let cursor = join_use t value (int frame.call.first_use - 1)
+      if !start then reserve_arguments t sig cursor
+    }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
   } else if !frame.device && frame.call.arity == 1 then {
@@ -2672,7 +2833,9 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value
 }
 
-fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, params u32 -> int = {
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, parent ref Frame -> int = {
+  let params = parent.fields
+  var declared = (outer t t.items[int parent.param].a).a
   let implicit = n.a == 0 && params != 0 && t.items[int params].b == 0
   if !implicit && boot.count tree n.a != types.count t params then {
     types.reject t 9 "wrong number of block parameters"
@@ -2686,6 +2849,8 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    scope[end].block = u16 t.items[int declared].a
+    declared = t.items[int declared].b
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b
@@ -2765,7 +2930,9 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     access.place = true
     access.persistent = data.kind == parse.Persist
     access.writable = true
+    t.in_declaration = true
     let ty = field_type t tree data 0
+    if t.values[index].mark == 0 then types.declared_at t ty index else t.in_declaration = false
     if data.kind == parse.Global && data.b == 0 then global_zero t tree (u32 index) ty
     return ty
   }
@@ -2867,7 +3034,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if slot < 0x80000000 then {
             value = named_value q t tree frame n context calls access
             read_data t tree n false
-            if access.place then place = Rooted
+            if access.place then {
+              place = Rooted
+              let _ = join_use t value t.uses.len
+            }
           } else {
             let at_slot = local_slot tree locals[0..count] n
             if at_slot < 0 then {
@@ -2880,8 +3050,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             access.place = true
             access.writable = locals[at_slot].binding == Var || reference t value
             place = if locals[at_slot].binding == Var then Rooted else Immutable
+            if t.recording_body then {
+              let target = placement.tracked t value (locals[at_slot].binding == BlockParam)
+              if target != 0 then { let _ = layout_use t target t.uses.len }
+            }
           }
-          if access.place then { let _ = join_use t value t.uses.len }
         }
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
@@ -3089,7 +3262,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
-            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1].fields
+            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1]
             frame.mark = count
           } else if n.a != 0 then {
             types.reject t 15 "parameterized block outside call"
@@ -3199,7 +3372,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           access = Access { }
           continue
         }
-        let result, place_access = prefix t tree.input.tokens[int n.token].kind value access
+        let op = tree.input.tokens[int n.token].kind
+        if op == lex.Try then place_output t tree stack[0..depth] frame value global_init body_result
+        let result, place_access = prefix t op value access
+        if op == lex.Copy then { let _ = reserve_value t result (int frame.use_start) }
         value = result
         access = place_access
       }
@@ -3247,6 +3423,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
               types.reject t 8 "if let needs an option"
               return
             }
+            let _ = reserve_value t value t.uses.len
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             count = count + 1
           } else {
@@ -3282,8 +3459,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
-            frame.fields = value
-            frame.literal = all_literal
+            join_arm t frame value all_literal
             context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
@@ -3293,6 +3469,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             all_literal = false
           } else {
             join_arm t frame value all_literal
+            let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
             all_literal = frame.literal
           }
@@ -3316,6 +3493,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
+          let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
           select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
           if !frame.blank then suspend q graph t s
@@ -3327,7 +3505,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          frame.subject = match_subject t tree value
+          frame.subject = match_subject t tree n.a value frame.use_start
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads
@@ -3355,10 +3533,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
+          let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
           all_literal = !statement && frame.literal
         }
       }
       parse.Return => {
+        let _ = reserve_value t value t.uses.len
         let _ = join_use t value t.uses.len
         check_return t stack[0..depth] frame value access
         access = Access { }
@@ -3414,6 +3594,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if t.error.len != 0 then return
           frame.mark = count
           frame.param = value
+          let _ = reserve_value t ty t.uses.len
           locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
           count = count + 1
           depth = save stack depth frame
@@ -3453,7 +3634,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           if !frame.read || !access.range then lend t frame.param value access
-          if t.items[int frame.param].kind == types.Unit then discard t tree value
+          if t.items[int frame.param].kind == types.Unit then discard t tree value else place_output t tree stack[0..depth] frame value global_init body_result
           for i in frame.mark..count { check_used t locals[i] "unused binding" }
           count = frame.mark
           narrowed = frame.narrowed
@@ -3505,6 +3686,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         access = Access { }
+        let _ = reserve_value t value (int frame.use_start)
         count = bind_results t tree locals[0..locals.len] count narrowed n value
         value = types.intern t types.Unit 0 0
       }
@@ -3536,6 +3718,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           access = Access { }
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
+          place_output t tree stack[0..depth] frame value global_init body_result
           let _ = join_use t value t.uses.len
           continue
         }
@@ -3639,6 +3822,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             used = frame.mark
           }
           value = finish_call q t tree frame n start edges
+          if !start then place_output t tree stack[0..depth] frame value global_init body_result
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
             if belongs tree.input.source[d.name..d.end] "std.instance." then {
@@ -3672,11 +3856,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
   let signature = types.declared t tree decl
   types.normalize t tree 1
   if t.error.len != 0 then return
-  let params = t.items[int t.items[int signature].plain].a
-  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
-    types.fail t "a program needs a body, no result and at most one transferable argument"
-    return
-  }
+  t.values[root].placement = u16 signature
   if t.items[int signature].variable then {
     types.fail t "generic entry"
     return
@@ -3709,6 +3889,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
+    t.values[int member].placement = u16 sig
     if !d.deferred && !t.items[int sig].variable then {
       let _ = require q t { member = member, signature = sig }
     }
@@ -3722,6 +3903,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   let first = sites.len
   let begin = t.reads.len
   t.read_cursor = u32 begin
+  t.first_type = u32 t.concrete.len
   t.recording_body = true
   let first_use = t.uses.len
   body q graph t tree { member = member } b s sites calls pins None
@@ -3729,7 +3911,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   t.recording_body = false
   if t.error.len != 0 then return
   for data in t.reads[begin..t.reads.len] { t.values[int data].mark = 0 }
-  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len }
+  push bodies Body { u32 first, u32 sites.len, u32 begin, u32 t.reads.len, t.first_type, u32 t.concrete.len }
   s.definitions[int member].mark = u32 bodies.len
   while graph.len < q.count { push graph Vertex { } }
   for edge in sites[first..sites.len] {
@@ -4278,10 +4460,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   var head = 0
   var next = 0
   var cursor = 0
+  var demanded = buffer u32
   var stack = buffer Body
   var depth = 0
   while t.error.len == 0 {
-    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] t.reads[0..t.reads.len] order false
+    let remaining, demand = discover stack depth graph[0..graph.len] s tree.nodes sites[0..sites.len] t demanded order false
     depth = remaining
     var global_id = demand
     if global_id == 0 && head == order.len then {
@@ -4332,12 +4515,13 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.read_cursor = begin
     t.recording_body = true
     let first_use = t.uses.len
+    t.first_type = u32 t.concrete.len
     body q graph t tree f b s sites calls pins None
     q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
     for data in t.reads[int begin..int t.read_cursor] { t.values[int data].mark = 0 }
-    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor }
+    push bodies Body { u32 q.functions[i].first, u32 sites.len, begin, t.read_cursor, t.first_type, u32 t.concrete.len }
     if prior == 0 then s.definitions[int f.member].reverse = f.vertex
     graph[int f.vertex - 1].last = u32 bodies.len
     q.active = 0
@@ -4348,7 +4532,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   constants q graph t tree b s sites calls pins bodies[0..bodies.len]
   if t.error.len == 0 && executable.len != 0 then {
-    executable_order graph[0..graph.len] s tree.nodes executable sites[0..sites.len] bodies[0..bodies.len] t.reads[0..t.reads.len] order stack
+    executable_order graph[0..graph.len] s tree.nodes executable sites[0..sites.len] bodies[0..bodies.len] t demanded order stack
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
   trim t.variables
@@ -4357,22 +4541,20 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if t.excess_store then return
   var values = buffer placement.Value
-  if t.error.len == 0 then placement.definitions t tree fields executable schemas values
+  var messages = buffer 256 u32
+  if t.error.len != 0 then return
+  select_live q s sites[0..sites.len]
+  placement.definitions q t tree fields executable demanded[0..demanded.len] schemas values messages
   if t.error.len == 0 && schemas.len != 0 then {
     let ns = s.spaces[s.definitions[s.root].ns]
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
   }
   if t.error.len != 0 then return
-  select_live q s sites[0..sites.len]
   var functions = buffer u16
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len]
   if t.error.len != 0 then return
-  for index in functions {
-    let f = q.functions[int index]
-    if f.first_use != 0 then placement.uses t tree fields values f.member f.first_use
-    if t.error.len != 0 then return
-  }
   if t.uses.len != 0 then {
     for k in 0..total {
       let member = if executable.len == 0 then tree.program[k] else executable[k]
@@ -4385,5 +4567,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   scrub q t tree graph[0..graph.len] functions[0..functions.len]
   if pins.len != 0 then select_pins s b
+  if t.error.len != 0 then return
+  let root = q.functions[0]
+  let params = t.items[int t.items[int root.signature].plain].a
+  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
+    t.member = root.member
+    t.statement = 0
+    types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   shape.finish t
 }

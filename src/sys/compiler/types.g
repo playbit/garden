@@ -32,8 +32,11 @@ type Table = rec
   conflict bool,
   reads ref buffer u32,
   uses ref buffer instance.Use,
+  concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,
+  in_declaration bool,
+  first_type u32,
   excess_store bool,
   store_limit u32,
   member u32,
@@ -79,13 +82,28 @@ fn diagnostic t ref Table, s ref Source -> buffer byte = {
   out
 }
 
+-- A child can intern a type before its parent uses it. Retain
+-- the use even on a cache hit. A declaration records its
+-- original type once, before walking through aliases.
+fn concrete t ref Table, id u32 = {
+  if !t.recording_body || t.in_declaration || t.items[int id].variable then return
+  if t.concrete.len > int t.first_type then {
+    let last = t.concrete[t.concrete.len - 1]
+    if u32 last.id == id && last.before == t.read_cursor && u32 last.member == t.member && last.statement == t.statement then return
+  }
+  push t.concrete placement.Concrete { u16 id, u16 t.member, t.statement, t.read_cursor }
+}
+
 fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
   if kind == Invalid || t.error.len != 0 then return 0
   let slot = (int a * 4051 + int b * 67211 + int (byte kind) * 1399) % 4096
   var id = t.buckets[slot]
   while id != 0 {
     let x = t.items[int id]
-    if x.kind == kind && x.a == a && x.b == b then return id
+    if x.kind == kind && x.a == a && x.b == b then {
+      if kind == Named || kind == Alias then concrete t id
+      return id
+    }
     id = x.next
   }
   if t.items.len == 65536 then {
@@ -101,6 +119,7 @@ fn intern t ref Table, kind Kind, a u32, b u32 -> u32 = {
   }
   push t.items Type { kind = kind, variable = generic, a = a, b = b, next = t.buckets[slot] }
   t.buckets[slot] = id
+  if kind == Named || kind == Alias then concrete t id
   id
 }
 
@@ -613,7 +632,7 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         signature t values limit x.a
         signature t values limit x.b
       }
-      Cap => { }
+      Cap | Variable => { }
       _ => { if x.a != 0 then append_field t values limit x.a }
     }
     t.items[id].first = u32 first
@@ -759,12 +778,19 @@ fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
   intern t Function params results
 }
 
+fn declared_at t ref Table, id u32, index int = {
+  t.in_declaration = false
+  if t.recording_body && t.error.len == 0 then push t.concrete placement.Concrete { u16 id, u16 index, 0, t.read_cursor }
+}
+
 fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
   let start = t.items.len
+  t.in_declaration = true
   t.pattern = true
   let sig = pattern_type t s decl
   t.pattern = false
   normalize t s start
+  declared_at t sig (member s.definitions decl.token)
   sig
 }
 

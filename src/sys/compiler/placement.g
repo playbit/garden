@@ -13,6 +13,16 @@ const SLICE byte = 8
 const OBJECT byte = 16
 const CAPABILITY byte = 32
 
+-- Tuple storage can carry an address into a message without
+-- making the tuple itself a reference for slice element checks.
+const ADDRESS byte = 64
+
+-- A completed tuple has a fixed header even when its components
+-- need separate stacks. Only an optional preserves that distinction.
+const COMPLETE byte = 2
+
+const SPLIT byte = 3
+
 type Value = rec
   size u32,
   alignment byte,
@@ -60,6 +70,10 @@ type Visit = rec
 -- Finish each variant before looking at the next one's fields so a
 -- later child cannot hide an earlier placement or extent error.
 fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields slice u32, values slice Value, v ref Visit -> u32 = {
+  if ty.variable then {
+    v.value.alignment = 1
+    return 0
+  }
   let body = tree.nodes[int tree.nodes[int ty.a].a]
   let record = body.kind == parse.Record
   if v.value.alignment == 0 then {
@@ -76,7 +90,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
     while v.field != 0 {
       let child = fields[int v.cursor]
       let item = values[int child]
-      if item.state != 2 then return child
+      if item.state < COMPLETE then return child
       v.cursor = v.cursor + 1
       v.field = tree.nodes[int v.field].next
       if item.shape >= SIZED && v.field != 0 then {
@@ -109,23 +123,24 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
   let a = width k
   var out = Value { size = u32 a, alignment = a }
   match k {
-    types.Named => out = aggregate_value
-    types.Unit | types.Never | types.Function => out = Value { alignment = 1 }
+    types.Named | types.Tuple => out = aggregate_value
+    types.Unit | types.Never | types.Range | types.Function | types.Variable | types.Unbound => out = Value { alignment = 1 }
     types.Prog => out = Value { size = 32, alignment = 1 }
     types.Cell | types.Cap | types.Program | types.Send | types.Receive => out.flags = HANDLE | CAPABILITY
     types.Task => out.flags = HANDLE
     types.Opened => out.flags = HANDLE | OBJECT
     types.Link => out.flags = LINK
     types.Ref => {
-      out.flags = REFERENCE
+      out.flags = REFERENCE | ADDRESS
       if t.items[int ty.a].kind == types.Slice then types.reject t 25 "reference to a slice"
     }
     types.View => {
       out.size = 16
-      out.flags = REFERENCE
+      out.flags = REFERENCE | ADDRESS
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
+      if item.state == SPLIT && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -138,7 +153,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         out = item
         if out.shape < SIZED then out.shape = SIZED
       } else if k == types.Slice then {
-        if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
+        if item.shape != FIXED then types.reject t 26 "variable-size slice elements" else if item.flags & (REFERENCE | SLICE | HANDLE | LINK | OBJECT) != 0 then types.reject t 25 "slice element holds a borrow, link, handle or object"
         out.size = 16
         out.flags = SLICE
       } else if k == types.Fixed || k == types.Bound then {
@@ -149,7 +164,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
-        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY)
+        out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
         out.shape = if k == types.Buffer then GROW else SIZED
       }
     }
@@ -165,7 +180,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     out.size = 0
     out.alignment = 0
   }
-  out.state = 2
+  if out.state != SPLIT || k != types.Tuple && k != types.Optional then out.state = COMPLETE
   out
 }
 
@@ -174,7 +189,7 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
-  if int id < values.len && values[int id].state == 2 then return
+  if int id < values.len && values[int id].state >= COMPLETE then return
   types.expand t tree fields id
   while values.len < t.items.len { push values Value { } }
   var stack = arr 65 Visit
@@ -187,8 +202,23 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
     var child = u32 0
     match ty.kind {
       types.Named => child = aggregate t tree ty fields[0..fields.len] values[0..values.len] stack[depth - 1]
+      types.Tuple => {
+        let part = ref stack[depth - 1]
+        part.value.alignment = 1
+        while part.cursor < ty.count {
+          let entry = fields[int (ty.first + part.cursor)]
+          if values[int entry].state < COMPLETE then {
+            child = entry
+            break
+          }
+          let item = values[int entry]
+          if item.shape != FIXED || item.state == SPLIT then part.value.state = SPLIT
+          part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS)
+          part.cursor = part.cursor + 1
+        }
+      }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
-        if values[int ty.a].state != 2 then child = ty.a
+        if values[int ty.a].state < COMPLETE then child = ty.a
       }
       _ => { }
     }
@@ -259,6 +289,34 @@ fn attachments t ref types.Table, tree ref types.Source, fields slice u32, value
   }
 }
 
+-- A generic field or parameter can receive multiple results.
+-- Check channels in tuple order after placing the whole tuple.
+fn channels t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, id u32 = {
+  let root = t.items[int id]
+  if root.kind != types.Tuple then {
+    channel t tree fields values seen id
+    return
+  }
+  var rest = buffer u32
+  var depth = 0
+  var list = root.a
+  while (list != 0 || depth != 0) && t.error.len == 0 {
+    if list == 0 then {
+      depth = depth - 1
+      list = rest[depth]
+    }
+    let item = t.items[int list]
+    let ty = t.items[int item.a]
+    if ty.kind == types.Tuple then {
+      if item.b != 0 then depth = instance.save rest depth item.b
+      list = ty.a
+    } else {
+      channel t tree fields values seen item.a
+      list = item.b
+    }
+  }
+}
+
 -- A slice in a holder record owns its elements. A bare slice,
 -- view, reference or owned object cannot cross a channel.
 fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, id u32 = {
@@ -270,7 +328,7 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
   if t.error.len != 0 then return
   let item = values[int message]
   let held = item.shape == HELD && t.items[int message].kind == types.Named
-  if item.flags & (REFERENCE | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
+  if item.flags & (ADDRESS | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
     types.reject t 24 "message holds a reference or owned object"
     return
   }
@@ -288,6 +346,12 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
 type Step = enum#byte VisitType#0 | Declaration#1 | Finish#2
 
 type Instance = rec id u32, member u16, step Step
+
+type Concrete = rec
+  id u16,
+  member u16,
+  statement u32,
+  before u32
 
 const VIA_ALIAS byte = 1
 const DIRECT byte = 2
@@ -324,7 +388,7 @@ fn pattern t ref types.Table, tree ref types.Source, node u32, stack ref buffer 
 -- before claiming the first use of the declaration body.
 -- Only the declaration breaks recursion. Its fields can name
 -- the same concrete type before the enclosing use finishes.
-fn instances t ref types.Table, tree ref types.Source, first Instance, queued ref buffer byte, pending ref buffer Instance = {
+fn instances t ref types.Table, tree ref types.Source, first Instance, queued ref buffer byte, pending ref buffer Concrete = {
   var stack = buffer Instance
   var depth = instance.save stack 0 first
   while depth != 0 && t.error.len == 0 {
@@ -346,7 +410,8 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
       queued[i] = queued[i] | mask
       if ty.kind == types.Named && ty.b != 0 && !ty.variable && queued[i] & QUEUED == 0 then {
         queued[i] = queued[i] | QUEUED
-        push pending Instance { ty.plain, current.member, Finish }
+        let statement = if u32 current.member == t.member then t.statement else u32 0
+        push pending Concrete { u16 ty.plain, current.member, statement, 0 }
       }
       continue
     }
@@ -362,12 +427,12 @@ fn instances t ref types.Table, tree ref types.Source, first Instance, queued re
   }
 }
 
-fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, queued ref buffer byte, pending ref buffer Instance, id u32 = {
+fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, queued ref buffer byte, pending ref buffer Concrete, id u32 = {
   let aggregate_type = t.items[int id]
   for j in 0..int aggregate_type.count {
     let field = fields[int aggregate_type.first + j]
     if aggregate_type.b != 0 then instances t tree Instance { field, u16 t.member, VisitType } queued pending
-    channel t tree fields values seen field
+    channels t tree fields values seen field
     if t.error.len != 0 then return
   }
 }
@@ -398,20 +463,35 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- Placement belongs to the executable whose cells will run it.
 -- For a root, placement indexes its checked schema even if no
 -- hash edge reaches it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value = {
+-- A concrete record in a signature is first named at the
+-- declaration, even if its callee receives the same type.
+-- Signatures and declarations have first claim. Substitution
+-- can also make a field concrete for the first time at a call.
+fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
-  var seen = buffer 256 u32
   var queued = buffer byte
-  var pending = buffer Instance
+  var pending = buffer Concrete
+  let entry = q.functions[0].member
+  let root = t.values[int entry].placement
+  t.member = entry
+  t.statement = 0
+  if root != 0 then instances t tree Instance { u32 root, u16 entry, VisitType } queued pending
+  for index in demanded {
+    let site = t.concrete[int index]
+    t.member = u32 site.member
+    t.statement = site.statement
+    instances t tree Instance { u32 site.id, site.member, VisitType } queued pending
+    if t.error.len != 0 then return
+  }
   let count = if executable.len == 0 then tree.program.len else executable.len
   for i in 0..count {
     let member = if executable.len == 0 then tree.program[i] else executable[i]
     let d = tree.definitions[int member]
     if d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
-    if n.kind != parse.Global && n.kind != parse.Persist && n.kind != parse.Type then continue
     t.member = member
     t.statement = 0
+    if n.kind != parse.Global && n.kind != parse.Persist && n.kind != parse.Type then continue
     if n.kind == parse.Type && n.b != 0 then {
       instances t tree Instance { d.node, u16 member, Declaration } queued pending
       if t.error.len != 0 then return
@@ -431,18 +511,26 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
         persistent t tree id item objects schemas
         if item.shape >= SIZED then objects = objects + 1
         t.values[int member].placement = u16 schemas.len
-      } else if n.kind == parse.Global then channel t tree fields values seen id
+      } else if n.kind == parse.Global then channels t tree fields values seen id
     }
     if t.error.len != 0 then return
+  }
+  t.statement = 0
+  for i in 0..count {
+    let member = if executable.len == 0 then tree.program[i] else executable[i]
+    let d = tree.definitions[int member]
+    if d.roles & resolve.LIVE == 0 || tree.nodes[int d.node].kind != parse.Function then continue
+    let signature = t.values[int member].placement
+    if signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
   }
   var cursor = 0
   while cursor < pending.len && t.error.len == 0 {
     let item = pending[cursor]
     cursor = cursor + 1
     t.member = u32 item.member
-    t.statement = 0
-    layout t tree fields values item.id
-    if t.error.len == 0 then messages t tree fields values seen queued pending item.id
+    t.statement = item.statement
+    layout t tree fields values (u32 item.id)
+    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id)
   }
 }
 
@@ -489,11 +577,11 @@ fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.
 
 -- A link ends inline storage. Joining a use to its declaration
 -- still needs the layout reached through the wrappers, as in
--- lang/placement.c tracked. Only a link, view or reference can
--- leave that layout unchecked after placing the declaration.
+-- lang/placement.c tracked. A block binds the declared pattern,
+-- so its specialized layout can also be new at a read.
 -- Reading a linked field yields a reference. A slice
 -- must be passed directly, never through that reference.
-fn tracked t ref types.Table, ty u32 -> u32 = {
+fn tracked t ref types.Table, ty u32, concrete bool -> u32 = {
   var id = ty
   var indirect = false
   loop {
@@ -506,7 +594,7 @@ fn tracked t ref types.Table, ty u32 -> u32 = {
       }
       types.Link | types.View => indirect = true
       types.Optional | types.Slice => { }
-      _ => return if indirect then id else 0
+      _ => return if concrete || indirect then id else 0
     }
     id = x.a
   }
@@ -520,5 +608,29 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
     layout t tree fields values (u32 site.ty)
     if site.last || t.error.len != 0 then return
+  }
+}
+
+-- Place the concrete signature of each executable instance in
+-- callee order. A channel shares its message slot with fields
+-- and globals that carry the same erased type. Implicit printer
+-- parameters can stay symbolic and have no storage of their own.
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16 = {
+  for index in order {
+    let f = q.functions[int index]
+    t.member = f.member
+    t.statement = 0
+    let signature = t.items[int t.items[int f.signature].plain]
+    var param = signature.a
+    while param != 0 {
+      let item = t.items[int param]
+      layout t tree fields values item.a
+      if t.error.len != 0 then return
+      channels t tree fields values seen item.a
+      if t.error.len != 0 then return
+      param = item.b
+    }
+    if f.first_use != 0 then uses t tree fields values f.member f.first_use
+    if t.error.len != 0 then return
   }
 }
