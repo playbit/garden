@@ -137,6 +137,13 @@ def main():
         ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
                        "fn relay b ref buffer int = put b 41\n"
                        "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
+        ("trim_other_param", "fn clear a ref buffer int, b ref buffer int = { let v = b[0..1]; "
+                             "trim a; assert v[0] == 42 }\n"
+                             "fn main = { var x = buffer int; var y = buffer int; push x 1; push y 42; "
+                             "clear x y; assert x.len == 0 && y.len == 1 }"),
+        ("trim_other_view", "fn clear a ref buffer 2 byte, v view byte = { trim a; assert v[0] == 42 }\n"
+                            "fn main = { var x = buffer 2 byte; var y = buffer 2 byte; push x 1; push y 42; "
+                            "clear x y[0..1]; assert x.len == 0 }"),
         ("bound_param", "fn add a ref buffer 3 byte -> int = { push a 42; for v in a { assert v == 42 }; a.len }\n"
                         "fn main = { var a = buffer 3 byte; assert add a == 1; assert a[0] == 42 }"),
         ("grow_interrupted", "fn add a ref buffer int, n int = { push a n }\n"

@@ -3992,16 +3992,18 @@ fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument b
   push t.uses Use { site, u16 target.ty, LoanCheck, false }
 }
 
--- An owned local buffer has its own inline storage or data stack.
+-- A named ref parameter has a distinct root just like an
+-- owned local. Calls check the actual arguments for overlap.
+-- Copying a buffer owns the elements, but binding a reference
+-- gives the same storage another name.
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
--- A whole local copy leaves no loan into its source.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
-  let seq = outer t local.ty
+  let seq = through t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
-  if seq.kind == types.Buffer && parent.b == id then {
+  if seq.kind == types.Buffer && parent.b == id && !reference t local.ty then {
     if parent.kind == parse.Let then return
     let frame = stack[stack.len - 1]
     if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == types.Buffer then return
@@ -4066,7 +4068,7 @@ fn buffer_binding t ref types.Table, tree ref types.Source, stack slice Frame, c
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
-fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals view Local, trims ref bool -> u32 = {
+fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals view Local, inputs int, trims ref bool -> u32 = {
   if frame.param != 0 then {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
@@ -4079,7 +4081,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   if !pushing then {
     let slot = receiver tree dst access
     shrink t locals (int slot) 0 0 frame.held 0
-    if slot == 0 || (outer t value).kind == types.Ref then trims = true
+    if slot == 0 || (outer t value).kind == types.Ref && (dst.kind != parse.Name || int slot > inputs) then trims = true
     return types.intern t types.Unit 0 0
   }
   frame.access.origin = owner t tree value access.origin
@@ -4891,7 +4893,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 then {
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "push" || lex.same word "trim" then {
-            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] locals[0..count] trims
+            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] locals[0..count] inputs trims
             if value == 0 then {
               id = tree.nodes[int n.b].next
               context = frame.param
