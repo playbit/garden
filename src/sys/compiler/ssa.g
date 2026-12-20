@@ -1046,7 +1046,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if s.failed == 4 then return "operand underflow"
   }
   if s.top != 0 || s.path.current != 0 then return "missing terminator"
-  if f.storage > 0 then aggregate.copies f p captures resultaddr
+  if f.storage > 0 then aggregate.copies f p.move p.clear captures resultaddr (if resultaddr == 0 then 0 else p.table.types[f.result].size)
   simplify f
   verify f
 }

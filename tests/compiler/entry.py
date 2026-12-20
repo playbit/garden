@@ -96,6 +96,20 @@ def main():
         ("array_loop", "{ for i in 0..4 { var a = arr 3 int; assert a[0] == 0; a[0] = i } }"),
         ("local_bounds", "{ var a = arr 2 i16; a[a.len] = 0 }"),
         ("array_init", "global a arr 8192 int = arr 8192 int\nfn main = { assert a[8191] == 0 }"),
+        ("array_early", "fn f s str, i int -> arr 3 byte = { if i == 0 then return arr 3 byte; "
+                        "var a = arr 3 byte; a[i] = s[0]; a }\n"
+                        'fn main = { assert (f "a" 1)[1] == 97; assert (f "b" 0)[0] == 0 }'),
+        ("array_choice_view", "fn set v view byte = { v[0] = 9 }\n"
+                              "fn main = { var a = arr 2 byte; var b = arr 2 byte; let _ = b; "
+                              "set (if true then a else b); set ({ a })[0..2]; set ({ if true then a else b })[0..2]; "
+                              "assert a[0] == 0; set a; assert a[0] == 9 }"),
+        ("array_choice", "global a arr 2 int\nglobal b arr 2 int\n"
+                         "fn pick choose bool -> arr 2 int = if choose then a else b\n"
+                         "fn main = { a[0] = 7; b[0] = 42; let x = pick true; a[0] = 0; "
+                         "assert x[0] == 7 && (pick false)[0] == 42 }"),
+        ("array_dead", "global g arr 3 int\nfn arr -> arr 3 int = g\nfn main = { return; let _ = arr () }"),
+        ("array_return", "fn pair x int -> arr 2 int = { var r = arr 2 int; r[0] = x; r }\n"
+                         "fn main = { let a = pair 42; let b = pair 7; assert a[0] == 42 && b[0] == 7 }"),
         ("array_reset", "global later arr 3 byte = { count = count + 1; arr 3 byte }\nglobal count int\n"
                         "global early byte = { later[2] = 7; later[2] }\n"
                         "fn main = { assert early == 7 && later[2] == 0 && count == 1 }"),
@@ -229,7 +243,9 @@ def main():
         call = f"f{i - 1} ()"
         body = f"hold {args} (hold {inner} ({call}))" if i != 1650 else f"{{ return 1; {call} }}"
         chain.append(f"fn f{i} -> int = {body}")
-    chain.append("fn main = { let _ = f3299 () }")
+    # A direct call to a function named arr still counts after return.
+    chain.extend(["global g arr 3 int", "fn arr -> arr 3 int = { let _ = f3299 (); g }",
+                  "fn main = { return; let _ = arr () }"])
 
     # The C snapshot or checked stream cannot represent these cases.
     # Check the same stored definitions directly, including dead uses.
@@ -262,8 +278,6 @@ def main():
             refusals.append((raw, why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
-        ("global g arr 3 int\nfn arr -> arr 3 int = g\nfn main = { return; let _ = arr () }",
-         "expected a scalar result"),
         ("fn main x int = { }", "unsupported application entry"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:

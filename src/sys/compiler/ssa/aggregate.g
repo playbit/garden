@@ -357,7 +357,7 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
 -- Trace the final move back through single-use joins and captures.
 -- Redirect their writes to the caller's fresh result slot in place,
 -- before any cleanup, even when a drop itself branches or loops.
-fn copies f ref Func, p ref input.Program, captures ref arr SLOTS bool, result int = {
+fn copies f ref Func, move int, clear int, captures opt ref arr SLOTS bool, result int, result_size int = {
   var uses = arr SLOTS int
   var alias = arr SLOTS int
   for i in 1..f.nv + 1 {
@@ -385,9 +385,10 @@ fn copies f ref Func, p ref input.Program, captures ref arr SLOTS bool, result i
       if v.op == PHI && returned[id] && uses[id] == 1 && v.a < id && v.b < id then {
         returned[v.a] = true
         returned[v.b] = true
-      } else if v.op == CALL && v.c == p.move && v.b == 3 then {
+      } else if v.op == CALL && v.c == move && v.b == 3 then {
         let dst = f.args[v.a]
-        if dst == result || captures[dst] && returned[dst] && uses[dst] == 2 then {
+        let captured = if let slots = captures then slots[dst] else false
+        if dst == result || captured && returned[dst] && uses[dst] == 2 then {
           returned[f.args[v.a + 1]] = true
           if dst != result then {
             alias[dst] = result
@@ -400,7 +401,7 @@ fn copies f ref Func, p ref input.Program, captures ref arr SLOTS bool, result i
   }
   for i in 1..f.nv + 1 {
     let v = ref f.values[i]
-    if v.op != CALL || v.c != p.move || v.b != 3 then continue
+    if v.op != CALL || v.c != move || v.b != 3 then continue
     let slot = f.args[v.a + 1]
     if result != 0 && alias[slot] == result && alias[f.args[v.a]] == result then {
       alias[i] = v.d
@@ -408,14 +409,14 @@ fn copies f ref Func, p ref input.Program, captures ref arr SLOTS bool, result i
     }
     if f.values[slot].op != FRAME || uses[slot] != 2 || slot + 3 >= i then continue
     let fill = f.values[slot + 3]
-    if fill.op != CALL || fill.c != p.clear || fill.b != 3 || f.args[fill.a] != slot then continue
+    if fill.op != CALL || fill.c != clear || fill.b != 3 || f.args[fill.a] != slot then continue
     if f.args[fill.a + 1] != slot + 1 || f.args[fill.a + 2] != slot + 2 then continue
     let zero = f.values[slot + 1]
     let bytes = f.values[slot + 2]
     if zero.op != CONST || zero.imm != 0 || uses[slot + 2] != 1 then continue
     let n = f.values[f.args[v.a + 2]]
     if bytes.op != CONST || n.op != CONST || bytes.imm != n.imm then continue
-    v.c = p.clear
+    v.c = clear
     f.args[v.a + 1] = f.args[fill.a + 1]
     alias[slot] = 0
     alias[slot + 2] = 0
@@ -429,7 +430,7 @@ fn copies f ref Func, p ref input.Program, captures ref arr SLOTS bool, result i
     let v = ref f.values[i]
     if v.op != FRAME then continue
     if alias[i] != i then {
-      let size = if alias[i] == 0 then f.values[i + 2].imm else p.table.types[f.result].size
+      let size = if alias[i] == 0 then f.values[i + 2].imm else result_size
       delta = delta + layout.round size 8
       continue
     }
