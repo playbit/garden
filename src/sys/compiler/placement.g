@@ -668,7 +668,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         t.statement = loan.statement
         if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
-          if last >= loan.first_closed || loan.scope_end && loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
+          if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           if loan.wide || loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
@@ -744,7 +744,7 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
         item.source = 0
       }
     }
-    item.last_local = item.local
+    item.last_local = if item.last_temp == 0 then item.local else u16 0
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
       if source.local != 0 then {
@@ -752,7 +752,7 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
         item.last_temp = source.last_temp
-        if item.scope_end && source.local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
+        if item.scope_end && source.last_local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
           item.local = instance.PARTIAL
           item.last_local = instance.PARTIAL
         } else item.rank = source.rank

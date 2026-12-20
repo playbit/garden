@@ -140,9 +140,9 @@ fn stored_loan t ref types.Table, tree ref types.Source, value u32, access Acces
 -- A block or arm can keep a data stack until its statement
 -- ends. A binding must also outlive that stack. Check the scope
 -- even when the caller immediately consumes the returned view.
-fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool -> u32 = {
+fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool, before_scope u32 -> u32 = {
   if source == 0 || !reference t value then return source
-  let site = loan t { source = source, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end, rank = 3 * t.scope }
+  let site = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end, rank = 3 * t.scope }
   push t.uses Use { site, u16 value, LoanCheck, false }
   site
 }
@@ -151,8 +151,7 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 -- local place onto the statement stack before the conversion.
 fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int, before_scope u32 -> Access = {
   var out = access
-  out.loan = close_loan t value access.loan mark true
-  if out.loan != access.loan then t.loans[int out.loan - 1].before_scope = before_scope
+  out.loan = close_loan t value access.loan mark true before_scope
   if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
     out.storage = 0
     out.temporary = true
@@ -2001,7 +2000,7 @@ fn check_used t ref types.Table, local Local, message str = {
   }
 }
 
-fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32, access Access -> int = {
+fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, n parse.Node, value u32, access Access, before_scope u32 -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
     types.reject t 8 "binding has no value"
@@ -2036,7 +2035,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
-      let _ = close_loan t item access.loan start false
+      let _ = close_loan t item access.loan start false before_scope
     }
     if t.error.len != 0 then return count
     count = count + 1
@@ -3709,7 +3708,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
     copy_use t value expected access
     if reference t expected then {
-      let _ = close_loan t expected (stored_loan t tree value access) 0 false
+      let _ = close_loan t expected (stored_loan t tree value access) 0 false 0
     }
   }
   if t.items[int value].kind == types.Never then return
@@ -4319,7 +4318,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.mark == 0 then {
           lend t 0 value access
           frame.mark = count + 1
-          frame.before_scope = u32 t.loans.len
           if n.kind == parse.IfLet then {
             let condition = outer t value
             if condition.kind != types.Optional then {
@@ -4330,6 +4328,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
             locals[count].origin = bound_origin access
             if reference t condition.a then {
+              let _ = close_loan t condition.a access.loan count false frame.before_scope
               locals[count].loan = access.loan
               locals[count].target = access.root
               locals[count].expires = access.expires
@@ -4594,7 +4593,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Let => {
         lend t 0 value access
         let _ = reserve_value t value (int frame.use_start)
-        count = bind_results t tree locals[0..locals.len] count narrowed n value access
+        count = bind_results t tree locals[0..locals.len] count narrowed n value access frame.before_scope
         access = Access { }
         value = types.intern t types.Unit 0 0
       }

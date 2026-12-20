@@ -1383,6 +1383,9 @@ def bad_bindings(peer):
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
 
+    compare_site(b"fn main = { if let y = Some (@make ())[0..1] then { let _ = y.len } }",
+                 b"fn make -> arr 2 int = arr 2 int\n")
+
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
     def compare_order(*decls):
@@ -4691,7 +4694,7 @@ global g arr 2 int
 fn make -> arr 2 int = g
 fn useview v view int = { let _ = v.len }
 fn main = useview (match (Both { (make ())[0..1], buffer int }) {
-  Both v b => if true then v else b[0..0]
+  Both v b => { let z = v[0..1]; if true then z else b[0..0] }
   Neither => g[0..0]
 })"""),
                 ("caller_variant", """type Wrap = enum Full y ref int | No
