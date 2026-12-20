@@ -4272,6 +4272,12 @@ fn main = {
   let _, x = select { default => try held }
   let _ = encode x
 }"""),
+                ("copy_reference_root", """fn main xs arr opt link int = {
+  var y = xs
+  var h = Some (ref y)
+  let p = if true then ref y else try (copy ref h)
+  let _ = encode (copy p)
+}"""),
                 ("copy_diverge", 'fn main x arr opt link int = { var y = x; let _ = encode (copy (if true then ref y else panic "a")) }'),
                 ("copy_none_block", "fn main x arr opt link int = { var y = x; let r = if true then Some (ref y) else { None }; if let p = r then { let _ = encode (copy p) } }"),
                 ("copy_match", "fn main x arr opt link int = { var y = x; let r = if true then ref y else (match 0 { 0 => ref y; _ => ref y }); let _ = encode (copy r) }"),
