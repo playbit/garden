@@ -96,6 +96,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 }
 
 type Imports = rec
+  assets int,
   quit int,
   clear int,
   move int,
@@ -520,6 +521,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var first_initializer = f.nb
   var name = 0
   if ready != 0 then {
+    if imports.assets != 0 then {
+      put s boot_arg
+      put s (emit f s { op = DATA, ty = PTR, imm = 0 })
+      put s (aggregate.literal f s imports.assets)
+      if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
+      name = imports.assets * 32 + 16
+    }
     depth = instance.save stack depth Step { 0, -1 }
     for i in 0..tree.program.len {
       let member = int tree.program[tree.program.len - 1 - i]
@@ -634,8 +642,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if why.len != 0 then return why
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
-            let why = text f s pool tree constant.b false
-            if why.len != 0 then return why
+            if tree.nodes[int constant.b].kind == parse.Blob then {
+              let asset = int imports.offsets[member] - 1
+              if asset < 0 || asset >= imports.assets then return "missing asset slot"
+              put s (aggregate.literal f s asset)
+              if !invoke f s imports.builtin[input.GET_BLOB] 1 input.STR then return "asset call capacity"
+            } else {
+              let why = text f s pool tree constant.b false
+              if why.len != 0 then return why
+            }
           } else {
             if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
             let v = t.values[member]

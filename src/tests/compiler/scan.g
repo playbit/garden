@@ -274,13 +274,13 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     }
     if application then {
       let support = input[pack_end..input.len]
-      if support.len < 38 || int (load u32 support 34) > support.len - 38 || manifest.assets.len != 0 then {
+      if support.len < 38 || int (load u32 support 34) > support.len - 38 then {
         sendbytes (clone tx) "invalid application support"
         return
       }
       var obj = compiler.arm64.object.create false
       var pool = compiler.ssa.Pool { }
-      let failure = compiler.program.entry obj pool types tree s.root q.functions[0..q.functions.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len]
+      let failure = compiler.program.entry obj pool types tree s.root q.functions[0..q.functions.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return

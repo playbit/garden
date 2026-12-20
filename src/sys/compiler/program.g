@@ -243,6 +243,17 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if count > (linker.MAX - obj.bss) / width then return "global storage capacity"
       offsets[int member] = u32 (obj.bss + 1)
       obj.bss = obj.bss + count * width
+    } else if decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.Blob then {
+      let word = types.spelling tree tree.nodes[int decl.b]
+      if let digest = std.base58.decode32 word[1..word.len - 1] then {
+        for slot in 0..imports.assets {
+          if lex.same digest pool.bytes[slot * 32..(slot + 1) * 32] then {
+            offsets[int member] = u32 (slot + 1)
+            break
+          }
+        }
+      }
+      if offsets[int member] == 0 then return "missing asset ID"
     } else if d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
@@ -339,6 +350,17 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
   ""
 }
 
+-- Both input paths put the sorted blob IDs at pool offset zero.
+-- The linker publishes the table including its count and signature.
+fn finish_assets obj ref arm64.object.File, pool ref ssa.Pool, count int -> bool = {
+  let bytes = count * 32
+  obj.assets = bytes + 16
+  std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
+  store pool.bytes (bytes + 8) count
+  pool.n = obj.assets
+  linker.metadata { assets = pool.bytes[0..pool.n] }
+}
+
 -- A scrub body also enters the C and assembly scrub wrappers.
 -- Private records own the default store even when there are no roots.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
@@ -356,15 +378,11 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   if p.assets > 0 then {
     let bytes = 32 * p.assets
     if pool.n != 0 then return "nonempty literal pool"
-    obj.assets = bytes + 16
-    ssa.extend pool obj.assets
+    ssa.extend pool (bytes + 16)
     for i in 0..bytes / 8 {
       store pool.bytes (8 * i) (input.read data (p.table.end - bytes / 8 + i)).imm
     }
-    std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
-    store pool.bytes (bytes + 8) p.assets
-    if !linker.metadata { assets = pool.bytes[0..obj.assets] } then return "bad metadata"
-    pool.n = obj.assets
+    if !finish_assets obj pool p.assets then return "bad metadata"
     p.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
     p.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
   }
@@ -486,7 +504,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -531,6 +549,14 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  if assets.len != 0 then {
+    ssa.extend pool (assets.len * 32 + 16)
+    for i in 0..assets.len { std.blit pool.bytes[i * 32..(i + 1) * 32] assets[i] }
+    if !finish_assets obj pool assets.len then return "bad metadata"
+    imports.assets = assets.len
+    imports.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
+    imports.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
+  }
   let issue = globals obj pool tree t imports offsets
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
