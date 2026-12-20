@@ -1592,6 +1592,13 @@ def bad_bindings(peer):
     compare_order(b"const BAD int = 1 / 0", b"type Row = arr @BAD int", b"fn f x @Row = { }",
                   b"fn main = { let _ = prog @f }")
 
+    for payload in (b"arr arr byte", b"obj str", b"arr 4294967295 int"):
+        root = b"persist doc opt link " + payload
+        compare_order(root, b"fn main = { commit @doc }")
+        compare_order(root, b"fn main = {\n  let _ = 1\n  let _ = @doc\n}")
+        compare_order(root, b"fn read = { let _ = @doc }", b"fn main = {\n  commit @doc\n  @read ()\n}")
+        compare_order(root, b"global init int = {\n  let _ = @doc\n  1\n}", b"fn main = { let _ = @init }")
+
     # Suspension precedes layout. Scrub signatures follow layout.
     wipe = b"scrub fn wipe x int -> bool = true"
     for ty in (b"opt cap Memory", b"int"):

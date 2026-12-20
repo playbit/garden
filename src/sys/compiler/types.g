@@ -31,6 +31,7 @@ type Table = rec
   code byte,
   conflict bool,
   reads ref buffer u32,
+  uses ref buffer instance.Use,
   read_cursor u32,
   recording_body bool,
   member u32,

@@ -394,9 +394,8 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- Placement belongs to the executable whose cells will run it.
 -- For a root, placement indexes its checked schema even if no
 -- hash edge reaches it.
-fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer arr 32 byte = {
+fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer arr 32 byte, values ref buffer Value = {
   var objects = 0
-  var values = buffer Value
   var seen = buffer 256 u32
   var queued = buffer byte
   var pending = buffer Instance
@@ -440,5 +439,33 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     t.statement = 0
     layout t tree fields values item.id
     if t.error.len == 0 then messages t tree fields values seen queued pending item.id
+  }
+}
+
+-- A link ends inline storage. Joining a use to its declaration
+-- still needs the layout reached through the wrappers, as in
+-- lang/placement.c tracked. Only a link, view or reference can
+-- leave that layout unchecked after placing the declaration.
+fn tracked t ref types.Table, ty u32 -> u32 = {
+  var id = t.items[int ty].plain
+  var indirect = false
+  loop {
+    let x = t.items[int id]
+    match x.kind {
+      types.Link | types.Ref | types.View => indirect = true
+      types.Optional | types.Slice => { }
+      _ => return if indirect then id else 0
+    }
+    id = x.a
+  }
+}
+
+fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, member u32, first u32 = {
+  t.member = member
+  for i in int first - 1..t.uses.len {
+    let site = t.uses[i]
+    t.statement = site.statement
+    layout t tree fields values (u32 site.ty)
+    if site.last || t.error.len != 0 then return
   }
 }

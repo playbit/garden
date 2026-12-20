@@ -7,6 +7,7 @@ type Function = rec
   arity int,
   bindings arr 8 u32,
   signature u32,
+  first_use u32,
   first int,
   end int,
   first_slot u32,
@@ -47,6 +48,17 @@ type Queue = rec
   buckets arr BUCKETS u32,
   literals arr BUCKETS u16,
   functions buffer Function
+
+-- Keep only the typed operands that placement must revisit.
+-- Type IDs fit in 16 bits. Zero first_use means no sites in
+-- this body, including any block literals written in it.
+type Use = rec statement u32, ty u16, last bool
+
+fn finish_uses t ref types.Table, first int -> u32 = {
+  if first == t.uses.len then return 0
+  t.uses[t.uses.len - 1].last = true
+  u32 (first + 1)
+}
 
 fn bucket f Function -> int = {
   var slot = int f.member
@@ -2597,6 +2609,10 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     access.persistent = data.kind == parse.Persist
     access.writable = true
     let ty = field_type t tree data 0
+    if t.recording_body && t.values[index].mark == 0 then {
+      let target = placement.tracked t ty
+      if target != 0 then push t.uses Use { t.statement, u16 target, false }
+    }
     if data.kind == parse.Global && data.b == 0 then global_zero t tree (u32 index) ty
     return ty
   }
@@ -3550,7 +3566,9 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   let begin = t.reads.len
   t.read_cursor = u32 begin
   t.recording_body = true
+  let first_use = t.uses.len
   body q graph t tree { member = member } b s sites calls pins None
+  s.definitions[int member].reverse = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
   for data in t.reads[begin..t.reads.len] { t.values[int data].mark = 0 }
@@ -3666,7 +3684,7 @@ fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph view Vert
 -- lang/stacks.c visits callees after generic bodies are rechecked.
 -- Where a call changed, visit the erased targets before the original
 -- ones. Reuse the checked edge list without duplicating it.
-fn scrub_order q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16, scrubbed ref buffer u16 = {
+fn placement_order q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16, functions ref buffer u16 = {
   var stack = buffer Visit
   for root in order {
     if graph[int root].color != 0 then continue
@@ -3684,7 +3702,7 @@ fn scrub_order q ref Queue, t ref types.Table, tree ref types.Source, graph view
         if v.site == 0 then {
           let index = v.parent - 1
           let f = q.functions[int index]
-          if f.live && tree.nodes[int tree.definitions[int f.member].node].flags == 2 then push scrubbed index
+          if f.live then push functions index
         }
         depth = depth - 1
         continue
@@ -3706,9 +3724,10 @@ fn scrub_order q ref Queue, t ref types.Table, tree ref types.Source, graph view
 
 -- A scrubbed call erases native frames on return. Its caller
 -- must enter normally and every callee must return on that stack.
-fn scrub q ref Queue, t ref types.Table, graph slice Vertex, order slice u16 = {
+fn scrub q ref Queue, t ref types.Table, tree ref types.Source, graph slice Vertex, order slice u16 = {
   for index in order {
     let f = q.functions[int index]
+    if tree.nodes[int tree.definitions[int f.member].node].flags != 2 then continue
     t.member = f.member
     t.statement = 0
     if f.started || f.blocks[0] != 0 || graph[int f.vertex - 1].effects != 0 then {
@@ -4063,11 +4082,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   let start = t.items.len
   q.clock = clock_type t tree b s
-  var has_scrub = false
   for member in tree.program {
     let d = tree.definitions[int member]
     let decl = tree.nodes[int d.node]
-    if decl.kind == parse.Function && decl.flags == 2 then has_scrub = true
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
     let sig = types.declared t tree decl
@@ -4154,7 +4171,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let begin = if prior == 0 then u32 t.reads.len else bodies[int prior - 1].read
     t.read_cursor = begin
     t.recording_body = true
+    let first_use = t.uses.len
     body q graph t tree f b s sites calls pins None
+    q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"
     for data in t.reads[int begin..int t.read_cursor] { t.values[int data].mark = 0 }
@@ -4176,16 +4195,30 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   types.normalize t tree start
   types.validate t tree
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
-  if t.error.len == 0 then placement.definitions t tree fields executable schemas
-  if t.error.len == 0 && (has_scrub || pins.len != 0 || executable.len != 0) then {
-    select_live q s sites[0..sites.len]
-    if has_scrub then {
-      var scrubbed = buffer u16
-      starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
-      if t.error.len == 0 then scrub_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] scrubbed
-      if t.error.len == 0 then scrub q t graph[0..graph.len] scrubbed[0..scrubbed.len]
-    }
-    if pins.len != 0 then select_pins s b
+  var values = buffer placement.Value
+  if t.error.len == 0 then placement.definitions t tree fields executable schemas values
+  if t.error.len != 0 then return
+  select_live q s sites[0..sites.len]
+  var functions = buffer u16
+  starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
+  if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  if t.error.len != 0 then return
+  for index in functions {
+    let f = q.functions[int index]
+    if f.first_use != 0 then placement.uses t tree fields values f.member f.first_use
+    if t.error.len != 0 then return
   }
+  if t.uses.len != 0 then {
+    for k in 0..total {
+      let member = if executable.len == 0 then tree.program[k] else executable[k]
+      let d = s.definitions[int member]
+      if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
+        placement.uses t tree fields values member d.reverse
+        if t.error.len != 0 then return
+      }
+    }
+  }
+  scrub q t tree graph[0..graph.len] functions[0..functions.len]
+  if pins.len != 0 then select_pins s b
   shape.finish t
 }
