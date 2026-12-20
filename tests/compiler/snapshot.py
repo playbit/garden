@@ -3360,6 +3360,11 @@ def bad_bindings(peer):
                   b'fn relay x str, y str -> str = @choose x "abc"',
                   b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
                   b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    compare_order(b'fn literal -> str = "abc"',
+                  b"fn choose a str, b str -> str = {\n  if true then return a\n  b\n}",
+                  b"fn relay x str, y str -> str = @choose x (@literal ())",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -5419,6 +5424,10 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_static", """fn id a str -> str = a
+fn relay x str, y str -> str = id (if true then x else id "abc")
+fn take x str -> str = { var a = arr 2 byte; relay x a }
+fn main = { var a = arr 2 byte; let _ = take a }"""),
                 ("borrow_source", """fn second p view int, q view int -> view int = q
 fn forward p view int -> view int = {
   var a = arr 2 int

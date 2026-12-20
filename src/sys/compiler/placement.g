@@ -718,7 +718,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       let callee = q.functions[int item.callee - 1]
       if callee.wide then item.wide = true else if callee.sources & u32 1 << u32 item.argument == 0 then {
         item.local = false
-        item.static_data = false
+        item.static_data = callee.static_data && callee.sources == 0
         item.source = 0
       }
     }
@@ -736,10 +736,14 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
       item.wide = item.wide || prior.wide
       item.sources = item.sources | prior.sources
     }
-    if item.callee != 0 && item.static_data && item.sources != 0 then item.wide = true
+    if item.static_data && item.sources != 0 then {
+      if item.callee != 0 then item.wide = true
+      item.static_data = false
+    }
     t.loans[i] = item
     if item.statement != 0 then {
       let mask = item.sources
+      if item.static_data then q.functions[index].static_data = true
       q.functions[index].sources = q.functions[index].sources | mask
       if mask != 0 && (item.wide || mask & mask - 1 != 0) then q.functions[index].wide = true
     }

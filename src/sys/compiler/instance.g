@@ -18,6 +18,7 @@ type Function = rec
   previous u32,
   vertex u32,
   live bool,
+  static_data bool,
   wide bool,
   started bool,
   next u32
@@ -3324,6 +3325,7 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 -- vertex. Its declared pattern determines argument storage.
 -- A load or store evaluates the offset and values before
 -- the bytes. A raw send evaluates the channel, gift, then bytes.
+-- A call with no borrowing arguments can still return static data.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -3362,6 +3364,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
+    if frame.access.loan == 0 && t.returning_borrow && returns_borrow t sig then frame.access.loan = loan t { }
     var arg = frame.access.loan
     while arg != 0 {
       t.loans[int arg - 1].callee = u16 target
@@ -3443,8 +3446,8 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 fn function_result t ref types.Table, value u32, target u32, access Access = {
   copy_use t value target access
   if !t.recording_body then return
-  if access.loan != 0 && (borrows t target || t.items[int target].kind == types.Tuple) then {
-    let site = loan t { source = access.loan, statement = t.statement }
+  if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple) then {
+    let site = loan t { source = access.loan, static_data = access.root == STATIC, statement = t.statement }
     push t.uses Use { site, u16 value, ReturnedLoan, false }
   }
   if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
