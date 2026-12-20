@@ -2713,34 +2713,57 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
--- A binding or assignment supplies the destination through a
--- block's last expression, a branch or try. Other calls need
--- their own result storage before the first operand is evaluated.
-fn call_sink t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool -> bool = {
+-- The destination may supply storage, take ownership or both.
+-- A call without storage needs its result before its operands.
+-- A move through try takes the option after the operand completes.
+fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, global_init bool, result_type u32 -> bool, bool = {
   var child = node
   var depth = stack.len
+  var wrapped = false
   while depth != 0 {
     depth = depth - 1
     let parent = tree.nodes[int stack[depth].node]
     match parent.kind {
-      parse.Let => return tree.nodes[int parent.a].next == 0
-      parse.Assign => return parent.b == child && (outer t stack[depth].param).kind != types.Slice
-      parse.Block => if tree.nodes[int child].next != 0 then return false
-      parse.If | parse.IfLet | parse.Match => if child == parent.a then return false
-      parse.Select => if tree.nodes[int stack[depth].arg].c != child then return false
-      parse.Prefix => if tree.input.tokens[int parent.token].kind != lex.Try then return false
-      parse.Construct => return (outer t stack[depth].param).kind != types.Slice
-      parse.Call => {
-        let head = tree.nodes[int parent.a]
-        if head.kind != parse.Name || tree.refs[int head.token] != 0 then return false
-        let name = types.spelling tree head
-        return lex.same name "Some" || lex.same name "push" && child != parent.b
+      parse.Let => return wrapped || tree.nodes[int parent.a].next == 0, true
+      parse.Return => return wrapped, true
+      parse.Assign => return wrapped || parent.b == child && (outer t stack[depth].param).kind != types.Slice, parent.b == child
+      parse.Block => if tree.nodes[int child].next != 0 then return wrapped, false
+      parse.If | parse.IfLet | parse.Match => if child == parent.a then return wrapped, parent.kind == parse.IfLet
+      parse.Select => {
+        let arm = tree.nodes[int stack[depth].arg]
+        if arm.c != child then return wrapped, arm.b == child
       }
-      _ => return false
+      parse.Prefix => if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, parent.flags != 0
+      parse.Construct => return wrapped || (outer t stack[depth].param).kind != types.Slice, true
+      parse.Call => {
+        if stack[depth].callbacks then return wrapped, t.items[int stack[depth].subject].kind != types.Unit
+        let head = tree.nodes[int parent.a]
+        if head.kind != parse.Name || tree.refs[int head.token] != 0 then {
+          let param = stack[depth].param
+          let moved = if stack[depth].device then stack[depth].send && child != parent.b else param != 0 && !reference t t.items[int param].a
+          return wrapped, moved
+        }
+        let name = types.spelling tree head
+        if lex.same name "Some" then wrapped = true else {
+          if lex.same name "push" && child != parent.b then return wrapped || (outer t stack[depth].param).kind != types.Slice, true
+          return wrapped, lex.same name "send" && child != parent.b || lex.same name "sendraw" && tree.nodes[int child].next == 0
+        }
+      }
+      _ => return wrapped, false
     }
     child = stack[depth].node
   }
-  global_init
+  return wrapped || global_init, global_init || t.items[int result_type].kind != types.Unit
+}
+
+fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, value u32, global_init bool, result_type u32 = {
+  if !t.recording_body || t.error.len != 0 then return
+  let sink, move = destination t tree stack frame.node global_init result_type
+  if tree.nodes[int frame.node].kind == parse.Prefix then {
+    if move then { let _ = reserve_value t value t.uses.len }
+  } else if !sink then {
+    let _ = reserve_value t value (int frame.use_start)
+  }
 }
 
 -- Inside a literal, its own callback parameter has no bound
@@ -3337,6 +3360,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         let op = tree.input.tokens[int n.token].kind
+        if op == lex.Try then place_output t tree stack[0..depth] frame value global_init body_result
         let result, place_access = prefix t op value access
         if op == lex.Copy then { let _ = reserve_value t result (int frame.use_start) }
         value = result
@@ -3683,6 +3707,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           access = Access { }
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
+          place_output t tree stack[0..depth] frame value global_init body_result
           let _ = join_use t value t.uses.len
           continue
         }
@@ -3786,9 +3811,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             used = frame.mark
           }
           value = finish_call q t tree frame n start edges
-          if !start && t.recording_body && t.error.len == 0 && !call_sink t tree stack[0..depth] frame.node global_init then {
-            let _ = reserve_value t value (int frame.use_start)
-          }
+          if !start then place_output t tree stack[0..depth] frame value global_init body_result
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
             if belongs tree.input.source[d.name..d.end] "std.instance." then {
