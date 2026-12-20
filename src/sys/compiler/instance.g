@@ -2739,7 +2739,7 @@ fn match_subject t ref types.Table, tree ref types.Source, frame ref Frame, node
   frame.pattern_owner = owner t tree value access.origin
   frame.pattern_origin = bound_origin access
   let source = matched_place tree node
-  frame.pattern_stored = t.recording_body && (access.place || access.unwrapped_place)
+  frame.pattern_stored = t.recording_body && (access.place || access.unwrapped_place || (outer t value).kind == types.Ref)
   frame.pattern_global = frame.pattern_stored && source.kind == parse.Name && (outer t value).kind != types.Ref && fold.declaration tree source >= 0
   if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
     let _ = reserve_value t value (int frame.use_start)
