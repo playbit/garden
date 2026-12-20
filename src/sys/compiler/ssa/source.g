@@ -104,6 +104,23 @@ type Imports = rec
   printers arr 15 int,
   offsets slice u32
 
+-- A global string stores a pointer and a length. Until the
+-- checker proves other roots live for the whole cell, only
+-- accept literals, constants and other global strings.
+fn store_string f ref Func, s ref Builder, tree ref types.Source, rhs u32, base int, value int -> bool = {
+  let n = types.operand tree rhs
+  if n.kind != parse.String then {
+    if n.kind != parse.Name then return false
+    let member = compiler.fold.declaration tree n
+    if member < 0 then return false
+    let decl = tree.nodes[int tree.definitions[member].node]
+    if decl.kind != parse.Constant && decl.kind != parse.Global then return false
+  }
+  aggregate.store_value f s base value
+  aggregate.store_value f s (aggregate.address f s base 8) s.extra[s.count]
+  true
+}
+
 fn array_size t ref types.Table, item types.Type -> int = {
   let ty = scalar (instance.outer t item.a).kind
   if !input.scalar ty then return 0
@@ -602,7 +619,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
           let item = instance.outer t inferred[int n.b]
           let value = take s
-          if item.kind == types.Fixed then {
+          if (instance.outer t (instance.field_type t tree n 0)).kind == types.Slice then {
+            if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string initializer"
+          } else if item.kind == types.Fixed then {
             if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array initializer capacity"
           } else aggregate.store_value f s base value
         }
@@ -640,6 +659,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if item.kind == types.Fixed then {
               let why = array_value f s imports tree stack[0..depth] t item base false
               if why.len != 0 then return why
+            } else if ty == input.STR then {
+              let ptr = aggregate.read f s base PTR
+              putwide s ptr (aggregate.read f s (aggregate.address f s base 8) INT)
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
             if tree.nodes[int constant.b].kind == parse.Blob then {
@@ -843,6 +865,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               let member = fold.declaration tree place
               if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
               base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
+              if (instance.outer t inferred[int n.a]).kind == types.Slice then {
+                if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string assignment"
+                continue
+              }
             }
             if item.kind == types.Fixed then {
               if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array store capacity"

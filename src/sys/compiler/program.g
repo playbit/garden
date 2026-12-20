@@ -226,8 +226,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       }
       let item = instance.outer t (instance.field_type t tree decl 0)
       let fixed = item.kind == types.Fixed
+      let string = item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte
       let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
-      if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+      if t.error.len != 0 || !string && ty != input.BOOL && !input.numeric ty then return "unsupported application global"
       if fixed && item.b == 0 then return "unsupported application global"
       if decl.b != 0 then {
         let word = ssa.source.fault_name tree decl
@@ -237,9 +238,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         pool.bytes[pool.n + word.len] = 0
         pool.n = pool.n + word.len + 1
       }
-      let width = input.width ty / 8
+      let width = if string then 8 else input.width ty / 8
       obj.bss = layout.round obj.bss width
-      let count = if fixed then int item.b else 1
+      let count = if fixed then int item.b else if string then 2 else 1
       if count > (linker.MAX - obj.bss) / width then return "global storage capacity"
       offsets[int member] = u32 (obj.bss + 1)
       obj.bss = obj.bss + count * width

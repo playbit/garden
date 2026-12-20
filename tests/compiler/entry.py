@@ -82,6 +82,10 @@ def main():
         ("global_init", "global count int\nfn next -> int = { count = count + 1; count }\n"
                         "global first int = next ()\nglobal second int = next ()\n"
                         "fn main = { assert first == 1 && second == 2 && count == 2 }"),
+        ("asset_global", f'const A str = blob "{shader}"\nglobal shader str = A\n'
+                         'global first byte = shader[0]\nglobal saved str = shader\n'
+                         'fn main = { assert shader.len > 1; shader = "x"; assert shader.len == 1; '
+                         'assert saved.len == A.len && saved[0] == first; shader = A; assert shader.len == A.len }'),
         ("asset_fault", f'const A str = blob "{shader}"\nconst B str = blob "{shader}"\n'
                         "global init int = { assert A.len != B.len; 1 }\nfn main = { let _ = init }"),
         ("global_fault", f"global {long_name} int = 1\n"
