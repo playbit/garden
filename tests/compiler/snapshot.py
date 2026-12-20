@@ -1735,6 +1735,11 @@ def bad_bindings(peer):
         compare_order(b"type Box T = rec value T", b"fn pair -> wchan " + message + b", bool = { loop { } }",
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
     ignored = b"fn ignore x T, cb (fn slice T) = { }"
+    compare_order(b"persist doc opt link arr arr int", ignored,
+                  b'fn main = @ignore "x" { let _ = (if true then it else if @doc then it else it).len }')
+    compare_order(b"persist doc opt link arr arr int", ignored,
+                  b'fn main = @ignore "x" {\n  let _ = (match 0 {\n    0 => it\n    _ => if @doc then it else it\n  }).len\n}')
+    compare_order(ignored, b'fn main = @ignore "x" {\n  let _, rx = channel opt link arr arr int\n  let _ = (select {\n    default => it\n    recv rx _ => it\n  }).len\n}')
     compare_order(ignored, b'fn main = @ignore "x" { let _ = (select { default => it }).len }')
     compare_order(b"fn ignore x T, cb (fn slice T -> slice T) = { }", b'fn main = @ignore "x" { return it }')
     compare_order(ignored, b'fn main = @ignore "x" { let _ = (copy it).len }')

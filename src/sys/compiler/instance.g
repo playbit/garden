@@ -649,6 +649,7 @@ type Frame = rec
   node u32,
   use_start u32,
   use_split u32,
+  first_arm u32,
   access Access,
   read bool,
   broke bool,
@@ -2083,8 +2084,11 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, left u32, right
 
 -- A divergent arm supplies no value. A literal can take the
 -- nominal type of a producing arm with the same representation.
+-- The first arm needs storage even if a later arm determines
+-- its type. Select moves later operands before all the bodies.
 fn join_arm t ref types.Table, frame ref Frame, value u32, all_literal bool = {
   let prior = frame.fields
+  if prior == 0 then frame.first_arm = u32 t.uses.len - frame.use_start
   if prior == 0 || t.items[int prior].kind == types.Never then {
     frame.fields = value
     frame.literal = all_literal
@@ -2847,9 +2851,6 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
 -- These expressions join their result before an enclosing
 -- assignment or push chooses the evaluation order of its operands.
 fn join_result t ref types.Table, kind parse.Kind, value u32 = {
-  if kind == parse.Select || kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
-    let _ = reserve_value t value t.uses.len
-  }
   match kind {
     parse.If | parse.IfLet | parse.Match | parse.Block | parse.Prefix | parse.Index | parse.Await => {
       let _ = join_use t value t.uses.len
@@ -3340,8 +3341,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             id = frame.arg
             frame.arg = 0
-            frame.fields = value
-            frame.literal = all_literal
+            join_arm t frame value all_literal
             context = arm_hint t frame.param value
             frame.expected = context
             reading = frame.read
@@ -3351,6 +3351,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             all_literal = false
           } else {
             join_arm t frame value all_literal
+            let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
             all_literal = frame.literal
           }
@@ -3374,6 +3375,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
+          let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
           select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
           if !frame.blank then suspend q graph t s
@@ -3413,6 +3415,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
+          let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
           all_literal = !statement && frame.literal
         }
       }
