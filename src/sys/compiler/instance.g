@@ -47,6 +47,7 @@ type Queue = rec
   clock u32,
   active u32,
   suspending_global u32,
+  unchecked_trim bool,
   emit_code byte,
   emit_member u32,
   emit_statement u32,
@@ -80,6 +81,7 @@ type Loan = rec
   source u32,
   retarget u32,
   first_closed u16,
+  shrink u16,
   last_local u16,
   last_fixed u16,
   scope_end bool,
@@ -2314,7 +2316,14 @@ fn order_assignment t ref types.Table, tree ref types.Source, frame ref Frame, t
 }
 
 -- Retargeting a local cursor keeps any pin it has acquired.
-fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, target u32, value u32, access Access = {
+fn assign t ref types.Table, locals view Local, slot int, target u32, value u32, access Access, trims ref bool = {
+  let kind = (outer t target).kind
+  if slot != 0 && kind == types.Buffer then {
+    let local = ref locals[slot - 1]
+    local.trimmed = true
+    if local.lent then trims = true
+  }
+  if kind == types.Buffer || kind == types.Array then shrink t locals[0..locals.len] slot
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -3836,6 +3845,17 @@ fn local_access t ref types.Table, local ref Local, at_slot int, inputs int, val
   if local.binding == Var then Rooted else Immutable
 }
 
+-- A local can only be borrowed by a later binding. Resolve
+-- calls in the loan before comparing the two storage slots.
+fn shrink t ref types.Table, locals slice Local, slot int = {
+  if !t.recording_body || slot == 0 then return
+  for local in locals[slot..locals.len] {
+    if local.loan == 0 || !reference t local.ty then continue
+    let site = loan t { source = local.loan, shrink = u16 slot, statement = t.statement }
+    push t.uses Use { site, u16 local.ty, LoanCheck, false }
+  }
+}
+
 -- An owned local buffer has its own inline storage or data stack.
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
@@ -3876,7 +3896,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
 
 -- Keep the body-wide guard for indirect trims or when the
 -- trimmed local may also be lent. Include dead operands.
-fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack slice Frame, id u32, value u32, trims bool, borrowed ref bool = {
+fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack slice Frame, id u32, value u32, borrowed ref bool = {
   if value != 0 then {
     result_types[int id] = value
     let form = tree.nodes[int id]
@@ -3890,7 +3910,6 @@ fn infer t ref types.Table, tree ref types.Source, result_types view u32, stack 
       }
     }
   }
-  if stack.len == 0 && trims && copy borrowed then types.fail t "unsupported trim with buffer borrow"
 }
 
 -- A block can deliver a view or a scalar place that still
@@ -3911,7 +3930,7 @@ fn buffer_binding t ref types.Table, tree ref types.Source, stack slice Frame, c
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
-fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, trims ref bool -> u32 = {
+fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals slice Local, trims ref bool -> u32 = {
   if frame.param != 0 then {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
@@ -3923,7 +3942,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.param = buffer_element t value access
   if !pushing then {
     let receiver = (outer t value).kind
-    if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || receiver != types.Bound && receiver != types.Buffer then trims = true
+    if dst.kind != parse.Name || tree.refs[int dst.token] <= 0x80000000 || receiver != types.Bound && receiver != types.Buffer then trims = true else shrink t locals (int (access.storage & PARTIAL - 1))
     return types.intern t types.Unit 0 0
   }
   frame.access.origin = owner t tree value access.origin
@@ -3932,6 +3951,22 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.access.root = borrow_root t value access | PARTIAL
   frame.use_split = u32 t.uses.len
   0
+}
+
+fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int = {
+  let mutable = n.flags != 0
+  let origin = owner t tree value access.origin
+  let ty = loop_element t value mutable origin
+  if t.error.len != 0 then return
+  frame.mark = count
+  frame.param = value
+  let _ = reserve_value t ty t.uses.len
+  locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
+  if (outer t value).kind != types.Receive then {
+    locals[count].loan = access.loan
+    locals[count].origin = if copied_part t tree ty then Component else origin
+    locals[count].expires = access.expires
+  }
 }
 
 -- Body locals go out of scope before unifying the result.
@@ -4022,11 +4057,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Assign => {
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred
           if t.error.len != 0 then return
-          if frame.mark != 0 && (outer t frame.param).kind == types.Buffer then {
-            let local = ref locals[frame.mark - 1]
-            local.trimmed = true
-            if local.lent then trims = true
-          }
           depth = save stack depth frame
           id = next
           context = expected
@@ -4298,8 +4328,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
-    if let result_types = inferred then infer t tree result_types stack[0..depth] completed value trims borrowed
+    if let result_types = inferred then infer t tree result_types stack[0..depth] completed value borrowed
     if depth == 0 then {
+      if trims && borrowed then q.unchecked_trim = true
       check_result t tree decl completed body_result value access
       return
     }
@@ -4586,20 +4617,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.For => {
         if frame.param == 0 then {
-          let mutable = n.flags != 0
           if (outer t value).kind == types.Receive then suspend q graph t s
-          let origin = owner t tree value access.origin
-          let ty = loop_element t value mutable origin
+          loop_binding t tree frame n value access locals[0..locals.len] count narrowed
           if t.error.len != 0 then return
-          frame.mark = count
-          frame.param = value
-          let _ = reserve_value t ty t.uses.len
-          locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
-          if (outer t value).kind != types.Receive then {
-            locals[count].loan = access.loan
-            locals[count].origin = if copied_part t tree ty then Component else origin
-            locals[count].expires = access.expires
-          }
           count = count + 1
           depth = save stack depth frame
           id = n.b
@@ -4629,7 +4649,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
-          assign t locals frame.mark frame.param value access
+          assign t locals[0..count] frame.mark frame.param value access trims
           access = Access { }
           value = types.intern t types.Unit 0 0
         }
@@ -4721,7 +4741,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 then {
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "push" || lex.same word "trim" then {
-            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] trims
+            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] locals[0..count] trims
             if value == 0 then {
               id = tree.nodes[int n.b].next
               context = frame.param
@@ -5550,6 +5570,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.member = root.member
     t.statement = 0
     types.reject t 8 "a program needs a body, no result and at most one transferable argument"
+    return
+  }
+  if q.unchecked_trim then {
+    types.fail t "unsupported trim with buffer borrow"
     return
   }
   shape.finish t
