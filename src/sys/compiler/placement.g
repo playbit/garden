@@ -621,7 +621,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.Layout => layout t tree fields values id
       instance.Mapped => {
         layout t tree fields values id
-        if t.error.len == 0 && values[int id].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements"
+        if t.error.len != 0 then return
+        let ty = t.items[int id]
+        let element = if ty.kind == types.Slice then ty.a else id
+        if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements"
       }
       instance.Message => check_message t tree fields values seen id
       instance.Encoded | instance.Stored | instance.Spawned => {

@@ -1763,7 +1763,8 @@ def bad_bindings(peer):
     compare_order(b"fn work x T = { }", b"fn main x arr byte = { let _ = spawn cell @work x }")
     compare_order(b"fn work a int, x arr byte = { }",
                   b"fn main x arr byte = { let _ = spawn cell @work 0 x }")
-    for ty in (b"bool", b"slice bool", b"arr 2 bool", b"buffer 2 int", b"opt link int", b"cap Memory"):
+    for ty in (b"bool", b"slice bool", b"arr 2 bool", b"buffer 2 int", b"opt link int", b"cap Memory",
+               b"slice arr int", b"slice buffer int"):
         compare_order(b"fn main m cap Memory = {\n  let _ = 1\n  let _ = map " + ty + b" m\n}")
     compare_order(b"type Data = rec x int, y bool", b"fn main m cap Memory = { let _ = map @Data m }")
     compare_order(b"type Mode = enum#byte A#0 | B#1", b"fn main m cap Memory = { let _ = map @Mode m }")

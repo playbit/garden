@@ -1214,10 +1214,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   } else if lex.same word "map" then {
     push args (types.intern t types.Cap (types.capability "Memory") 0)
     let element = outer t ty
-    if t.recording_body then {
-      let id = if element.kind == types.Slice then element.a else ty
-      push t.uses Use { t.statement, u16 id, Mapped, false }
-    }
+    if t.recording_body then push t.uses Use { t.statement, u16 ty, Mapped, false }
     if element.kind == types.Slice then push results ty else push results (types.intern t types.Optional (types.intern t types.View ty 0) 0)
   } else {
     push args (types.intern t types.Slice (types.intern t types.Byte 0 0) 0)
