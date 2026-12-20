@@ -79,6 +79,7 @@ type Loan = rec
   source u32,
   retarget u32,
   first_closed u16,
+  last_local u16,
   sources u32,
   statement u32,
   callee u16,
@@ -105,10 +106,12 @@ fn loan t ref types.Table, item Loan -> u32 = {
 }
 
 -- A loan of a local keeps its slot through projections and calls.
--- PARTIAL alone denotes temporary storage without a named slot.
+-- A temporary outlives no binding, so it sorts above every
+-- named slot when testing which loans cross a scope boundary.
 fn local_root t ref types.Table, value u32, access Access -> u16 = {
   if !access.expires then return 0
-  borrow_root t value access | PARTIAL
+  let slot = borrow_root t value access & PARTIAL - 1
+  if slot == 0 && access.temporary then PARTIAL else slot
 }
 
 fn stored_loan t ref types.Table, value u32, access Access -> u32 = {
@@ -1983,7 +1986,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       if t.recording_body && bound && (closed || access.temporary && access.expires) then push t.uses Use { t.statement, u16 item, EscapingResult, false }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
       locals[count].expires = access.expires
-      if bound && access.loan != 0 then {
+      if access.loan != 0 then {
         let site = loan t { source = access.loan, first_closed = u16 (start + 1), statement = t.statement }
         push t.uses Use { site, u16 item, LoanCheck, false }
       }
@@ -2504,7 +2507,15 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 
 -- Wait for the common result type. A later arm can turn an
 -- earlier view into a slice. Only mark this choice's own joins.
+-- When both arms produce arrays, the choice owns a copy.
+-- Only a conversion to a view keeps the selected arm's loan.
 fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
+  let kind = (outer t value).kind
+  if kind == types.Fixed || kind == types.Bound then {
+    var result = yielded t tree value access
+    result.loan = 0
+    return result
+  }
   if access.loan != 0 && writable_result t tree value then {
     var id = access.loan
     while id != 0 {
