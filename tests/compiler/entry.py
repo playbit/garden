@@ -50,6 +50,11 @@ def main():
         ("sync", "{ for _ in 0..3 { assert nop () == 0 } }"),
         ("pushed", "{ for _ in 0..2 { for _ in 0..5 { nop (); nop () } } }"),
         ("breaktest", "{ while { break; false } { nop () }; assert true }"),
+        ("write_return", "{ write (if true then return else return); assert false }"),
+        ("exit_return", "{ exit (loop { return }); assert false }"),
+        ("panic_return", "{ panic (if false then return else return); assert false }"),
+        ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
+                         'fn main = { print (early ()) (if true then return else return) (late ()); assert false }'),
         ("quit", "{ exit 0; assert false }"),
         ("panic", r'{ write "before\n"; panic "probe panic\n" }'),
         ("nopresult", "fn value -> int = { nop (); nop (); nop () }\nfn main = { assert value () == 0 }"),
@@ -143,7 +148,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("batch", "nopsite", "mixedprint", "ordered", "fullprint"):
+            if name in ("batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -276,8 +281,9 @@ def main():
 
             for target, _, page in profiles:
                 push(page)
-                output = {"output": b"direct\nagain\n", "batch": b"batched\n", "constantprint": b"joined!\n",
-                          "custom_literal": b"ok", "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
+                output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                          "constantprint": b"joined!\n", "custom_literal": b"ok",
+                          "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
