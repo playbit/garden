@@ -325,10 +325,14 @@ def main():
     # Clearing the record needs three slots above the live field values.
     fields = ", ".join(f"a{i} byte" for i in range(254))
     values = ", ".join("1" for _ in range(254))
+    # With one earlier argument live even 253 fields leave too little room.
+    nested = (f"type R = rec {fields.rsplit(', ', 1)[0]}\nfn sink x int, y R = {{ }}\n"
+              f"fn main = sink 42 (R {{ {values.rsplit(', ', 1)[0]} }})")
     rejected = []
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         (f"type R = rec {fields}\nfn main = {{ let _ = R {{ {values} }} }}", "constructor capacity"),
+        (nested, "constructor capacity"),
         ("fn main x int = { }", "unsupported application entry"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:

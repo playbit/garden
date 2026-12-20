@@ -24,11 +24,13 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, ty int, dst int, src
   transfer_bytes f s dst src p.table.types[ty].size p.clear p.move
 }
 
+-- A failed put leaves the live operands below the arguments.
+-- Do not consume them as arguments to the memory operation.
 fn transfer_bytes f ref Func, s ref Builder, dst int, src int, size int, clear int, move int -> bool = {
   put s dst
   put s (if src == 0 then literal f s 0 else src)
   put s (literal f s size)
-  invoke f s (if src == 0 then clear else move) 3 input.UNIT
+  s.failed == 0 && invoke f s (if src == 0 then clear else move) 3 input.UNIT
 }
 
 fn fetch f ref Func, s ref Builder, t ref layout.Table, base int, ty int = {
