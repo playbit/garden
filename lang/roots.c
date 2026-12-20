@@ -86,14 +86,19 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
  * value that holds one at any depth, a buffer's or an arr's elements' too,
  * or a reference to what does (has_any_link). */
 static int holds_links(struct stacks* st, uint32_t t) {
+    /* Each wrapper refers to a previously interned type. A reference
+     * can reach a stored optional reference before it reaches the copy. */
     const struct type* x = ty(st, t);
-    if (x->kind == TY_OPT && is_ref_type(st, t)) {
-        x = ty(st, x->a);
-    }
-    if (x->kind == TY_REF || x->kind == TY_VIEW) {
+    while (x->kind == TY_OPT || x->kind == TY_REF || x->kind == TY_VIEW) {
         t = x->a;
+        x = ty(st, t);
     }
-    return t != TY_ERR && has_any_link(st, t);
+    if (t == TY_ERR)
+        return 0;
+    /* A tuple may also carry a reference into a pinned copy
+     * without storing a link itself. */
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->any_link || (info->tuple_storage == TUPLE_INDIRECT && info->has_address);
 }
 
 /* The position of an expression: whether its value, when variable-size and
@@ -943,12 +948,12 @@ static uint32_t bind_new(
         wb->rtop = v != NULL ? v->rtop : 1;
         wb->wide = v != NULL ? v->wide : 0;
         wb->far = v != NULL ? v->far : 0;
-        wb->pinned = v != NULL && v->pinned;
+        wb->pinned = v != NULL && v->pinned && holds_links(st, type);
         wb->lost = v != NULL ? v->lost : root_of(R_NONE, 0);
         return b;
     }
     if (v != NULL) {
-        wb->pinned = ((v->pinned || v->part) && has_any_link(st, type))
+        wb->pinned = (v->pinned && holds_links(st, type)) || (v->part && has_any_link(st, type))
                   || (v->is_place && has_link(st, type));
     } else if (kind == WB_PARAM_VAL) {
         wb->pinned = has_link(st, type);
@@ -4444,6 +4449,9 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     hold_result_root(st, v.root, v.wide, n);
                 }
                 st->tuple_part = enclosing;
+                /* A nested tuple's positions belong to that tuple alone.
+                 * Keep its whole pin for result k below. */
+                v.pins = 0;
                 join_into(st, out, &v, ntype(st, n));
                 /* copied where the results go: each result's pin is its own
                  * (pins), for the name a let binds of it (walk_let); the
@@ -4577,6 +4585,11 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         st->pre_stack = stack_take(st, 1);
     }
     xwalk_form(st, n, pos, out);
+    /* A pinned whole, such as a binding or an explicit copy, pins
+     * every link-bearing part on extraction. A fresh tuple already
+     * identifies the affected results. Keep that mask across joins. */
+    if (out->pinned && !out->pins)
+        out->pins = UINT32_MAX;
     place_expr(st, n);
     st->pre_node = saved_node;
     st->pre_stack = saved_stack;
