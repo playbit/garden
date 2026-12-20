@@ -581,7 +581,7 @@ fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.
 -- so its specialized layout can also be new at a read.
 -- Reading a linked field yields a reference. A slice
 -- must be passed directly, never through that reference.
-fn tracked t ref types.Table, ty u32, block bool -> u32 = {
+fn tracked t ref types.Table, ty u32, concrete bool -> u32 = {
   var id = ty
   var indirect = false
   loop {
@@ -594,7 +594,7 @@ fn tracked t ref types.Table, ty u32, block bool -> u32 = {
       }
       types.Link | types.View => indirect = true
       types.Optional | types.Slice => { }
-      _ => return if block || indirect then id else 0
+      _ => return if concrete || indirect then id else 0
     }
     id = x.a
   }

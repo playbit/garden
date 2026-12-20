@@ -55,13 +55,13 @@ type Queue = rec
 type Use = rec statement u32, ty u16, last bool
 
 -- The placement walk joins arguments and the result before it
--- enters the argument expressions. Insert only indirect targets
+-- enters the argument expressions. Insert the tracked targets
 -- at the call's cursor. Ordinary reads append at the end.
 fn join_use t ref types.Table, ty u32, cursor int -> int = {
   if !t.recording_body then return cursor
-  let target = placement.tracked t ty false
+  let target = placement.tracked t ty true
   if target == 0 then return cursor
-  layout_use t target cursor
+  reserve_value t target cursor
 }
 
 -- Reserve storage for a binding, branch result or synchronous
@@ -656,6 +656,7 @@ type Frame = rec
   device bool,
   explicit bool,
   atomic bool,
+  send bool,
   raw_send bool,
   callbacks bool,
   local_call bool,
@@ -1399,6 +1400,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   let word = types.spelling tree head
   frame.arg = n.b
   if head.kind == parse.Name && token == 0 then {
+    frame.send = lex.same word "send"
     frame.raw_send = lex.same word "sendraw"
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
@@ -1634,6 +1636,7 @@ fn operand pins ref buffer arr 32 byte, s ref snapshot.Snapshot, t ref types.Tab
 
 type Binding = enum#byte Let#0 | Var#1 | BlockParam#2
 
+-- bound vertex, or the declared type for a block parameter
 type Local = rec
   ty u32,
   token u32,
@@ -2157,7 +2160,16 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
   top
 }
 
-fn match_subject t ref types.Table, tree ref types.Source, value u32 -> u32 = {
+-- A place is taken only by an arm that binds a handle. Other
+-- subjects need a layout up front to decide whether to move.
+fn match_subject t ref types.Table, tree ref types.Source, node u32, value u32 -> u32 = {
+  var source = tree.nodes[int node]
+  while source.kind == parse.Prefix && tree.input.tokens[int source.token].kind == lex.Try {
+    source = tree.nodes[int source.a]
+  }
+  if source.kind != parse.Name && source.kind != parse.Field && source.kind != parse.Index then {
+    let _ = reserve_value t value t.uses.len
+  }
   var ty = if (outer t value).kind == types.Ref then (outer t value).a else value
   if (outer t ty).kind == types.Packed then ty = (outer t ty).a
   let subject = outer t ty
@@ -2422,7 +2434,10 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         }
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
-      } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+      } else {
+        if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+        let _ = reserve_value t value t.uses.len
+      }
       let _ = reserve_value t binding t.uses.len
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
@@ -2528,13 +2543,13 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     types.reject t 8 "expected a function parameter"
     return
   }
-  if scope[index].block == 0 && (scope[index].binding != BlockParam || ty != scope[index].ty) then {
+  if ty != scope[index].ty || scope[index].binding != BlockParam && scope[index].block == 0 then {
     types.reject t 15 "a function-typed value has no block to call"
     return
   }
   scope[index].unused = 0
   frame.local_call = true
-  frame.call.vertex = u32 scope[index].block
+  if scope[index].binding == BlockParam then frame.fields = u32 scope[index].block else frame.call.vertex = u32 scope[index].block
   frame.call.signature = unnamed t scope[index].ty
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -2559,6 +2574,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let next = join_use t value (int frame.call.first_use - 1)
       frame.call.first_use = u32 (next + 1)
     }
+    if frame.send && item.b == 0 then { let _ = reserve_value t value t.uses.len }
     if frame.raw_send && item.b == 0 && tree.nodes[int frame.arg].next == 0 then check_gift t tree frame.arg value
   }
   frame.param = item.b
@@ -2679,6 +2695,8 @@ fn reserve_arguments t ref types.Table, sig u32, first int = {
   }
 }
 
+-- Inside a literal, its own callback parameter has no bound
+-- vertex. Its declared pattern determines argument storage.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -2704,7 +2722,8 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   }
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
-    reserve_arguments t sig (int frame.use_start)
+    let declared = if frame.fields == 0 then sig else unnamed t frame.fields
+    reserve_arguments t declared (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       connect q t edges 0 0 frame.call.vertex
@@ -2731,7 +2750,9 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value
 }
 
-fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, params u32 -> int = {
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, parent ref Frame -> int = {
+  let params = parent.fields
+  var declared = (outer t t.items[int parent.param].a).a
   let implicit = n.a == 0 && params != 0 && t.items[int params].b == 0
   if !implicit && boot.count tree n.a != types.count t params then {
     types.reject t 9 "wrong number of block parameters"
@@ -2745,6 +2766,8 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    scope[end].block = u16 t.items[int declared].a
+    declared = t.items[int declared].b
     end = end + 1
     if !implicit then name = tree.nodes[int name].next
     list = item.b
@@ -3156,7 +3179,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
-            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1].fields
+            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1]
             frame.mark = count
           } else if n.a != 0 then {
             types.reject t 15 "parameterized block outside call"
@@ -3398,8 +3421,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
-          let _ = reserve_value t value t.uses.len
-          frame.subject = match_subject t tree value
+          frame.subject = match_subject t tree n.a value
           if t.error.len != 0 then return
           if !statement then frame.order = arm_order tree n.b
           frame.heads = heads

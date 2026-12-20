@@ -1740,6 +1740,13 @@ def bad_bindings(peer):
                       b"fn take x @Box T = { }", b'fn main = @take @Box { @pair () }')
     compare_order(b"fn take x T, cb (fn arr T) = cb (loop { })", b"fn main x arr int = @take x { }")
     compare_order(b"fn take cb (fn arr arr int) = cb (loop { })", b"fn main = @take { }")
+    compare_order(b"fn ignore x T, cb (fn (fn arr arr T)) = { }", b"fn main = @ignore 1 { it (loop { }) }")
+    pair = b"fn ignore x T, cb (fn wchan slice T, slice T) = { }"
+    compare_order(pair, b'fn main = @ignore "x" { tx v => try send tx v }')
+    compare_order(pair, b'fn main = @ignore "x" { tx v => select { send tx v _ => { } } }')
+    sender = b"fn ignore x T, cb (fn wchan arr T) = { }"
+    compare_order(sender, b"fn main x arr int = @ignore x { try send it (loop { }) }")
+    compare_order(sender, b"fn main x arr int = @ignore x { select { send it (loop { }) _ => { } } }")
     channel_arg = b"fn ignore x T, cb (fn rchan slice T) = { }"
     compare_order(channel_arg, b"fn main x str = @ignore x { for v in it { let _ = v.len } }")
     compare_order(channel_arg, b"fn main x str = @ignore x { select { recv it _ => { } } }")
@@ -4085,6 +4092,12 @@ fn main = ignore "x" { }"""),
 fn main = ignore "x" { { it } }"""),
                 ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
 fn main = ignore "x" { let _ = it.len }"""),
+                ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
+fn main x arr int = ignore x { it (loop { }) }"""),
+                ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
+fn main x arr int = ignore x { try send it (loop { }) }"""),
+                ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }
+fn main = ignore "x" { match it { Some y => { let _ = y }; None => { } } }"""),
                 ("named_callback", "type Packet = rec cb (fn int)\nfn main x Packet = { }"),
                 ("named_callbacks", """type Message T = enum Idle | Work cb T
 fn main x Message (fn byte, int -> bool, u16) = { }"""),
