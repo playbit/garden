@@ -2738,7 +2738,7 @@ fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32,
     if access.made then types.fail t "field only set at construction"
     let source = tree.nodes[int child]
     var target = u16 0
-    if source.kind == parse.Name && access.origin != Component then {
+    if reference t value then target = access.root else if source.kind == parse.Name && access.origin != Component then {
       let slot = local_slot tree scope source
       if slot >= 0 && scope[slot].binding == Var then target = u16 (slot + 1)
     }
@@ -2755,10 +2755,13 @@ fn prefix t ref types.Table, tree ref types.Source, scope view Local, child u32,
   if operand.kind == types.Ref then {
     let whole = access.root != 0 && access.root & PARTIAL == 0
     let links = if whole then DirectLinks else AnyLinks
+    var result = Access { }
+    if reference t operand.a then result.root = access.root | PARTIAL
     if t.recording_body && (pinned t tree value access.origin || contains t tree operand.a links) then {
-      return operand.a, Access { origin = Component, pins = 0xffffffff }
+      result.origin = Component
+      result.pins = 0xffffffff
     }
-    return operand.a, temporary
+    return operand.a, result
   }
   if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { origin = Component }
   types.reject t 8 "copy needs a reference, view or slice"
