@@ -103,8 +103,22 @@ def main():
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             cases[name] = request, checked.read_bytes()
 
+    # These outstanding arguments make a long chain exceed the cell
+    # stack. Splitting it at an unconditional return drops a relocation
+    # but the checked stack budget still includes the call in the tail.
+    params = ", ".join(f"x{i} int" for i in range(16))
+    args = " ".join(str(i) for i in range(1, 16))
+    inner = " ".join(str(i) for i in range(16, 31))
+    chain = [f"fn hold {params} -> int = x15", "fn f0 -> int = 1"]
+    for i in range(1, 3300):
+        call = f"f{i - 1} ()"
+        body = f"hold {args} (hold {inner} ({call}))" if i != 1650 else f"{{ return 1; {call} }}"
+        chain.append(f"fn f{i} -> int = {body}")
+    chain.append("fn main = { let _ = f3299 () }")
+
     refusals = []
     for text, why in [
+        ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
         ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
@@ -113,11 +127,17 @@ def main():
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            if why == "cell stack capacity":
+                checked = tree / "control.in"
+                subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
+                deep = checked.read_bytes()
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     expected = {}
 
     def control(peer):
+        for target, sdk, page in profiles:
+            linker.link(peer, target, deep, sdk, page, error="cell stack capacity")
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
                 expected[name, target] = linker.link(peer, target, checked, sdk, page)

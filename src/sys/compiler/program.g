@@ -410,11 +410,10 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   stacks data p paths pool
 }
 
--- The checker has already visited every callee before its caller.
--- Sum frames along the longest emitted path in that order. A call
--- omitted after a divergent argument needs no frame. Symbol IDs
--- above the last application function belong to runtime helpers.
--- Reserve the symbols before encoding any references.
+-- Use placement's callee-first order to bound the stack. The
+-- checked stack budget includes calls in dead suffixes, even when
+-- SSA emits no instructions for them. An argument that always
+-- returns stops discovery before the call and later arguments.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -425,19 +424,31 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   }
   var order = buffer int
   var writes = buffer u32
+  for _ in tree.nodes { push writes 0 }
   var symbols = arr input.FUNCTIONS u32
-  let error = ssa.source.discover tree t functions inferred targets order writes symbols
-  if error.len != 0 then return error
+  var paths = buffer Usage
+  var callees = buffer u16
+  push paths Usage { }
+  push order 0
+  symbols[0] = 1
+  var index = 0
+  while index < order.len {
+    let member = functions[order[index]].member
+    let body = tree.nodes[int tree.definitions[int member].node]
+    if body.flags != 0 || body.c == 0 then return "unsupported application function"
+    push paths Usage { cursor = callees.len }
+    let error = ssa.source.discover tree t body.c inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    if error.len != 0 then return error
+    index = index + 1
+  }
+  push paths Usage { cursor = callees.len }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = arm64.object.symbol obj "app_failure"
   let ready = arm64.object.symbol obj "app_root_ready"
   var f = ssa.Func { }
-  var paths = buffer Usage
-  push paths Usage { }
   for i in 0..order.len {
     let item = functions[order[i]]
     let body = tree.nodes[int tree.definitions[int item.member].node]
-    if body.flags != 0 || body.c == 0 then return "unsupported application function"
     let why = ssa.source.lower f tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     if why.len != 0 then return why
     let word = types.spelling tree body
@@ -446,18 +457,15 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     f.length = word.len
     std.blit pool.bytes[pool.n..pool.n + word.len] word
     pool.n = pool.n + word.len
-    let first = obj.nr
     if !arm64.object.add obj f (i + 1) then return "app encoding failed"
-    push paths Usage { cursor = first, frame = obj.frame }
+    paths[i + 1].frame = obj.frame
   }
-  push paths Usage { cursor = obj.nr }
-  for index in postorder {
-    let id = int symbols[int index]
+  for member in postorder {
+    let id = int symbols[int member]
     if id == 0 then continue
     var peak = 0
-    for r in obj.refs[paths[id].cursor..paths[id + 1].cursor] {
-      let callee = int r.symbol
-      if callee == 0 || callee > order.len then continue
+    for target in callees[paths[id].cursor..paths[id + 1].cursor] {
+      let callee = int target
       if !paths[callee].done then return "invalid call order"
       if peak < paths[callee].peak then peak = paths[callee].peak
     }
