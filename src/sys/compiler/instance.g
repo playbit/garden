@@ -2898,6 +2898,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     if depth == 0 then {
       let expected = body_result
       lend t expected value access
+      if decl.kind == parse.Constant && (outer t expected).kind == types.Slice && fits t expected value true then {
+        types.reject t 10 "a string constant needs a string literal"
+        return
+      }
       if t.items[int value].kind == types.Never then return
       if t.items[int expected].kind == types.Unit then {
         if tree.nodes[int completed].kind != parse.Block then discard t tree value
@@ -3714,8 +3718,14 @@ type Initializer = rec member u32, cursor int, end int
 -- active (1), completed (2) and queued (3) initializers.
 -- Reuse a checked global's reads at its first reference.
 -- Its calls already have their own selected instances.
+-- An on-demand unit or count can fail with its numeric walk
+-- still active. The ordered check starts a fresh walk there.
 fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, reads ref buffer u32, bodies slice Body = {
-  for index in reads { t.values[int index].next = 0 }
+  for index in reads {
+    let item = ref t.values[int index]
+    item.next = 0
+    if item.state == fold.EVALUATING then item.state = fold.VISITED
+  }
   q.checking_data = true
   if t.error.len == 0 then {
     let count = if tree.program.len == 0 then tree.definitions.len else tree.program.len

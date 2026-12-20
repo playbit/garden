@@ -1398,6 +1398,9 @@ def bad_bindings(peer):
             actual = test.exchange(peer, struct.pack("<I", op) + data, 0, site)
             assert actual.startswith(site), (decls, actual, control.stderr)
 
+    for use in (b"@X", b"binary @X"):
+        compare_order(b'const S str = "hi"', b"const X str = @S", b"fn main = { let _ = " + use + b" }")
+    compare_site(b"fn main = { let _ = 1@pair }", b"const pair int = 1 / 0\n", "division by zero")
     for value in (b"opt int = None", b"arr 3 int = arr 3 int"):
         compare_order(b"const X " + value, b"fn main = { let _ = @X }")
     compare_order(b"const EARLY bool = !1", b"fn first -> bool = @EARLY", b"fn second -> bool = 1",
@@ -2889,6 +2892,11 @@ def requirements(peer):
             return code, rows
 
         compare_rows("hello", None, "")
+        for label, declaration, use in (
+                ("unit", "const pair int = 2", "let _ = 1pair + 2pair"),
+                ("count", "const X int = 2", "let _ = X; let _ = arr X byte; let _ = X")):
+            compare_rows("repeat_" + label, declaration + "\nfn check x T = { let _ = x; " + use
+                         + " }\nfn main = { check 1; check true }", "")
         (tree / "std").mkdir()
         (tree / "std/instance.g").write_bytes(Path("src/std/instance.g").read_bytes())
         compare_rows("received_start", """type Job = rec instance cap Instance, program cap prog byte, heap opt cap Space, data opt cap Space, input opt byte

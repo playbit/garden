@@ -295,7 +295,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
             let value = s.nodes[int decl.b]
             if n.kind == parse.Name then types.fail t "expected an integer constant" else if value.kind == parse.Boolean then {
               let yes = s.input.tokens[int value.token].kind == lex.True
-              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED }
+              t.values[index] = Entry { magnitude = (if yes then 1 else 0), state = FOLDED, next = item.next }
             }
             return Number { }
           }
@@ -311,7 +311,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
               return Number { }
             }
             if active == 64 then {
-              types.fail t "definitions nest deeper than 64"
+              types.reject t 4 "definitions nest deeper than 64"
               return Number { }
             }
             active = active + 1
@@ -340,7 +340,7 @@ fn numeric t ref types.Table, s ref types.Source, start u32, enclosing int, expe
         return Number { }
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, 0 }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, t.values[frame.member].next }
       kind = frame.kind
       continue
     }
@@ -504,7 +504,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- A replacement printer may call the same declaration with
 -- another type. Only a repeated forwarding site along the
 -- continuous argument path closes the cycle.
-fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call, defer_values bool = {
+fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call, defer_errors bool = {
   var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -569,8 +569,18 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             if instance.byte_constant s n then {
               require t s n.a depth
               let _ = instance.string_type t s n
-            } else if !defer_values then {
+            } else {
+              t.member = u32 index
+              t.statement = 1
               let _ = count t s d.node job.depth
+              if t.error.len != 0 then {
+                if !defer_errors || t.code != 0 then return
+                trim t.error
+                for j in 0..s.definitions.len {
+                  if t.values[j].state == EVALUATING then t.values[j].state = NEW
+                }
+              }
+              t.statement = 0
             }
             if t.values[index].state == FOLDED then continue
             t.values[index].state = VISITED
