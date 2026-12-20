@@ -3360,6 +3360,12 @@ def bad_bindings(peer):
                   b'fn relay x view int, y view int -> str, view int = @literal (), x',
                   b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let _, v = @relay x a\n  v\n}",
                   b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    optional_take = b"fn take x view byte -> opt view byte = {\n  var a = arr 2 byte\n  let v, _ = @relay x a\n  v\n}"
+    byte_main = b"fn main = {\n  var b = arr 2 byte\n  let _ = @take b\n}"
+    compare_order(b'fn relay x view byte, y view byte -> opt view byte, str = if true then { None, "abc" } else { x, x }',
+                  optional_take, byte_main)
+    compare_order(b'fn choose x view byte -> opt view byte, str = {\n  if true then return None, "abc"\n  x, x\n}',
+                  b"fn relay x view byte, y view byte -> opt view byte, str = @choose x", optional_take, byte_main)
     compare_order(b"fn relay a ref arr 2 int -> slice int, int = copy a, 1",
                   b"fn take -> slice int = {\n  var c = arr 2 int\n  let p, _ = @relay c\n  p\n}",
                   b"fn main = { let _ = @take () }")
@@ -5447,6 +5453,9 @@ fn main = { var a = arr 2 int; let _ = take a }"""),
 fn relay x str, y str -> str = id (if true then x else id "abc")
 fn take x str -> str = { var a = arr 2 byte; relay x a }
 fn main = { var a = arr 2 byte; let _ = take a }"""),
+                ("borrow_separate", """fn relay x view byte, y view byte -> opt view byte, str = { if true then return None, "abc"; x, x }
+fn take x view byte -> opt view byte = { var a = arr 2 byte; let v, _ = relay x a; v }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
                 ("borrow_slices", """fn literal -> str = "abc"
 fn relay x slice int, y slice int -> slice int, str = x, literal ()
 fn take x slice int -> slice int = { var a = arr 2 int; let v, _ = relay x a; v }

@@ -101,10 +101,10 @@ fn loan t ref types.Table, item Loan -> u32 = {
   u32 t.loans.len
 }
 
-fn join_loan t ref types.Table, prior u32, source u32 -> u32 = {
+fn join_loan t ref types.Table, prior u32, source u32, writable bool -> u32 = {
   if prior == 0 then return source
   if source == 0 || source == prior then return prior
-  loan t { prior = prior, source = source }
+  loan t { prior = prior, source = source, writable = writable }
 }
 
 -- The placement walk joins arguments and the result before it
@@ -2285,7 +2285,7 @@ fn assign t ref types.Table, locals ref arr resolve.LOCALS Local, slot int, targ
   if slot != 0 && reference t target && reference t value then {
     if access.origin == Component then locals[slot - 1].origin = Component
     let prior = locals[slot - 1]
-    locals[slot - 1].loan = join_loan t prior.loan access.loan
+    locals[slot - 1].loan = join_loan t prior.loan access.loan false
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false }
   } else if (outer t place).kind != types.Slice then copy_use t value place access
@@ -2458,6 +2458,23 @@ fn result_root t ref types.Table, tree ref types.Source, value u32, access Acces
   if x.kind == types.Tuple && !access.place && !access.unwrapped_place then 0 else ABSENT
 }
 
+-- Static data beside a slice does not shorten its lifetime.
+-- A tuple shares this exception only if every borrow is read-only.
+fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool = {
+  var result = outer t value
+  if result.kind == types.Ref then result = outer t result.a
+  if result.kind != types.Tuple then return result.kind != types.Slice
+  var list = result.a
+  while list != 0 {
+    let item = t.items[int list]
+    let x = outer t item.a
+    let part = if x.kind == types.Ref then x.a else item.a
+    if (outer t part).kind != types.Slice && (reference t part || contains t tree part Roots) then return true
+    list = item.b
+  }
+  false
+}
+
 -- A choice and a tuple keep the one common root, if any.
 -- An additional result cannot promise a whole borrow.
 fn join_root prior u16, root u16 -> u16 = {
@@ -2483,7 +2500,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
   if t.items[int value].kind != types.Never then {
-    frame.access.loan = join_loan t frame.access.loan access.loan
+    let writable = frame.access.loan != 0 && access.loan != 0 && writable_result t tree value
+    frame.access.loan = join_loan t frame.access.loan access.loan writable
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
     frame.access.temporary = frame.access.temporary || access.temporary
@@ -2975,7 +2993,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
   let target = subst t frame.call frame.param
   copy_use t value target access
   if (outer t target).kind == types.Slice then return
-  if borrows t target then frame.access.loan = join_loan t frame.access.loan access.loan
+  if borrows t target then frame.access.loan = join_loan t frame.access.loan access.loan false
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
   if reference t target && !reference t value then { root = access.storage }
@@ -3367,7 +3385,9 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     let target = call q t edges frame.node frame.call
     if frame.access.loan == 0 && t.returning_borrow && returns_borrow t sig then frame.access.loan = loan t { }
     var arg = frame.access.loan
+    let writable = arg != 0 && writable_result t tree value
     while arg != 0 {
+      t.loans[int arg - 1].writable = writable
       t.loans[int arg - 1].callee = u16 target
       arg = t.loans[int arg - 1].prior
     }
@@ -3679,27 +3699,24 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return end, 0
   }
   let items = values[frame.mark..end]
-  if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC else if frame.static_data || frame.access.loan != 0 then {
-    for ty in items {
-      let x = outer t ty
-      let part = if x.kind == types.Ref then x.a else ty
-      if (outer t part).kind != types.Slice && (reference t part || contains t tree part Roots) then {
-        if frame.static_data then frame.access.root = join_root frame.access.root STATIC
-        var id = frame.access.loan
-        if id != 0 then t.loans[int id - 1].static_data = frame.static_data
-        while id != 0 {
-          t.loans[int id - 1].writable = true
-          id = t.loans[int id - 1].prior
-        }
-        break
-      }
+  let result = types.intern t types.Tuple (types.list_of t items) 0
+  if frame.static_data && t.returning_borrow then {
+    frame.access.loan = loan t { prior = frame.access.loan, static_data = true }
+  }
+  if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC
+  if (frame.static_data || frame.access.loan != 0) && writable_result t tree result then {
+    if frame.static_data && frame.access.root != STATIC then frame.access.root = join_root frame.access.root STATIC
+    var id = frame.access.loan
+    while id != 0 {
+      t.loans[int id - 1].writable = true
+      id = t.loans[int id - 1].prior
     }
   }
   for ty in items {
     if t.items[int ty].kind == types.Unit || t.items[int ty].kind == types.Never then types.reject t 8 "tuple element has no value"
   }
   access = frame.access
-  frame.mark, types.intern t types.Tuple (types.list_of t items) 0
+  frame.mark, result
 }
 
 -- Tagged parameters keep the caller's loan. A local

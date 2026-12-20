@@ -722,6 +722,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
         item.static_data = callee.static_data && callee.sources == 0
         item.source = 0
       }
+      if callee.static_data && item.writable then item.static_data = true
     }
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
