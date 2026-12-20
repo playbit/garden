@@ -141,6 +141,7 @@ fn discover stack ref buffer Body, count int, graph view Vertex, s ref snapshot.
       let edge = edges[int v.edge]
       stack[depth - 1].edge = v.edge + 1
       let dest = int edge.destination - 1
+      if replay && edge.target == 0 && graph[dest].site == 0 then continue
       if graph[dest].color != 0 then continue
       graph[dest].color = 1
       if edge.target != 0 then graph[dest].parent = u16 edge.target

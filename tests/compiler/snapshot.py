@@ -1475,6 +1475,10 @@ def bad_bindings(peer):
     compare_order(b"global a int = true", b"global b int = false", b"fn child = { let _ = @a }",
                   b"fn printflush = { }", b"fn printint x int = { let _ = @b }",
                   b'fn main = {\n  let _ = prog @child\n  print "hi"\n}')
+    for first, second in ((b"prog @child", b"@other ()"), (b"@other ()", b"prog @child")):
+        compare_order(b"global a int = true", b"global b int = false",
+                      b"fn child = { let _ = @a }", b"fn other = { let _ = @b }",
+                      b"fn main = {\n  let _ = " + first + b"\n  let _ = " + second + b"\n}")
     one = b"fn one -> int = {\n  yield ()\n  1\n}"
     two = b"fn two -> int = {\n  yield ()\n  2\n}"
     a = b"global a int = {\n  let _ = @b\n  @one ()\n}"
