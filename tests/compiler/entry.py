@@ -68,6 +68,14 @@ def main():
         ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
         ("fullprint", '{ print ' + ' '.join(str(i) for i in range(32)) + ' }'),
+        ("global_order", "global later int = 0\nglobal early int = { later = 7; later }\n"
+                         "fn main = { assert early == 7; assert later == 0 }"),
+        ("global_panic", 'global x int = { panic "stopped"; 1 }\nfn main = { assert x == 1 }'),
+        ("global_init", "global count int\nfn next -> int = { count = count + 1; count }\n"
+                        "global first int = next ()\nglobal second int = next ()\n"
+                        "fn main = { assert first == 1 && second == 2 && count == 2 }"),
+        ("global_fault", "global seed int = 1\nglobal init int = { assert seed == 0; 1 }\n"
+                         "fn main = { return; let _ = seed; let _ = init }"),
         ("global_loop", "global counter int\nfn bump = { counter = counter + 1 }\n"
                         "fn main = { assert counter == 0; for _ in 0..3 { bump () }; assert counter == 3 }"),
         ("global_fields", "global a byte\nglobal b int\nglobal c bool\nglobal d f32\n"
@@ -218,7 +226,6 @@ def main():
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
-        ("global init int = { assert false; 1 }\nfn main = { return; let _ = init }", "unsupported application global"),
         ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,7 +296,8 @@ def main():
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
-                faults = {"panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                faults = {"global_fault": b"assert failed", "global_panic": b"stopped",
+                          "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
@@ -301,7 +309,8 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
-                        prefix = {"callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
+                        prefix = {"global_fault": b"init:1 ", "global_panic": b"",
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:
