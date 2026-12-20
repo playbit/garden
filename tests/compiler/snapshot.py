@@ -3356,6 +3356,22 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    choose = b"fn choose x view int, y view int -> view int = if true then x else y"
+    compare_order(choose, b"fn main = {\n  var a = arr 2 int\n  {\n    var b = arr 2 int\n"
+                  b"    var v = @choose a b\n    v = a[0..1]\n    let _ = v.len\n  }\n}")
+    compare_order(choose, b"fn main = {\n  var a = buffer int\n  var b = arr 2 int\n"
+                  b"  var v = @choose a b\n  v = a[0..1]\n  let _ = v.len\n}")
+    compare_order(b"type Box = rec other ref int, own int", b"fn get b ref @Box -> ref int = b.other",
+                  b"fn main = {\n  var x = 1\n  var b = @Box { ref x, 2 }\n  var r = ref b.own\n"
+                  b"  r = @get b\n  let _ = r\n}")
+    compare_order(b"fn first x ref buffer int -> view int = x[0..1]",
+                  b"fn main = {\n  let _ = {\n    var b = buffer int\n    push b 7\n    @first (ref b)\n  }[0]\n"
+                  b"  let _, _ = channel str 1\n}")
+    compare_order(b"type Box = rec xs buffer int", b"fn get b ref @Box -> view int = b.xs[0..1]",
+                  b"fn main = {\n  let _ = {\n    var b = @Box { }\n    @get b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x str -> str = x", b"fn rows x view arr 2 byte -> view arr 2 byte = x",
+                  b"fn main = {\n  var a = arr 1 arr 2 byte\n  var v = @id a[0]\n  for row in @rows a {\n"
+                  b"    let _ = row\n    v = @id row\n  }\n  let _ = v\n}")
     for source in (b"@id (arr 2 int)", b"{\n  var b = buffer int\n  @id b\n}"):
         compare_order(b"fn id x view int -> view int = x", b"global g view int = " + source,
                       b"fn main = { let _ = @g }")

@@ -36,6 +36,7 @@ type Table = rec
   concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,
+  scope u32,
   in_declaration bool,
   first_type u32,
   excess_store bool,

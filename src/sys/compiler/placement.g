@@ -669,7 +669,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if last >= loan.first_closed then types.reject t 21 "reference outlives its block"
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
-          if loan.wide || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
+          if loan.wide || loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.static_data != original.static_data then types.reject t 21 "reference changes root"
         } else if loan.local != 0 then types.reject t 21 "reference outlives its storage"
       }
       instance.EscapingResult => types.reject t 21 "reference outlives its storage"
@@ -746,7 +746,9 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
         item.local = source.local
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
+        item.rank = source.rank
       }
+      item.far = item.far || source.far
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
@@ -757,8 +759,12 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
       if prior.last_local > item.last_local then item.last_local = prior.last_local
       if prior.local != 0 then {
         if item.local != 0 && item.local != prior.local then item.wide = true
-        item.local = prior.local
+        if item.local == 0 || prior.rank >= item.rank then {
+          item.local = prior.local
+          item.rank = prior.rank
+        }
       }
+      item.far = item.far || prior.far
       item.static_data = item.static_data || prior.static_data
       item.wide = item.wide || prior.wide
       if prior.sources != 0 then {
@@ -774,6 +780,7 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
     }
     if item.complete then {
       let callee = q.functions[int item.callee - 1]
+      item.far = item.far || callee.far
       let actual = item.local != 0 || item.sources != 0 || item.static_data
       var roots = if actual then 1 else 0
       if callee.wide then roots = roots + 1
@@ -786,6 +793,7 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       if item.wide then q.functions[index].wide = true
+      if item.far then q.functions[index].far = true
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
       q.functions[index].sources = q.functions[index].sources | inputs
     }
