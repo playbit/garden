@@ -25,6 +25,7 @@
 -- expect: E022 yj:3 Shrunk x under v
 -- expect: E022 nested_local:6 Shrunk p is read out of p
 -- expect: E022 nested_call:3 Shrunk m under v
+-- expect: E022 nested_part:4 Shrunk box.items[] is read out of box
 -- What a function shrinks through a ref parameter it shrinks at every
 -- call, of the argument (lang.md 2, "Binding and references"): a whole
 -- value written through it (a, e), a Memory capability replaced (c, d),
@@ -121,4 +122,11 @@ fn nested_call = {
     let v = try map m
     change (Some (Some (ref m)))
     store v 0 (u32 1)
+}
+type Wrapped = rec items arr 1 opt opt ref cap Memory
+fn nested_part = {
+    var m = try memcreate 4096
+    var box = Wrapped { }
+    box.items[0] = Some (Some (ref m))
+    change box.items[0]
 }

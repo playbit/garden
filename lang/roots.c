@@ -1963,7 +1963,7 @@ static void part_read(
             out->root.field = 0; /* it may point into any part of the container */
         }
     }
-    if (is_ref_type(st, decl) && !is_link_type(st, decl)) {
+    if (type_borrows(st->ck, decl) && !is_link_type(st, decl)) {
         out->far = 1;
     }
 }
