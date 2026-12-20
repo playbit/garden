@@ -409,3 +409,37 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   }
   stacks data p paths pool
 }
+
+-- A single checked, argument-free entry has no callees, roots,
+-- imports or globals. Use the same cell_main ABI and flat object
+-- as an application lowered from the differential test stream.
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, inferred slice u32, identity str -> str = {
+  let d = tree.definitions[root]
+  let decl = tree.nodes[int d.node]
+  if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  if symbol obj 1 != 1 then return "function symbol capacity"
+  obj.trap = arm64.object.symbol obj "app_failure"
+  let ready = arm64.object.symbol obj "app_root_ready"
+  var f = ssa.Func { }
+  let why = ssa.source.lower f tree t inferred decl 0 ready
+  if why.len != 0 then return why
+  let word = types.spelling tree decl
+  ssa.extend pool word.len
+  std.blit pool.bytes[0..word.len] word
+  pool.n = word.len
+  f.length = word.len
+  if !arm64.object.add obj f 1 then return "app encoding failed"
+  if obj.frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+  std.blit obj.catalog[0..8] "GRNPRG4\0"
+  std.blit obj.catalog[8..72] identity
+  let name = tree.input.source[d.name..d.end]
+  var end = name.len
+  while end > 0 && name[end - 1] != 46 { end = end - 1 }
+  if end > 0 then {
+    end = end - 1
+    var start = end
+    while start > 0 && name[start - 1] != 46 { start = start - 1 }
+    if end - start < 64 then std.blit obj.catalog[76..76 + end - start] name[start..end]
+  }
+  ""
+}

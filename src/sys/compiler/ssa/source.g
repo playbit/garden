@@ -1,4 +1,4 @@
--- Lower a checked runtime leaf directly from the source tree.
+-- Lower a checked leaf directly from the source tree.
 -- Keep just the expression path and the builder's open control frames.
 type Step = rec node u32, phase int
 
@@ -21,16 +21,25 @@ fn scalar kind types.Kind -> int = match kind {
 
 -- G evaluates a store value first, then the index and
 -- finally the base. Schedule in reverse on the work stack.
-fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int -> str = {
+fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   push f.values Value { }
   var s = Builder { site = 1 }
   let first = reserve f s 0 0
   enter f s first
-  let size = runtime_args f s entry
+  var size = 0
+  var boot = 0
+  if entry == 0 then {
+    boot = emit f s { op = ARG, ty = PTR, imm = 0 }
+  } else size = runtime_args f s entry
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if entry == 0 then {
+    put s boot
+    put s (aggregate.literal f s 0)
+    if !invoke f s ready 2 input.UNIT then return "entry call capacity"
+  }
   var lastset = arr input.BINDINGS int
-  var locals = 2
+  var locals = if entry == 0 then 0 else 2
   var stack = buffer Step
   var depth = schedule stack 0 decl.c 0 (entry != 1)
   while depth > 0 {
@@ -53,6 +62,7 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
         let child = if phase == 0 then n.b else tree.nodes[phase].next
         if child != 0 then {
           if s.path.current == 0 then return "unreachable runtime statement"
+          if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
           depth = instance.save stack depth Step { step.node, int child }
           depth = schedule stack depth child s.count (tree.nodes[int child].next != 0)
         }
@@ -169,22 +179,32 @@ fn lower f ref Func, tree ref types.Source, t ref types.Table, inferred slice u3
           locals = locals - 1
         }
       }
+      parse.Assert => {
+        if entry != 0 then return "unsupported runtime expression"
+        if phase == 0 then {
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else {
+          let condition = take s
+          guard f s condition true 3
+        }
+      }
       parse.Return => {
         if phase == 0 && n.a != 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
           depth = instance.save stack depth Step { n.a, 0 }
         } else if s.path.current != 0 then {
-          finish f s RETURN (if entry == 1 then take s else s.path.slots[1]) 0 0
+          finish f s RETURN (if entry == 0 then 0 else if entry == 1 then take s else s.path.slots[1]) 0 0
           s.path.current = 0
         }
       }
-      _ => return "unsupported runtime expression"
+      _ => return if entry == 0 then "unsupported application expression" else "unsupported runtime expression"
     }
     if s.failed != 0 then return "runtime SSA capacity"
     if s.top > f.depth then f.depth = s.top
     if s.count > f.operands then f.operands = s.count
   }
-  if s.path.current != 0 then finish f s RETURN (if entry == 1 then take s else s.path.slots[1]) 0 0
+  if s.path.current != 0 then finish f s RETURN (if entry == 0 then 0 else if entry == 1 then take s else s.path.slots[1]) 0 0
   if s.top != 0 || s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
   simplify f
@@ -234,7 +254,7 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
   var f = Func { }
   for entry in 1..4 {
     let decl = tree.nodes[int entries[entry - 1]]
-    let why = lower f tree t inferred[0..inferred.len] decl entry
+    let why = lower f tree t inferred[0..inferred.len] decl entry 0
     if why.len != 0 then return 0, why
     let err = optimize f 3
     if err.len != 0 then return 0, err
