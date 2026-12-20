@@ -62,7 +62,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
 fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32 = {
-  use sys.compiler.instance sys.compiler
+  use sys.compiler sys.compiler.instance
   var q = instance.Queue { }
   instance.seed q t tree root s
   var sites = buffer instance.Call
@@ -70,9 +70,9 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   var calls = buffer u32
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
-  var schemas = buffer arr 32 byte
+  var schemas = buffer compiler.shape.Root
   instance.check q t tree b s sites calls pins executable fields schemas
-  if t.error.len != 0 then return
+  if t.error.len != 0 || t.excess_store then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
   if with_code then {
@@ -242,6 +242,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       tree.program = executable[0..executable.len]
       fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
       compiler.types.validate types tree
+      if types.excess_store && types.error.len == 0 then compiler.types.fail types "inconsistent storage namespace count"
     }
     if types.error.len != 0 then {
       let message = compiler.types.diagnostic types tree

@@ -322,7 +322,7 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
     }
     if initializer == 0 && graph[root].effects & SUSPENDS != 0 then initializer = u32 graph[root].initializer
   }
-  if initializer != 0 then {
+  if initializer != 0 && !t.excess_store then {
     t.member = initializer - 1
     t.statement = 1
     types.reject t 20 "global initializer suspends"
@@ -992,7 +992,7 @@ fn read_data t ref types.Table, tree ref types.Source, n parse.Node, unit bool =
   if index < 0 then return
   let d = tree.nodes[int tree.definitions[index].node]
   if d.kind != parse.Constant && (unit || d.kind != parse.Global && d.kind != parse.Persist) then return
-  read_index t index
+  if t.store_limit == u32 index + 1 then fold.store_error t tree (u32 index) else read_index t index
 }
 
 -- Signatures between specializations have no shared body span.
@@ -3697,6 +3697,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     let n = tree.nodes[int d.node]
     if n.kind == parse.Persist then {
       let _ = field_type t tree n 0
+      if t.store_limit == member + 1 then fold.store_error t tree member
       continue
     }
     if n.kind == parse.Global then {
@@ -4229,7 +4230,10 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer arr 32 byte = {
+-- A named child can reach a shared root before the parent.
+-- Finish checking recursion across both, then let the executable
+-- walk name the overflowing store in the parent's own order.
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer shape.Root = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -4351,8 +4355,13 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   types.normalize t tree start
   types.validate t tree
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
+  if t.excess_store then return
   var values = buffer placement.Value
   if t.error.len == 0 then placement.definitions t tree fields executable schemas values
+  if t.error.len == 0 && schemas.len != 0 then {
+    let ns = s.spaces[s.definitions[s.root].ns]
+    placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
+  }
   if t.error.len != 0 then return
   select_live q s sites[0..sites.len]
   var functions = buffer u16
