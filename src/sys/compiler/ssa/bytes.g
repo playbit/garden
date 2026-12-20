@@ -2,17 +2,7 @@
 -- evaluating the offset and each stored operand, including buffer growth.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
-  if id == input.BLIT then {
-    let src = take s
-    let len = s.extra[s.count]
-    let dst = take s
-    let n = s.extra[s.count]
-    guard f s (emit f s { op = EQ, ty = BOOL, a = n, b = len }) true id
-    put s dst
-    put s src
-    put s n
-    return invoke f s p.move 3 input.UNIT
-  }
+  if id == input.BLIT then return blit f s p.move
   if id >= input.SHA && id <= input.GHASH then {
     let dst = aggregate.slot f s p.table.types[op.ty].size
     put s dst
@@ -30,30 +20,52 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     fence f s
     return true
   }
-  let base = take s
-  let len = s.extra[s.count]
   let ty = if id == input.WRITE_BYTES || id == input.ATOMIC_STORE || id == input.ATOMIC_CAS then op.imm else op.ty
   let size = p.table.types[ty].size
+  if id == input.WRITE_BYTES then {
+    let ptr, value, _ = address f s id size
+    fence f s
+    return aggregate.assign f s p ptr ty value 0
+  }
+  access f s id ty op.ty size
+  true
+}
+
+fn blit f ref Func, s ref Builder, move int -> bool = {
+  let src = take s
+  let len = s.extra[s.count]
+  let dst = take s
+  let n = s.extra[s.count]
+  guard f s (emit f s { op = EQ, ty = BOOL, a = n, b = len }) true input.BLIT
+  put s dst
+  put s src
+  put s n
+  invoke f s move 3 input.UNIT
+}
+
+fn address f ref Func, s ref Builder, id int, size int -> int, int, int = {
+  let base = take s
+  let len = s.extra[s.count]
   let next = if id == input.ATOMIC_CAS then take s else 0
   let value = if id == input.READ_BYTES || id == input.ATOMIC_LOAD then 0 else take s
   let off = take s
   guard f s (emit f s { op = FITS, ty = BOOL, a = off, b = len, imm = size }) true id
   let ptr = emit f s { op = BYTEADDR, ty = PTR, a = base, b = off, imm = size }
+  return ptr, value, next
+}
+
+fn access f ref Func, s ref Builder, id int, ty int, output int, size int = {
+  let ptr, value, next = address f s id size
   if id == input.READ_BYTES then {
     put s (aggregate.read f s ptr ty)
-    return true
-  }
-  if id == input.WRITE_BYTES then {
-    fence f s
-    return aggregate.assign f s p ptr ty value 0
+    return
   }
   if size > 1 then guard f s (emit f s { op = ALIGNED, ty = BOOL, a = ptr, imm = size }) true (id + 16)
-  let result = emit f s { op = ALOAD + id - input.ATOMIC_LOAD, ty = (if op.ty == input.UNIT then MEM else op.ty), a = ptr, b = value, c = next, d = s.path.slots[0], imm = ty }
-  if op.ty == input.UNIT then s.path.slots[0] = result else {
+  let result = emit f s { op = ALOAD + id - input.ATOMIC_LOAD, ty = (if output == input.UNIT then MEM else output), a = ptr, b = value, c = next, d = s.path.slots[0], imm = ty }
+  if output == input.UNIT then s.path.slots[0] = result else {
     s.path.slots[0] = emit f s { op = MEMRESULT, ty = MEM, a = result }
     put s result
   }
-  true
 }
 
 fn fence f ref Func, s ref Builder = {

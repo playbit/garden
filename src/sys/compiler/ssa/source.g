@@ -191,8 +191,10 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   }
   var capture = !discard && parent.kind == parse.For && (choice || scopes != 0)
   if !discard && parent.kind == parse.Call then {
-    let member = compiler.fold.declaration tree tree.nodes[int parent.a]
-    if member >= 0 then {
+    let head = tree.nodes[int parent.a]
+    let member = compiler.fold.declaration tree head
+    if later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
+    if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
       if target < 2 || target > imports.signatures.len then return "missing array callee"
       let signature = imports.signatures[target - 1]
@@ -286,6 +288,7 @@ fn service word str -> int = {
   if lex.same word "cpuTicks" then return input.TICKS
   if lex.same word "cpuHz" then return input.HZ
   if lex.same word "monotime" then return input.CLOCK
+  if lex.same word "walltime" then return input.WALLTIME
   if lex.same word "write" then return input.OUT
   if lex.same word "randombytes" then return input.RANDOM
   if lex.same word "erasebytes" then return input.ERASE
@@ -419,6 +422,78 @@ fn float_bits value float, ty int -> u64 = {
 -- Record the last assignment by binding, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
+-- Builtin names can be shadowed. Select a device operation only
+-- for a resolved bodyless declaration with its checked signature.
+fn byte_op tree ref types.Source, head parse.Node -> int = {
+  let refid = tree.refs[int head.token]
+  if refid == 0 then {
+    let word = types.spelling tree head
+    if lex.same word "load" then return input.READ_BYTES
+    if lex.same word "store" then return input.WRITE_BYTES
+    return 0
+  }
+  if refid >= 0x80000000 then return 0
+  let d = tree.definitions[types.member tree.definitions (refid - 1)]
+  if tree.nodes[int d.node].c != 0 then return 0
+  let name = tree.input.source[d.name..d.end]
+  if lex.same name "std.blit" then return input.BLIT
+  if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
+  if lex.same name "std.atomic.store" then return input.ATOMIC_STORE
+  if lex.same name "std.atomic.add" then return input.ATOMIC_ADD
+  if lex.same name "std.atomic.swap" then return input.ATOMIC_SWAP
+  if lex.same name "std.atomic.cas" then return input.ATOMIC_CAS
+  if lex.same name "std.atomic.fence" then return input.FENCE
+  0
+}
+
+-- Discovery and emission visit the same expressions in the same
+-- order. The byte address is taken after the offset and values.
+fn byte_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
+  var args = arr 4 u32
+  if op == input.FENCE then return args
+  var data = first
+  if op == input.BLIT then {
+    args[0] = data
+    args[1] = tree.nodes[int data].next
+    return args
+  }
+  if op == input.READ_BYTES || op == input.ATOMIC_LOAD then {
+    while tree.nodes[int tree.nodes[int data].next].next != 0 { data = tree.nodes[int data].next }
+  }
+  let off = tree.nodes[int data].next
+  args[0] = off
+  var i = 1
+  var id = tree.nodes[int off].next
+  while id != 0 {
+    args[i] = id
+    i = i + 1
+    id = tree.nodes[int id].next
+  }
+  args[i] = data
+  args
+}
+
+fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, op int, args slice u32, result int -> str = {
+  if op == input.FENCE then bytes.fence f s else if op == input.BLIT then {
+    if !bytes.blit f s imports.move then return "blit capacity"
+  } else {
+    let read = op == input.READ_BYTES || op == input.ATOMIC_LOAD
+    let ty = if read then result else representation t inferred[int args[1]]
+    var size = 0
+    if input.scalar ty then size = input.width ty / 8 else if op == input.WRITE_BYTES then {
+      let item = instance.outer t inferred[int args[1]]
+      if inline_value item then size = inline_size imports tree t item
+    }
+    if size == 0 then return "unsupported byte operand"
+    if op == input.WRITE_BYTES then {
+      let ptr, value, _ = bytes.address f s op size
+      bytes.fence f s
+      if input.scalar ty then aggregate.store_value f s ptr value else if !aggregate.transfer_bytes f s ptr value size imports.clear imports.move then return "byte store capacity"
+    } else bytes.access f s op ty result size
+  }
+  ""
+}
+
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
@@ -465,6 +540,17 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call | parse.Construct | parse.Multi => {
+        if n.kind == parse.Call then {
+          let op = byte_op tree tree.nodes[int n.a]
+          if op != 0 then {
+            let args = byte_args tree op n.b
+            for i in 0..args.len {
+              let child = args[args.len - 1 - i]
+              if child != 0 then depth = instance.save stack depth (int child)
+            }
+            continue
+          }
+        }
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
         let printing = printers.len != 0 && n.kind == parse.Call && !direct && lex.same (types.spelling tree tree.nodes[int n.a]) "print" && pushable tree (u32 id) false == 0
@@ -997,6 +1083,22 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Call => {
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
+        let service_id = byte_op tree head
+        if service_id != 0 then {
+          let args = byte_args tree service_id n.b
+          if phase == 0 then {
+            depth = instance.save stack depth Step { step.node, 1 }
+            for i in 0..args.len {
+              let child = args[args.len - 1 - i]
+              if child != 0 then depth = instance.save stack depth Step { child, 0 }
+            }
+          } else {
+            let why = byte_call f s imports tree t inferred service_id args[0..args.len] ty
+            if why.len != 0 then return why
+          }
+          if s.failed != 0 then return "byte access capacity"
+          continue
+        }
         let direct = tree.refs[int head.token] != 0
         if !direct && (instance.outer t inferred[int step.node]).kind == types.Fixed && lex.same (types.spelling tree head) "arr" then {
           let why = inline_result f s imports targets tree stack[0..depth] t (instance.outer t inferred[int step.node]) 0 false

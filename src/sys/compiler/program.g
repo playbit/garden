@@ -593,6 +593,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
   imports.builtin[input.TICKS] = object.symbol obj "app_ticks"
   imports.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  imports.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   imports.builtin[input.NOP] = object.symbol obj "app_nop"
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"

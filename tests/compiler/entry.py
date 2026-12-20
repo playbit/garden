@@ -269,6 +269,24 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("bytes_bad_load", "{ var b = arr 8 byte; let _ = load u64 b 1 }"),
+        ("bytes_bad_store", "{ var b = arr 3 byte; store b 0 (i32 7) }"),
+        ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
+        ("bytes_misaligned", "{ var b = arr 8 byte; let _ = std.atomic.load i32 b 1 }"),
+        ("bytes_bad_atomic", "{ var b = arr 4 byte; let _ = std.atomic.load i32 b 1 }"),
+        ("bytes_scalar", "{ var b = arr 24 byte; store b 1 (i16 (-123)); store b 3 (f32 2.5); "
+                         "assert load i16 b 1 == -123 && load f32 b 3 == 2.5; assert walltime () > 0 }"),
+        ("bytes_record", "type Header = rec mark byte, n i16, x f32\n"
+                         "fn main = { var b = arr 16 byte; let h = Header { 170, -1234, 3.5 }; store b 1 h; "
+                         "assert load byte b 1 == 170 && load i16 b 3 == -1234 && load f32 b 5 == 3.5 }"),
+        ("bytes_order", "global n int\nfn tick -> int = { n = n + 1; n }\n"
+                        "fn main = { var b = arr 32 byte; store b[tick ()..32] (tick ()) (tick ()); "
+                        "assert load int b 4 == 2 && n == 3 }"),
+        ("bytes_blit", "{ var b = arr 8 byte; std.blit b[0..4] \"abcd\"; std.blit b[1..5] b[0..4]; "
+                       "assert b[1] == 97 && b[4] == 100 }"),
+        ("bytes_atomic", "{ var b = arr 16 byte; std.atomic.store b 0 (i32 7); "
+                         "assert std.atomic.add b 0 (i32 2) == 7; assert std.atomic.swap b 0 (i32 42) == 9; "
+                         "assert std.atomic.cas b 0 (i32 42) (i32 8); std.atomic.fence (); assert std.atomic.load i32 b 0 == 8 }"),
         ("match_digit", "fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }\n"
                         "fn main = { assert digit 0 == 48 && digit 2 == 49 && digit 8 == 57 }"),
         ("match_nested", "const N int = -1\nfn pick x int -> int = match x { N => 7; 2 => "
@@ -296,6 +314,11 @@ def main():
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_print", "custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
+            if name in ("bytes_blit", "bytes_bad_blit"):
+                (tree / "std.g").write_text(Path("src/std.g").read_text())
+            if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
+                (tree / "std").mkdir()
+                (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
             text = body if body.startswith(("type ", "fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
@@ -454,6 +477,10 @@ def main():
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
+                          "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
+                          "bytes_bad_blit": b"std.blit: different lengths",
+                          "bytes_misaligned": b"std.atomic.load misaligned",
+                          "bytes_bad_atomic": b"std.atomic.load out of bounds",
                           "scalar_bounds": b"index out of bounds",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
