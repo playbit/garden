@@ -3301,6 +3301,13 @@ fn join_result t ref types.Table, kind parse.Kind, value u32 = {
   }
 }
 
+-- A generic tuple can still supply the destination of an
+-- individual result. Withhold unresolved hints at each leaf.
+fn result_hint t ref types.Table, target u32 -> u32 = {
+  let x = t.items[int target]
+  if x.variable && x.kind != types.Tuple then u32 0 else target
+}
+
 -- Keep one pin per result until the matching let. A nested
 -- tuple can pin its containing result, never a sibling at the
 -- same position. The whole tuple carries any of its pins.
@@ -3574,7 +3581,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           } else {
             frame.param = expected
             depth = save stack depth frame
-            context = if t.items[int expected].variable || t.items[int expected].kind == types.Unit then u32 0 else expected
+            context = if t.items[int expected].kind == types.Unit then u32 0 else result_hint t expected
             id = n.a
             continue
           }
@@ -3677,7 +3684,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = used
           if n.kind == parse.Multi && t.items[int context].kind == types.Tuple then frame.param = t.items[int context].a
           depth = save stack depth frame
-          context = t.items[int frame.param].a
+          context = result_hint t t.items[int frame.param].a
           id = n.a
           continue
         }
@@ -4053,7 +4060,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         used = next
         value = output
         if frame.arg != 0 then {
-          context = t.items[int frame.param].a
+          context = result_hint t t.items[int frame.param].a
           depth = save stack depth frame
           id = frame.arg
         }
@@ -4197,7 +4204,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if t.error.len != 0 then return
         if frame.arg != 0 then {
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
-          context = if t.items[int wanted].variable then u32 0 else wanted
+          context = result_hint t wanted
           id = frame.arg
           depth = save stack depth frame
         } else {

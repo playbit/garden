@@ -4376,7 +4376,7 @@ fn main xs arr Node = { let _ = xs[0].next; let _ = (try (Some xs[0])).next }"""
 type Wrap = rec xs arr 3 Node
 fn pick w ref Wrap -> view Node = { w.xs }
 fn pair w ref Wrap -> view Node, int = { return w.xs, 1 }
-fn run cb (fn -> view Node, int) = { let _, _ = cb () }
+fn run cb (fn -> view Node, T) = { let _, _ = cb () }
 fn main = {
   var w = Wrap { xs = arr 3 Node }
   let _ = pick w
