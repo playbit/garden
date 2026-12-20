@@ -134,16 +134,27 @@ def main():
         chain.append(f"fn f{i} -> int = {body}")
     chain.append("fn main = { let _ = f3299 () }")
 
-    # The C snapshot tool expands every reference into its output and
-    # reaches its own limit first. Supply the two stored definitions directly.
-    value = b'\x01const X str = "' + b"x" * (linker.PROGRAM_MAX // 256) + b'"\n'
-    main = b"\x01fn main = {\n" + b"  @X\n" * 256 + b"}\n"
-    one = struct.pack("<I", 1)
-    leaf = b"\x04" + one + b"X\0" + snapshot.digest(value) + bytes(4)
-    group = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"X\0" + snapshot.digest(leaf)
-    pack = lex.unit(group, main, leaf, value)
-    repeated = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack)
-    refusals = [(repeated, "literal pool capacity")]
+    # C emission fails for these inputs before we can freeze the pack.
+    # Check the same stored definitions directly, including dead uses.
+    refusals = []
+    for value, main, why in [
+        (b"x" * (linker.PROGRAM_MAX // 256), b"  @X\n" * 256, "literal pool capacity"),
+        (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
+        (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
+        (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
+    ]:
+        text = b"\x01fn main = {\n" + main + b"}\n"
+        one = struct.pack("<I", 1)
+        group = b"\x04" + one + b"main\0" + snapshot.digest(text)
+        if value is None:
+            group += bytes(4)
+            pack = lex.unit(group, text)
+        else:
+            constant = b'\x01const X str = "' + value + b'"\n'
+            leaf = b"\x04" + one + b"X\0" + snapshot.digest(constant) + bytes(4)
+            group += one + b"X\0" + snapshot.digest(leaf)
+            pack = lex.unit(group, text, leaf, constant)
+        refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(pack), why))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),

@@ -49,14 +49,9 @@ fn text f ref Func, s ref Builder, pool ref Pool, word str -> str = {
     i = i + 1
     if c == 92 then {
       if i == word.len - 1 then return "unknown string escape"
-      c = match word[i] {
-        110 => byte 10
-        116 => byte 9
-        114 => byte 13
-        48 => byte 0
-        34 | 92 => word[i]
-        _ => return "unknown string escape"
-      }
+      let decoded = lex.escape word[i]
+      if decoded < 0 then return "unknown string escape"
+      c = byte decoded
       i = i + 1
     }
     if pool.n == linker.PROGRAM_MAX then return "literal pool capacity"
