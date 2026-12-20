@@ -292,6 +292,7 @@ def main():
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("decode_scalar", '{ assert try decode byte "*" == 42; assert try decode bool "\\0" == false }'),
         ("fault", "{ assert true; assert false }"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -311,7 +312,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy"):
+    for name in ("hello", "entropy", "entry_bytes"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -407,7 +408,15 @@ def main():
 
     expected = {}
 
+    # The checked worker shares the caller with the byte entry.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "worker.in"
+        subprocess.run([test.BUILD / "export", "--program", "src", "tests.entry.worker", path], check=True)
+        worker_input = path.read_bytes()
+
     def control(peer):
+        target, sdk, page = profiles[0]
+        expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
             linker.link(peer, target, deep, sdk, page, error="cell stack capacity")
         for name, (_, checked) in cases.items():
@@ -439,6 +448,24 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # Byte entry points require a first message. Bind the native
+    # scanner's image under its checked identity in the entry suite.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        home = Path(tmp).relative_to(Path.cwd())
+        caller = Path("_build/tests/entry.g.bin")
+        child = home / "bytes.bin"
+        child.write_bytes(images["entry_bytes", profiles[0][0]])
+        worker = home / "worker.bin"
+        worker.write_bytes(expected["worker", profiles[0][0]])
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
+                                          "--bind", f"tests.entry.worker={worker}", "--fixture", worker,
+                                          "--bind", f"tests.entry_bytes.main={child}", "--fixture", child], text=True)
+        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "entry: three workers and empty entry passed" in log and ": fault:" not in log, log[-1800:]
+        assert "cell 0: exit 0:" in log, log[-1800:]
+        del cases["entry_bytes"]
+        print("byte entry passed")
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             def expect(start, name, text):

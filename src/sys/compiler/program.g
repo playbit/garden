@@ -491,11 +491,18 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- Callers precede callees in reverse postorder. Every callee
 -- needs disjoint data stacks above its deepest caller.
 -- Initializers finish before main takes its local stacks.
+-- The first message occupies a stack before initializers run.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
-  if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  let bytes = decl.a != 0
+  if bytes then {
+    let param = t.items[int t.items[int functions[0].signature].a]
+    let arg = t.items[int param.a]
+    if param.b != 0 || arg.kind != types.Array || t.items[int arg.a].kind != types.Byte then return "unsupported application entry"
+  }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
     if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 then return "expected ordinary scalar functions"
@@ -516,11 +523,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
+    if bytes && index == 0 then paths[1].need = 1
     let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need first_body_call
     if error.len != 0 then return error
     index = index + 1
   }
   push paths Usage { cursor = callees.len }
+  if bytes then for target in callees[0..first_body_call] { paths[int target].base = 1 }
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
     if id == 0 || id == 1 && i != 0 then continue
@@ -537,6 +546,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var offsets = buffer u32
   for _ in tree.definitions { push offsets 0 }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.builtin[input.DECODE] = object.symbol obj "app_decode"
+  if bytes then imports.grants = object.symbol obj "app_grants"
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
   imports.builtin[input.ERASE] = object.symbol obj "cell_erase"
@@ -581,6 +592,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
+  if bytes then store obj.catalog 74 (u16 1)
   let name = tree.input.source[d.name..d.end]
   var end = name.len
   while end > 0 && name[end - 1] != 46 { end = end - 1 }

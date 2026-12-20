@@ -63,7 +63,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- A pin needs a checked binary expression.
 -- Even a dead read can require initialization before main.
 fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, calls ref buffer u32, postorder ref buffer u16, inferred opt view u32 = {
-  use sys.compiler sys.compiler.types sys.compiler.instance
+  use sys.compiler sys.compiler.instance
   instance.seed q t tree root s
   var sites = buffer instance.Call
   let with_code = op != 0xfffffffc
@@ -80,11 +80,12 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     if op == 0xfffffff8 then {
       if t.error.len != 0 then return
       if deps.len != 0 || schemas.len != 0 || executable.len != 0 then {
-        types.fail t "unsupported application dependencies"
+        compiler.types.fail t "unsupported application dependencies"
         return
       }
-      let unit = types.intern t types.Unit 0 0
-      let boot = compiler.boot.digest t tree fields unit
+      let argument = compiler.boot.check t tree s.definitions[root].node
+      if t.error.len != 0 then return
+      let boot = compiler.boot.digest t tree fields argument
       for c in boot { push out c }
       return
     }
@@ -107,7 +108,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     for c in tree.input.source[d.name..d.end] { push out c }
     if !named then {
       let expr = tree.nodes[int tree.nodes[int d.node].b]
-      let text = types.spelling tree expr
+      let text = compiler.types.spelling tree expr
       push out 32
       for c in text[1..65] { push out c }
     }

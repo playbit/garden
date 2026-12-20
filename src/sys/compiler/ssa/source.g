@@ -96,6 +96,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 }
 
 type Imports = rec
+  grants int,
   stack int,
   stackcopy int,
   trim int,
@@ -399,7 +400,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
   let next_arm = statement_end + 3
   var scopes = buffer Scope
   var open = 0
-  var active = u64 0
+  var active = if copy need == 0 then u64 0 else u64 1
   var initializing = root
   var stack = buffer int
   var depth = instance.save stack 0 (int body)
@@ -538,7 +539,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         depth = instance.save stack depth (int n.b)
       }
       parse.Prefix => {
-        if tree.input.tokens[int n.token].kind != lex.Copy || (instance.outer t inferred[id]).kind != types.Array then {
+        if tree.input.tokens[int n.token].kind != lex.Try && (tree.input.tokens[int n.token].kind != lex.Copy || (instance.outer t inferred[id]).kind != types.Array) then {
           if symbols.len > 1 then return "unsupported application expression"
           continue
         }
@@ -638,7 +639,8 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       let header = s.path.slots[local]
       if parent.kind == parse.For && parent.a == id then put s header else {
         let storing = parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index && tree.nodes[int parent.a].a == id
-        if parent.kind != parse.Index && !storing && parent.kind != parse.Field then return "unsupported buffer use"
+        let decoding = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int parent.a]) "decode"
+        if parent.kind != parse.Index && !storing && parent.kind != parse.Field && !decoding then return "unsupported buffer use"
         let base, length = aggregate.counted f s header
         putwide s base length
       }
@@ -672,6 +674,51 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     }
   }
   ""
+}
+
+-- A primitive schema is a single tag. The decoder fills the
+-- aligned payload of a cleared optional, then returns its tag.
+fn decode_scalar f ref Func, s ref Builder, imports ref Imports, pool ref Pool, kind types.Kind -> str = {
+  let ty = scalar kind
+  if !input.scalar ty || pool.n >= linker.PROGRAM_MAX then return "unsupported decode"
+  let width = input.width ty / 8
+  let bytes = take s
+  let length = s.extra[s.count]
+  if length == 0 then return "expected byte slice"
+  extend pool 1
+  pool.bytes[pool.n] = compiler.shape.code kind
+  let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
+  pool.n = pool.n + 1
+  let schema_length = aggregate.literal f s 1
+  let base = aggregate.slot f s (2 * width)
+  if !aggregate.transfer_bytes f s base 0 (2 * width) imports.clear imports.move then return "decode capacity"
+  putwide s schema schema_length
+  putwide s bytes length
+  put s (aggregate.address f s base width)
+  put s (aggregate.literal f s width)
+  let zero = aggregate.literal f s 0
+  put s zero
+  put s zero
+  if !invoke f s imports.builtin[input.DECODE] 6 BOOL then return "decode capacity"
+  aggregate.store_value f s base (take s)
+  put s base
+  ""
+}
+
+-- A byte message has no schema, attachments or held fields.
+-- The first stack holds the byte count and the message body.
+fn byte_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
+  put s (aggregate.literal f s 0)
+  put s (aggregate.literal f s 0)
+  if !invoke f s imports.stack 2 layout.FIRST then return 0
+  let header = take s
+  aggregate.store_value f s header (aggregate.literal f s 0)
+  put s boot
+  put s header
+  put s (emit f s { op = DATA, ty = PTR, imm = 0 })
+  for _ in 0..7 { put s (aggregate.literal f s 0) }
+  if !invoke f s imports.grants 10 input.UNIT then return 0
+  header
 }
 
 -- The caller owns the return slot and passes it after the ordinary
@@ -768,7 +815,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var depth = schedule stack 0 decl.c 0 (f.result == input.UNIT)
   var first_initializer = f.nb
   var name = 0
+  var message = 0
   if ready != 0 then {
+    if imports.grants != 0 then {
+      message = byte_argument f s imports boot_arg
+      if message == 0 then return "program value capacity"
+    }
     depth = instance.save stack depth Step { 0, -1 }
     for i in 0..tree.program.len {
       let member = int tree.program[tree.program.len - 1 - i]
@@ -785,8 +837,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     if step.node == 0 then {
       if step.phase == -1 then {
         if s.path.current == 0 then continue
+        if message != 0 then {
+          locals = 1
+          s.path.slots[1] = message
+          homes[1] = 1
+        }
         put s boot_arg
-        put s (aggregate.literal f s 0)
+        put s (aggregate.literal f s (if message == 0 then 0 else 4))
         if !invoke f s ready 2 input.UNIT then return "entry call capacity"
         continue
       }
@@ -857,6 +914,19 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         let why = text f s pool tree step.node false
         if why.len != 0 then return why
+      }
+      parse.Prefix => {
+        if entry != 0 || token.kind != lex.Try || !input.scalar ty || (instance.outer t inferred[int n.a]).kind != types.Optional then return "unsupported application prefix"
+        if phase == 0 then {
+          depth = instance.save stack depth Step { step.node, 1 }
+          depth = instance.save stack depth Step { n.a, 0 }
+        } else {
+          let width = input.width ty / 8
+          let base = aggregate.slot f s (2 * width)
+          if !aggregate.transfer_bytes f s base (take s) (2 * width) imports.clear imports.move then return "option capacity"
+          guard f s (aggregate.read f s base BOOL) true 10
+          put s (aggregate.read f s (aggregate.address f s base width) ty)
+        }
       }
       parse.Name => {
         let why = read_name f s imports pool tree t step.node inferred[int step.node] locals stack[0..depth]
@@ -952,7 +1022,18 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if head.kind != parse.Name then return "unsupported application call"
           let word = types.spelling tree head
           let op = service word
-          if lex.same word "push" || lex.same word "trim" then {
+          if lex.same word "decode" then {
+            let result = instance.outer t inferred[int step.node]
+            let arg = tree.nodes[int n.b].next
+            if arg == 0 || result.kind != types.Optional then return "unsupported decode"
+            if phase == 0 then {
+              depth = instance.save stack depth Step { step.node, 1 }
+              depth = instance.save stack depth Step { arg, 0 }
+            } else {
+              let why = decode_scalar f s imports pool t.items[int result.a].kind
+              if why.len != 0 then return why
+            }
+          } else if lex.same word "push" || lex.same word "trim" then {
             let why = buffer_op f s imports tree t inferred n stack depth step locals
             if why.len != 0 then return why
           } else if op == input.PRINT then {
