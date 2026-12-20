@@ -826,8 +826,13 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
       let source = t.loans[int item.source - 1]
       if source.local != 0 then {
         item.local = source.local
+        item.rank = source.rank
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
+        if item.scope_end && source.last_local >= item.first_closed && source.last_fixed < item.first_closed then {
+          item.local = instance.PARTIAL
+          item.last_local = instance.PARTIAL
+        }
       }
       item.sources = source.sources
       item.static_data = item.static_data || source.static_data
@@ -839,7 +844,10 @@ fn results q ref instance.Queue, t ref types.Table, f instance.Body, index int =
       if prior.last_local > item.last_local then item.last_local = prior.last_local
       if prior.local != 0 then {
         if item.local != 0 && item.local != prior.local then item.wide = true
-        item.local = prior.local
+        if item.local == 0 || prior.rank >= item.rank then {
+          item.local = prior.local
+          item.rank = prior.rank
+        }
       }
       item.static_data = item.static_data || prior.static_data
       item.wide = item.wide || prior.wide
