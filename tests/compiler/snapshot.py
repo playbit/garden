@@ -1773,6 +1773,10 @@ def bad_bindings(peer):
         compare_order(b"fn main x " + ty + b" = {\n  var b = arr 64 byte\n  store b 0 x\n}")
     compare_order(b"type Node = rec next opt link int", b"fn main x @Node = {\n  let y = x\n  let _ = encode y\n}")
     node = b"type Node = rec next opt link int"
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ Some ({ y, 1 }), 1 })) }")
+    compare_order(node, b'fn main = {\n  let k = Some ({ @Node { next = None }, 1 })\n  let x, _ = try k\n  let _ = encode x\n}')
+    compare_order(node, b"fn main y @Node = { let _ = encode (if true then { y, 1 } else { y, 1 }) }")
+    compare_order(node, b"fn main y @Node = { let _ = encode (Some ({ 1, y })) }")
     compare_order(node, b"fn main xs arr @Node = { for x in xs { let _ = encode x } }")
     compare_order(node, b"fn main y opt @Node = { if let x = y then { let _ = encode x } }")
     compare_order(node, b'fn main y opt @Node = {\n  match y {\n    Some x => { let _ = encode x }\n    None => { }\n  }\n}')
