@@ -1282,7 +1282,7 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
         em->indent++;
         try_fail(em, v);
         eclose(em);
-        snprintf(out, CX_MAX, "(&%s->v)", s);
+        option_part(em, vt, s, out);
         return;
     }
     eline(em, "if (!%s.tag) {", s);
@@ -1943,7 +1943,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
             snprintf(part, sizeof part, "%s", v);
         } else if (varsize(em, vt)) {
             snprintf(test, sizeof test, "%s->tag", v);
-            snprintf(part, sizeof part, "(&%s->v)", v);
+            option_part(em, vt, v, part);
         } else {
             snprintf(test, sizeof test, "%s.tag", v);
             snprintf(part, sizeof part, "%s.v", v);
