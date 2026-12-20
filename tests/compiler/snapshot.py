@@ -2213,6 +2213,9 @@ def bad_bindings(peer):
     pack = lex.unit(root, main, first, decl, record, text)
     test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "duplicate field name")
 
+    compare_order(b"fn worker = { }", b'fn main = {\n  let _ = 1\n  let _ = spawn prog @worker 1\n}')
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker () }")
+    compare_order(b"fn worker x byte = { }", b"fn main = { let _ = spawn prog @worker true }")
     for call, worker, reason in (
             (b"prog @worker 1", b"= { }", "this program takes no arguments"),
             (b"prog @worker ()", b"x byte = { }", "a program spawn takes one argument"),

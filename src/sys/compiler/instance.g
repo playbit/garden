@@ -2513,12 +2513,12 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
 fn program_argument t ref types.Table, tree ref types.Source, value u32, arg u32 -> u32 = {
   let program = outer t value
   if program.kind != types.Prog && program.kind != types.Program then {
-    types.fail t "spawn prog requires a program"
+    types.reject t 8 "spawn prog requires a program"
     return 0
   }
   if t.items[int program.a].kind == types.Unit then {
-    if arg != 0 then types.fail t "this program takes no arguments"
-  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.fail t "a program spawn takes one argument"
+    if arg != 0 then types.reject t 9 "this program takes no arguments"
+  } else if arg == 0 || tree.nodes[int arg].next != 0 then types.reject t 9 "a program spawn takes one argument"
   program.a
 }
 
@@ -3462,7 +3462,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             }
           } else {
             lend t frame.param value access
-            if !fits t frame.param value true then types.fail t "incompatible program argument"
+            if !fits t frame.param value true then types.reject t 8 "incompatible program argument"
             if t.recording_body then push t.uses Use { t.statement, u16 frame.param, Message, false }
           }
           value = types.intern t types.Optional (types.intern t types.Cell 0 0) 0
