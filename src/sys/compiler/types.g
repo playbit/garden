@@ -32,6 +32,7 @@ type Table = rec
   conflict bool,
   reads ref buffer u32,
   uses ref buffer instance.Use,
+  operands ref buffer instance.Operand,
   concrete ref buffer placement.Concrete,
   read_cursor u32,
   recording_body bool,

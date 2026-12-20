@@ -10,6 +10,8 @@ type Function = rec
   first_use u32,
   first int,
   end int,
+  first_operand u32,
+  end_operand u32,
   first_slot u32,
   end_slot u32,
   previous u32,
@@ -36,6 +38,10 @@ type Vertex = rec
 
 const SUSPENDS byte = 1
 const STARTS byte = 2
+
+-- Keep the first type in the syntax slot. A specialization
+-- only needs entries for operands whose types differ.
+type Operand = rec node u32, ty u32
 
 type Queue = rec
   clock u32,
@@ -3620,6 +3626,15 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.mark, types.intern t types.Tuple (types.list_of t items) 0
 }
 
+-- Each hashed expression contributes at least one byte.
+fn record_operand t ref types.Table, inferred view u32, arity int, node u32, value u32 = {
+  if value == 0 then return
+  let common = inferred[int node]
+  if arity == 0 || common == 0 then inferred[int node] = value else if value != common then {
+    if t.operands.len == hash.MAX_BYTES then types.fail t "too many specialized operands" else push t.operands Operand { node, value }
+  }
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -3987,7 +4002,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
-    if let result_types = inferred then { if value != 0 then result_types[int completed] = value }
+    if let result_types = inferred then record_operand t result_types fnc.arity completed value
     if depth == 0 then {
       check_result t tree decl completed body_result value access
       return
@@ -5179,7 +5194,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.recording_body = true
     let first_use = t.uses.len
     t.first_type = u32 t.concrete.len
-    body q graph t tree f b s sites calls pins (if f.arity == 0 && f.blocks[0] == 0 then inferred else None)
+    q.functions[i].first_operand = u32 t.operands.len
+    body q graph t tree f b s sites calls pins (if f.blocks[0] == 0 then inferred else None)
+    q.functions[i].end_operand = u32 t.operands.len
     q.functions[i].first_use = finish_uses t first_use
     t.recording_body = false
     if prior != 0 && t.read_cursor != bodies[int prior - 1].stop && t.error.len == 0 then types.fail t "inconsistent global reads"

@@ -478,6 +478,31 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   stacks data p paths pool
 }
 
+-- Install just the differing operand types for one walk.
+-- A second swap restores the shared types for the next instance.
+fn swap_operands t ref types.Table, f instance.Function, inferred view u32 = {
+  for i in int f.first_operand..int f.end_operand {
+    let operand = ref t.operands[i]
+    let saved = inferred[int operand.node]
+    inferred[int operand.node] = operand.ty
+    operand.ty = saved
+  }
+}
+
+-- Refill the same scratch slots before discovery and lowering.
+-- A generic body can call a different instance at the same node.
+-- As in code.digest, look up the target after nominal erasure.
+fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, sites slice instance.Call, inferred view u32, targets view u32, symbols slice u32 = {
+  if f.arity == 0 then return
+  swap_operands t f inferred
+  for edge in sites[f.first..f.end] {
+    if edge.node == 0 then continue
+    let id = instance.structural_target q t f edge.target
+    if id == 0 then return
+    targets[int edge.node] = if symbols.len == 0 then id else symbols[int id - 1]
+  }
+}
+
 -- Use placement's callee-first order to bound the stack. The
 -- checked stack budget includes calls in dead suffixes, even when
 -- SSA emits no instructions for them. An argument that always
@@ -486,14 +511,15 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str -> str = {
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
   if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  let functions = q.functions[0..q.functions.len]
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
-    if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 then return "expected ordinary scalar functions"
+    if !item.live || item.started || item.blocks[0] != 0 then return "expected ordinary scalar functions"
   }
   var order = buffer int
   var writes = buffer u32
@@ -506,11 +532,15 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   symbols[0] = 1
   var index = 0
   while index < order.len {
-    let member = functions[order[index]].member
+    let item = functions[order[index]]
+    specialize q t item sites inferred targets symbols[0..0]
+    if t.error.len != 0 then return "missing specialized call"
+    let member = item.member
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
     let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
   }
@@ -534,11 +564,17 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   let issue = globals obj pool tree t imports offsets
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
+  var signatures = buffer u32
+  for id in order { push signatures functions[id].signature }
+  imports.signatures = signatures[0..signatures.len]
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
+    specialize q t item sites inferred targets symbols[0..functions.len]
+    if t.error.len != 0 then return "missing specialized call"
     let body = tree.nodes[int tree.definitions[int item.member].node]
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    swap_operands t item inferred
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame

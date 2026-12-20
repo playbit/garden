@@ -46,6 +46,16 @@ def main():
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("output", r'{ write "direct\n"; let s = "again\n"; write s }'),
+        ("generic_id", "fn id x T -> T = x\nfn main = { assert id 42 == 42; assert id true }"),
+        ("generic_nested", "fn id x T -> T = x\nfn relay x T -> T = id (id x)\n"
+                           'fn main = { assert relay true; assert relay 42 == 42; assert (relay "ab")[1] == 98 }'),
+        ("generic_loop", "fn last x T, y T -> T = { var v = x; for _ in 0..2 { v = y }; v }\n"
+                         'fn main = { assert last 1 2 == 2; assert last (u16 1) (u16 2) == 2; assert last false true }'),
+        ("generic_view", "fn first a view T -> T = a[0]\n"
+                         "fn main = { var a = arr 2 int; a[0] = 41; var b = arr 3 byte; b[0] = 9; "
+                         "assert first a == 41; assert first b == 9 }"),
+        ("generic_array", "fn id x T -> T = x\nfn main = { var a = arr 2 int; a[1] = 7; let b = id a; "
+                          "a[1] = 8; assert b[1] == 7; assert id 3 == 3 }"),
         ("constantprint", 'const Word str = "joined"\nfn main = { print Word "!" "\\n" }'),
         ("batch", r'{ nop (); print "batch" "ed"; write "\n"; nop (); assert nop () == 0 }'),
         ("counters", "{ assert cpuHz () > 0; let a = cpuTicks (); assert cpuTicks () >= a }"),
@@ -298,7 +308,6 @@ def main():
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
         ("fn main x int = { }", "unsupported application entry"),
-        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
