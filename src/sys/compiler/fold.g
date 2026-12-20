@@ -147,6 +147,7 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
     if n.kind != parse.NamedType then break
     let index = declaration s n
     if index < 0 then return types.Invalid
+    let token = n.token
     let d = s.nodes[int s.definitions[index].node]
     if d.kind != parse.Type then return types.Invalid
     n = s.nodes[int d.a]
@@ -155,7 +156,9 @@ fn scalar t ref types.Table, s ref types.Source, ty u32, active int, unit bool -
       check_alias t s d n
       if t.error.len != 0 then return types.Invalid
       if active + level >= 64 then {
-        types.fail t "definitions nest deeper than 64"
+        t.member = u32 (types.member s.definitions token)
+        t.statement = 0
+        types.reject t 4 "definitions nest deeper than 64"
         return types.Invalid
       }
       t.values[index].state = VISITED
@@ -492,12 +495,9 @@ fn walk_type t ref types.Table, s ref types.Source, node u32, depth int, reads b
           } else {
             let _ = count t s n.a v.depth
             if t.error.len != 0 && t.code != 4 then {
-              let index = types.member s.definitions n.token
-              if s.nodes[int s.definitions[index].node].kind == parse.Type then {
-                t.error = buffer 128 byte
-                t.code = 0
-                push t.pending v.node
-              }
+              t.error = buffer 128 byte
+              t.code = 0
+              push t.pending v.node
             }
           }
           next.node = n.b

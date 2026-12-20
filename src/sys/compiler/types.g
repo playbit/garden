@@ -366,6 +366,11 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, count
           f.kind = if lex.same word "arr" then Fixed else Bound
           if counts && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern then 0 else 1)
+          if t.error.len != 0 && t.code == 0 && s.nodes[int f.node].kind == parse.Fixed then {
+            t.member = u32 (member s.definitions n.token)
+            t.statement = 0
+            t.code = 10
+          }
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -669,9 +674,11 @@ fn normalize t ref Table, s ref Source, start int = {
   }
 }
 
+fn entry s ref Source, d parse.Node -> bool = d.kind == parse.Function && d.b == 0 && d.c != 0 && s.nodes[int d.a].next == 0 && (d.a == 0 || s.nodes[int d.a].a != 0)
+
 fn argument t ref Table, s ref Source, root u32 -> u32 = {
   let d = s.nodes[int root]
-  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 || d.a != 0 && s.nodes[int d.a].a == 0 then {
+  if !entry s d then {
     fail t "a program needs a body, no result and at most one transferable argument"
     return 0
   }

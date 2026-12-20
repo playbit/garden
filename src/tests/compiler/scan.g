@@ -65,7 +65,6 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
   use sys.compiler.instance sys.compiler
   var q = instance.Queue { }
   instance.seed q t tree root s
-  if t.error.len != 0 then return
   var sites = buffer instance.Call
   let with_code = op != 0xfffffffc
   var calls = buffer u32
@@ -224,13 +223,11 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
     if types.error.len == 0 then {
-      let argument = compiler.boot.check types tree s.definitions[s.root].node
-      if types.error.len == 0 && !calls then {
-        boot = compiler.boot.digest types tree fields argument
+      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else {
+        let argument = compiler.boot.check types tree s.definitions[s.root].node
+        if types.error.len == 0 then boot = compiler.boot.digest types tree fields argument
+        if types.error.len == 0 then signatures declared types tree
       }
-    }
-    if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] else signatures declared types tree
     }
     if types.error.len == 0 && op >= 0xfffffffc then compiler.shape.collect types tree roots
     compiler.types.validate types tree

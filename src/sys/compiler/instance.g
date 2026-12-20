@@ -3493,7 +3493,18 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
     s.definitions[i].reverse = 0
   }
   let decl = tree.nodes[int tree.definitions[root].node]
+  if !types.entry tree decl then {
+    types.fail t "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   let signature = types.declared t tree decl
+  types.normalize t tree 1
+  if t.error.len != 0 then return
+  let params = t.items[int t.items[int signature].plain].a
+  if params != 0 && !boot.transferable t.items[int t.items[int params].a].kind then {
+    types.fail t "a program needs a body, no result and at most one transferable argument"
+    return
+  }
   if t.items[int signature].variable then {
     types.fail t "generic entry"
     return
@@ -4044,6 +4055,12 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- A named child may have reached a shared global before its parent.
 -- Break ties in the executable's own declaration order.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32 = {
+  var bodies = buffer Body
+  var graph = buffer Vertex
+  if t.error.len != 0 then {
+    constants q graph t tree b s sites calls pins bodies[0..0]
+    return
+  }
   let start = t.items.len
   q.clock = clock_type t tree b s
   var has_scrub = false
@@ -4079,8 +4096,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       rank = rank + 1
     }
   }
-  var bodies = buffer Body
-  var graph = buffer Vertex
   q.used = calls.len
   var order = buffer u16
   var head = 0
