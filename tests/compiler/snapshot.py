@@ -1635,6 +1635,14 @@ def bad_bindings(peer):
                   b"fn main = { let _ = push @xs[if @bad then 0 else 1] (if true then None else None) }")
     compare_order(bad, b"persist xs arr 2 opt link arr arr int",
                   b"fn main = { @xs[if @bad then 0 else 1] = { None } }")
+    compare_order(b"fn take cb (fn opt link arr arr int) = cb (loop { })", b"fn main = @take { let _ = it }")
+    compare_order(b'fn main = {\n  let tx, _ = channel opt link arr arr int\n  try send tx None\n}')
+    compare_order(b'fn main = {\n  let _, rx = channel opt link arr arr int\n  select { recv rx _ => { } }\n}')
+    compare_order(b'fn main = {\n  let _, rx = channel opt link arr arr int\n  for _ in rx { }\n}')
+    owned = b"type Doc = rec field obj opt link arr arr int"
+    compare_order(owned, b"persist doc @Doc", b"fn main = { newobj @doc.field None }")
+    compare_order(owned, b"persist doc @Doc",
+                  b'fn main = {\n  if let h = openobj @doc.field then {\n    objref h\n    drop h\n  }\n}')
     record = b"type Doc = rec bad opt link arr arr int"
     compare_order(record, b"persist doc @Doc", b"fn main = { @doc = @Doc { bad = None } }")
     compare_order(record, b"global doc @Doc = @Doc { bad = None }", b"fn main = { let _ = @doc }")
@@ -3536,6 +3544,8 @@ def instances(peer):
 fn save a, b, c, d, e, f = {{ let _ = "{'a' * 300000}" }}
 fn wrap a, b, c, d, e, f = save a b c d e f
 fn main x Count = {{ {calls} }}"""),
+                ("block_never", """fn take cb (fn opt link arr arr int) = cb (loop { })
+fn main = take { }"""),
                 ("block_siblings", """fn second a (fn), b (fn) = b ()
 fn again f (fn) = second { again { main () } } { f () }
 fn main = again { }"""),

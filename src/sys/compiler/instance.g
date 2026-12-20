@@ -1413,6 +1413,37 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
   if !frame.explicit && types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
 }
 
+-- Calls without a regular signature check their first operand
+-- directly. A conversion supplies its expected scalar type and
+-- Some passes the enclosing optional's type down to its value.
+fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word str, n parse.Node, context u32 -> bool = {
+  if lex.same word "push" || lex.same word "trim" then {
+    let expected = if lex.same word "push" then 2 else 1
+    if boot.count tree n.b != u32 expected then types.reject t 9 "wrong number of arguments"
+  } else if lex.same word "drop" || lex.same word "clone" || lex.same word "lend" then {
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "expected one handle argument"
+  } else if lex.same word "Some" then {
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "Some takes one argument"
+    let want = outer t context
+    if want.kind == types.Optional then frame.param = want.a
+  } else if numeric (types.scalar word) then {
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "conversion takes one argument"
+    let kind = types.scalar word
+    frame.expected = types.intern t kind 0 0
+    frame.param = if fold.maximum kind != 0 then types.intern t types.IntOperand frame.expected 0 else frame.expected
+  } else if persistent_call word then {
+    if lex.same word "commit" then {
+      if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
+      if n.b == 0 then types.fail t "commit takes at least one persistent root"
+    } else {
+      let arity = if lex.same word "moveobj" || lex.same word "newobj" then u32 2 else u32 1
+      if boot.count tree n.b != arity then types.reject t 9 "wrong number of arguments"
+    }
+    frame.arg = n.b
+  } else return false
+  true
+}
+
 -- Check the receiver before giving the new element its context.
 -- A reference grants write access even when the binding is a let.
 fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
@@ -1754,10 +1785,13 @@ fn persistent_argument t ref types.Table, tree ref types.Source, word str, frame
   } else if lex.same word "objref" then {
     let handle = outer t value
     if handle.kind != types.Opened then types.reject t 8 "expected an opened object"
-    return types.intern t types.Ref handle.a 0, 0
+    let result = types.intern t types.Ref handle.a 0
+    let _ = join_use t result t.uses.len
+    return result, 0
   } else if frame.param != 0 && lex.same word "newobj" then {
     lend t frame.param value access
     if !fits t frame.param value true then types.reject t 8 "incompatible object initializer"
+    let _ = join_use t value t.uses.len
   } else {
     let elem = object_field t arg value access frame.param
     if lex.same word "openobj" then {
@@ -2595,18 +2629,17 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     return 0
   }
   if frame.local_call then {
-    var input = t.items[int sig].a
-    while input != 0 {
-      let param = t.items[int input]
-      let _ = join_use t param.a t.uses.len
-      input = param.b
-    }
     let _ = join_use t value t.uses.len
     if frame.call.vertex != 0 then connect q t edges 0 0 frame.call.vertex
   } else if start || !frame.device && tree.refs[int tree.nodes[int n.a].token] != 0 then {
     if frame.call.first_use != 0 then { let _ = join_use t value (int frame.call.first_use - 1) }
     frame.call.first_use = 0
     call q t edges frame.node frame.call
+  } else if !frame.device && frame.call.arity == 1 then {
+    let word = types.spelling tree tree.nodes[int n.a]
+    if lex.same word "send" || lex.same word "recv" then {
+      let _ = join_use t frame.call.bindings[0] t.uses.len
+    }
   }
   if start then {
     if n.flags == 1 then value = types.intern t types.Task value 0 else {
@@ -2983,8 +3016,9 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
           let word = types.spelling tree head
-          if head.kind == parse.Name && token == 0 && (lex.same word "yield" || lex.same word "send" || lex.same word "recv") then suspend q graph t s
-          if head.kind == parse.Name && token == 0 && (lex.same word "binary" || lex.same word "bedrock") then {
+          let builtin = head.kind == parse.Name && token == 0
+          if builtin && (lex.same word "yield" || lex.same word "send" || lex.same word "recv") then suspend q graph t s
+          if builtin && (lex.same word "binary" || lex.same word "bedrock") then {
             if lex.same word "binary" then {
               let arg = types.operand tree n.b
               if n.b == 0 || arg.kind != parse.Name || arg.next != 0 then types.reject t 8 "binary needs a named string constant"
@@ -2994,66 +3028,17 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             context = 0
             depth = save stack depth frame
             continue
-          } else if head.kind == parse.Name && token == 0 && (lex.same word "prog" || lex.same word "sourceof") then {
+          } else if builtin && (lex.same word "prog" || lex.same word "sourceof") then {
             value = operand pins s t tree word n.b
             if t.error.len == 0 && lex.same word "prog" then {
               program_site q t tree s graph edges calls frame.node
             }
-          } else if head.kind == parse.Name && token == 0 && (lex.same word "push" || lex.same word "trim") then {
-            let expected = if lex.same word "push" then 2 else 1
-            if boot.count tree n.b != u32 expected then {
-              types.reject t 9 "wrong number of arguments"
-              return
-            }
+          } else if builtin && operand_call t tree frame word n context then {
             id = n.b
-            context = 0
+            context = frame.param
             depth = save stack depth frame
             continue
-          } else if head.kind == parse.Name && token == 0 && (lex.same word "drop" || lex.same word "clone" || lex.same word "lend") then {
-            if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.reject t 9 "expected one handle argument"
-              return
-            }
-            context = 0
-            id = n.b
-            depth = save stack depth frame
-            continue
-          } else if head.kind == parse.Name && token == 0 && lex.same word "Some" then {
-            if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.reject t 9 "Some takes one argument"
-              return
-            }
-            let want = outer t context
-            context = if want.kind == types.Optional then want.a else u32 0
-            frame.param = context
-            id = n.b
-            depth = save stack depth frame
-            continue
-          } else if head.kind == parse.Name && token == 0 && numeric (types.scalar word) then {
-            if n.b == 0 || tree.nodes[int n.b].next != 0 then {
-              types.reject t 9 "conversion takes one argument"
-              return
-            }
-            let kind = types.scalar word
-            frame.expected = types.intern t kind 0 0
-            context = if fold.maximum kind != 0 then types.intern t types.IntOperand frame.expected 0 else frame.expected
-            id = n.b
-            depth = save stack depth frame
-            continue
-          } else if head.kind == parse.Name && token == 0 && persistent_call word then {
-            if lex.same word "commit" then {
-              if t.items[int context].kind != types.Unit then types.fail t "commit is a statement"
-              if n.b == 0 then types.fail t "commit takes at least one persistent root"
-            } else {
-              let arity = if lex.same word "moveobj" || lex.same word "newobj" then u32 2 else u32 1
-              if boot.count tree n.b != arity then types.reject t 9 "wrong number of arguments"
-            }
-            frame.arg = n.b
-            depth = save stack depth frame
-            id = n.b
-            context = 0
-            continue
-          } else if head.kind == parse.Name && token == 0 && lex.same word "print" then {
+          } else if builtin && lex.same word "print" then {
             if t.items[int context].kind != types.Unit then {
               types.fail t "print is a statement"
               return
@@ -3066,11 +3051,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             frame.mark = top
             depth = save stack depth frame
             value = 0
-          } else if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
+          } else if builtin && (lex.same word "arr" || lex.same word "buffer") then {
             value = empty t tree frame.node
             type_word q t tree ordinals[0..26] calls n.b 0 value
           } else {
             if head.kind == parse.Name && token > 0x80000000 then {
+              frame.mark = used
               local_call t tree frame n locals[0..count] facts[0..narrowed]
             } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
@@ -3098,6 +3084,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Select => {
+          frame.heads = used
           if n.a == 0 then {
             types.reject t 34 "select has no cases"
             return
@@ -3290,6 +3277,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Select => {
+        let arm = tree.nodes[int frame.arg]
+        if frame.subject != 0 && frame.subject == arm.a && arm.d != 0 then {
+          var channel_type = outer t value
+          if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
+          if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values used channel_type.a
+        }
         let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal
         count = end
         narrowed = frame.narrowed
@@ -3301,6 +3294,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
+          for item in values[frame.heads..used] { let _ = join_use t item t.uses.len }
+          used = frame.heads
           if !frame.blank then suspend q graph t s
           value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
           all_literal = frame.literal
@@ -3404,6 +3399,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           context = types.intern t types.Unit 0 0
         } else {
           discard t tree value
+          let source = outer t frame.param
+          let _ = join_use t (if source.kind == types.Receive then source.a else frame.param) t.uses.len
           check_used t locals[frame.mark] "unused loop variable"
           count = frame.mark
           narrowed = frame.narrowed
@@ -3600,6 +3597,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         if value != 0 then {
+          if frame.local_call then used = save values used value
           accept_argument t tree frame value access
           if frame.callbacks then {
             for i in frame.mark..count { check_used t locals[i] "unused binding" }
@@ -3614,6 +3612,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = frame.arg
           depth = save stack depth frame
         } else {
+          if frame.local_call then {
+            for arg in values[frame.mark..used] { let _ = join_use t arg t.uses.len }
+            used = frame.mark
+          }
           value = finish_call q t tree frame n start edges
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
