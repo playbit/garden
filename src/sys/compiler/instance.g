@@ -2824,6 +2824,9 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
 
 -- The value is copied before store evaluates its destination.
 -- Keep the check next to that argument when uses are reordered.
+-- A reference borrows the part. A value parameter declared
+-- with direct links is pinned on entry. Both still reject
+-- an argument that was already pinned before the call.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -2853,6 +2856,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if message != value && (outer t message).kind == types.Optional then {
         let _ = reserve_value t message t.uses.len
       }
+    }
+    if t.recording_body && (frame.local_call || frame.call.first_use != 0) then {
+      let part = access.part && !reference t item.a && contains t tree value AnyLinks && !contains t tree item.a DirectLinks
+      if part || pinned t tree value access.origin then copy_use t value item.a access
     }
     if frame.serialize && item.b == 0 then copy_use t value 0 access
     if frame.raw_send then {
