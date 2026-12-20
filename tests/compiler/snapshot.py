@@ -4187,6 +4187,8 @@ fn main = { let _ = Box { x = try (if true then make () else Some (make ())) } }
                 ("typed_reused", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn main = { let _ = wrap 1; let _, _ = channel (Box int) }"""),
+                ("map_bytes", "type Leaf = rec a " + "arr 1 " * 32 + "byte\n"
+                 "fn main m cap Memory = { let _ = map m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
                 ("map_cached", "type Leaf = rec a " + "arr 1 " * 32 + "int\n"
                  "fn main m cap Memory = { let _ = map Leaf m; let _ = map " + "arr 1 " * 32 + "Leaf m }"),
                 ("map_plain_record", """type Point = rec x i8, y u64
