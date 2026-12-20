@@ -1696,6 +1696,15 @@ def bad_bindings(peer):
     compare_site(b"fn main x @Bad = { }", b"type Bad = enum Left rx rchan str | Right\n")
 
     generic = b"type Inner T = rec tx wchan T"
+    compare_order(generic, b"fn main x @Inner str = { }")
+    compare_order(generic, b"fn main x wchan @Inner str = { }")
+    compare_order(b"type Inner T = rec x arr T", b"fn helper x @Inner (arr int) = { }",
+                  b"fn main x @Inner (arr int) = @helper x")
+    compare_order(b"fn pair -> wchan str, arr arr int = { loop { } }", b"fn take x T = { }",
+                  b"fn main = @take (@pair ())")
+    compare_order(b"fn pair -> view int, bool = { loop { } }", b"fn show tx wchan T = { }",
+                  b"fn relay x T = {\n  let tx, _ = channel T 1\n  @show tx\n}",
+                  b"fn main = @relay (@pair ())")
     entry = b"fn main x @Box = { }"
     for arg in (b"str", b"(arr 17 cap Memory)", b"(arr cap Memory)"):
         compare_order(generic, b"type Box = rec value @Inner " + arg, entry)

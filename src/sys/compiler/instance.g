@@ -3677,6 +3677,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
     types.fail t "a program needs a body, no result and at most one transferable argument"
     return
   }
+  t.values[root].placement = u16 signature
   if t.items[int signature].variable then {
     types.fail t "generic entry"
     return
@@ -3709,6 +3710,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     }
     if n.kind != parse.Function || n.c == 0 then continue
     let sig = types.declared t tree n
+    t.values[int member].placement = u16 sig
     if !d.deferred && !t.items[int sig].variable then {
       let _ = require q t { member = member, signature = sig }
     }

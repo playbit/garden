@@ -200,7 +200,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
             child = entry
             break
           }
-          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT)
+          part.value.flags = part.value.flags | values[int entry].flags & (HANDLE | CAPABILITY | OBJECT | REFERENCE)
           part.cursor = part.cursor + 1
         }
       }
@@ -415,6 +415,8 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- Placement belongs to the executable whose cells will run it.
 -- For a root, placement indexes its checked schema even if no
 -- hash edge reaches it.
+-- A concrete record in a signature is first named at the
+-- declaration, even if its callee receives the same type.
 fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
   var queued = buffer byte
@@ -425,6 +427,12 @@ fn definitions t ref types.Table, tree ref types.Source, fields ref buffer u32, 
     let d = tree.definitions[int member]
     if d.roles & resolve.LIVE == 0 then continue
     let n = tree.nodes[int d.node]
+    if n.kind == parse.Function then {
+      let signature = t.values[int member].placement
+      if signature != 0 then instances t tree Instance { u32 signature, u16 member, VisitType } queued pending
+      if t.error.len != 0 then return
+      continue
+    }
     if n.kind != parse.Global && n.kind != parse.Persist && n.kind != parse.Type then continue
     t.member = member
     t.statement = 0
@@ -560,14 +568,14 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
         param = rest[depth]
       }
       let item = t.items[int param]
+      layout t tree fields values item.a
+      if t.error.len != 0 then return
       let ty = t.items[int item.a]
       if ty.kind == types.Tuple then {
         if item.b != 0 then depth = instance.save rest depth item.b
         param = ty.a
         continue
       }
-      layout t tree fields values item.a
-      if t.error.len != 0 then return
       channel t tree fields values seen item.a
       if t.error.len != 0 then return
       param = item.b
