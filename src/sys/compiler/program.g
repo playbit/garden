@@ -228,7 +228,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       let fixed = item.kind == types.Fixed
       let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
       if t.error.len != 0 || ty != input.BOOL && !input.numeric ty then return "unsupported application global"
-      if fixed && (item.b == 0 || decl.b != 0) then return "unsupported application global"
+      if fixed && item.b == 0 then return "unsupported application global"
       if decl.b != 0 then {
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
@@ -520,7 +520,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   let ready = object.symbol obj "app_root_ready"
   var offsets = buffer u32
   for _ in tree.definitions { push offsets 0 }
-  var imports = source.Imports { quit = object.symbol obj "app_exit" }
+  var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset" }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
   imports.builtin[input.TICKS] = object.symbol obj "app_ticks"

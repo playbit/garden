@@ -95,6 +95,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 
 type Imports = rec
   quit int,
+  clear int,
   builtin arr input.BUILTINS int,
   printers arr 15 int,
   offsets slice u32
@@ -248,6 +249,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     if n.kind == parse.Loop || n.kind == parse.While then writes[id] = position
     match n.kind {
       parse.Block | parse.Call => {
+        if n.kind == parse.Call && (instance.outer t inferred[id]).kind == types.Fixed && lex.same (types.spelling tree tree.nodes[int n.a]) "arr" then continue
         let first = depth
         var arg = n.b
         while arg != 0 {
@@ -327,6 +329,8 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
 -- Initializer names lead the literal pool in the same order.
 -- Skip unevaluated sibling arguments and scope restores.
 -- A direct call can borrow the whole array as a byte view.
+-- The initializer can end in nested blocks. Only scope restores
+-- may intervene between the zero value and its final store.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -448,7 +452,16 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Global => {
         if s.path.current != 0 then {
           let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
-          aggregate.store_value f s base (take s)
+          let item = instance.outer t inferred[int n.b]
+          let value = take s
+          if item.kind == types.Fixed then {
+            if value != 0 then return "expected zero array"
+            let width = input.width (representation t item.a) / 8
+            put s base
+            put s (aggregate.literal f s 0)
+            put s (aggregate.literal f s (int item.b * width))
+            if !invoke f s imports.clear 3 input.UNIT then return "array clear capacity"
+          } else aggregate.store_value f s base value
         }
         let length = (fault_name tree n).len
         for block in first_initializer..f.nb + 1 {
@@ -550,6 +563,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         let head = tree.nodes[int n.a]
         let direct = tree.refs[int head.token] != 0
+        if !direct && (instance.outer t inferred[int step.node]).kind == types.Fixed && lex.same (types.spelling tree head) "arr" then {
+          var next = depth
+          while next > 0 && stack[next - 1].node == 0 && stack[next - 1].phase >= 0 {
+            next = next - 1
+          }
+          if next == 0 || tree.nodes[int stack[next - 1].node].kind != parse.Global then return "expected array initializer"
+          put s 0
+          continue
+        }
         let printing = !direct && head.kind == parse.Name && lex.same (types.spelling tree head) "print" && pushable tree step.node false == 0
         if direct || printing then {
           let target = if printing then 0 else int targets[int step.node]
