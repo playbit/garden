@@ -739,7 +739,7 @@ fn results q ref instance.Queue, t ref types.Table, index int = {
     }
     if !item.static_data && !item.local && item.sources == 0 then item.wide = false
     if item.static_data && item.sources != 0 then {
-      if item.callee != 0 then item.wide = true
+      if item.callee != 0 || item.writable then item.wide = true
       item.static_data = false
     }
     t.loans[i] = item

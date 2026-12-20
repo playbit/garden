@@ -81,6 +81,7 @@ type Loan = rec
   statement u32,
   callee u16,
   argument byte,
+  writable bool,
   static_data bool,
   wide bool,
   local bool
@@ -3631,6 +3632,8 @@ fn tuple_pins t ref types.Table, tree ref types.Source, stack slice Frame, node 
 -- same position. The whole tuple carries any of its pins.
 -- A string literal beside a read-only result adds no alternative
 -- root. Decide only once every member of the tuple is known.
+-- A call can also supply static data during placement. Mark the
+-- tuple joins, leaving each input loan available for other uses.
 -- Tuple results share a borrow lifetime, but each pin belongs
 -- to just one result. A copied scalar does not lend its place.
 fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, values ref buffer u32, used int, value u32, access ref Access -> int, u32 = {
@@ -3643,7 +3646,9 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       if access.expires then frame.access.expires = true
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
-    if borrows t value || borrows t t.items[int frame.param].a then frame.access.loan = join_loan t frame.access.loan access.loan
+    if access.loan != 0 && (borrows t value || borrows t t.items[int frame.param].a) then {
+      frame.access.loan = loan t { prior = frame.access.loan, source = access.loan }
+    }
     let root = result_root t tree value (copy access)
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {
@@ -3674,12 +3679,18 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     return end, 0
   }
   let items = values[frame.mark..end]
-  if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC else if frame.static_data then {
+  if frame.static_data && frame.access.root == ABSENT then frame.access.root = STATIC else if frame.static_data || frame.access.loan != 0 then {
     for ty in items {
       let x = outer t ty
       let part = if x.kind == types.Ref then x.a else ty
       if (outer t part).kind != types.Slice && (reference t part || contains t tree part Roots) then {
-        frame.access.root = join_root frame.access.root STATIC
+        if frame.static_data then frame.access.root = join_root frame.access.root STATIC
+        var id = frame.access.loan
+        if id != 0 then t.loans[int id - 1].static_data = frame.static_data
+        while id != 0 {
+          t.loans[int id - 1].writable = true
+          id = t.loans[int id - 1].prior
+        }
         break
       }
     }
