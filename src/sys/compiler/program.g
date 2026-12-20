@@ -522,6 +522,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for _ in tree.definitions { push offsets 0 }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
+  imports.builtin[input.RANDOM] = object.symbol obj "app_random"
+  imports.builtin[input.ERASE] = object.symbol obj "cell_erase"
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
   imports.builtin[input.TICKS] = object.symbol obj "app_ticks"
   imports.builtin[input.CLOCK] = object.symbol obj "app_monotime"
