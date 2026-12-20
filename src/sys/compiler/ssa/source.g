@@ -148,7 +148,8 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   s.count = start
   var arg = first
   for i in start..start + count {
-    let kind = representation t inferred[int arg]
+    let item = instance.outer t inferred[int arg]
+    let kind = if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Byte then input.STR else representation t inferred[int arg]
     if kind <= 0 || kind >= imports.printers.len then return "unsupported print argument"
     if imports.printers[kind] == 0 then return "unsupported prelude printer"
     let value = s.stack[i]
@@ -324,7 +325,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          if compiler.fold.declaration tree place < 0 && (instance.outer t inferred[int n.b]).kind != types.Never && (instance.outer t inferred[int n.b]).kind != types.Fixed then {
+          if compiler.fold.declaration tree place < 0 && (instance.outer t inferred[int n.b]).kind != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int place.token]
             if source == 0 || int source >= writes.len then return "unsupported local assignment"
             depth = instance.save stack depth (0 - int source)
@@ -677,8 +678,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         } else {
           if locals == input.LOCALS then return "local capacity"
           locals = locals + 1
-          lastset[locals] = int writes[int n.b]
           let item = instance.outer t inferred[int n.b]
+          lastset[locals] = if item.kind == types.Fixed then 0 else int writes[int n.b]
           let value = take s
           if item.kind == types.Fixed then {
             if value != 0 && tree.input.tokens[int tree.nodes[int n.a].token].kind == lex.Blank then continue
