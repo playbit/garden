@@ -389,6 +389,9 @@ def main():
         ("trim_result", "fn fill q ref buffer int -> bool = { push q 42; true }\n"
                         "fn main = { var q = buffer int; assert fill q; let other = arr 2 int; "
                         "let view_of_other = other[0..2]; trim q; assert fill q && view_of_other.len == 2 }"),
+        ("trim_match", "fn sum xs slice int -> int = xs[0]\n"
+                       "fn main = { var a = buffer int; for i in 0..2 { trim a; "
+                       "match i { 0 => push a 40; _ => push a 42 }; assert sum a[0..1] == 40 + i * 2 } }"),
         ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
                             "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
                             "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
