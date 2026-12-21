@@ -449,7 +449,7 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
 fn option_base f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, save bool -> int = {
   if optional_bytes t item then return take s
   let part = instance.outer t item.a
-  let size = if memory_handle part || part.kind == types.Cell then 16 else option_size t item
+  let size = if handle_role part != 0 then 16 else option_size t item
   if size == 0 then return -1
   let base = take s
   if !save then return base
@@ -1163,6 +1163,7 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.kvts.snapshot" then return input.KVTS_SNAPSHOT
   if lex.same name "std.kvts.feed" then return input.KVTS_FEED
   if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
+  if lex.same name "std.mailbox.post" then return input.POST_RECORD
   if lex.same name "std.mailbox.valid" then return input.MAIL_VALID
   if lex.same name "std.mailbox.submit" then return input.MAIL_SUBMIT
   if lex.same name "std.mailbox.submit_many" then return input.MAIL_MANY
@@ -1184,7 +1185,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op then {
+  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1279,7 +1280,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
-      if input.mailbox_call op && (endpoint item || memory_handle item) then {
+      if input.mailbox_call op && (endpoint item || memory_handle item) || op == input.POST_RECORD && child == first then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -2240,7 +2241,17 @@ fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types
   put s live
   s.top = instance.save s.frames s.top Frame { }
   branch f s s.frames[s.top - 1] input.UNIT
-  for j in 0..int item.count {
+  if item.kind == types.Optional then {
+    if handle_role (instance.outer t item.a) == 0 then return false
+    put s (aggregate.read f s base BOOL)
+    s.top = instance.save s.frames s.top Frame { }
+    branch f s s.frames[s.top - 1] input.UNIT
+    put s (payload f s t item base)
+    if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+    other f s s.frames[s.top - 1]
+    join f s s.frames[s.top - 1]
+    s.top = s.top - 1
+  } else for j in 0..int item.count {
     let id = int imports.fields[int item.first + j]
     let part = t.items[id]
     if !endpoint part && !memory_handle part then {
@@ -2558,6 +2569,13 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if writes[int id] != BORROW_HANDLE then s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
       return ""
     }
+    if item.kind == types.Optional && handle_role (instance.outer t item.a) != 0 then {
+      if stack.len == 0 then return "unsupported option use"
+      let parent = tree.nodes[int stack[stack.len - 1].node]
+      if parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
+      put s s.path.slots[local]
+      return ""
+    }
     if owns_fields t item then {
       if stack_record t item then put s s.path.slots[local] else {
         let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
@@ -2726,6 +2744,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
+    if service_id == input.POST_RECORD then {
+      let port = instance.outer t inferred[int n.b]
+      return record_message f s pool imports tree t (instance.outer t port.a) input.POST_RECORD
+    }
     if input.mailbox_call service_id then {
       if !tasks.mailbox f s imports.builtin[service_id] imports.unpack service_id then return "mailbox capacity"
       return ""
@@ -2856,7 +2878,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.RECV_WORD && (owns_fields t (instance.outer t port.a) || handle_role (instance.outer t port.a) != 0) then {
           if copy depth == 0 then return "unsupported owning receive"
           let parent = tree.nodes[int stack[copy depth - 1].node]
-          if parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try then return "unsupported owning receive"
+          let binding = parent.kind == parse.IfLet && parent.a == step.node && handle_role (instance.outer t port.a) != 0
+          if !binding && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported owning receive"
         }
         return record_message f s pool imports tree t (instance.outer t port.a) (if op == input.SEND_WORD then input.SEND_RECORD else input.RECV_RECORD)
       } else if op == input.SEND_WORD then {
@@ -3391,6 +3414,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
         return ""
       }
       let value = payload f s t item base
+      if handle_role part != 0 then consume_option f s tree call
       if inline_array part.kind then return inline_result f s imports targets tree stack[0..copy depth] t part value false
       putwide s value length
     }
@@ -4077,6 +4101,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 2 }
           if entry == 0 && !logical then depth = instance.save stack depth (restore locals inferred[int step.node])
           if n.kind == parse.IfLet then {
+            if condition.kind == types.Optional && handle_role (instance.outer t condition.a) != 0 then consume_option f s tree tree.nodes[int n.a]
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
@@ -4328,7 +4353,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
               let operand = tree.nodes[int arm.b]
               if operand.kind != parse.Prefix && operand.kind != parse.Call || !sequence_source tree t inferred targets writes arm.b then return "expected select byte copy"
             }
-          } else {
+          } else if arm.b != 0 || handle_role payload == 0 then {
             let width, _ = payload_layout t payload
             if width == 0 || width > 4000 then return "unsupported select payload"
           }
@@ -4409,12 +4434,14 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
           continue
         }
         readers[int node] = u32 value
-        let slot = if byte_message t head then imports.base + int targets[int node] - 1 else -1
-        put s (aggregate.literal f s slot)
-        op = input.SELECT_TYPED
+        if handle_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
+          let slot = if byte_message t head then imports.base + int targets[int node] - 1 else -1
+          put s (aggregate.literal f s slot)
+          op = input.SELECT_TYPED
+        }
       }
     }
-    if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL then 1 else 2) input.UNIT then return 0, "select capacity"
+    if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL || op == input.SELECT_CAP then 1 else 2) input.UNIT then return 0, "select capacity"
   }
   s.count = start
   if !invoke f s imports.builtin[input.SELECT_WAIT] 0 INT then return 0, "select capacity"
@@ -4492,12 +4519,15 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
           let item = instance.outer t head.a
           let why = record_message f s pool imports tree t item input.RECV_RECORD
           if why.len != 0 then return why
-          let width, alignment = payload_layout t item
-          size = width + alignment
+          if handle_role item == 0 then {
+            let width, alignment = payload_layout t item
+            size = width + alignment
+          }
         } else if !tasks.word_result f s imports.builtin[input.SELECT_RECEIVED] input.SELECT_RECEIVED 0 0 false then return "select capacity"
         let dst = aggregate.slot f s size
         if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "select capacity"
         s.path.slots[copy locals] = dst
+        if reader != 0 && handle_role (instance.outer t head.a) != 0 then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
       }
     }
   }
@@ -4696,4 +4726,13 @@ fn handle_role item types.Type -> int = {
   if item.kind == types.Receive then return 2
   if item.kind == types.Cell || memory_handle item then return 3
   0
+}
+
+-- An option owns its handle until the successful edge of try or
+-- if let. A tag test alone leaves the owner responsible for cleanup.
+fn consume_option f ref Func, s ref Builder, tree ref types.Source, n parse.Node = {
+  if n.kind != parse.Name then return
+  let slot = tree.refs[int n.token]
+  if slot <= 0x80000000 || slot >= 0x80000000 + u32 input.BINDINGS then return
+  s.path.slots[int (slot - 0x80000000) + input.LOCALS] = emit f s { op = CONST, ty = BOOL }
 }
