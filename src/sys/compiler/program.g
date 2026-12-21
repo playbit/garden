@@ -260,6 +260,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
     if decl.kind == parse.Global then {
+      use ssa.source
       if !imports.source_print && d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
         if decl.b != 0 then return "unsupported application global"
         continue
@@ -270,16 +271,16 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       var alignment = 0
       var size = 0
       if item.kind == types.Buffer then {
-        if ssa.source.stride_of t item == 0 then return "unsupported global buffer"
+        if source.stride_of t item == 0 then return "unsupported global buffer"
         stacks = stacks + 1
         offsets[int member].stack = stacks
         alignment = 8
         size = 8
       } else if item.kind == types.Optional then {
-        alignment = ssa.source.payload_offset t item
-        size = 2 * alignment
+        alignment = source.payload_offset t item
+        size = source.option_size t item
       } else if item.kind == types.Named then {
-        let bytes, _, width = ssa.source.field_layout imports tree t item 0
+        let bytes, _, width = source.field_layout imports tree t item 0
         alignment = width
         size = bytes
       } else if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then {
@@ -287,7 +288,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         size = 16
       } else {
         let fixed = item.kind == types.Fixed
-        let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
+        let ty = source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
         if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
         alignment = input.width ty / 8
         size = if fixed then int item.b * alignment else alignment
@@ -296,7 +297,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       let global_slot = ref offsets[int member]
       if decl.b != 0 then {
         global_slot.name = u32 pool.n
-        let word = ssa.source.fault_name tree decl
+        let word = source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
         ssa.extend pool word.len
         std.blit pool.bytes[pool.n..pool.n + word.len] word

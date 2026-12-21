@@ -639,6 +639,10 @@ def main():
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
         ("build_fixed", Path("lang/test/build_fixed.g").read_text()),
         ("tuples", Path("tests/compiler/tuples.g").read_text()),
+        ("global_record_option", "type Row = rec k byte, x int, y int\n"
+                                 "global current opt Row = Some (Row { 1, 2, 3 })\nglobal next int = 9\n"
+                                 "fn main = { assert (try current).y == 3; current = Row { 2, 3, 42 }; "
+                                 "assert next == 9 && (try current).y == 42 }"),
         ("option_record", "type Row = rec k byte, x int\n"
                           "fn set p ref opt Row = { p = Row { 1, 42 } }\n"
                           "fn main = { var a = Some (Row { }); set a; if let r = a then { a = None; "
