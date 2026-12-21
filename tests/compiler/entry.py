@@ -168,6 +168,14 @@ def main():
                                "fn main = { var b = buffer R; push b R { 42 }; "
                                "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
         ("build_buffer", Path("lang/test/build_buffer.g").read_text()),
+        ("global_buffer_call", "fn make x int -> buffer int = { var b = buffer int; push b x; b }\n"
+                               "global a buffer int = make 42\n"
+                               "fn main = { assert a[0] == 42; a = make 7; assert a[0] == 7 }"),
+        ("global_buffer_ref", "global a buffer int\nglobal b buffer int\n"
+                              "fn set x ref buffer int = { x = a }\n"
+                              "fn main = { push a 42; { let r = ref b; r = a }; "
+                              "assert b.len == 1 && b[0] == 42; a[0] = 7; assert b[0] == 42; "
+                              "set b; assert b[0] == 7 }"),
         ("global_buffer_zero", "global a buffer int\nglobal b buffer int = a\n"
                                "fn main = { assert b.len == 0 }"),
         ("global_buffer_early", "global a buffer int\nfn setup -> int = { push a 42; a.len }\n"
