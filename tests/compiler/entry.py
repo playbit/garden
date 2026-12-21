@@ -173,7 +173,7 @@ def main():
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
                          'fn main = { print (early ()) (if true then return else return) (late ()); assert false }'),
         ("quit", "{ exit 0; assert false }"),
-        ("panic", r'{ write "before\n"; panic "probe panic\n" }'),
+        ("panic_probe", r'{ write "before\n"; panic "probe panic\n" }'),
         ("nopresult", "fn value -> int = { nop (); nop (); nop () }\nfn main = { assert value () == 0 }"),
         ("noplocal", "{ let a = { nop (); nop () }; assert a == 0 }"),
         ("nopdiscard", "{ nop (); nop () }"),
@@ -848,7 +848,8 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.bytes", "compiler.printers"):
+    for name in ("hello", "entropy", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+                 "compiler.assets", "compiler.bytes", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -1156,6 +1157,7 @@ def main():
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
                           "compiler.assets": b"native assets ready\n",
@@ -1164,7 +1166,8 @@ def main():
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"enum_init": b"global later used before initialization", "asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
-                          "array_ref_panic": b"A", "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                          "array_ref_panic": b"A", "panic": b"panic: about to panic\npanic: the message\n",
+                          "panic_probe": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
@@ -1185,7 +1188,7 @@ def main():
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
-                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b""}
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b"", "panic_probe": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:
