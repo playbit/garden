@@ -1596,8 +1596,46 @@ Home checks the project's known refs (`main`, `stable` and `upstream`)
 and lists those with a commit. It reads namespaces on demand. Refresh
 checks for new heads. Visiting an earlier selection still shows the
 commit from that visit. Private branches return to their editable
-Source windows. **Source and Agent** opens the older interface for
-conversations, project editing and review.
+Source windows. **History** under a ref lists commits from the selected
+snapshot. Open any commit to browse the code at that point.
+
+**Sources → Agent Branches → New Conversation** starts a thread from
+`main` on the first Send. The message stays in Home while disconnected.
+An agent can read it when it connects. Each conversation keeps its own
+unsent reply in memory while switching branches and windows. Only sent
+messages survive a restart. A private trial is a separate Source session.
+Starting a conversation does not grant an agent that trial.
+
+Each Agent branch has four views.
+
+- **Agent** shows the conversation, activity and an inline preview when
+  a single definition differs from main.
+- **Changes** compares the working session with main while the session
+  is open, then the branch ref with main. Select a changed definition
+  to compare the text between the common leading and trailing lines.
+- **Code** opens a read-only snapshot pinned on first access. Use
+  **History** to open a later commit without changing that snapshot.
+- **History** follows first parents. A commit opens its own tree in the
+  browser. The conversation link returns to the same draft.
+
+Select the branch itself and choose **Branch Tools** to merge or discard
+in the older interface. **Project Tools** still opens the project editor.
+
+```mermaid
+sequenceDiagram
+  participant H as Home browser
+  participant T as Home thread store
+  participant S as Source
+  H->>T: Send first message from main
+  T-->>H: South Pier, thread 2
+  H->>S: Compare main with thread-2-work
+  S-->>H: Modified tide_clock.caption
+  H->>S: Read both definitions
+  S-->>H: North Beach and South Pier
+  H->>S: Read history after commit
+  S-->>H: Commit IDs and messages
+  H->>S: Browse the selected commit by ID
+```
 
 ```mermaid
 sequenceDiagram

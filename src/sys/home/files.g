@@ -640,7 +640,9 @@ const SOURCES int = -15
 const PROJECT int = -16
 const REFS int = -17
 const DRAFTS int = -18
-const SETTINGS int = -19
+const AGENT int = -19
+const NEW_CHAT int = -20
+const SETTINGS int = -21
 const BUILTINS int = -SETTINGS
 const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
@@ -723,7 +725,8 @@ fn findfile id int -> int = {
 
 fn parent id int -> int = {
   if sources.dynamic id then return (sources.node id).parent
-  if id == PROJECT || id == DRAFTS then return SOURCES
+  if id == NEW_CHAT then return AGENT
+  if id == AGENT || id == PROJECT || id == DRAFTS then return SOURCES
   if id == REFS then return PROJECT
   if id > 0 then {
     let i = findfile id
@@ -753,6 +756,8 @@ fn title id int -> str = {
   if id == PROGRAMS then return "Programs"
   if id == SKETCH then return "Sketch"
   if id == FIND then return "Find a Program..."
+  if id == AGENT then return "Agent Branches"
+  if id == NEW_CHAT then return "New Conversation..."
   if id == SOURCES then return "Sources"
   if sources.dynamic id then return (sources.node id).name
   if id == PROJECT then return "Garden"
@@ -779,8 +784,14 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == FIND then return icons.Plus
   if id == SOURCES then return icons.Binary
   if id == REFS || id == DRAFTS then return icons.Branch
+  if id == AGENT then return icons.Bot
+  if id == NEW_CHAT then return icons.Plus
   if sources.dynamic id then {
     let n = sources.node id
+    if n.kind == sources.Work then return icons.Branch
+    if n.kind == sources.Chat then return icons.Talk
+    if n.kind == sources.Changes then return icons.Copy
+    if n.kind == sources.History then return icons.BookOpen
     if n.kind == sources.Branch || n.kind == sources.Draft then return icons.Branch
     if n.kind == sources.Binary then return icons.Binary
     if n.kind == sources.Definition then return if data.same n.tag "fn" then icons.Fn else icons.Binary
@@ -793,9 +804,9 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
 fn folder id int -> bool = {
   if sources.dynamic id then {
     let kind = (sources.node id).kind
-    return kind == sources.Namespace || kind == sources.Branch
+    return kind == sources.Code || kind == sources.Work || kind == sources.Namespace || kind == sources.Branch
   }
-  if sources.here id then return true
+  if sources.here id then return id != NEW_CHAT
   id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == PROGRAMS
 }
 
@@ -815,7 +826,10 @@ fn depth id int, root int -> int = {
 fn showplace pane ref Browser, target Place = {
   (updates.get pane).phase = updates.Closed
   if pane.place.id == FIND then finder.leave pane.window
+  work.leave pane
   pane.place = target
+  (work.page pane).focus = target.id == NEW_CHAT
+  if target.id == AGENT || sources.dynamic target.id && (sources.node target.id).kind == sources.Work then expand pane target.id
   if target.id == SKETCH || target.id == SOURCES || target.id == PROGRAMS then programs.refresh ()
   if target.id == SOURCES then {
     expand pane SOURCES
@@ -909,6 +923,7 @@ fn makeoutline pane ref Browser -> int = {
     if id == pane.place.id then selected = outline.len
     push outline id
     if id == REFS && expanded pane id then selected = sources.outline pane selected
+    if id == NEW_CHAT && pane.place.root != NEW_CHAT then selected = work.outline pane selected
     if id == DRAFTS && expanded pane id then selected = sources.drafts pane selected
     if (id == DRAWINGS || id == DESKTOP) && expanded pane id then for r in rows {
       if r.desktop != (id == DESKTOP) then continue
@@ -1014,6 +1029,10 @@ fn sidebar pane ref Browser, width int = {
             ui.rect { w = 6, h = 6, radius = 3, color = (if active then 0x3C0039D83C0034AB else 0x3C00305733A1201C) }
           }
         } else caption (title id) ink
+        if sources.dynamic id && (sources.node id).kind == sources.Changes then {
+          let t = (sources.node id).thread
+          if data.diffs[t] == data.Filled then ui.label (look.num "" (data.changecount t)) (if active then look.WHITE else look.GREY) 11 false
+        }
         if id == SESSIONS && !opening then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
         ui.rect { w = 9 }
       }
@@ -1038,7 +1057,9 @@ fn link pane ref Browser, id int, note str, value str = {
     if value.len > 0 then ui.label value look.GREY 11 false
     ui.icon ui.icons.ChevronRight false
   }
-  if p.clicked then reveal pane id
+  if p.clicked then {
+    if sources.dynamic id && (sources.node id).kind == sources.Work then visit pane id (id - 1) else reveal pane id
+  }
 }
 
 fn empty pane ref Browser, desktop bool = {
@@ -1319,7 +1340,9 @@ fn detail pane ref Browser, w int = {
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     ui.icon (if id == FIND then ui.icons.Things else symbol pane id) false
     if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.BLACK ui.Start
-    if sources.here id && pane.window == frame.FILES then {
+    if sources.dynamic id && (sources.node id).kind == sources.Chat then {
+      if look.button 62 "Review Changes" false then reveal pane (work.roots[(sources.node id).thread] - 2)
+    } else if sources.here id && pane.window == frame.FILES then {
       if look.button 62 "Refresh" false then sources.refresh pane
     } else if id == FIND then {
       if !finder.loading && !sharing.receiving () && launch.owner == 0 && look.button 62 "Refresh" false then {

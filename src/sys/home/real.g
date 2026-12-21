@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43
 
 type Ask = rec
   kind RequestKind,
@@ -164,7 +164,9 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
-  if kind == AskRef then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" where "" "" ""
+  if kind == AskHistory then return gateway.log g where
+  if kind == AskBefore || kind == AskAfter then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where name "" ""
+  if kind == AskRef || kind == AskSnapshot then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" where "" "" ""
   if kind == AskTree || kind == AskBody then {
     let path = sources.path asks[i].cell
     if kind == AskBody then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where path "" ""
@@ -362,6 +364,15 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
+  if a.kind == AskHistory || a.kind == AskBefore || a.kind == AskAfter then work.received a result text
+  if a.kind == AskSnapshot then {
+    let n = sources.node a.cell
+    n.state = data.Refused
+    if result == 0 && !cut && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
+      n.tag = look.words text[0..64]
+      n.state = data.Unasked
+    }
+  }
   if a.kind == AskRef then sources.resolved a.cell result text
   if a.kind == AskTree then {
     sources.listed a.cell result sources.listing
@@ -962,6 +973,7 @@ fn has s str, part str -> bool = {
 -- next, or, while the queue has no room for that, the thread's changes
 -- are asked anew at a later description. A ref that does not exist is no
 -- changes, and the source is read at main.
+-- Never offer a clipped path or an incomplete comparison.
 fn diffed t int, other str, result int = {
   if t < 0 || t >= data.threads.len then return
   let session = data.same other (data.sessionname t) && other.len > 0
@@ -972,7 +984,7 @@ fn diffed t int, other str, result int = {
     return
   }
   data.dropchanges t
-  if result == 0 then {
+  if result == 0 && !cut then {
     if session then data.hassession[t] = true else data.hasref[t] = true
     var s = 0
     while s < text.len {
@@ -982,6 +994,11 @@ fn diffed t int, other str, result int = {
       if line.len > 2 && line[1] == 32 then {
         let mark = line[0]
         let name = line[2..line.len]
+        if data.nchanges == data.CHANGES_MAX || name.len > 128 then {
+          data.dropchanges t
+          data.diffs[t] = data.Refused
+          return
+        }
         if mark == 126 && starts name "namespace " then {
           let space = name[10..name.len]
           data.change t data.Namespace (if data.same space "(the root)" then data.ROOTNAME else space) 0 0 false false

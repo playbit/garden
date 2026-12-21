@@ -480,10 +480,12 @@ fn sidebar p ref Page, width int, h int = {
 -- Page by fragments of at most 256 bytes, keeping real line numbers.
 -- Use the renderer's decoder. It consumes a raw byte on its own
 -- and keeps an adjacent valid character whole.
-fn lines code str, first int, limit int, width int -> bool = {
+fn lines code str, first int, limit int, width int -> bool = snippet code first limit width look.LIGHTGREY
+
+fn snippet code str, first int, limit int, width int, color u64 -> bool = {
   use std.ui
   var start = 0
-  ui.box { w = ui.FILL, pad = 14, gap = 3, color = look.LIGHTGREY, radius = 4, border = 0.5, bordercolor = look.RULE } {
+  ui.box { w = ui.FILL, pad = 14, gap = 3, color = color, radius = 4, border = 0.5, bordercolor = look.RULE } {
     var line = 0
     var part = 0
     var comment = false
