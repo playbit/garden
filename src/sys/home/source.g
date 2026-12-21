@@ -363,8 +363,8 @@ fn isns e int -> bool = data.entries[e].kind == data.Namespace || data.entries[e
 -- is described last is what does not fit: the thread panel and its
 -- composer. A column's rows are a list, which describes the rows in
 -- view however many the namespace has. A page's lines stop at PAGESTOP,
--- by the count of elements so far, which leaves the panel a thousand,
--- and the page says what it left out.
+-- or earlier to leave space for the panel, composer and windows in
+-- front. The page says what it left out.
 const PAGESTOP int = 2900
 
 -- The entries of the namespace at level of the path, the root's at 0, a
@@ -678,10 +678,11 @@ const INSPECTW int = 320
 -- last whole word, and three dots after it. A definition's text is a
 -- kept block: its words are looked up among the node's references when
 -- the text, the references, the width it wraps to or the count of
--- elements before it changed, which is what its lines and where they
+-- elements before it or reserved after it changed, which is what its lines and where they
 -- stop (PAGESTOP) follow from, and not at each description between.
 fn nodepage e int, w int = {
   use std.ui
+  let stop = look.max 0 (PAGESTOP - frame.remaining ())
   let comment = if !isns e && data.nodecomment.len > 0 then data.nodecomment else data.entries[e].comment
   if comment.len > 0 then {
     ui.box { w = ui.FILL, padx = PADX, pady = 16, gap = 8 } {
@@ -700,8 +701,8 @@ fn nodepage e int, w int = {
     if isns e then {
       var more = 0
       for d in 0..data.nentries {
-        if data.entries[d].parent == e && ui.count >= PAGESTOP then more = more + 1
-        if data.entries[d].parent == e && ui.count < PAGESTOP then {
+        if data.entries[d].parent == e && ui.count >= stop then more = more + 1
+        if data.entries[d].parent == e && ui.count < stop then {
           look.row (d + 1) 0 false false { p =>
             if p.clicked then selectnode depth d
             ui.icon (look.kindicon data.entries[d].kind) false
@@ -716,7 +717,9 @@ fn nodepage e int, w int = {
       real.fitto (columnsof width)
       let full = data.fullname e
       let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 width)) (u64 ui.count))
-      ui.memo 1 version { w = ui.FILL } { code data.nodetext width (space full) }
+      ui.memo 1 (ui.mix version (u64 stop)) { w = ui.FILL } {
+        code data.nodetext width (space full) stop
+      }
     }
   }
 }
@@ -848,7 +851,7 @@ fn columnsof width int -> int = {
 -- A definition's text, a line at a time width wide, each name that one
 -- of the node's Refers to names a link to it; at most LINES of them and
 -- while the page has room (PAGESTOP), then how many more there are.
-fn code text str, width int, home str = {
+fn code text str, width int, home str, stop int = {
   var uses = arr LINES str
   var count = 0
   var s = 0
@@ -857,7 +860,7 @@ fn code text str, width int, home str = {
   while s < text.len {
     var e = s
     while e < text.len && text[e] != 10 { e = e + 1 }
-    if line < LINES && std.ui.count < PAGESTOP then {
+    if line < LINES && std.ui.count < stop then {
       let row = text[s..e]
       let lead = indent row
       count = usescope uses count row lead
