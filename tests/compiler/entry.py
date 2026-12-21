@@ -114,6 +114,10 @@ def qualify(model_dir, scanners):
         ("channel_pair_record", "type Pair = rec tx wchan int, rx rchan int\n"
                                 "fn main = { let tx, rx = channel int 1; let p = Pair { tx, rx }; "
                                 "try send p.tx 8; assert try recv p.rx == 8 }"),
+        ("mail_bytes", 'type Row = rec text str\nfn main = { let out, input = channel arr byte 1; '
+                       'var tx = out; var rx = input; let row = Row { "abc" }; '
+                       'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
+                       'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
                           "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
                           "if let n = recv rx then assert n == 42 else assert false }"),
@@ -1151,7 +1155,7 @@ def qualify(model_dir, scanners):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             if name in ("bytes_blit", "bytes_bad_blit"):
                 (tree / "std.g").write_text(Path("src/std.g").read_text())
-            if name.startswith("split_"):
+            if name.startswith("split_") or name == "mail_bytes":
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             if name in ("memory_atomic", "bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
@@ -1179,7 +1183,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1543,6 +1547,7 @@ def qualify(model_dir, scanners):
                           "task_frames": b"task frames: 42\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
+                          "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
                           "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
                           "build_until": b"until: ok\n",
                           "build_co": b"co: 6 9\nco: 30\nco: canceled\nco: 4\nco: ok\n",

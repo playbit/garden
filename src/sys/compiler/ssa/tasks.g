@@ -496,17 +496,19 @@ fn receive_bytes f ref Func, s ref Builder, symbol int, stack int, home int, off
 
 -- A mailbox submission borrows the byte payload for the call.
 -- A short string from a record may still be packed into two words.
-fn share f ref Func, s ref Builder, symbol int, unpack int -> bool = {
-  holder.unpack_with f s unpack (s.count - 2) && invoke f s symbol 3 INT
+fn mailbox f ref Func, s ref Builder, symbol int, unpack int, op int -> bool = {
+  if op == input.MAIL_VALID then return invoke f s symbol 1 BOOL
+  if op == input.MAIL_PREFETCH then return invoke f s symbol 2 BOOL
+  let count = if op == input.MAIL_MANY then 4 else if op == input.MAIL_SHARE then 3 else 2
+  if !holder.unpack_with f s unpack (s.count - count + 1) then return false
+  invoke f s symbol count (if op == input.MAIL_MANY then BOOL else INT)
 }
 
 -- The first 64 bytes fit the task header. Larger results use
 -- the task stack, outside the -64-type range of held results.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
-  if op.id == input.MAIL_SHARE then return share f s symbol p.unpack
-  if op.id >= input.MAIL_PREFETCH && op.id <= input.MAIL_MANY then return invoke f s symbol op.imm op.ty
-  if op.id == input.MAIL_VALID then return invoke f s symbol 1 BOOL
+  if input.mailbox_call op.id then return mailbox f s symbol p.unpack op.id
   if op.id == input.RECV_PACKET then {
     let result = p.table.types[op.ty]
     let packet = aggregate.slot f s result.size

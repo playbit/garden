@@ -1156,6 +1156,9 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.kvts.feed" then return input.KVTS_FEED
   if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
   if lex.same name "std.mailbox.valid" then return input.MAIL_VALID
+  if lex.same name "std.mailbox.submit" then return input.MAIL_SUBMIT
+  if lex.same name "std.mailbox.submit_many" then return input.MAIL_MANY
+  if lex.same name "std.mailbox.prefetch" then return input.MAIL_PREFETCH
   if lex.same name "std.mailbox.share" then return input.MAIL_SHARE
   if lex.same name "std.blit" then return input.BLIT
   if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
@@ -1173,7 +1176,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || op == input.MAIL_VALID || op == input.MAIL_SHARE then {
+  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1268,7 +1271,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
-      if (op == input.MAIL_SHARE || op == input.MAIL_VALID) && (endpoint item || memory_handle item) then {
+      if input.mailbox_call op && (endpoint item || memory_handle item) then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -1422,7 +1425,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             let pair = instance.outer t inferred[id]
             if pair.kind != types.Tuple || pair.count != 2 then return "expected channel pair"
             let tx = instance.outer t fields[int pair.first]
-            if byte_message t tx then { let _ = remember catalog t tx.a }
+            if byte_message t tx && t.parents.len != 0 && t.parents[id] != 0 then {
+              let _ = remember catalog t tx.a
+            }
           }
           let op = intrinsic tree tree.nodes[int n.a]
           if op != 0 then {
@@ -2720,12 +2725,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
-    if service_id == input.MAIL_VALID then {
-      if !invoke f s imports.builtin[service_id] 1 BOOL then return "mailbox valid capacity"
-      return ""
-    }
-    if service_id == input.MAIL_SHARE then {
-      if !tasks.share f s imports.builtin[service_id] imports.unpack then return "mailbox share capacity"
+    if input.mailbox_call service_id then {
+      if !tasks.mailbox f s imports.builtin[service_id] imports.unpack service_id then return "mailbox capacity"
       return ""
     }
     if record.inventory_op service_id then {

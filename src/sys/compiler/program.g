@@ -152,11 +152,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
   p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
-  p.builtin[input.MAIL_PREFETCH] = object.symbol obj "app_mail_prefetch"
-  p.builtin[input.MAIL_SUBMIT] = object.symbol obj "app_mail_submit"
-  p.builtin[input.MAIL_MANY] = object.symbol obj "app_mail_many"
-  p.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
-  p.builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
+  mail_symbols obj p.builtin[0..p.builtin.len]
   p.builtin[input.RECV_PACKET] = object.symbol obj "app_recv_packet"
   p.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   p.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
@@ -718,6 +714,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var printers = arr resolve.PRINTERS int
   let local_print = source_print tree
   if local_print then printer_functions tree functions printers[0..printers.len]
+  if t.parents.len != 0 then routes.finish t tree
   var original = buffer int
   var changes = buffer source.Write
   var symbols = arr input.FUNCTIONS u32
@@ -798,14 +795,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
-  imports.builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
+  mail_symbols obj imports.builtin[0..imports.builtin.len]
   imports.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
   imports.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
-  imports.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
-  if t.parents.len != 0 then {
-    routes.finish t tree
-    imports.channels = t.parents[0..t.parents.len]
-  }
+  if t.parents.len != 0 then { imports.channels = t.parents[0..t.parents.len] }
   imports.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
@@ -1024,4 +1017,13 @@ fn select_symbols obj ref arm64.object.File, builtin view int = {
   builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
   builtin[input.SELECT_RECEIVED] = builtin[input.SELECT_SENT]
   builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
+}
+
+fn mail_symbols obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  builtin[input.MAIL_PREFETCH] = object.symbol obj "app_mail_prefetch"
+  builtin[input.MAIL_SUBMIT] = object.symbol obj "app_mail_submit"
+  builtin[input.MAIL_MANY] = object.symbol obj "app_mail_many"
+  builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
+  builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
 }
