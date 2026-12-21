@@ -581,7 +581,7 @@ fn windowtrial = {
 -- A ref can move while one browser is waiting for a definition.
 -- A visit or a late gateway answer must never switch to the other tip.
 fn sourcebrowser = {
-  use sys.home.sources sys.home sys.home.files sys.home.data sys.home.real
+  use sys.home.sources sys.home sys.home.files sys.home.real sys.home.data
   real.cut = false
   real.nasks = 0
   real.nsent = 0
@@ -611,5 +611,28 @@ fn sourcebrowser = {
   sources.previews[0].state = data.Asked
   sources.received item 0 "fn caption -> str = \"Pier\""
   assert sources.previews[0].state == data.Filled && sources.previews[1].state == data.Unasked
+  let latest = sources.tips[0].id
+  real.nasks = 0
+  assert real.queue real.AskTree latest "" "" ""
+  real.nsent = 1
+  let tx, rx = channel std.scene.Msg 1
+  var g = std.gateway.Gateway { out = tx, inbox = rx }
+  var part = arr 1024 byte
+  store part 0 (u32 std.gateway.MsgSourceOut)
+  store part 4 (u32 1016)
+  part[8] = 45
+  part[9] = 45
+  part[1023] = 10
+  for _ in 0..66 { real.take (ref g) part }
+  assert !real.cut && sources.listing.len > 65536
+  for c in "binary c.accountstore\n1020304050607080900010203040506070809000102030405060708090000000 scrub raw fn readkey a int\n" {
+    push sources.listing c
+  }
+  real.finish 0
+  assert sources.listing.len == 0
+  let binary = sources.key (sources.node latest).first
+  assert (sources.node binary).kind == sources.Binary
+  assert data.same (sources.path (binary - 1)) "readkey"
+  assert data.same (sources.node (binary - 1)).tag "fn"
   print "home_source: independent source visits keep their commits\n"
 }

@@ -438,7 +438,7 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
 -- rows per viewport, plus overscan on both sides of each. Use the window
 -- height as an upper bound even before the first layout or after resize.
 -- Short catalogs fit at the standard spacing even on a tall display.
-fn rowheight height int -> int = if rows.len <= 32 then 26 else look.max 26 ((height + 47) / 48)
+fn rowheight height int -> int = if rows.len + sources.nodes.len <= 32 then 26 else look.max 26 ((height + 47) / 48)
 
 -- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
@@ -447,8 +447,8 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
-  look.min (rows.len + BUILTINS) n * (most + 5) + extra
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
+  look.min (rows.len + BUILTINS + sources.nodes.len) n * (look.max 2 most + 5) + extra
 }
 
 -- Alternating fonts can take one scene node per character. Leave room
@@ -782,6 +782,7 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if sources.dynamic id then {
     let n = sources.node id
     if n.kind == sources.Branch || n.kind == sources.Draft then return icons.Branch
+    if n.kind == sources.Binary then return icons.Binary
     if n.kind == sources.Definition then return if data.same n.tag "fn" then icons.Fn else icons.Binary
   }
   if id == PROJECT || sources.dynamic id then return if expanded pane id then icons.FolderOpen else icons.Folder

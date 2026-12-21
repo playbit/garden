@@ -12,7 +12,7 @@ type Tip = rec id int, state data.LoadState
 
 global tips arr REFS Tip
 
-type Kind = enum#u32 Branch#0 | Namespace#1 | Definition#2 | Draft#3
+type Kind = enum#u32 Branch#0 | Namespace#1 | Definition#2 | Draft#3 | Binary#4
 
 type Node = rec
   parent int,
@@ -78,13 +78,19 @@ fn path id int -> buffer 592 byte = {
 
 fn read id int = {
   let n = node id
-  if n.state != data.Unasked || n.kind == Definition then return
+  if n.state != data.Unasked || n.kind == Definition || n.kind == Binary then return
   if n.kind == Namespace && (path id).len == 0 then {
     n.state = data.Refused
     return
   }
   if real.offer real.AskTree id "" (node n.root).tag "" then n.state = data.Asked
 }
+
+-- A graph listing includes a hash and signature for every definition.
+-- Keep room for large namespaces without widening unrelated replies.
+const LIST_BYTES int = 1048576
+
+global listing buffer LIST_BYTES byte
 
 -- Children of one LIST occupy a contiguous range. The same names
 -- under two commits never share a cache entry.
@@ -100,22 +106,28 @@ fn listed id int, result int, text str = {
       let line = text[s..end]
       s = end + 1
       var child = Node { parent = id, root = n.root }
-      if pass == 0 && real.starts line "namespace " then {
-        let rest = line[10..line.len]
+      if pass == 0 && (real.starts line "namespace " || real.starts line "binary ") then {
+        let binary = real.starts line "binary "
+        let start = if binary then 7 else 10
+        let rest = line[start..line.len]
         let name = source.last rest[0..real.sentence rest]
         if name.len == 0 || name.len > 128 then continue
-        child.kind = Namespace
+        child.kind = if binary then Binary else Namespace
+        if binary then child.tag = look.words "Binary"
         data.add128 (ref child.name) name
       } else if pass == 1 && line.len > 66 && line[64] == 32 && look.ishex line[0..64] then {
-        let pos = real.wordend line 65
+        var start = 65
+        if real.starts line[start..line.len] "scrub " then start = start + 6
+        if real.starts line[start..line.len] "raw " then start = start + 4
+        let pos = real.wordend line start
         if pos + 1 >= line.len then continue
         let name = line[pos + 1..real.wordend line (pos + 1)]
         if name.len == 0 || name.len > 128 then continue
         child.kind = Definition
-        child.tag = look.words line[65..pos]
+        child.tag = look.words line[start..pos]
         data.add128 (ref child.name) name
       } else continue
-      if nodes.len == LIMIT then return
+      if nodes.len == LIMIT then { return }
       push nodes child
     }
   }
@@ -311,7 +323,13 @@ fn view pane ref files.Browser, w int = {
     } else ui.label "Read only" look.GREY 11 false
   }
   files.rule ()
-  if n.kind == Definition then {
+  if n.kind == Binary then {
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
+      ui.title "Binary" look.BLACK
+      ui.para name look.BLACK
+      ui.para "This entry contains compiled code. G definitions are unavailable." look.GREY
+    }
+  } else if n.kind == Definition then {
     let p = ref previews[frame.FILES - pane.window]
     if p.id != id then {
       p.id = id
@@ -340,7 +358,7 @@ fn view pane ref files.Browser, w int = {
     }
   } else {
     read id
-    if n.count > 0 then ui.list 72 { w = ui.FILL, h = ui.FILL, padx = 8, pady = 6 } n.count 52 { i =>
+    if n.count > 0 then ui.list 72 { w = ui.FILL, h = ui.FILL, padx = 8, pady = 6, maxh = pane.height } n.count (2 * files.rowheight pane.height) { i =>
       let child = key (n.first + i)
       let item = node child
       files.link pane child (if item.kind == Namespace then "Namespace" else item.tag) ""

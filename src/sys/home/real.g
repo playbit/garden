@@ -257,7 +257,11 @@ fn take g ref std.gateway.Gateway, m str = {
       incarnation = load u64 p 8
     }
   } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
-    if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
+    if asks[0].kind == AskTree then {
+      for c in p {
+        if sources.listing.len < sources.LIST_BYTES then push sources.listing c else cut = true
+      }
+    } else if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
   } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
@@ -350,7 +354,7 @@ fn finish result int = {
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   if a.kind == AskEditor then editor.answer result text err
   sharing.answer a outcome text err
-  if cut then print "home: a source operation's output past 65536 bytes was cut\n"
+  if cut then print "home: a source operation's output exceeded its buffer\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
     printbytes err
@@ -359,7 +363,10 @@ fn finish result int = {
   nasks = nasks - 1
   nsent = nsent - 1
   if a.kind == AskRef then sources.resolved a.cell result text
-  if a.kind == AskTree then sources.listed a.cell result text
+  if a.kind == AskTree then {
+    sources.listed a.cell result sources.listing
+    trim sources.listing
+  }
   if a.kind == AskBody then sources.received a.cell result text
   if a.kind == AskCode then revision.answer a.cell result text err
   nfresh = 0
