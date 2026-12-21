@@ -4431,7 +4431,7 @@ fn discarded_scope tree ref types.Source, stack slice Frame -> bool = {
 -- Placement checks ranges in discarded blocks through
 -- scope exit. An explicit copy of a range owns its elements.
 -- printable holds this range only through the last argument.
--- A direct unit call cannot return this borrow. accept_argument
+-- Unit and scalar results cannot carry a borrow. accept_argument
 -- holds it through later operands, and placement checks the
 -- callee's shrink effects before the call returns.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
@@ -4448,6 +4448,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let use_site = tree.nodes[int stack[stack.len - 2].node]
     let element = (outer t seq.a).kind
     if tree.nodes[int parent.b].kind == parse.Range then {
+      if use_site.kind == parse.Field && use_site.a == stack[stack.len - 1].node && lex.same (types.spelling tree use_site) "len" then return
       if use_site.kind == parse.Let && discarded_scope tree stack[0..stack.len - 2] then return
       if use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
     } else if numeric element || element == types.Bool then {
@@ -4461,7 +4462,16 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let frame = stack[caller]
     let n = tree.nodes[int frame.node]
     if n.kind == parse.Call then {
-      if frame.call.first_use != 0 && t.items[int frame.call.signature].b == 0 then return
+      if frame.call.first_use != 0 then {
+        var results = t.items[int frame.call.signature].b
+        while results != 0 {
+          let part = t.items[int results]
+          let kind = (outer t part.a).kind
+          if kind != types.Bool && !numeric kind then break
+          results = part.b
+        }
+        if results == 0 then return
+      }
       let head = tree.nodes[int n.a]
       if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
       break
