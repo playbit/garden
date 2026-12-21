@@ -3475,6 +3475,14 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
                  b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
                  b"type Row = enum Full v ref int | Empty\n")
+    # A shrink summary follows the first field through record and
+    # buffer parameters. Neither call may invalidate the live view.
+    pair = b"type Pair = rec a buffer 8 int, b buffer 8 int"
+    live = b"fn main = {\n  var r = @Pair { }\n  let v = r.a[0..0]\n  "
+    compare_order(pair, b"fn reset p ref @Pair = { trim p.a }", b"fn relay p ref @Pair = @reset p",
+                  live + b"@relay r\n  assert v.len == 0\n}")
+    compare_order(pair, b"fn clear x ref buffer 8 int = { trim x }",
+                  live + b"@clear r.a\n  assert v.len == 0\n}")
     # Placement checks the selected loan after the callee's result
     # is known. A joined view can protect either earlier local.
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
@@ -5904,6 +5912,14 @@ fn pick -> str = if true then "abc" else g[0..2]
 fn relay x str, y str -> str = if true then x else pick ()
 fn take x str -> str = { var a = arr 2 byte; relay x a }
 fn main = { let _ = take "x" }"""),
+                ("borrow_other_field", """type Pair = rec a buffer 8 int, b buffer 8 int
+fn reset p ref Pair = { trim p.a }
+fn main = {
+  var r = Pair { }
+  let v = r.b[0..0]
+  reset r
+  assert v.len == 0
+}"""),
                 ("borrow_separate_global", """global g arr 2 int
 fn relay x view int, y view int -> view int = { if true then return x; g[0..2] }
 fn take x view int -> view int = { var a = arr 2 int; relay x a }
