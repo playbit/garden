@@ -624,7 +624,7 @@ fn desktop = {
   let full = fullscreen && !transition
   if let off = parked then {
     if !full then {
-      if reveal == frame.NONE || transition then scroll = Some (ui.clampf off 0 (limit ()))
+      if reveal == frame.NONE || reveal != active || transition then scroll = Some (ui.clampf off 0 (limit ()))
       parked = None
     }
   } else if full then parked = Some (viewport ())
