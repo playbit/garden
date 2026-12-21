@@ -5,6 +5,7 @@ import struct
 import subprocess
 import tempfile
 
+import catalog
 import hello
 import lex
 import linker
@@ -128,6 +129,14 @@ def qualify(model_dir, scanners):
                        'var tx = out; var rx = input; let row = Row { "abc" }; '
                        'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
                        'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("optional_message", 'fn main = { let tx, rx = channel opt wchan int 2; let out, input = channel int 1; '
+                             'try send tx None; try send tx (Some out); let a = try recv rx; if let _ = a then panic "present"; '
+                             'let b = try recv rx; let port = try b; try send port 22; assert try recv input == 22 }'),
+        ("optional_closed", 'fn main = { let tx, rx = channel opt wchan int 1; drop tx; '
+                            'if let _ = recv rx then panic "closed" }'),
+        ("optional_lost", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                          'try send tx (Some out); if let _ = recv rx then {} else panic "closed"; '
+                          'if let _ = recv input then panic "open" }'),
         ("offer_return", 'fn offer tx wchan wchan int, out wchan int, stop bool = { select { send tx out _ => panic "sent"; '
                          'until { if stop then return; monotime () } => {} } }\n'
                          'fn main = { let tx, rx = channel wchan int; let out, input = channel int; '
@@ -1224,7 +1233,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1484,6 +1493,10 @@ def qualify(model_dir, scanners):
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
     target = profiles[0][0]
+    receiver = model_dir / (catalog.PROMOTION + ".bin")
+    receiver.write_bytes(images["channel_promotion", target])
+    catalog.promotion(model_dir, ("",))
+    del cases["channel_promotion"]
     for name in stored:
         (model_dir / name).write_bytes(images[name, target])
         (model_dir / (name + ".checked")).write_bytes(expected[name, target])

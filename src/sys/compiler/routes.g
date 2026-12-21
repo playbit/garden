@@ -69,7 +69,8 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
     if lex.same word "drop" then return
     if lex.same word "recv" then {
       if ty.kind == types.Receive then {
-        let payload = instance.outer g ty.a
+        let item = instance.outer g ty.a
+        let payload = if item.kind == types.Optional then instance.outer g item.a else item
         if payload.kind == types.Send || payload.kind == types.Receive then {
           let _ = join g call id
         }
@@ -78,7 +79,8 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
     }
     if lex.same word "send" then {
       if id == n.b then return
-      if ty.kind == types.Send || ty.kind == types.Receive then {
+      let item = if ty.kind == types.Optional then instance.outer g ty.a else ty
+      if item.kind == types.Send || item.kind == types.Receive then {
         let _ = join g n.b id
         return
       }
