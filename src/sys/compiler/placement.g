@@ -531,7 +531,10 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
         if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then {
-        if values[int id].shape != FIXED then q.globals = q.globals + 1
+        if values[int id].shape != FIXED then {
+          q.globals = q.globals + 1
+          if t.items[int id].kind == types.Buffer then t.values[int member].placement = u16 q.globals
+        }
         channels t tree fields values seen id
       }
     }
@@ -656,6 +659,24 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
+-- Each global buffer has one of the program's 64 data stacks.
+fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = {
+  if definition == 0 || tree.nodes[int tree.definitions[int definition - 1].node].kind != parse.Global then return 0
+  let slot = t.values[int definition - 1].placement
+  if slot == 0 || int slot > input.STACKS then return 0
+  u64 1 << u64 (slot - 1)
+}
+
+fn global_overlap t ref types.Table, tree ref types.Source, mask u64, head u32, own u32, receiver u16 -> bool = {
+  var id = head
+  while id != 0 {
+    let item = t.loans[int id - 1]
+    if id != own && (receiver == 0 || receiver != item.receiver) && item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    id = item.live
+  }
+  false
+}
+
 fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
   var id = head
   while id != 0 {
@@ -746,7 +767,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.stored then {
           if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
         } else if loan.shrink != 0 then {
-          if overlaps t loan loan.live || overlaps t loan loan.held then types.reject t 22 "shrink under live reference"
+          let conflict = if loan.shrink == instance.STATIC then loan.invalidated else overlaps t loan loan.live || overlaps t loan loan.held
+          if conflict then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
           if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
@@ -826,6 +848,18 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
+    if item.shrink == instance.STATIC then {
+      var mask = global_bit t tree item.definition
+      if item.when_called != 0 then {
+        let callee = q.functions[int item.when_called - 1]
+        if item.definition == 0 then mask = callee.global_shrinks else if callee.shrinks & u32 1 << u32 item.argument == 0 then mask = 0
+      }
+      if mask != 0 then {
+        if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
+        t.loans[i].invalidated = global_overlap t tree mask item.live 0 item.receiver || global_overlap t tree mask item.held item.source 0
+      }
+      continue
+    }
     if item.shrink != 0 then {
       if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
         t.loans[i].live = 0
