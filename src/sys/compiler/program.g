@@ -519,6 +519,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len }
+    t.member = member
+    t.statement = 1
     let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees paths[index + 1].need
     if error.len != 0 then return error
     index = index + 1
@@ -532,22 +534,28 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     }
   }
   push paths Usage { cursor = callees.len }
+  var deepest = u32 0
+  var peak_stacks = 0
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
     if id == 0 || id == 1 && i != 0 then continue
     let end = paths[id].base + paths[id].need
     let item = functions[order[id - 1]]
-    if end > input.STACKS then {
-      t.member = item.member
-      t.statement = 0
-      types.reject t 26 "more than 64 data stacks live at once"
-      return "data stack capacity"
+    if end > peak_stacks then {
+      deepest = item.member
+      peak_stacks = end
     }
     for site in sites[item.first..item.end] {
       if site.target == 0 then continue
       let target = int symbols[int site.target - 1]
       if paths[target].base < end then paths[target].base = end
     }
+  }
+  if peak_stacks > input.STACKS then {
+    t.member = deepest
+    t.statement = 0
+    types.reject t 26 "more than 64 data stacks live at once"
+    return "data stack capacity"
   }
   for i in 1..emitted + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"

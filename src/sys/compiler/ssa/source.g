@@ -380,8 +380,8 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 }
 
 -- Number a call before its arguments, even though the checker
--- finishes the arguments first. If an argument never returns, only
--- visit the prefix through that argument. There is no call to emit.
+-- finishes the arguments first. After a divergent argument, visit
+-- the rest for stack placement without emitting any more calls.
 -- Record the last assignment by initializer, since slots are reused.
 -- With no callees, leave unsupported expressions to lowering.
 -- A dead suffix may never need them.
@@ -389,6 +389,13 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
 fn discover tree ref types.Source, t ref types.Table, body u32, root bool, inferred slice u32, targets view u32, order ref buffer int, writes view u32, symbols view u32, callees ref buffer u16, need ref int -> str = {
+  let statement_end = tree.nodes.len
+  let scope_end = statement_end + 1
+  let branch_start = statement_end + 2
+  let next_arm = statement_end + 3
+  let skip_start = statement_end + 4
+  let skip_end = statement_end + 5
+  var skipped = false
   var scopes = buffer Scope
   var open = 0
   var active = u64 0
@@ -407,9 +414,23 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
     depth = depth - 1
     let id = stack[depth]
     if id == 0 then continue
-    if id >= tree.nodes.len then {
+    if id == skip_start || id == skip_end then {
+      skipped = id == skip_start
+      continue
+    }
+    if id == branch_start then {
+      open = instance.save scopes open Scope { before = active }
+      continue
+    }
+    if id >= statement_end then {
       let scope = scopes[open - 1]
-      if id == tree.nodes.len then active = scope.before | scope.owned else {
+      if id == next_arm then {
+        scopes[open - 1].held = scope.held | active
+        active = scope.before
+      } else if id == statement_end then {
+        active = scope.before | scope.owned
+        if open == 1 && !initializing then t.statement = t.statement + 1
+      } else {
         if !scope.wide then active = active ^ scope.owned | scope.held
         open = open - 1
       }
@@ -433,7 +454,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
             scope.wide = loan.wide && loan.last_local >= loan.first_closed
           }
           open = instance.save scopes open scope
-          depth = instance.save stack depth (tree.nodes.len + 1)
+          depth = instance.save stack depth scope_end
         }
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct && inline_array (instance.outer t inferred[id]).kind then {
@@ -441,20 +462,25 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           if lex.same word "arr" || lex.same word "buffer" then continue
         }
         let first = depth
+        var interrupted = false
         var arg = n.b
         while arg != 0 {
           depth = instance.save stack depth (int arg)
-          if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth tree.nodes.len
-          if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
+          if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
+          if n.kind == parse.Call && !skipped && !interrupted && (instance.outer t inferred[int arg]).kind == types.Never then {
+            interrupted = true
+            depth = instance.save stack depth skip_start
+          }
           arg = tree.nodes[int arg].next
         }
+        if interrupted then depth = instance.save stack depth skip_end
         for j in 0..(depth - first) / 2 {
           let tmp = stack[first + j]
           stack[first + j] = stack[depth - 1 - j]
           stack[depth - 1 - j] = tmp
         }
-        if !direct then continue
-        if arg != 0 then {
+        if !direct || skipped then continue
+        if interrupted then {
           targets[id] = 0
           continue
         }
@@ -471,10 +497,16 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         if n.kind == parse.Let && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
           if initializing then return "unsupported buffer in initializer"
           targets[id] = take_stack scopes[0..open] targets[id] active need
-          if targets[id] == 0 then return "data stack capacity"
+          if targets[id] == 0 then {
+            types.reject t 26 "more than 64 data stacks live at once"
+            return "data stack capacity"
+          }
         }
         if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Index then {
-          if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
+          let interrupted = !skipped && (instance.outer t inferred[int n.b]).kind == types.Never
+          if interrupted then depth = instance.save stack depth skip_end
+          depth = instance.save stack depth (int n.a)
+          if interrupted then depth = instance.save stack depth skip_start
         } else if n.kind == parse.Assign then {
           let place = types.operand tree n.a
           if place.kind != parse.Name then {
@@ -490,11 +522,23 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
         depth = instance.save stack depth (int n.b)
       }
       parse.Arm => {
-        depth = instance.save stack depth (int n.next)
+        if n.next != 0 then {
+          depth = instance.save stack depth (int n.next)
+          depth = instance.save stack depth next_arm
+        }
         depth = instance.save stack depth (int n.b)
       }
-      parse.Binary | parse.If | parse.For | parse.While | parse.Range | parse.Match => {
-        if n.kind == parse.If then depth = instance.save stack depth (int n.c)
+      parse.If | parse.Match => {
+        depth = instance.save stack depth scope_end
+        if n.kind == parse.If && n.c != 0 then {
+          depth = instance.save stack depth (int n.c)
+          depth = instance.save stack depth next_arm
+        }
+        depth = instance.save stack depth (int n.b)
+        depth = instance.save stack depth branch_start
+        depth = instance.save stack depth (int n.a)
+      }
+      parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
         if n.kind == parse.For then depth = instance.save stack depth (0 - id)
         depth = instance.save stack depth (int n.a)
