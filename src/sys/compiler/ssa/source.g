@@ -96,12 +96,30 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 }
 
 type Imports = rec
+  assets int,
   quit int,
   clear int,
   move int,
   builtin arr input.BUILTINS int,
   printers arr 15 int,
   offsets slice u32
+
+-- A global string stores a pointer and a length. Until the
+-- checker proves other roots live for the whole cell, only
+-- accept literals, constants and other global strings.
+fn store_string f ref Func, s ref Builder, tree ref types.Source, rhs u32, base int, value int -> bool = {
+  let n = types.operand tree rhs
+  if n.kind != parse.String then {
+    if n.kind != parse.Name then return false
+    let member = compiler.fold.declaration tree n
+    if member < 0 then return false
+    let decl = tree.nodes[int tree.definitions[member].node]
+    if decl.kind != parse.Constant && decl.kind != parse.Global then return false
+  }
+  aggregate.store_value f s base value
+  aggregate.store_value f s (aggregate.address f s base 8) s.extra[s.count]
+  true
+}
 
 fn array_size t ref types.Table, item types.Type -> int = {
   let ty = scalar (instance.outer t item.a).kind
@@ -273,17 +291,28 @@ fn loop_body f ref Func, s ref Builder, tree ref types.Source, imports ref Impor
   depth
 }
 
+fn global_string f ref Func, s ref Builder, offset int, ptr ref int, length ref int = {
+  let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
+  ptr = aggregate.read f s base PTR
+  length = aggregate.read f s (aggregate.address f s base 8) INT
+}
+
 -- Allocate hidden counters from the high end of the local slots.
 -- The checked binding numbers in the body stay unchanged.
 -- Capture the initial extent once and read elements at each turn.
 -- An array expression supplies a view once. A local array
 -- supplies its fixed count at the bound and again at the load.
 -- A slice variable can be rebound to a shorter slice in the body.
-fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
+fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, global_slot int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
   if !input.scalar element then return false
-  var base = take s
-  var length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
+  var base = 0
+  var length = 0
+  if global_slot == 0 then {
+    base = take s
+    length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
+  }
   s.path.slots[index] = aggregate.literal f s 0
+  if global_slot != 0 then global_string f s global_slot base length
   if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
   loophead f s s.frames[s.top - 1] index lastset start
   let i = s.path.slots[index]
@@ -293,7 +322,7 @@ fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, bi
     if local != 0 then {
       base = s.path.slots[local]
       length = s.path.slots[local + input.LOCALS]
-    }
+    } else if global_slot != 0 then global_string f s global_slot base length
     put s (emit f s { op = GE, ty = BOOL, a = i, b = length })
     s.top = instance.save s.frames s.top Frame { }
     branch f s s.frames[s.top - 1] input.UNIT
@@ -303,6 +332,7 @@ fn iterate f ref Func, s ref Builder, seq types.Type, element int, local int, bi
     join f s s.frames[s.top]
   }
   if seq.kind == types.Fixed && local != 0 then length = aggregate.literal f s (int seq.b)
+  if global_slot != 0 then global_string f s global_slot base length
   put s i
   let ptr = aggregate.element f s base length (input.width element / 8)
   s.path.slots[binding] = aggregate.read f s ptr element
@@ -520,6 +550,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var first_initializer = f.nb
   var name = 0
   if ready != 0 then {
+    if imports.assets != 0 then {
+      put s boot_arg
+      put s (emit f s { op = DATA, ty = PTR, imm = 0 })
+      put s (aggregate.literal f s imports.assets)
+      if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
+      name = imports.assets * 32 + 16
+    }
     depth = instance.save stack depth Step { 0, -1 }
     for i in 0..tree.program.len {
       let member = int tree.program[tree.program.len - 1 - i]
@@ -594,7 +631,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[phase - 1] - 1 }
           let item = instance.outer t inferred[int n.b]
           let value = take s
-          if item.kind == types.Fixed then {
+          if (instance.outer t (instance.field_type t tree n 0)).kind == types.Slice then {
+            if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string initializer"
+          } else if item.kind == types.Fixed then {
             if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array initializer capacity"
           } else aggregate.store_value f s base value
         }
@@ -627,6 +666,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if constant.kind == parse.Global then {
             let offset = int imports.offsets[member]
             if offset == 0 then return "unsupported application global"
+            if ty == input.STR then {
+              var ptr = 0
+              var length = 0
+              global_string f s offset ptr length
+              putwide s ptr length
+              continue
+            }
             let base = emit f s { op = GLOBAL, ty = PTR, imm = offset - 1 }
             let item = instance.outer t inferred[int step.node]
             if item.kind == types.Fixed then {
@@ -634,8 +680,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if why.len != 0 then return why
             } else put s (aggregate.read f s base ty)
           } else if constant.kind != parse.Constant then return "expected a constant" else if ty == input.STR then {
-            let why = text f s pool tree constant.b false
-            if why.len != 0 then return why
+            if tree.nodes[int constant.b].kind == parse.Blob then {
+              let asset = int imports.offsets[member] - 1
+              if asset < 0 || asset >= imports.assets then return "missing asset slot"
+              put s (aggregate.literal f s asset)
+              if !invoke f s imports.builtin[input.GET_BLOB] 1 input.STR then return "asset call capacity"
+            } else {
+              let why = text f s pool tree constant.b false
+              if why.len != 0 then return why
+            }
           } else {
             if ty != BOOL && !input.numeric ty then return "expected a scalar constant"
             let v = t.values[member]
@@ -828,6 +881,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               let member = fold.declaration tree place
               if member < 0 || imports.offsets[member] == 0 then return "unsupported application global"
               base = emit f s { op = GLOBAL, ty = PTR, imm = int imports.offsets[member] - 1 }
+              if (instance.outer t inferred[int n.a]).kind == types.Slice then {
+                if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string assignment"
+                continue
+              }
             }
             if item.kind == types.Fixed then {
               if !aggregate.transfer_bytes f s base value (array_size t item) imports.clear imports.move then return "array store capacity"
@@ -950,8 +1007,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.For => {
+        let range = types.operand tree n.a
+        var global_slot = 0
+        if entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Slice then {
+          let member = fold.declaration tree range
+          if member >= 0 && tree.nodes[int tree.definitions[member].node].kind == parse.Global then {
+            global_slot = int imports.offsets[member]
+          }
+        }
         if phase == 0 then {
-          let range = tree.nodes[int n.a]
           if locals == limit then return "local capacity"
           depth = instance.save stack depth Step { step.node, 1 }
           if range.kind == parse.Range then {
@@ -961,7 +1025,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if entry != 0 then return "unsupported runtime loop"
             let seq = instance.outer t inferred[int n.a]
             if seq.kind != types.Fixed && representation t inferred[int n.a] != input.STR then return "expected scalar iterable"
-            depth = instance.save stack depth Step { n.a, 0 }
+            if global_slot == 0 then depth = instance.save stack depth Step { n.a, 0 }
           }
         } else if phase == 1 then {
           locals = locals + 1
@@ -980,7 +1044,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 then int (slot - 0x80000000) else 0
             if locals == limit then return "local capacity"
             lastset[limit] = 0
-            if !iterate f s seq (scalar (instance.outer t seq.a).kind) local locals limit lastset start then return "invalid iterable"
+            if !iterate f s seq (scalar (instance.outer t seq.a).kind) local global_slot locals limit lastset start then return "invalid iterable"
             limit = limit - 1
           }
           depth = instance.save stack depth Step { step.node, 2 }

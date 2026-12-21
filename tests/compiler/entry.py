@@ -37,6 +37,7 @@ def main():
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
     prelude = Path("src/prelude.g").read_text()
+    shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
     for name, body in [
@@ -81,6 +82,16 @@ def main():
         ("global_init", "global count int\nfn next -> int = { count = count + 1; count }\n"
                         "global first int = next ()\nglobal second int = next ()\n"
                         "fn main = { assert first == 1 && second == 2 && count == 2 }"),
+        ("shorter_global", 'global name str = "abc"\nfn main = { var n = 0; '
+                           'for _ in name { name = "x"; n = n + 1 }; assert n == 1 }'),
+        ("rebound_global", 'global name str = "abc"\nfn main = { var n = 0; '
+                           'for c in name { name = "xyz"; n = n + int c }; assert n == 97 + 121 + 122 }'),
+        ("asset_global", f'const A str = blob "{shader}"\nglobal shader str = A\n'
+                         'global first byte = shader[0]\nglobal saved str = shader\n'
+                         'fn main = { assert shader.len > 1; shader = "x"; assert shader.len == 1; '
+                         'assert saved.len == A.len && saved[0] == first; shader = A; assert shader.len == A.len }'),
+        ("asset_fault", f'const A str = blob "{shader}"\nconst B str = blob "{shader}"\n'
+                        "global init int = { assert A.len != B.len; 1 }\nfn main = { let _ = init }"),
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
@@ -243,7 +254,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy"):
+    for name in ("hello", "entropy", "compiler.assets"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -366,11 +377,12 @@ def main():
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
                           "array_print": b"1AB2",
+                          "compiler.assets": b"native assets ready\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
-                faults = {"global_fault": b"assert failed", "global_panic": b"stopped",
+                faults = {"asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
                           "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
@@ -385,7 +397,7 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
-                        prefix = {"global_fault": b"init:1 ", "global_panic": b"",
+                        prefix = {"asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
                                   "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
