@@ -23,6 +23,9 @@
 -- expect: E022 yn:3 Shrunk x under v
 -- expect: E022 yi:3 Shrunk x.b under v
 -- expect: E022 yj:3 Shrunk x under v
+-- expect: E022 nested_local:6 Shrunk p is read out of p
+-- expect: E022 nested_call:3 Shrunk m under v
+-- expect: E022 nested_part:4 Shrunk box.items[] is read out of box
 -- What a function shrinks through a ref parameter it shrinks at every
 -- call, of the argument (lang.md 2, "Binding and references"): a whole
 -- value written through it (a, e), a Memory capability replaced (c, d),
@@ -104,3 +107,26 @@ type BB = rec a Both, b Both
 fn yi c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.b).m; reset x.b; store v 0 (u32 1); }
 fn yj c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map x.a.m; (if c then ref x.b else ref x.a).m = try memcreate 4096; store v 0 (u32 1); }
 fn yk c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.a).m; reset x.b; store v 0 (u32 1); }
+fn change p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
+fn nested_local = {
+    var m = try memcreate 4096
+    let v = try map m
+    let p = Some (Some (ref m))
+    assert p
+    assert p
+    p = try memcreate 4096
+    store v 0 (u32 1)
+}
+fn nested_call = {
+    var m = try memcreate 4096
+    let v = try map m
+    change (Some (Some (ref m)))
+    store v 0 (u32 1)
+}
+type Wrapped = rec items arr 1 opt opt ref cap Memory
+fn nested_part = {
+    var m = try memcreate 4096
+    var box = Wrapped { }
+    box.items[0] = Some (Some (ref m))
+    change box.items[0]
+}

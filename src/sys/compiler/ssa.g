@@ -345,6 +345,8 @@ fn looptest f ref Func, s ref Builder, frame ref Frame, cond int = {
 
 -- Fold multiple incoming exits into binary joins. A continue still
 -- goes through the counted loop increment. A break bypasses it.
+-- An exit can precede block cleanup. Drop its private slots
+-- even when this is the only path reaching the successor.
 fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   let a = other.current
   if a == 0 then return
@@ -353,10 +355,8 @@ fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   f.blocks[a].yes = target
   if b == 0 then s.path = copy other else finish f s JUMP 0 target 0
   enter f s target
-  if b != 0 then {
-    for i in 0..saved.slots.len {
-      if saved.slots[i] == 0 then s.path.slots[i] = 0 else s.path.slots[i] = phi f s other.slots[i] s.path.slots[i]
-    }
+  for i in 0..saved.slots.len {
+    if saved.slots[i] == 0 then s.path.slots[i] = 0 else if b != 0 then s.path.slots[i] = phi f s other.slots[i] s.path.slots[i]
   }
 }
 
@@ -579,17 +579,27 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
   let neg = op.op == input.NEG
   let a = if neg then emit f s { op = CONST, ty = op.ty } else take s
   let k = if neg then SUB else if op.op == input.ADD then ADD else if op.op >= input.BITAND then BITAND + op.op - input.BITAND else SUB + op.op - input.SUB
+  checked_integer f s k op.ty a b
+}
+
+fn checked_integer f ref Func, s ref Builder, k int, ty int, a int, b int = {
   if k == DIV || k == REM then {
-    let zero = emit f s { op = CONST, ty = op.ty }
+    let zero = emit f s { op = CONST, ty = ty }
     let ok = emit f s { op = NE, ty = BOOL, a = b, b = zero }
     guard f s ok true 2
   } else if k == SHL || k == SHR then {
-    let width = emit f s { op = CONST, ty = op.ty, imm = input.width op.ty }
+    let width = emit f s { op = CONST, ty = ty, imm = input.width ty }
     let ok = emit f s { op = LT, ty = BOOL, a = b, b = width }
     guard f s ok true 5
   }
-  let v = emit f s { op = k, ty = op.ty, a = a, b = b }
-  if k == ADD || k == SUB || k == MUL || (k == DIV || k == REM) && input.signed op.ty then overflow f s v 1
+  let v = emit f s { op = k, ty = ty, a = a, b = b }
+  if k == ADD || k == SUB || k == MUL || (k == DIV || k == REM) && input.signed ty then overflow f s v 1
+  put s v
+}
+
+fn convert f ref Func, s ref Builder, ty int, operand int = {
+  let v = emit f s { op = CONVERT, ty = ty, a = operand }
+  if input.integer ty then overflow f s v (4 + 256 * ty)
   put s v
 }
 
@@ -711,6 +721,8 @@ fn byte_access f ref Func, s ref Builder, base int, idx int, length_limit int, w
   } else put s (emit f s { op = LOAD, ty = BYTE, a = base, b = idx, c = s.path.slots[0] })
 }
 
+-- Even if the initializer stops before storing, its earlier
+-- checks still belong to this declaration.
 -- Control-flow snapshots can be much larger than the function
 -- itself. Keep them on a data stack, separate from the machine stack.
 -- Only allocate snapshots for actual nesting. The checked stream
@@ -874,6 +886,13 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         } else if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
       }
       if k != input.ELSE then s.top = s.top - 1
+    } else if k == input.INIT_GLOBAL then {
+      if s.path.current != 0 && !aggregate.global_value f s p op then return "global capacity"
+      let g = p.globals[op.id]
+      for block in first_initializer..f.nb + 1 {
+        if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
+      }
+      first_initializer = f.nb + 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
       if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {
@@ -905,13 +924,6 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !aggregate.root f s p op.id false op.imm then return "root commit capacity"
     } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {
       if !aggregate.global_value f s p op then return "global capacity"
-      if k == input.INIT_GLOBAL then {
-        let g = p.globals[op.id]
-        for block in first_initializer..f.nb + 1 {
-          if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
-        }
-        first_initializer = f.nb + 1
-      }
     } else if k == input.NULL then {
       let ptr = emit f s { op = CONST, ty = PTR }
       if layout.wide p.table op.ty then putwide s ptr (aggregate.literal f s 0) else put s ptr
@@ -941,11 +953,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s (if op.id == 1 then x else s.extra[s.count])
     } else if k == input.INTEXT then {
       let a = take s
-      if p.general then {
-        let v = emit f s { op = CONVERT, ty = op.ty, a = a }
-        if input.integer op.ty then overflow f s v (4 + 256 * op.ty)
-        put s v
-      } else put s (emit f s { op = EXTEND, ty = INT, a = a })
+      if p.general then convert f s op.ty a else put s (emit f s { op = EXTEND, ty = INT, a = a })
     } else if k == input.ROOT_START then {
       put s boot
       put s (aggregate.literal f s p.direction)
@@ -1038,7 +1046,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if s.failed == 4 then return "operand underflow"
   }
   if s.top != 0 || s.path.current != 0 then return "missing terminator"
-  if f.storage > 0 then aggregate.copies f p captures resultaddr
+  if f.storage > 0 then aggregate.copies f p.move p.clear captures resultaddr (if resultaddr == 0 then 0 else p.table.types[f.result].size)
   simplify f
   verify f
 }

@@ -934,13 +934,22 @@ void check_instance(struct checker* ck, uint32_t g) {
     ck->loop_count = 0;
     const struct node* fn = &ck->u->nodes[ck->defs[d].node];
     uint32_t           result = type_subst(ck, type_results(ck, ck->types[sig].b), gn->bindings);
-    uint32_t           blocks = 0;
+    uint32_t           blocks = 0, bound = 0;
     uint32_t           l = ck->types[sig].a;
     for (uint32_t p = fn->a; p != 0; p = ck->u->nodes[p].next, l = ck->types[l].b) {
         uint32_t t = type_subst(ck, ck->types[l].a, gn->bindings);
         uint32_t block = 0;
         if (ck->types[t].kind == TY_FN) {
-            block = gn->blocks[blocks++];
+            /* A type variable can become a function type after the
+             * call checked the written block parameters. */
+            if (blocks == FN_BLOCKS_MAX) {
+                check_error(ck, 4, "Limit", "more than %u block parameters", FN_BLOCKS_MAX);
+                goto done;
+            }
+            blocks++;
+            /* Only written block parameters consumed a literal in check_args. */
+            if (ck->types[ck->types[l].a].kind == TY_FN)
+                block = gn->blocks[bound++];
         }
         scope_bind(ck, B_PARAM, ck->u->nodes[p].tok, t, block);
     }
@@ -962,6 +971,7 @@ void check_instance(struct checker* ck, uint32_t g) {
         check_error(
             ck, 8, "Type", "expected %s, got %s", type_str(ck, result, x), type_str(ck, t, y));
     }
+done:
     ck->frame_count = 0;
     scope_pop(ck, 1);
     ck->inst = 0;

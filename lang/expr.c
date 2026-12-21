@@ -1207,12 +1207,10 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
         return TY_UNIT;
     }
     field_write(ck, &pl);
-    if (at(ck, e->a)->kind == N_NAME && pl.bind != 0
-        && type_is_reference(ck, ck->scope[pl.bind].type))
-    {
+    /* Narrowing changes the place type, never the binding's mutability. */
+    if (at(ck, e->a)->kind == N_NAME && pl.bind != 0 && type_is_reference(ck, pt)) {
         const struct bind* b = &ck->scope[pl.bind];
-        uint32_t           bt = b->type;
-        uint32_t           target = ck->types[bt].kind == TY_REF ? ck->types[bt].a : 0;
+        uint32_t           target = ck->types[pt].kind == TY_REF ? ck->types[pt].a : 0;
         struct place       vp;
         if (target != 0 && is_literal(ck, e->b)) {
             ck->scope[pl.bind].unused_stmt = 0; /* write through the reference */
@@ -1237,14 +1235,14 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
                     tok_len(ck, b->tok),
                     tok_text(ck, b->tok),
                     what);
-            } else if (!type_fits(ck, v, bt, 0)) {
-                type_error(ck, bt, v);
+            } else if (!type_fits(ck, v, pt, 0)) {
+                type_error(ck, pt, v);
             }
             return TY_UNIT;
         }
         ck->scope[pl.bind].unused_stmt = 0; /* write through the reference */
         if (target == 0) {
-            type_error(ck, bt, v);
+            type_error(ck, pt, v);
         } else if (!type_fits(ck, v, target, 0)) {
             type_error(ck, target, v);
         }

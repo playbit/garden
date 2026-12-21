@@ -1537,6 +1537,26 @@ if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
+Run `python3 -Bu tests/compiler/entry.py` to compile argument-free
+application entries and their scalar call graphs from frozen Source
+packs on both builds of the G scanner. Compare the complete flat images,
+including program identity, with the checked-stream control for Mac and
+web. Run both profiles in a disposable Mac instance with their matching
+runtime pages. Check early return, integer ranges, short-circuit branches,
+nested arguments, shared callees and fault sites in caller and callee.
+Check binary32 rounding at a midpoint and in the subnormal range, signed
+zero, unordered comparisons and a trapping conversion from NaN. Exercise
+string escapes, byte lengths, indexing and slicing through calls and loops.
+Compare synchronous and pushed calls, including a final nop that supplies
+a block result. Check console output, literal-only print, panic and exit.
+Check that a nested print finishes before the outer print starts writing,
+that all 32 arguments retain their order and that an edited printer is
+refused. Compile and run `tests.hello.main` from its frozen pack and check
+the greeting, timings and counter frequency.
+The exporter builds the control and seeds the native scanner. Each
+candidate request carries only the pack and target support inputs. This
+test leaves the installed compiler unchanged.
+
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

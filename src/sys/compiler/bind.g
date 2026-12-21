@@ -1,15 +1,17 @@
 -- A definition is a nominal identity. Two records with the same fields
 -- can have different names, or the same name in two different snapshots.
 -- Within each member, target follows the stored name order.
--- written maps first executable use back to those offsets. References
--- made only by sourceof follow the executable ones. Both
--- orders have at most one edge per definition (at most 65535).
+-- Map first uses back to those offsets, with and without
+-- named children. A program operand can precede an ordinary
+-- call of the same function. Each order and the source index
+-- fit in the snapshot limit of 65535 definitions.
 type Edge = rec
-  source u32,
   target u32,
   previous u32,
-  roles byte,
-  written u16
+  source u16,
+  written u16,
+  ordinary u16,
+  roles byte
 
 -- One site per completed call, in evaluation order. A generic
 -- printer takes its target from the projected expression instead.
@@ -72,14 +74,18 @@ fn integer_query word str -> bool = {
   lex.same word "monotime" || lex.same word "walltime" || lex.same word "nop" || lex.same word "cpuTicks" || lex.same word "cpuHz"
 }
 
+fn record_call word str -> bool = {
+  if word.len < 6 || !lex.same word[0..6] "record" then return false
+  if lex.same word "recordmount" || lex.same word "recordstage" || lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" || lex.same word "recordwrite" || lex.same word "recordread" then return true
+  lex.same word "recordhash" || lex.same word "recordhashstep" || lex.same word "recordfinish" || lex.same word "recordpublish" || lex.same word "recordretry" || lex.same word "recorddrop" || lex.same word "recordgrant" || lex.same word "recordmap"
+}
+
 -- A root system declaration is separate from ordinary name lookup.
 fn declarable word str -> bool = {
   if lex.same word "write" || lex.same word "exit" || lex.same word "randombytes" || integer_query word then return true
   if lex.same word "memcreate" || lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" || lex.same word "sendraw" then return true
   if lex.same word "encode" || lex.same word "store" || lex.same word "yield" || lex.same word "sha256" then return true
-  if lex.same word "recordmount" || lex.same word "recordstage" || lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" || lex.same word "recordwrite" || lex.same word "recordread" then return true
-  if lex.same word "recordhash" || lex.same word "recordhashstep" || lex.same word "recordfinish" || lex.same word "recordpublish" || lex.same word "recordretry" || lex.same word "recorddrop" || lex.same word "recordgrant" || lex.same word "recordmap" then return true
-  lex.same word "send" || lex.same word "recv"
+  lex.same word "send" || lex.same word "recv" || record_call word
 }
 
 fn identities b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
@@ -136,7 +142,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str =
         previous = target.reverse
         s.definitions[j].reverse = u32 (b.edges.len + 1)
       } else if !lex.same hash target.hash then return "wrong source revision"
-      push b.edges Edge { u32 i, u32 j, previous, 0, 0 }
+      push b.edges Edge { target = u32 j, previous = previous, source = u16 i }
       pos = pos + 33
     }
   }
@@ -162,7 +168,7 @@ fn connected b ref Bindings, s ref snapshot.Snapshot, reverse bool -> bool = {
         let edge = b.edges[int index - 1]
         if !s.definitions[int edge.source].seen then {
           s.definitions[int edge.source].seen = true
-          push queue edge.source
+          push queue (u32 edge.source)
         }
         index = edge.previous
       }

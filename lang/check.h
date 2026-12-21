@@ -165,6 +165,7 @@ struct def {
                             D_TYPE with parameters: the instance made of it last, a definition,
                             or 0 (lang/check.c type_instance) */
     union {
+        uint32_t program_index;     /* D_GLOBAL: position in checker.prog */
         uint32_t vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped
                                        parameter; D_TYPE with parameters: each one's token */
         /* D_TYPE without parameters: of is 0 for a type as it is written. An
@@ -188,11 +189,12 @@ struct def {
 };
 
 enum bind_kind {
-    B_LET,    /* immutable: let, a block's parameter, a match or select binding, for, if let */
-    B_VAR,    /* mutable */
-    B_PARAM,  /* a function parameter: immutable; a fn-typed one is a block */
-    B_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
-    B_FIELD,  /* an opt field narrowed by if or assert: node = the condition's N_FIELD; no name */
+    B_LET,         /* immutable: let, a match or select binding, for, if let */
+    B_BLOCK_PARAM, /* a block literal's own parameter: signature only, never a graph node */
+    B_VAR,         /* mutable */
+    B_PARAM,       /* a function parameter: immutable; a fn-typed one is a block */
+    B_NARROW,      /* an opt narrowed by if or assert: node = the binding it narrows */
+    B_FIELD, /* an opt field narrowed by if or assert: node = the condition's N_FIELD; no name */
 };
 
 struct bind {
@@ -221,7 +223,8 @@ struct gnode {
     uint32_t blocks[FN_BLOCKS_MAX]; /* block graph nodes filling the fn-typed parameters */
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
-    uint32_t init;                  /* the global whose initializer calls it, the first, or 0 */
+    uint32_t init_call;             /* first initializer to call it, including implicit calls */
+    uint8_t  init;                  /* called or started by any initializer */
     uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
@@ -663,6 +666,7 @@ int      type_is_float(uint32_t t);
 int      type_is_numeric(uint32_t t);
 int      type_is_sized(const struct checker* ck, uint32_t t);
 int      type_is_reference(const struct checker* ck, uint32_t t);
+int      type_borrows(const struct checker* ck, uint32_t t);
 int      type_is_bool_or_opt(const struct checker* ck, uint32_t t);
 int      type_is_handle(const struct checker* ck, uint32_t t); /* wchan, rchan, task, cap, cell */
 int      type_contains(struct checker* ck, uint32_t t, uint8_t kind);

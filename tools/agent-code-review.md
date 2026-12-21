@@ -2,16 +2,17 @@
 
 How an agent reviews a change in Garden: the changes in a branch, or a pull
 request. "Review the changes in your branch" and "review PR 123" mean this
-procedure (AGENTS.md 3.11). It is adversarial: the reviewer's job is to find
-what is wrong, then to try to disprove its own findings, and to report only
-what survives, with the evidence. Nothing is approved and nothing is fixed by
-the reviewer; the verdict is a person's.
+procedure (AGENTS.md 3.11). Review the change against its intended behaviour,
+documented contracts and Garden's engineering principles. Identify
+discrepancies, independently try to disprove each finding and report only
+what survives, with the evidence. The reviewer neither approves nor fixes
+the change. The verdict is a person's.
 
 ## 1) Two roles
 
 **Reviewer.** The change is not yours: a PR someone else opened, or a branch
 this conversation did not write. Run section 2 yourself, with a subagent per
-lens when you have them. Fix nothing.
+applicable lens when you have them. Fix nothing.
 
 **Author.** The change is yours: this conversation wrote it, or part of it.
 You do not review your own work and call it a review. Follow section 3: an
@@ -67,12 +68,16 @@ Finish the Find and Refute passes for an area and post its review before
 moving on, so that a long review is not held until its end; when areas go to
 parallel subagents, one agent collects, deduplicates and posts.
 
+Consider every lens. Determine which apply from the diff and its affected
+callers, including indirect effects. When unsure, include the lens. Briefly
+explain each inapplicable lens in the coverage report.
+
 ### Find
 
-Review the diff once per lens, in separate passes with fresh eyes (separate
-subagents if you have them). Work from the diff and the code, not from the PR
-description's claims: its "Verified" section says what the author believes
-ran, not what the code does. Cite the relevant lines for each finding.
+Review the diff once per applicable lens, in separate passes with fresh eyes
+(separate subagents if you have them). Work from the diff and the code.
+Verify the PR description's claims independently. Cite the relevant lines
+for each finding.
 For a bug, give the input or state and the wrong result. For a design
 finding, trace a current caller and show the extra work or state the
 design requires. For a missing requirement, cite the rule and the gap.
@@ -81,13 +86,17 @@ Returning nothing is fine.
 1. **Correctness.** Does the code do what the design note says, in every
    branch of the `switch`, at the limits (0, 1, the maximum, the first and
    last block, an empty ring), and on every error path?
-2. **The cell boundary.** Everything Bedrock reads from a cell is untrusted: is
-   every IPA bounds-checked before use, every op and flag validated, every
-   length distrusted, every capability's rights checked before the object is
-   touched (AGENTS.md 2.4)? Could a cell reach memory, an object or a cell
-   it holds no capability for, force unbounded work or make Bedrock fault?
-   Identify any new authority and trace who can exercise it. Rank a
-   finding by the consequence the evidence supports.
+2. **Cell isolation and authority.** Treat everything Bedrock reads from a
+   cell as untrusted (AGENTS.md 2.4). Trace each applicable invariant through
+   the changed paths and their callers. Rank findings by the consequence
+   the evidence supports.
+   - Bedrock checks IPA ranges and lengths before use.
+   - Bedrock validates every op and flag before use.
+   - Bedrock checks capability rights before touching an object.
+   - Cells can access only authorized memory, objects and other cells.
+   - Cell input cannot cause unbounded work or a fault in Bedrock.
+   - Every change in authority is intentional, documented and reviewed.
+     Identify who can exercise it.
 3. **Removed behaviour.** What did the diff delete, and who depended on it?
    A superseded shape is to be removed whole, with its tests, docs and
    constants, and without aliases or fallbacks (AGENTS.md, the box at the
@@ -101,6 +110,11 @@ Returning nothing is fine.
    example, the scripted clicker transcript in `src/tests/` and `tests/`).
    For language changes check the compiler suite and run
    `gmake test-lang-docs` for the examples in docs/lang.md.
+   For compiler changes, derive expected behaviour from the language
+   specification and the applicable milestone. Where two implementations
+   share a contract, compare acceptance, diagnostics and their locations,
+   and observable behaviour. Check disagreements against the specification.
+   Agreement alone does not establish correctness.
 5. **Concurrency and resource bounds.** The invariants of
    docs/concurrency.md and the locking and deadlock rules in docs/m3.md.
    Check what must hold `bedrock_lock` and what must run outside it.
@@ -186,6 +200,14 @@ give the claim, the reviewed `file:line`, the concrete consequence and what
 established it or remains uncertain. State what was not checked: the areas
 still pending, the runs that could not happen, the lenses a subagent did not
 return from. The final review states the overall coverage.
+
+For a stack, include the reviewed base and head commits in each posted
+review. After each completed PR, record the review URL, outstanding findings
+and remaining coverage in the conversation. On resumption, compare the
+current head and the live tip of the base branch with the reviewed commits.
+The PR's `baseRefOid` can differ from that tip. Check what changed before
+relying on earlier work. Recheck affected callers and dependent PRs when
+a change alters a shared contract.
 
 A PR's review is posted on the PR as one review with inline comments at the
 relevant lines, pinned to the reviewed head, as a comment: approve nothing,

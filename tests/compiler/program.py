@@ -33,6 +33,18 @@ def layouts(compile):
         compile(bad, "invalid layout")
     assert compile(data) == compile(data)
 
+    # Each option wraps two references to the same type. Measure
+    # a few dozen layouts even though the final value spans 8 MiB.
+    source = BUILD / "repeated.g"
+    bindings = ["let x0 = Some ({ true, false })"]
+    for i in range(1, 22):
+        bindings.append(f"let x{i} = Some ({{ x{i - 1}, x{i - 1} }})")
+    source.write_text("fn main = {\n" + "\n".join(bindings) + "\nlet _ = x21\n}\n")
+    repeated = BUILD / "repeated.in"
+    subprocess.run([BUILD / "export", "--program", source, repeated], check=True)
+    records = struct.iter_unpack("<HHHHq", repeated.read_bytes()[8:])
+    assert max(size for op, _, _, _, size in records if op == 51) == 2**23 - 1
+
 
 def floats(compile):
     path = BUILD / "floats.in"

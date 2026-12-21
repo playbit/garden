@@ -50,6 +50,8 @@ fn escape tx wchan int -> int = {
   -1
 }
 
+fn apply visit (fn -> int) -> int = visit ()
+
 fn main = {
   assert (finalvalue { 5 }) == 5
   assert (seek 4 { it == 1 }) == 1
@@ -88,5 +90,6 @@ fn main = {
     changed = changed + v
     if v == 1 then box.items[1] = 11 else trim box.items
   }
+  assert apply { nop (); nop () } == 0
   print "inline: " count " " changed " " sum "\n"
 }

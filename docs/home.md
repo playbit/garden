@@ -71,6 +71,10 @@ window. It can show Home, inspect an app or close the window. **View**
 zooms or restores the window and toggles Home's panes. **Window**
 brings a window forward, including Home after its last window closes.
 
+New windows open fully on the desktop. You can drag them off either side
+or below the screen. The full height of the title bar stays between the
+menu bar and the bottom edge, with at least 40 units of its width visible.
+
 Drag a title bar to move a window and its lower right corner to resize.
 Both follow the physical pixel grid. At 2× each step is half a unit.
 Home rounds the inner layout up to whole units and clips the window
@@ -870,7 +874,7 @@ character typed while the browser has the keys goes into the composer,
 which takes them from it, so that a person just types; Escape in the
 composer gives them back. Other keys, and keys while the main area
 shows no source, do nothing.
-When the display changes size, Home fits the frames to it. A zoomed
+When the display changes size, Home keeps the title bars reachable. A zoomed
 window fills the area under the menu bar. A press in a client gives it
 the keys. Home also requests the keys for the front client on launch
 and when switching windows. Home keeps the keys while the front window

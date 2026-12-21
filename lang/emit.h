@@ -71,7 +71,7 @@ _Static_assert(
 enum ebind_kind {
     EB_LOCAL,  /* a C variable: a parameter, a let, a var, a loop or arm name */
     EB_BLOCK,  /* a fn-typed parameter: node = its block graph node, frame = its lexical frame */
-    EB_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
+    EB_NARROW, /* an opt narrowed by if or assert: node = the original local */
 };
 
 /* While emitting a statement, these buffers have left scope but its value
@@ -91,11 +91,11 @@ struct ebind {
     const char* word;        /* "it", a block's implicit parameter */
     uint32_t    type;        /* the declared type; EB_NARROW: the narrowed type */
     uint32_t    frame;       /* the id of the frame it was made in */
-    uint32_t    node;        /* EB_BLOCK: its graph node; EB_NARROW: the binding narrowed */
+    uint32_t    node;        /* EB_BLOCK: its graph node; EB_NARROW: original local */
     uint32_t    lexical;     /* EB_BLOCK: the index of the frame the block is written in */
     uint32_t    bdef;        /* EB_BLOCK: the definition and statement it is written in */
     uint32_t    bstmt;
-    char        cname[CX_MAX]; /* EB_LOCAL: the C name */
+    char        cname[CX_MAX]; /* EB_LOCAL or EB_NARROW: C expression */
     char        mflag[CX_MAX]; /* owns: the C name of its moved flag, "" until declared: set
                                   when the value moved out, so the exit's drop is skipped */
 };
@@ -333,6 +333,8 @@ void          scope_release(struct emitter* em, uint32_t mark);
 struct ebind* bind_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* cname);
 struct ebind*  bind_block(struct emitter* em, uint32_t tok, uint32_t type, uint32_t block);
+void           option_part(struct emitter* em, uint32_t t, const char* base, char* out);
+int            ref_payload(const struct emitter* em, uint32_t t);
 void           bind_narrow(struct emitter* em, uint32_t b, uint32_t type);
 uint32_t       bind_find(struct emitter* em, uint32_t tok);
 struct eframe* frame_push(struct emitter* em, uint8_t kind, uint32_t lexical);
@@ -528,7 +530,7 @@ void push_emit(struct emitter* em, uint32_t n);
 uint32_t sys_stmt(struct emitter* em, uint32_t n);
 /* A run of pushable sys calls: statements s.. that are pushed and flushed
  * with one doorbell; returns the count taken, 0 when s begins no run. */
-uint32_t run_emit(struct emitter* em, uint32_t s);
+uint32_t run_emit(struct emitter* em, uint32_t s, bool keep_last);
 /* The body of an instance, inlined or as a C function: parameters bound. */
 void emit_body(struct emitter* em, uint32_t g, const char* dest);
 /* A block filling a fn-typed parameter, called with args. */

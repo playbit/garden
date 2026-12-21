@@ -56,7 +56,7 @@ static uint32_t args_emit(
                 local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
             }
             eline(em, "(void)%s;", args[count]); /* a parameter the body never reads */
-            if (pt != 0 && !type_is_reference(em->ck, pt)) {
+            if (pt != 0 && !type_borrows(em->ck, pt)) {
                 consume(em, a);
             }
         }
@@ -135,7 +135,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
          p = at(em, p)->next, a = at(em, a)->next, k++, l = ty(em, l)->b)
     {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
-        if (ty(em, t)->kind == TY_FN) {
+        if (ty(em, ty(em, l)->a)->kind == TY_FN) {
             struct ebind* b = bind_block(em, at(em, p)->tok, t, gn->blocks[blocks++]);
             b->lexical = em->frame_count - 2;
             b->bdef = saved_def;
@@ -477,9 +477,11 @@ static int loop_is_run(struct emitter* em, uint32_t n) {
  * the flush after the loop; a single call is a plain hcall with its
  * result checked. So "for i in 0..n { nop (); }" is one doorbell per
  * loop and "assert nop () == 0" one per call. */
-uint32_t run_emit(struct emitter* em, uint32_t s) {
+uint32_t run_emit(struct emitter* em, uint32_t s, bool keep_last) {
     uint32_t k = 0;
     for (uint32_t n = s; n != 0 && sys_stmt(em, n) != 0; n = at(em, n)->next) {
+        if (keep_last && !at(em, n)->next)
+            break; /* The enclosing expression reads this call's result. */
         k++;
     }
     if (k >= 2) {

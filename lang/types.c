@@ -102,9 +102,16 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
         return TY_ERR; /* what failed stays failed */
     }
-    /* A fieldless explicitly tagged enum is its tag even when packed. */
-    if (kind == TY_PACKED && type_is_tag_only(ck, a)) {
-        return a;
+    /* Declarations and expression type operands both construct packed types. */
+    if (kind == TY_PACKED) {
+        if (ck->types[a].kind != TY_ENUM) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "packed needs an enum, got %s", type_str(ck, a, buf));
+            return TY_ERR;
+        }
+        /* A fieldless explicitly tagged enum is its tag even when packed. */
+        if (type_is_tag_only(ck, a))
+            return a;
     }
     return intern(ck, kind, a, b, 0);
 }
@@ -245,6 +252,14 @@ int type_is_reference(const struct checker* ck, uint32_t t) {
         ty = &ck->types[ty->a];
     }
     return ty->kind == TY_REF || ty->kind == TY_VIEW || ty->kind == TY_SLICE;
+}
+
+/* Extra option tags change representation, but passing the value
+ * still borrows its referent and preserves the original owner. */
+int type_borrows(const struct checker* ck, uint32_t t) {
+    while (ck->types[t].kind == TY_OPT)
+        t = ck->types[t].a;
+    return type_is_reference(ck, t);
 }
 
 int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
@@ -613,16 +628,7 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
                     return type_new(ck, TY_PROGRAM, TY_UNIT, 0);
                 return cap_of_name(ck, t->a);
             }
-            uint32_t elem = resolve_type(ck, t->a);
-            if (elem == TY_ERR) {
-                return TY_ERR;
-            }
-            if (k == TY_PACKED && ck->types[elem].kind != TY_ENUM) {
-                char buf[TYPE_STR_MAX];
-                check_error(ck, 8, "Type", "packed needs an enum, got %s", type_str(ck, elem, buf));
-                return TY_ERR;
-            }
-            return type_new(ck, k, elem, 0);
+            return type_new(ck, k, resolve_type(ck, t->a), 0);
         }
         case N_TFIX: {
             uint32_t count = const_count(ck, t->a, UINT32_MAX); /* a literal or a constant */
@@ -941,7 +947,12 @@ static int unify(
             uint32_t v = type_through(ck, actual);
             return type_is_sized(ck, v) && unify_exact(ck, p->a, ck->types[v].a, bindings);
         }
-        case TY_PACKED: return a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
+        case TY_PACKED:
+            /* Both packed values and unpacked variants supply the
+             * enum instance. Placement checks where packing is allowed. */
+            return a->kind == TY_PACKED
+                     ? unify_exact(ck, p->a, a->a, bindings)
+                     : a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
         case TY_FIX:
         case TY_BOUND:
             return a->kind == p->kind && a->b == p->b && unify_exact(ck, p->a, a->a, bindings);

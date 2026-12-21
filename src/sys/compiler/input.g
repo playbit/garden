@@ -276,6 +276,7 @@ const SPACE_WRITE int = 200
 const CACHE_READ int = 201
 const CACHE_ASSETS int = 202
 const INSTANCE_START_PROGRAM int = 203
+const BUILTINS int = 204
 const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -399,7 +400,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 204 int,
+  builtin arr BUILTINS int,
   children bool,
   printers arr 15 int,
   output int,

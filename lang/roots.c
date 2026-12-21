@@ -86,14 +86,19 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
  * value that holds one at any depth, a buffer's or an arr's elements' too,
  * or a reference to what does (has_any_link). */
 static int holds_links(struct stacks* st, uint32_t t) {
+    /* Each wrapper refers to a previously interned type. A reference
+     * can reach a stored optional reference before it reaches the copy. */
     const struct type* x = ty(st, t);
-    if (x->kind == TY_OPT && is_ref_type(st, t)) {
-        x = ty(st, x->a);
-    }
-    if (x->kind == TY_REF || x->kind == TY_VIEW) {
+    while (x->kind == TY_OPT || x->kind == TY_REF || x->kind == TY_VIEW) {
         t = x->a;
+        x = ty(st, t);
     }
-    return t != TY_ERR && has_any_link(st, t);
+    if (t == TY_ERR)
+        return 0;
+    /* A tuple may also carry a reference into a pinned copy
+     * without storing a link itself. */
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->any_link || (info->tuple_storage == TUPLE_INDIRECT && info->has_address);
 }
 
 /* The position of an expression: whether its value, when variable-size and
@@ -426,8 +431,9 @@ static void consume(struct stacks* st, uint32_t b, int dropped) {
 }
 
 /* The innermost name of a place: x of x.f[i]; 0 when there is none. */
-static uint32_t place_root(const struct stacks* st, uint32_t n) {
-    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+uint32_t place_root(const struct stacks* st, uint32_t n) {
+    /* Postfix fields and indices need no nested parser invocation. */
+    for (uint32_t depth = 0; depth < st->ck->u->node_count; depth++) {
         const struct node* e = at(st, n);
         if (e->kind == N_NAME) {
             return n;
@@ -936,22 +942,25 @@ static uint32_t bind_new(
     bit_set(st->wborrowed, b, 0);
     bit_set(st->wheld, b, 0);
     bit_set(st->rebuilt, b, 0);
-    if (is_ref_type(st, type)) {
+    if (kind == WB_PARAM_REF || is_ref_type(st, type)) {
         tinfo_get(st, type, 0); /* a slice's element is held to its rules (lang/stacks.c) */
         wb->root = v != NULL ? v->root : root_of(R_BIND, b);
         wb->rtop = v != NULL ? v->rtop : 1;
         wb->wide = v != NULL ? v->wide : 0;
         wb->far = v != NULL ? v->far : 0;
-        wb->pinned = v != NULL && v->pinned;
+        wb->pinned = v != NULL && v->pinned && holds_links(st, type);
         wb->lost = v != NULL ? v->lost : root_of(R_NONE, 0);
         return b;
     }
     if (v != NULL) {
-        wb->pinned = ((v->pinned || v->part) && has_any_link(st, type))
+        wb->pinned = (v->pinned && holds_links(st, type)) || (v->part && has_any_link(st, type))
                   || (v->is_place && has_link(st, type));
     } else if (kind == WB_PARAM_VAL) {
         wb->pinned = has_link(st, type);
     }
+    /* A local tagged wrapper owns its storage. A reference read out
+     * of it is bounded by the container, as for a record field. */
+    wb->far = type_borrows(st->ck, type);
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
     if (is_varsize(st, type) && type != TY_ERR) {
         wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
@@ -1758,7 +1767,7 @@ static void xr_none(struct xr* out, uint32_t type) {
 /* What a reference argument or a reference's own root is: a reference
  * value carries its root, a place is its storage's root. */
 static struct root ref_root(const struct stacks* st, const struct xr* v) {
-    return is_ref_type(st, v->type) ? v->root : v->place;
+    return type_borrows(st->ck, v->type) ? v->root : v->place;
 }
 
 /* A value that goes where a reference is wanted, want, a view or a slice
@@ -1780,12 +1789,12 @@ static void as_borrow(struct stacks* st, uint32_t want, struct xr* v) {
         uint32_t p = ty(st, v->type)->a;
         int      lent = 0;
         for (; w != 0 && p != 0; w = ty(st, w)->b, p = ty(st, p)->b) {
-            lent |= is_ref_type(st, ty(st, w)->a) && !is_ref_type(st, ty(st, p)->a);
+            lent |= type_borrows(st->ck, ty(st, w)->a) && !type_borrows(st->ck, ty(st, p)->a);
         }
         if (!lent) {
             return;
         }
-    } else if (!is_ref_type(st, want) || is_ref_type(st, v->type)) {
+    } else if (!type_borrows(st->ck, want) || type_borrows(st->ck, v->type)) {
         return;
     }
     if (ty(st, want)->kind == TY_TUPLE) {
@@ -1954,7 +1963,7 @@ static void part_read(
             out->root.field = 0; /* it may point into any part of the container */
         }
     }
-    if (is_ref_type(st, decl) && !is_link_type(st, decl)) {
+    if (type_borrows(st->ck, decl) && !is_link_type(st, decl)) {
         out->far = 1;
     }
 }
@@ -2019,6 +2028,15 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         }
         out->is_place = 1;
         out->pinned = wb->pinned;
+        if (wb->bparam && ty(st, wb->type)->has_var) {
+            /* The concrete value may copy links even when declared T.
+             * As in place_join, inspecting an option tag does not need
+             * the layout of its payload's borrowed storage. */
+            uint32_t t = out->type;
+            while (ty(st, t)->kind == TY_OPT)
+                t = ty(st, t)->a;
+            out->pinned |= !is_ref_type(st, t) && has_link(st, t);
+        }
         out->root = wb->root;
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
         out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */
@@ -2238,7 +2256,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
  * in: for a reference parameter, what the argument reaches, a place
  * passed by an implicit ref too; for a value, the references it holds. */
 static struct root arg_root(const struct stacks* st, uint32_t pt, const struct xr* v) {
-    return pt != 0 && is_ref_type(st, pt) ? ref_root(st, v) : v->root;
+    return pt != 0 && type_borrows(st->ck, pt) ? ref_root(st, v) : v->root;
 }
 
 /* The arguments of a call against the parameter types in list, each into
@@ -2287,7 +2305,7 @@ static uint32_t walk_args(
                 continue;
             }
             uint32_t pos =
-                held != NULL && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
+                held != NULL && pt != 0 && !type_borrows(st->ck, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
             /* Unlike a call, a spawn consumes its arguments together. */
             if (defer_moves && (pos & P_MOVE))
@@ -2304,7 +2322,7 @@ static uint32_t walk_args(
                 held[count] = r.id; /* the call's until it returns (call_shrinks) */
                 held_set(st, r.id, 1);
             }
-            if (pt != 0 && !is_ref_type(st, pt)) {
+            if (pt != 0 && !type_borrows(st->ck, pt)) {
                 place_text(st, a, buf, 0);
                 /* a parameter that holds links not under a buffer or an
                  * arr is pinned (bind_new); one whose links lie only
@@ -2441,7 +2459,7 @@ static void shrink_arg(
 /* What a reference parameter of type t reaches: of ref T and opt ref T,
  * T; of view T, an element. */
 static uint32_t ref_target(const struct stacks* st, uint32_t t) {
-    if (ty(st, t)->kind == TY_OPT) {
+    while (ty(st, t)->kind == TY_OPT) {
         t = ty(st, t)->a;
     }
     return ty(st, t)->kind == TY_REF || ty(st, t)->kind == TY_VIEW ? ty(st, t)->a : t;
@@ -2481,7 +2499,7 @@ static void call_shrinks(
         uint64_t m = 0;
         if (g != 0) {
             m = shrink_of(st, g, k);
-        } else if (pt != 0 && is_ref_type(st, pt)) {
+        } else if (pt != 0 && type_borrows(st->ck, pt)) {
             uint32_t t = ref_target(st, pt);
             m = tinfo_get(st, t, 0)->has_mapping || is_varsize(st, t) ? 1 : 0;
         }
@@ -2528,7 +2546,7 @@ static void call_globals(
             if (l != 0) {
                 l = ty(st, l)->b;
             }
-            if (pt != 0 && is_ref_type(st, pt) && root_eq(ref_root(st, &xa[k]), r)) {
+            if (pt != 0 && type_borrows(st->ck, pt) && root_eq(ref_root(st, &xa[k]), r)) {
                 check_error(st->ck, E_SHRUNK, "Shrunk", "%s under argument %u, by %s", x, k + 1, f);
                 found = 1;
             }
@@ -2706,12 +2724,13 @@ static void walk_call_block(
     tuple_operands(st, args, list, NULL, 1);
     uint32_t na = walk_args(st, args, list, xa, 0, held);
     call_shrinks(st, args, list, xa, na, 0, held);
-    /* the block this instance was given for b, the k-th fn-typed parameter */
+    /* the block this instance was given for b, the k-th declared block parameter */
     uint32_t k = 0;
     for (uint32_t p = 1; p < b; p++) {
         k += st->binds[p].kind == WB_BLOCK;
     }
-    uint32_t block = k < FN_BLOCKS_MAX ? st->ck->gnodes[st->inst].blocks[k] : 0;
+    const struct gnode* gn = &st->ck->gnodes[st->inst];
+    uint32_t block = st->binds[b].kind == WB_BLOCK && k < gn->nblocks ? gn->blocks[k] : 0;
     place_call(st, n, st->ck->gnodes[block].def, args);
     if (block != 0 && st->co->suspends[block]) {
         wait_check(st, list, xa, na);
@@ -3410,6 +3429,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 v.pinned || has_link(st, out->type) || (!whole && has_any_link(st, out->type));
             if (has_root(st, out->type)) {
                 out->root = v.root;
+                /* Copying a reference keeps all its possible roots. For a
+                 * value selected from two places only the read is wide. */
+                out->wide = is_ref_type(st, out->type) && v.wide;
             }
             if (!is_varsize(st, out->type)) {
                 /* the emitter reads a fixed-size copy where the referent
@@ -3509,9 +3531,11 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 if (held[k] != 0) {
                     held_set(st, held[k], 0);
                 }
+                if (xa[k].type == TY_NEVER)
+                    continue; /* no argument escapes on this path */
                 struct root r = arg_root(st, pt, &xa[k]);
-                int         refs = (pt != 0 && is_ref_type(st, pt)) || is_ref_type(st, xa[k].type)
-                                || has_root(st, xa[k].type);
+                int refs = (pt != 0 && type_borrows(st->ck, pt)) || is_ref_type(st, xa[k].type)
+                        || has_root(st, xa[k].type);
                 if (go && at(st, a)->kind == N_BLOCK) {
                     check_error(st->ck, E_ROOT, "RootEscapes", "a block -> the coroutine");
                 } else if (
@@ -3521,7 +3545,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     check_error(
                         st->ck, E_ROOT, "RootEscapes", "%s -> the coroutine", root_name(st, r, x));
                 } else if (
-                    spawn && pt != 0 && !is_ref_type(st, pt) && !xa[k].pinned
+                    spawn && pt != 0 && !type_borrows(st->ck, pt) && !xa[k].pinned
                     && copy_pinned(st, &xa[k]))
                 {
                     /* a part copied into the cell's first message, as one
@@ -4237,7 +4261,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         assigned_check(st, &pl, e->a);
     }
     uint32_t b = at(st, e->a)->kind == N_NAME ? find_bind(st, at(st, e->a)->tok) : 0;
-    if (b != 0 && is_ref_type(st, st->binds[b].type)) {
+    if (b != 0 && is_ref_type(st, pl.type)) {
         const struct wbind* wb = &st->binds[b];
         if (is_ref_type(st, v.type)) {
             /* Decision: within its root, as a cursor over a pool moves:
@@ -4255,14 +4279,12 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         /* a whole value written through the reference: what the target
          * held is dropped where it lands, and a growable one is rebuilt,
          * as below; a holder of slices appends */
-        uint32_t through = type_through(st->ck, wb->type);
-        if (tinfo_get(st, through, 0)->has_mapping || is_resized(st, through)) {
+        if (tinfo_get(st, pt, 0)->has_mapping || is_resized(st, pt)) {
             shrunk_check(st, &pl, e->a, 0);
-        } else if (has_handle(st, through)) {
+        } else if (has_handle(st, pt)) {
             shrink_note(st, pl.place); /* a caller that read the handle first refuses the call */
         }
-        store_check(
-            st, wb->root, wb->wide || wb->far, type_through(st->ck, wb->type), &v, what, buf);
+        store_check(st, wb->root, wb->wide || wb->far, pt, &v, what, buf);
         return;
     }
     /* A variable-size place given a whole new value is reset and rebuilt
@@ -4442,6 +4464,9 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     hold_result_root(st, v.root, v.wide, n);
                 }
                 st->tuple_part = enclosing;
+                /* A nested tuple's positions belong to that tuple alone.
+                 * Keep its whole pin for result k below. */
+                v.pins = 0;
                 join_into(st, out, &v, ntype(st, n));
                 /* copied where the results go: each result's pin is its own
                  * (pins), for the name a let binds of it (walk_let); the
@@ -4575,6 +4600,11 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         st->pre_stack = stack_take(st, 1);
     }
     xwalk_form(st, n, pos, out);
+    /* A pinned whole, such as a binding or an explicit copy, pins
+     * every link-bearing part on extraction. A fresh tuple already
+     * identifies the affected results. Keep that mask across joins. */
+    if (out->pinned && !out->pins)
+        out->pins = UINT32_MAX;
     place_expr(st, n);
     st->pre_node = saved_node;
     st->pre_stack = saved_stack;
@@ -4719,8 +4749,8 @@ void walk_instance(struct stacks* st, uint32_t g) {
     for (uint32_t p = fn->a; p != 0; p = at(st, p)->next, l = ty(st, l)->b, k++) {
         uint32_t t = type_subst(ck, ty(st, l)->a, gn->bindings);
         uint8_t  kind =
-            ty(st, t)->kind == TY_FN ? WB_BLOCK
-            : is_ref_type(st, t)
+            ty(st, ty(st, l)->a)->kind == TY_FN ? WB_BLOCK
+            : type_borrows(st->ck, t)
                 ? WB_PARAM_REF
                 : WB_PARAM_VAL;
         uint32_t b = bind_new(st, kind, at(st, p)->tok, NULL, p, t, NULL);

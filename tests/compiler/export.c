@@ -314,6 +314,9 @@ struct inline_frame {
     const uint32_t*            local;
     uint32_t                   depth, floor;
 };
+struct tuple_extent {
+    uint32_t type, size, alignment, height;
+};
 struct writer {
     const struct inline_frame* caller;
     struct checker*            ck;
@@ -351,6 +354,8 @@ struct writer {
     uint32_t                   active;
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
+    uint32_t                   ntuples;
+    struct tuple_extent        tuples[UNSUPPORTED];
     struct stacks*             st;
     uint64_t                   direction;
     uint32_t                   last_child;
@@ -755,53 +760,79 @@ static bool part(struct writer* w, uint32_t field, uint32_t* id, uint64_t* offse
     return true;
 }
 
+static bool tuple_payload(const struct checker* ck, uint32_t t) {
+    while (ck->types[t].kind == TY_OPT)
+        t = ck->types[t].a;
+    return ck->types[t].kind == TY_TUPLE;
+}
+
 /* A tuple header stores sized results by pointer, including under an
  * option. tinfo's tuple shape describes escape, not a byte layout. */
 static bool tuple_layout(
-    struct writer* w, uint32_t t, unsigned depth, bool emit, uint64_t* size, uint32_t* alignment) {
+    struct writer* w, uint32_t t, unsigned depth, bool emit, struct tuple_extent* out) {
     if (depth >= PARSE_DEPTH_MAX)
         return false;
-    struct checker*     ck = w->ck;
-    const struct type*  ty = &ck->types[t];
-    const struct tinfo* info = tinfo_get(w->st, t, 0);
-    bool                opt = ty->kind == TY_OPT && info->tuple_parts;
-    if (ty->kind != TY_TUPLE && !opt) {
+    struct checker*    ck = w->ck;
+    const struct type* ty = &ck->types[t];
+    *out = (struct tuple_extent){ .type = t, .alignment = 1 };
+    if (!tuple_payload(ck, t)) {
+        const struct tinfo* info = tinfo_get(w->st, t, 0);
         if (info->shape == SH_FIXED) {
-            *size = info->size;
-            *alignment = info->align;
-            return *alignment != 0;
+            out->size = info->size;
+            out->alignment = info->align;
+            return out->alignment != 0;
         }
         bool optional = ty->kind == TY_OPT && ck->types[ty->a].kind == TY_ARR;
         if ((!optional && ty->kind != TY_ARR && ty->kind != TY_VEC) || info->has_handle
             || info->has_slice)
             return false;
-        *size = *alignment = 8;
+        out->size = out->alignment = 8;
         return true;
     }
-    *size = 0;
-    *alignment = 1;
+    /* Two fields can name the same tuple at every level. Measure each
+     * type once, without interning wire IDs ahead of emission. */
+    if (!emit) {
+        for (uint32_t i = 0; i < w->ntuples; i++) {
+            if (w->tuples[i].type == t) {
+                *out = w->tuples[i];
+                return depth + out->height < PARSE_DEPTH_MAX;
+            }
+        }
+    }
+    uint64_t size = 0;
+    bool     opt = ty->kind == TY_OPT;
     uint32_t index = 0;
     uint32_t l = ty->a;
     while (opt ? index < 2 : l != 0) {
         uint32_t f = opt ? (index ? ty->a : TY_BOOL) : ck->types[l].a;
         if (!opt)
             l = ck->types[l].b;
-        uint32_t a;
-        uint64_t n;
-        if (!tuple_layout(w, f, depth + 1, false, &n, &a))
+        struct tuple_extent field;
+        if (!tuple_layout(w, f, depth + 1, false, &field))
             return false;
-        *size = (*size + a - 1) & -(uint64_t)a;
+        uint32_t a = field.alignment;
+        size = (size + a - 1) & -(uint64_t)a;
         index++;
-        if (emit && !put(w, a, PART, wire_type(w, f), index, *size))
+        if (emit && !put(w, a, PART, wire_type(w, f), index, size))
             return false;
-        *size += n;
-        if (*size > UINT32_MAX)
+        size += field.size;
+        if (size > UINT32_MAX)
             return false;
-        if (a > *alignment)
-            *alignment = a;
+        if (a > out->alignment)
+            out->alignment = a;
+        if (field.height >= out->height)
+            out->height = field.height + 1;
     }
-    *size = (*size + *alignment - 1) & -(uint64_t)*alignment;
-    return *size <= UINT32_MAX;
+    size = (size + out->alignment - 1) & -(uint64_t)out->alignment;
+    if (size > UINT32_MAX)
+        return false;
+    out->size = (uint32_t)size;
+    if (!emit) {
+        if (w->ntuples == UNSUPPORTED)
+            return false;
+        w->tuples[w->ntuples++] = *out;
+    }
+    return true;
 }
 
 /* TYPE carries the checked byte size and shape. Each PART has the
@@ -829,17 +860,18 @@ static bool layout(struct writer* w) {
             case TY_REF:    id = 8; break;
             default:        return false;
         }
-        if (ty->kind == TY_TUPLE || info->tuple_parts) {
-            uint64_t size;
-            uint32_t align;
+        /* Even a tuple with no data stacks needs its real byte layout
+         * under every option tag. tuple_parts counts only the stacks. */
+        if (tuple_payload(ck, t)) {
+            struct tuple_extent tuple;
             if (info->tuple_parts)
                 id = ty->kind == TY_OPT ? 12 : 11;
-            else
+            else if (ty->kind == TY_TUPLE)
                 for (uint32_t l = ty->a; l; l = ck->types[l].b)
                     if (ck->types[ck->types[l].a].kind == TY_SLICE)
                         id = 10;
-            if (!tuple_layout(w, t, 0, false, &size, &align) || !put(w, 1, TYPE, i, id, size)
-                || !tuple_layout(w, t, 0, true, &size, &align))
+            if (!tuple_layout(w, t, 0, false, &tuple) || !put(w, 1, TYPE, i, id, tuple.size)
+                || !tuple_layout(w, t, 0, true, &tuple))
                 return false;
             continue;
         }
@@ -881,8 +913,7 @@ static bool layout(struct writer* w) {
                         return false;
             }
         } else if (ty->kind == TY_OPT) {
-            if (type_is_reference(ck, ty->a) || !part(w, TY_BOOL, &j, &offset)
-                || !part(w, ty->a, &j, &offset))
+            if (nullable(ck, t) || !part(w, TY_BOOL, &j, &offset) || !part(w, ty->a, &j, &offset))
                 return false;
             if (info->shape >= SH_SIZED)
                 put32(w->bytes + 8 + 16 * header + 8, (uint32_t)offset);
@@ -903,8 +934,12 @@ static bool layout(struct writer* w) {
                         && ty->kind != TY_VIEW)))
                 return false;
             uint32_t align = elem->align ? elem->align : 8;
-            if (ty->kind == TY_REF && elem->tuple_parts)
-                align = 8;
+            if (ty->kind == TY_REF && tuple_payload(ck, ty->a)) {
+                struct tuple_extent tuple;
+                if (!tuple_layout(w, ty->a, 0, false, &tuple))
+                    return false;
+                align = tuple.alignment;
+            }
             if (!put(w, align, PART, wire_type(w, ty->a), 1, ty->b))
                 return false;
         }
@@ -1137,11 +1172,25 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
     enum kind decl = w->declared[id];
     if (op == LOCAL && decl != type && decl >= AGGREGATE && decl != UNSUPPORTED
         && w->ck->types[w->types[decl]].kind == TY_OPT)
-        return record(w, e, LOCAL, decl, id, 0) && record(w, e, FIELD, type, 2, decl);
+    {
+        if (!record(w, e, LOCAL, decl, id, 0))
+            return false;
+        while (decl != type) {
+            if (decl < AGGREGATE || decl == UNSUPPORTED
+                || w->ck->types[w->types[decl]].kind != TY_OPT)
+                return false;
+            enum kind inner = wire_type(w, w->ck->types[w->types[decl]].a);
+            if (inner == UNSUPPORTED || !record(w, e, FIELD, inner, 2, decl))
+                return false;
+            decl = inner;
+        }
+        return true;
+    }
     return record(w, e, op, type, id, 0);
 }
 
 static bool expression(struct writer* w, uint32_t n);
+static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot);
 static bool place_value(struct writer* w, uint32_t n, uint32_t dest);
 
 /* Separate places from their values. Take the address of a scalar local
@@ -1153,6 +1202,17 @@ static bool read_base(struct writer* w, uint32_t n) {
     uint32_t        t = ck->ntype[n];
     if (!expression(w, n))
         return false;
+    /* A borrowed fixed block or choice has its own statement temporary.
+     * A direct name still borrows the original array. */
+    if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
+        const struct node* e = &ck->u->nodes[n];
+        if (e->kind == N_BLOCK || e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH
+            || e->kind == N_SELECT)
+        {
+            enum kind type = wire_type(w, t);
+            return record(w, e, COPY, type, 0, type);
+        }
+    }
     if (!w->program || ck->types[t].kind != TY_REF)
         return true;
     return record(w, &ck->u->nodes[n], DEREF, wire_type(w, ck->types[t].a), 0, wire_type(w, t));
@@ -1249,7 +1309,7 @@ static bool some(struct writer* w, uint32_t n, uint32_t t) {
         return expression(w, n);
     enum kind inner = wire_type(w, w->ck->types[t].a);
     return record(w, e, LITERAL, BOOL, 0, 1) && record(w, e, INIT_FIELD, BOOL, 1, 0)
-        && expression(w, n) && record(w, e, INIT_FIELD, inner, 2, 0)
+        && value(w, n, w->ck->types[t].a, false) && record(w, e, INIT_FIELD, inner, 2, 0)
         && record(w, e, MAKE, wire_type(w, t), 2, 0);
 }
 
@@ -1267,7 +1327,7 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
         for (uint32_t p = e->a; p; p = ck->u->nodes[p].next) {
             uint32_t ft = ck->types[list].a;
             if (!list || !value(w, p, ft, ck->u->nodes[p].next != 0)
-                || (!type_is_reference(ck, ft) && !transfer(w, p))
+                || (!type_borrows(ck, ft) && !transfer(w, p))
                 || !record(w, e, INIT_FIELD, wire_type(w, ft), ++count, 0))
                 return false;
             list = ck->types[list].b;
@@ -2059,10 +2119,7 @@ static bool prelude_print(struct writer* w, const struct node* e) {
 /* The root number is local to the transaction. Only the 16-byte id
  * lives in the field, and only its child stores the payload bytes. */
 static uint32_t owner(struct writer* w, uint32_t n) {
-    const struct node* nodes = w->ck->u->nodes;
-    while (nodes[n].kind == N_FIELD || nodes[n].kind == N_INDEX)
-        n = nodes[n].a;
-    return global_id(w, nodes[n].tok);
+    return global_id(w, w->ck->u->nodes[place_root(w->st, n)].tok);
 }
 
 static bool child(struct writer* w, const struct node* e, uint32_t op, enum kind result) {
@@ -2127,8 +2184,7 @@ static bool interrupted(
         if (g)
             formal = type_subst(ck, formal, ck->gnodes[g].bindings);
         list = ck->types[list].b;
-        if ((!type_is_reference(ck, formal) && has_handle(w->st, ck->ntype[a]))
-            || !body(w, a, true))
+        if ((!type_borrows(ck, formal) && has_handle(w->st, ck->ntype[a])) || !body(w, a, true))
             return false;
     }
     if (!expression(w, end))
@@ -2604,6 +2660,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
         uint32_t sig = ck->sys_sig[b - 1];
+        if ((op == RANDOM_BYTES || op == ERASE_BYTES) && ck->ntype[e->b] == TY_NEVER)
+            return interrupted(w, e, e->b, type, sig, 0);
         uint32_t params = ck->types[sig].a;
         for (uint32_t p = e->b; p; p = nodes[p].next) {
             if (!params || !value(w, p, ck->types[params].a, nodes[p].next != 0))
@@ -2619,6 +2677,17 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;
     bool     write = !strcmp(name, "write");
+    bool     quit = !strcmp(name, "exit");
+    if (print || write || quit) {
+        uint32_t end = divergent_argument(ck, e);
+        if (end) {
+            /* No output begins until every argument has completed. */
+            for (uint32_t a = e->b; a != end; a = nodes[a].next)
+                if (!body(w, a, true))
+                    return false;
+            return expression(w, end);
+        }
+    }
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
         uint32_t t = type_through(ck, ck->ntype[arg]);
         if (write || (print && !print_fn(type_scalar(ck, t)))) {
@@ -2627,7 +2696,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         } else if (!(print ? read_base(w, arg) : expression(w, arg)))
             return false;
     }
-    if (!strcmp(name, "exit"))
+    if (quit)
         return record(w, e, EXIT, UNIT, 0, 0);
     if (sys_at(b)->special == SB_CONV) {
         if (ck->types[ck->ntype[e->b]].kind == TY_ENUM
@@ -2700,11 +2769,12 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         if (!list || depth == LOCALS)
             return false;
         uint32_t t = ck->types[list].a;
+        bool     block = ck->types[t].kind == TY_FN;
         if (!captured)
             t = type_subst(ck, t, gn->bindings);
         list = ck->types[list].b;
         depth++;
-        if (ck->types[t].kind == TY_FN) {
+        if (block) {
             if (nb == gn->nblocks || w->ids == LOCALS)
                 return false;
             slots[depth] = ++w->ids;
@@ -2719,7 +2789,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             continue;
         }
         if (count == FN_PARAMS_MAX || !value(w, a, t, true)
-            || (!type_is_reference(ck, t) && !transfer(w, a)))
+            || (!type_borrows(ck, t) && !transfer(w, a)))
             return false;
         params[count] = p ? p : source; /* the implicit it */
         types[count] = t;
@@ -2772,7 +2842,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         w->declared[w->ids] = type;
         w->destination[w->ids] = dest;
         if (!record(w, &nodes[param], LET, type, w->ids, 0)
-            || (!type_is_reference(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
+            || (!type_borrows(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
             return false;
     }
     if (!record(w, &nodes[n], INLINE_SCOPE, wire_type(w, result), 0, 0)
@@ -2828,8 +2898,11 @@ static bool direct(
         uint32_t pt = ck->types[list].a;
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
-        if (!value(w, arg, pt, nodes[arg].next != 0)
-            || (!type_is_reference(ck, pt) && !transfer(w, arg))
+        /* Even the last value argument needs a private copy. The
+         * callee can write through another argument, a global, or
+         * a view of its own parameter. A borrow still aliases. */
+        bool capture = op == CALL || nodes[arg].next != 0;
+        if (!value(w, arg, pt, capture) || (!type_borrows(ck, pt) && !transfer(w, arg))
             || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
@@ -3082,6 +3155,10 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
 static bool body(struct writer* w, uint32_t n, bool discard) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
+    /* A discarded integer block may end in a batched nop, which
+     * leaves no result for a DROP outside the block. */
+    if (discard && e->kind == N_BLOCK && ck->ntype[n] == TY_INT)
+        return block(w, n, TY_UNIT, 0);
     if (!expression(w, n))
         return false;
     return !discard || wire_type(w, ck->ntype[n]) == UNIT || record(w, e, DROP, UNIT, 0, 0);
@@ -3136,10 +3213,10 @@ static bool binary(struct writer* w, const struct node* e, enum kind type) {
 
 /* lang/ccall.c run_emit: push adjacent calls whose result is ignored.
  * Only immutable literal data can be queued until the doorbell. */
-static enum intrinsic pushable(struct writer* w, uint32_t n) {
+static enum intrinsic pushable(struct writer* w, uint32_t n, bool keep_last) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
-    if (!w->program || e->kind != N_CALL)
+    if (!w->program || e->kind != N_CALL || (keep_last && !e->next))
         return 0;
     uint32_t b = builtin_of(ck, n);
     if (!b)
@@ -3158,9 +3235,12 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
-    bool               discard = w->inline_depth && result == TY_UNIT;
+    bool               discard = result == TY_UNIT;
+    /* Inline callbacks carry their result here, even when the checker
+     * checked the statements directly and left the block untyped. */
+    bool keep_last = !discard && (result || w->ck->ntype[n] == TY_INT);
     if (discard)
-        result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
+        result = 0;
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
         i++;
         if (n == w->top)
@@ -3186,14 +3266,14 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
                 continue;
             }
         }
-        if (pushable(w, s) && pushable(w, nodes[s].next)) {
+        if (pushable(w, s, keep_last) && pushable(w, nodes[s].next, keep_last)) {
             for (;;) {
-                enum intrinsic push = pushable(w, s);
+                enum intrinsic push = pushable(w, s, keep_last);
                 if (push == PUSH_WRITE && !string_literal(w, &nodes[s], nodes[s].b, true))
                     return false;
                 if (!record(w, &nodes[s], BUILTIN, UNIT, push, push == PUSH_WRITE))
                     return false;
-                if (!pushable(w, nodes[s].next))
+                if (!pushable(w, nodes[s].next, keep_last))
                     break;
                 s = nodes[s].next;
                 i++;
@@ -3392,7 +3472,7 @@ static bool loop(struct writer* w, const struct node* e) {
     uint32_t first = nodes[block].b;
     bool     pushed = first != 0;
     for (uint32_t s = first; pushed && s; s = nodes[s].next)
-        pushed = pushable(w, s) == PUSH_NOP;
+        pushed = pushable(w, s, false) == PUSH_NOP;
     if (pushed) {
         for (uint32_t s = first; s; s = nodes[s].next)
             if (!record(w, &nodes[s], BUILTIN, UNIT, PUSH_NOP, 0))
@@ -4104,6 +4184,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 && record(w, e, e->kind == N_BREAK ? BREAK : CONTINUE, UNIT, 0, 0);
         case N_ASSERT:
         case N_PANIC:
+            if (w->program && ck->ntype[e->a] == TY_NEVER)
+                return expression(w, e->a);
             return w->program
                 && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
@@ -4179,7 +4261,12 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             }
             return record_binding(w, e, LET, wire_type(w, ck->ntype[e->b]));
         case N_ASSIGN:
-            /* As in lang/cexpr.c, evaluate the value before the place. */
+            /* A fixed-size assignment evaluates the value before the
+             * place. If it never returns, neither the address nor the
+             * store is reached. A growable value may build in place. */
+            if (w->program && ck->ntype[e->b] == TY_NEVER
+                && !is_varsize(w->st, type_through(ck, ck->ntype[e->a])))
+                return expression(w, e->b);
             if (w->program
                 && (has_handle(w->st, ck->ntype[e->a])
                     || (a->kind == N_NAME && ck->types[ck->ntype[e->a]].kind == TY_REF

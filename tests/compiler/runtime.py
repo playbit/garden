@@ -103,8 +103,10 @@ def exercise(profile, variants):
                 start = console.stat().st_size
                 flags = ["discard"] if revision == "edited" and app == "corpus" else []
                 result = garden("start", "-w", "60", push(apps[app]), app, *flags)
-                trace = console.read_bytes()[start:].replace(b"\r", b"")
-                assert "exited with 0" in result and expected in trace, (result, trace)
+                assert "exited with 0" in result, result
+                # The exit reply can arrive before console output has drained.
+                wait(lambda: expected in console.read_bytes()[start:].replace(b"\r", b""),
+                     f"{revision} {compiler} {app} output {expected!r}")
             print(revision, compiler, "RX, ABI, boundaries and 77,338 cases passed", flush=True)
 
         first = push(variants["stock", "native"][1]["watch"])
@@ -172,6 +174,8 @@ def source_pages():
         assert test.export(Path(tmp), aliases)
     wrong = request(test.STOCK.replace(test.COPY, "fn memcpy = { }"))
     unsupported = request(test.STOCK.replace("src[i]", "src[i + 1]"))
+    wide = request("const max u64 = 18446744073709551615\n" + test.STOCK.replace("x[i] < y[i]", "1max > 0"))
+    typed = request(test.STOCK.replace("then -1 else 1", "then -1 else load int x 0"))
     # A minus no longer implies a numeric token. The literal parser
     # previously interpreted the loop variable i as the digit 18.
     negate = request(test.STOCK.replace("-1 else", "-i else"))
@@ -215,6 +219,9 @@ def source_pages():
         test.exchange(peer, bad_unit + target, 0, "invalid runtime constant")
         test.exchange(peer, wrong + target, 0, "invalid runtime signature")
         test.exchange(peer, unsupported + target, 0, "unsupported runtime arithmetic")
+        for profile in targets.values():
+            test.exchange(peer, wide + profile, 0, "invalid runtime literal")
+        test.exchange(peer, typed + target, 0, "unsupported runtime expression")
         test.exchange(peer, negate + target, 0, "unsupported runtime negation")
         test.exchange(peer, cases["stock"] + bytes(34), 0, "invalid runtime target")
         for equivalent in (signed, named):

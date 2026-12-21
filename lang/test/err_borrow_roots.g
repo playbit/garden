@@ -14,6 +14,7 @@
 -- expect: E021 inpair:1 RootEscapes a temporary -> n
 -- expect: E021 inview:1 RootEscapes a temporary -> s
 -- expect: E021 called:1 RootEscapes a temporary -> the result
+-- expect: E021 tagged:1 RootEscapes a temporary -> the result
 -- expect: E021 iflet:1 RootEscapes a temporary -> s
 -- expect: E021 matched:1 RootEscapes a temporary -> s
 -- A value that goes where a reference is wanted is that reference, rooted
@@ -122,6 +123,7 @@ fn pairs -> arr byte, int = {
   a, 1
 }
 fn called -> str, int = pairs ()
+fn tagged -> opt opt view byte, int = pairs ()
 fn outer -> int = {
   let a = copy "the outer local, past fifteen"
   let s = if a.len > 3 then { let _ = 1; a; } else "lit"

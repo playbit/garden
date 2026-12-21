@@ -20,6 +20,8 @@ fn narrow o opt int -> int = { if o then return o; assert o; o + 1 }
 fn widths a byte, b i8, c u64, d f32 -> f32 = d
 fn sum xs view int -> int = { var n = 0; for x in xs { n = n + x }; n }
 fn fill buf ref arr 4 int = { for i in 0..4 { buf[i] = i * 10 } }
+fn change dst view int, before arr 4 int -> int = { dst[1] = 9; before[1] }
+fn change_origin before Item -> int = { origin.id = 7; before.id }
 fn missing -> T = { panic "unreachable" }
 fn main = {
   assert int (if false then missing () else 4) == 4
@@ -40,6 +42,10 @@ fn main = {
   let both = if q > 0 then area d else area circle
   var buf = arr 4 int
   fill buf
+  assert change buf buf == 10 && buf[1] == 9
+  buf[1] = 10
+  assert change_origin origin == 0 && origin.id == 7
+  origin.id = 0
   let total = sum buf
   let part = sum buf[1..3]
   var i = 0
