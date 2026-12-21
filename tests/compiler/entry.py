@@ -715,6 +715,12 @@ def main():
         ("bytes_order", "global n int\nfn tick -> int = { n = n + 1; n }\n"
                         "fn main = { var b = arr 32 byte; store b[tick ()..32] (tick ()) (tick ()); "
                         "assert load int b 4 == 2 && n == 3 }"),
+        ("byte_results", 'fn make -> arr byte = copy "abc"\n'
+                         'fn get a ref buffer 5 byte -> byte = (sha256 a)[0]\n'
+                         'fn main = { var a = buffer 5 byte; push a 97; push a 98; push a 99; '
+                         'var data = make (); assert get a == 186 && (sha256 (ref a))[0] == 186; '
+                         'assert (sha256 (ref data))[0] == 186 && (sha256 (make ()))[0] == 186; '
+                         'assert (sha256 (copy "abc"))[0] == 186 && (sha256 (buffer byte))[0] == 227 }'),
         ("bytes_blit", "{ var b = arr 8 byte; std.blit b[0..4] \"abcd\"; std.blit b[1..5] b[0..4]; "
                        "assert b[1] == 97 && b[4] == 100 }"),
         ("bytes_atomic", "{ var b = arr 16 byte; std.atomic.store b 0 (i32 7); "
@@ -765,7 +771,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.printers"):
+    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.bytes", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -1009,6 +1015,7 @@ def main():
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
+                          "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
                           "compiler.assets": b"native assets ready\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",

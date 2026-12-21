@@ -791,6 +791,7 @@ fn byte_op tree ref types.Source, head parse.Node -> int = {
   let refid = tree.refs[int head.token]
   if refid == 0 then {
     let word = types.spelling tree head
+    if lex.same word "sha256" then return input.SHA
     if lex.same word "load" then return input.READ_BYTES
     if lex.same word "store" then return input.WRITE_BYTES
     return 0
@@ -799,6 +800,8 @@ fn byte_op tree ref types.Source, head parse.Node -> int = {
   let d = tree.definitions[types.member tree.definitions (refid - 1)]
   if tree.nodes[int d.node].c != 0 then return 0
   let name = tree.input.source[d.name..d.end]
+  if lex.same name "std.crypto.aes" then return input.AES
+  if lex.same name "std.crypto.ghashmul" then return input.GHASH
   if lex.same name "std.blit" then return input.BLIT
   if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
   if lex.same name "std.atomic.store" then return input.ATOMIC_STORE
@@ -815,9 +818,12 @@ fn byte_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op == input.BLIT then {
-    args[0] = data
-    args[1] = tree.nodes[int data].next
+  if op >= input.BLIT && op <= input.GHASH then {
+    for i in 0..args.len {
+      if data == 0 then break
+      args[i] = data
+      data = tree.nodes[int data].next
+    }
     return args
   }
   if op == input.READ_BYTES || op == input.ATOMIC_LOAD then {
@@ -998,7 +1004,16 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
             let args = byte_args tree op n.b
             for i in 0..args.len {
               let child = args[args.len - 1 - i]
-              if child != 0 then depth = instance.save stack depth (int child)
+              if child != 0 then {
+                let arg = types.operand tree child
+                let item = instance.outer t inferred[int child]
+                var returned = false
+                if arg.kind == parse.Name && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
+                  returned = arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] != 0
+                  if !returned && !sequence_source tree t inferred targets writes child then return "unsupported byte sequence"
+                }
+                depth = instance.save stack depth (if returned then 0 - tree.nodes.len - int child else int child)
+              }
             }
             continue
           }
@@ -1744,8 +1759,19 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       for i in 0..args.len {
         let child = args[args.len - 1 - i]
-        if child != 0 then depth = schedule_value t inferred stack (copy depth) child 0
+        if child == 0 then continue
+        let arg = types.operand tree child
+        let item = instance.outer t inferred[int child]
+        let temporary = instance.stack_sequence item.kind && (arg.kind == parse.Prefix || arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0)
+        if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
+        depth = schedule_value t inferred stack (copy depth) child 0
       }
+    } else if service_id >= input.SHA && service_id <= input.GHASH then {
+      let item = instance.outer t inferred[int step.node]
+      let bytes_count = inline_size imports tree t item
+      if bytes_count == 0 || !bytes.fixed_call f s imports.builtin[service_id] service_id (int (boot.count tree n.b)) bytes_count then return "byte result capacity"
+      let base = take s
+      return inline_result f s imports targets tree stack[0..copy depth] t item base false
     } else {
       let why = byte_call f s imports tree t inferred service_id args[0..args.len] ty
       if why.len != 0 then return why
@@ -2079,7 +2105,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if s.path.current == 0 then continue
         if step.phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else {
           let item = instance.outer t (u32 (-3 - step.phase))
-          if item.kind == types.Ref then {
+          if instance.stack_sequence item.kind || sequence_ref t item then {
+            let data, length = aggregate.counted f s (take s)
+            putwide s data length
+          } else if item.kind == types.Ref then {
             let base = take s
             putwide s base (aggregate.literal f s (int (instance.outer t item.a).b))
           } else if !some f s imports t item then return "unsupported option"
