@@ -187,7 +187,26 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
         int64_t        dx = number(a, an, line);
         an = word(s, end, &i, &a);
         int64_t dy = number(a, an, line);
-        if ((dx != 0) == (dy != 0)) {
+        an = word(s, end, &i, &a);
+        if (an) {
+            if (word_is(a, an, "begin"))
+                e->r.wheel_phase = SYS_WHEEL_BEGIN;
+            else if (word_is(a, an, "change"))
+                e->r.wheel_phase = SYS_WHEEL_CHANGE;
+            else if (word_is(a, an, "end"))
+                e->r.wheel_phase = SYS_WHEEL_END;
+            else if (word_is(a, an, "cancel"))
+                e->r.wheel_phase = SYS_WHEEL_CANCEL;
+            else if (word_is(a, an, "momentum"))
+                e->r.wheel_phase = SYS_WHEEL_MOMENTUM;
+            else
+                bad(line, "unknown wheel phase");
+        }
+        uint32_t phase = e->r.wheel_phase;
+        if ((dx && dy)
+            || (!dx && !dy && phase != SYS_WHEEL_BEGIN && phase != SYS_WHEEL_END
+                && phase != SYS_WHEEL_CANCEL))
+        {
             bad(line, "a wheel moves along one of dx and dy");
         }
         e->r.code = dx != 0 ? 1 : 0;

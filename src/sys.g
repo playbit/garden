@@ -5,6 +5,14 @@ type BootKind = enum#u32 BootDisplay#1 | BootClient#2 | BootGone#3 | BootInput#4
 
 type InputKind = enum#u32 Move#1 | Button#2 | Wheel#3 | Key#4 | Composition#5
 
+-- Wheel phases in InputRecord.gesture. A plain wheel has phase zero.
+const WHEEL_BEGIN u32 = 1
+
+const WHEEL_CHANGE u32 = 2
+const WHEEL_END u32 = 3
+const WHEEL_CANCEL u32 = 4
+const WHEEL_MOMENTUM u32 = 5
+
 -- An input record, struct sys_input. Outside composition, start and
 -- end carry the fractional parts of x and y in 1/65536 Display pixels.
 type InputRecord = rec

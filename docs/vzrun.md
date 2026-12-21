@@ -74,7 +74,9 @@ or for USB.
 - **The records** start with an 8-byte little-endian header, a 16-bit
   type and code and a signed 32-bit value. A Mac pointer sample is one
   32-byte record of type `0x8003`. The code and value carry the evdev
-  button and state, or both zero. Four signed 32-bit words give absolute
+  button and state. With code zero the value carries the `SYS_WHEEL_*`
+  phase or zero. A lift or cancellation reaches Garden even when the
+  fingers stopped moving before lift. Four signed 32-bit words give absolute
   x and y in 0 to 32767 and horizontal and vertical scroll in display pixels.
   The final 64 bits are the Quartz event timestamp in nanoseconds of Mac
   uptime. Both scroll axes share one timestamp, as do the position and
@@ -275,7 +277,9 @@ or for USB.
 - **The Garden menu** has Enter Full Screen, Hide Garden, Hide Others,
   and Quit Garden. With the default fullscreen shortcuts, Command-H,
   Option-Command-H, and Command-Q go to the guest while its display has
-  keyboard focus, in a window or fullscreen.
+  keyboard focus, in a window or fullscreen. With that focus,
+  `Application.sendEvent` sends Control-Escape directly to the guest
+  through release so the same press cannot also leave Mac fullscreen.
 - **Fullscreen.** The window can be made fullscreen
   (`.fullScreenPrimary`) by its green button, the Garden menu, or the
   system's shortcuts, Control-Command-F and Globe-F. The fullscreen

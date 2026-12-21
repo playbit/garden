@@ -1499,7 +1499,14 @@
 #define SYS_INPUT_MOVE   1 /* x, y: the pointer */
 #define SYS_INPUT_BUTTON 2 /* code: SYS_BUTTON_*; value: 1 down, 0 up */
 #define SYS_INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
-#define SYS_INPUT_KEY    4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
+/* Wheel phase is zero for unphased devices. Begin, end and cancel can
+ * carry zero pixels. Momentum follows lift and belongs to the same scroll. */
+#define SYS_WHEEL_BEGIN    1u
+#define SYS_WHEEL_CHANGE   2u
+#define SYS_WHEEL_END      3u
+#define SYS_WHEEL_CANCEL   4u
+#define SYS_WHEEL_MOMENTUM 5u
+#define SYS_INPUT_KEY      4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
 
 #define SYS_BUTTON_LEFT   1
 #define SYS_BUTTON_MIDDLE 2
@@ -2001,6 +2008,7 @@ struct sys_input {                     /* 240 bytes */
     int32_t  x, y; /* the pointer, in the display's pixels, with every record */
     union {
         uint32_t paste_ticket;    /* one physical Paste, from the input port only */
+        uint32_t wheel_phase;     /* wheel: SYS_WHEEL_* or zero */
         uint32_t mark_generation; /* composition: 0 for scripts, otherwise the holder's session */
     };
     uint64_t time_ns; /* CLOCK_MONOTONIC, source time for Mac pointer and wheel events */
