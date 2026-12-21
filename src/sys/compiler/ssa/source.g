@@ -2577,7 +2577,17 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if head.kind != parse.Name then return "unsupported application call"
     let word = types.spelling tree head
     let op = service word
-    if op == input.SEND_WORD || op == input.RECV_WORD then {
+    if lex.same word "sourceof" then {
+      let member = compiler.fold.declaration tree (types.operand tree n.b)
+      if member < 0 || pool.n > linker.PROGRAM_MAX - 32 then return "source digest capacity"
+      let base = emit f s { op = DATA, ty = PTR, imm = pool.n }
+      extend pool 32
+      std.blit pool.bytes[pool.n..pool.n + 32] tree.definitions[member].hash
+      pool.n = pool.n + 32
+      let digest = aggregate.slot f s 32
+      if !aggregate.transfer_bytes f s digest base 32 imports.clear imports.move then return "source digest copy"
+      return inline_result f s imports targets tree stack[0..copy depth] t (instance.outer t inferred[int step.node]) digest false
+    } else if op == input.SEND_WORD || op == input.RECV_WORD then {
       let port = instance.outer t inferred[int n.b]
       let bytes = byte_message t port
       if !endpoint port || !bytes && (instance.outer t port.a).kind != types.Int then return "unsupported channel payload"
@@ -2765,7 +2775,8 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       let length = if seq.kind == types.Fixed && (instance.outer t inferred[int place.a]).kind == types.Ref then aggregate.literal f s (int seq.b) else s.extra[s.count]
       let part = instance.outer t seq.a
       let element = scalar part.kind
-      let stride = stride_of t seq
+      let held = seq.kind == types.Fixed && stack_record t part && t.layouts[int part.plain].shape == placement.HELD
+      let stride = if held then int t.layouts[int part.plain].size else stride_of t seq
       if stride == 0 then return "unsupported indexed element"
       if tree.nodes[int place.b].kind == parse.Range then {
         aggregate.subrange f s base length stride
@@ -2776,7 +2787,12 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         }
       } else {
         let ptr = aggregate.element f s base length stride
-        if part.kind == types.Named || part.kind == types.Fixed then {
+        if held then {
+          if storing then {
+            let ty = int imports.descriptors[int part.plain]
+            if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty ptr (take s) then return "element assignment capacity"
+          } else put s ptr
+        } else if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
           } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s ptr else {
@@ -2929,6 +2945,11 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       let data, length = aggregate.counted f s addr
       putwide s data length
     }
+  } else if part.kind == types.Fixed && t.layouts[int part.plain].shape == placement.HELD then {
+    if stack.len == 0 then return "unsupported array field"
+    let parent = tree.nodes[int stack[stack.len - 1].node]
+    if parent.kind != parse.Index && parent.kind != parse.Field && parent.kind != parse.Assign then return "unsupported array field"
+    putwide s addr (aggregate.literal f s (int part.b))
   } else if stack_record t part then {
     put s addr
   } else if part.kind == types.Ref && stack_record t item then {

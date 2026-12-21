@@ -136,6 +136,15 @@ def qualify(model_dir):
         ("view_field_ref", "type Row = rec v view byte\n"
                            "fn set b ref buffer byte = { var r = Row { b }; r.v[0] = 9; r.v = b; assert b[0] == 9 }\n"
                            "fn main = { var b = buffer byte; push b 1; set b; assert b[0] == 9 }"),
+        ("source_digest", "type Row = rec n int\nfn draft = { missing () }\n"
+                          "fn get -> arr 32 byte = sourceof draft\n"
+                          "fn main = { let a = get (); let b = sourceof Row; var different = false; "
+                          "for i in 0..32 { assert a[i] == (sourceof draft)[i]; "
+                          "if a[i] != b[i] then different = true }; assert different }"),
+        ("held_array", "type Row = rec label str, n int\ntype T = rec slots arr 4 Row, n int\n"
+                       'fn main = { var t = T { }; let row = Row { "abc", 1 }; t.slots[1] = row; '
+                       'let saved = t.slots[1]; t.slots[1].n = 7; t.slots[1].label = "def"; '
+                       'assert saved.n == 1 && saved.label[0] == 97 && t.slots[1].label[0] == 100 }'),
         ("nested_slices", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
                           "type Sheet = rec head str, x Table, y Table, tail int\n"
                           'fn main = { let s = Sheet { "h", Table { Row { "123", 1 }, "a" }, '
