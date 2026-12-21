@@ -103,6 +103,8 @@ type Loan = rec
   first_closed u16,
   shrink u16,
   invalidated bool,
+  callback bool,
+  shrink_root u32,
   live u32,
   alternatives u32,
   held u32,
@@ -2598,8 +2600,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   let kind = (outer t target).kind
   let whole = (through t target).kind
   if whole == types.Buffer && !reference t value && destination.loan != 0 then {
-    let root = t.loans[int destination.loan - 1]
-    if root.definition != 0 then global_shrink t locals root.definition 0 0 held 0 (u16 slot)
+    global_shrink t locals destination.loan 0 0 held 0 (u16 slot)
   }
   if slot != 0 && kind == types.Buffer then {
     let local = ref locals[slot - 1]
@@ -3601,7 +3602,7 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- after evaluating every argument.
 -- The mapped view borrows the handle even though the
 -- formal parameter is a capability taken by value.
-fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
+fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals view Local = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
     let output = block_result t frame.param
@@ -3618,6 +3619,12 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
+    if frame.local_call && access.loan != 0 then {
+      let formal = outer t (subst t frame.call item.a)
+      if formal.kind == types.Ref && (outer t formal.a).kind == types.Buffer then {
+        global_shrink t locals access.loan 0 0 frame.held 0 (receiver tree tree.nodes[int frame.arg] access)
+      }
+    }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t tree value access
     } else if !frame.local_call && t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
@@ -3632,6 +3639,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let ty = (outer t formal.a).kind
         if ty == types.Buffer || ty == types.Bound || ty == types.Array then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
+          if ty == types.Buffer then input.shrink_root = access.loan
         }
       }
       frame.held = loan t { source = input.source, local = input.local, live = frame.held }
@@ -3959,9 +3967,8 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       t.loans[int arg - 1].callee = u16 target
       let input = t.loans[int arg - 1]
       if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t locals (int input.receiver) (u16 target) input.argument frame.held input.held
-      if !start && target != 0 && input.source != 0 then {
-        let root = t.loans[int input.source - 1]
-        if root.definition != 0 && root.shrinking then global_shrink t locals root.definition (u16 target) input.argument frame.held input.held input.receiver
+      if !start && target != 0 && q.has_globals && input.shrink_root != 0 then {
+        global_shrink t locals input.shrink_root (u16 target) input.argument frame.held input.held input.receiver
       }
       arg = input.prior
     }
@@ -4290,6 +4297,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     if access.loan == 0 && access.expires && borrows t value then access.loan = stored_loan t tree value (copy access)
     if access.loan != 0 && (borrows t value || borrows t target || contains t tree target Roots) || t.recording_body && root == STATIC then {
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, static_data = root == STATIC }
+      if access.loan != 0 then frame.held = loan t { live = frame.held, source = access.loan }
     }
     if root == STATIC then frame.static_data = true else frame.access.root = join_root frame.access.root root
     if t.recording_body && pinned t tree value access.origin then {
@@ -4395,12 +4403,12 @@ fn active_loans t ref types.Table, locals view Local -> u32 = {
   head
 }
 
--- A direct global never leaves scope. Record the definition now,
--- then check its live loans after the callee summaries are known.
--- A zero definition requests the callee's own global effects.
-fn global_shrink t ref types.Table, locals view Local, definition u32, callee u16, argument byte, held u32, own u32, receiver u16 = {
+-- A returned reference or a block can hide the global until
+-- placement resolves its loan. A zero root requests the callee's
+-- own effects instead of those through one parameter.
+fn global_shrink t ref types.Table, locals view Local, root u32, callee u16, argument byte, held u32, own u32, receiver u16 = {
   if !t.recording_body then return
-  let site = loan t { shrink = STATIC, definition = definition, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t locals, held = held, source = own }
+  let site = loan t { shrink = STATIC, shrink_root = root, callback = t.in_callback, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t locals, held = held, source = own }
   push t.uses Use { site, 0, LoanCheck, false }
 }
 
@@ -4693,11 +4701,8 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   if !pushing then {
     let slot = receiver tree dst access
     if access.loan != 0 && (through t value).kind == types.Buffer then {
-      let root = t.loans[int access.loan - 1]
-      if root.definition != 0 && tree.nodes[int tree.definitions[int root.definition - 1].node].kind == parse.Global && (slot != 0 || fold.declaration tree dst >= 0) then {
-        global_shrink t locals root.definition 0 0 frame.held 0 slot
-        return types.intern t types.Unit 0 0
-      }
+      global_shrink t locals access.loan 0 0 frame.held 0 slot
+      if t.loans[int access.loan - 1].definition != 0 && (slot != 0 || fold.declaration tree dst >= 0) then return types.intern t types.Unit 0 0
     }
     shrink t locals (int slot) 0 0 frame.held 0
     if slot == 0 || (outer t value).kind == types.Ref && (dst.kind != parse.Name || int slot > inputs) then trims = true
@@ -4825,6 +4830,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var reading = false
   var context = body_result
   while t.error.len == 0 {
+    t.in_callback = q.active != fnc.vertex
     if id != 0 then {
       access = Access { }
       all_literal = false
@@ -5567,7 +5573,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         if value != 0 then {
           if frame.local_call && frame.call.vertex != 0 then used = save values used value
-          accept_argument t tree frame value access
+          accept_argument t tree frame value access locals[0..count]
           if frame.callbacks then {
             for i in frame.mark..count { check_used t locals[i] "unused binding" }
             count = frame.mark

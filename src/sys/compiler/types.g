@@ -39,6 +39,7 @@ type Table = rec
   layouts ref buffer placement.Value,
   read_cursor u32,
   recording_body bool,
+  in_callback bool,
   scope u32,
   in_declaration bool,
   first_type u32,
