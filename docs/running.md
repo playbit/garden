@@ -1575,6 +1575,9 @@ record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
+Compare the complete `tests.compiler.guest.main` executable on both
+profiles. Exercise a mailbox reply with a short record string and a
+read-only Memory clone against the packet receiver on Mac.
 Construct nested records containing strings in their enclosing storage,
 check the order of fixed and nested operands, replace a field and iterate
 a buffer through a reference stored in a record.

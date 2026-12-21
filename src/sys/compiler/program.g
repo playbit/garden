@@ -702,6 +702,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
+  imports.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
   imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"

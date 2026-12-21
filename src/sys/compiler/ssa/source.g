@@ -1134,6 +1134,7 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.kvts.snapshot" then return input.KVTS_SNAPSHOT
   if lex.same name "std.kvts.feed" then return input.KVTS_FEED
   if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
+  if lex.same name "std.mailbox.share" then return input.MAIL_SHARE
   if lex.same name "std.blit" then return input.BLIT
   if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
   if lex.same name "std.atomic.store" then return input.ATOMIC_STORE
@@ -1150,7 +1151,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op then {
+  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || op == input.MAIL_SHARE then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1226,6 +1227,36 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
     }
   } else if n.kind != parse.Field && n.kind != parse.Index then return "unsupported scalar address"
   push writes Write { id, ADDRESS }
+  ""
+}
+
+fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
+  if record.inventory_op op then catalog.builtin[op] = -1
+  if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
+    let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
+    if bytes == 0 then return "missing byte view"
+    if t.items[int bytes].plain == 0 then types.normalize_range t tree (int bytes) (int bytes + 1)
+    while catalog.ids.len < t.items.len { push catalog.ids 0 }
+    let _ = remember catalog t bytes
+  }
+  let args = intrinsic_args tree op first
+  for i in 0..args.len {
+    let child = args[args.len - 1 - i]
+    if child != 0 then {
+      let arg = types.operand tree child
+      let item = instance.outer t inferred[int child]
+      if op == input.MAIL_SHARE && (endpoint item || memory_handle item) then {
+        if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
+        push writes Write { child, BORROW_HANDLE }
+      }
+      var returned = false
+      if (arg.kind == parse.Name || arg.kind == parse.Field) && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
+        returned = arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] != 0
+        if !returned && !sequence_source tree t inferred targets writes child then return "unsupported byte sequence"
+      }
+      depth = instance.save stack (copy depth) (if returned then 0 - tree.nodes.len - int child else int child)
+    }
+  }
   ""
 }
 
@@ -1370,28 +1401,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           let op = intrinsic tree tree.nodes[int n.a]
           if op != 0 then {
-            if record.inventory_op op then catalog.builtin[op] = -1
-            if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
-              let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
-              if bytes == 0 then return "missing byte view"
-              if t.items[int bytes].plain == 0 then types.normalize_range t tree (int bytes) (int bytes + 1)
-              while catalog.ids.len < t.items.len { push catalog.ids 0 }
-              let _ = remember catalog t bytes
-            }
-            let args = intrinsic_args tree op n.b
-            for i in 0..args.len {
-              let child = args[args.len - 1 - i]
-              if child != 0 then {
-                let arg = types.operand tree child
-                let item = instance.outer t inferred[int child]
-                var returned = false
-                if (arg.kind == parse.Name || arg.kind == parse.Field) && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
-                  returned = arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] != 0
-                  if !returned && !sequence_source tree t inferred targets writes child then return "unsupported byte sequence"
-                }
-                depth = instance.save stack depth (if returned then 0 - tree.nodes.len - int child else int child)
-              }
-            }
+            let why = discover_intrinsic catalog tree t inferred targets writes stack depth op n.b
+            if why.len != 0 then return why
             continue
           }
         }
@@ -1485,8 +1496,10 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         while arg != stop && formal != 0 {
           let param = t.items[int formal]
           let kind = (storage_type t param.a).kind
-          if (kind == types.Slice || kind == types.View) && (types.operand tree arg).kind == parse.Name && instance.stack_sequence (instance.through t inferred[int arg]).kind then {
-            push writes Write { arg, SEQUENCE_DATA }
+          if kind == types.Slice || kind == types.View then {
+            let actual = (instance.through t inferred[int arg]).kind
+            if actual == types.Fixed || counted actual then { let _ = remember catalog t param.a }
+            if (types.operand tree arg).kind == parse.Name && instance.stack_sequence actual then push writes Write { arg, SEQUENCE_DATA }
           } else if instance.stack_sequence kind then {
             if !sequence_source tree t inferred targets writes arg then unsupported = true
           } else if kind == types.Ref then {
@@ -1609,6 +1622,10 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           let kind = (instance.outer t inferred[int n.a]).kind
           if instance.stack_sequence kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence iterable"
           if kind == types.Bound && (types.operand tree n.a).kind == parse.Field then push writes Write { n.a, ADDRESS }
+          if tree.nodes[int n.a].kind != parse.Range then {
+            let seq = instance.through t inferred[int n.a]
+            depth = instance.save stack depth (next_arm + int seq.a)
+          }
           depth = instance.save stack depth (0 - id)
         }
         depth = instance.save stack depth (int n.a)
@@ -1752,7 +1769,7 @@ fn place_sequence f ref Func, s ref Builder, imports ref Imports, tree ref types
   var length = 0
   let from_view = init.kind == parse.Prefix && representation t inferred[int init.a] == input.STR
   if init.kind == parse.Prefix then {
-    if from_view && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
+    if (instance.through t inferred[int init.a]).kind == types.Slice && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
     source = take s
     length = if from_view then s.extra[s.count] else aggregate.read f s source INT
   } else if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then {
@@ -2076,9 +2093,12 @@ fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types
 
 -- Moving a scalar handle leaves a null handle for scope cleanup.
 -- A fixed result may still point into this owner's mapping.
+-- A fresh constructor or zero already lives in the current
+-- frame. Dropping a mapping cannot invalidate that storage.
 fn release f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, locals int, keep int, bytes int, captures ref arr SLOTS bool -> bool = {
   var save = bytes
   if s.path.current == 0 then return true
+  if save != 0 && s.count != 0 && f.values[s.stack[s.count - 1]].op == FRAME then save = 0
   for i in 0..locals - keep {
     let local = locals - i
     let value = s.path.slots[local]
@@ -2528,6 +2548,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
+    if service_id == input.MAIL_SHARE then {
+      if !tasks.share f s imports.builtin[service_id] imports.unpack then return "mailbox share capacity"
+      return ""
+    }
     if record.inventory_op service_id then {
       if !record.inventory f s imports.builtin[service_id] service_id (int (boot.count tree n.b)) imports.unpack imports.clear imports.move then return "inventory call capacity"
       return ""
@@ -2953,7 +2977,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   } else if temporary then {
     let item = instance.outer t inferred[int step.node]
     let from_view = representation t inferred[int n.a] == input.STR
-    if from_view && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
+    if (instance.through t inferred[int n.a]).kind == types.Slice && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
     let data = take s
     let length = if from_view then s.extra[s.count] else aggregate.read f s data INT
     let why = fill_stack f s imports (imports.base + int targets[int step.node]) (stride_of t item) data length from_view

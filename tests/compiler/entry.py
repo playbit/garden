@@ -52,6 +52,12 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages")]
     for name, body in [
+        ("split_share", 'type Reply = rec text str\n'
+                        'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                        'var out = tx; let first = try recv rx; let second = try recv rx; '
+                        'assert first.len == 8 && second.len == 4; var m = try memcreate 4096; '
+                        'let reply = Reply { "ok" }; assert std.mailbox.share out reply.text m >= 0; '
+                        'assert memsize m == 4096; let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
         ("packed_iteration", 'type R = rec data str\n'
                              'fn sum s str -> int = { var n = 0; for b in s { n = n + int b }; n }\n'
                              'fn main = { let r = R { "abc" }; assert sum r.data == 294; '
@@ -1103,6 +1109,7 @@ def qualify(model_dir, scanners):
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
+    frozen("guest", Path("src"), "tests.compiler.guest.main")
 
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
@@ -1390,6 +1397,16 @@ def qualify(model_dir, scanners):
         assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"]
         print("job entry passed")
+        # The guest compiler itself needs a Source job. Check its
+        # complete bytes above and exercise its reply path with a peer.
+        del cases["guest"]
+        sender = home / "share.bin"
+        sender.write_bytes(images["split_share", profiles[0][0]])
+        log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+        del cases["split_share"]
+        print("shared Memory reply passed")
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
