@@ -1199,18 +1199,28 @@ fn scalekey c ref Caps, r InputRecord -> bool = {
 
 -- Shortcuts and the map own presses through release. A key already
 -- down when the map opened still owes its client a release.
-global railheld arr 768 bool
+type RailPress = rec held bool, repeatable bool
+
+global railheld arr 768 RailPress
 
 -- A modifier pressed mid-repeat must not turn typing into a command.
 fn railkey c ref Caps, r InputRecord -> bool = {
-  use home.rail
-  let code = int r.code
+  use home.rail std.scene
+  let press = ref railheld[int r.code]
   let action = rail.shortcut r.logical modifiers
-  if r.value == 1 then railheld[code] = action != rail.Unbound || rail.overview ()
-  if !railheld[code] then return r.value == 2 && (action != rail.Unbound || rail.overview ())
-  if r.value == 0 then railheld[code] = false else if action != rail.Unbound && (r.value == 1 || action == rail.Step) then {
-    tellinput c std.scene.host.own (encode std.scene.Key { kind = std.scene.MsgKey, code = r.code, value = std.scene.KeyDown, modifiers = modifiers, logical = r.logical })
+  if r.value == 0 then {
+    let held = press.held
+    press.held = false
+    return held
   }
+  if r.value == 1 then {
+    press.held = action != rail.Unbound || rail.overview ()
+    press.repeatable = action == rail.Step && !rail.overview ()
+    if action == rail.Unbound || rail.overview () && action != rail.Map then return press.held
+  } else if !press.held || !press.repeatable || action != rail.Step || rail.overview () then {
+    return press.held || action != rail.Unbound || rail.overview ()
+  }
+  tellinput c scene.host.own (encode scene.Key { kind = scene.MsgKey, code = r.code, value = scene.KeyDown, modifiers = modifiers, logical = r.logical })
   true
 }
 
@@ -1566,7 +1576,7 @@ fn input c ref Caps, r InputRecord = {
     if scalekey c r then return
     if rail.fullscreen && !rail.overview () && modifiers == scene.MOD_CTRL && r.logical == KEY_ESC && r.value == 1 then {
       if host.chain () then endchain ()
-      railheld[int r.code] = true
+      railheld[int r.code] = RailPress { held = true }
       if let pick = c.picked then {
         try send pick Pick { kind = Restore }
         c.picked = Some pick
