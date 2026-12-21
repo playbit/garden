@@ -58,6 +58,10 @@ def main():
         ("store_return", "global x int\nfn stop = { x = if true then return else return; assert false }\n"
                          "fn main = { x = 7; stop (); assert x == 7 }"),
         ("local_return", "{ var x = 0; x = loop { return }; assert x == 1 }"),
+        ("skipped_index_writes", "{ var b = buffer int; push b 1; " + first + loops +
+                                 "b[{ " + writes + "0 }] = if true then return else return }"),
+        ("skipped_arg_writes", "fn f a int, b int = { let _ = a; let _ = b }\nfn main = { " + first + loops +
+                               "f (if true then return else return) (if true then { " + writes + "0 } else 0) }"),
         ("never_stored", "{ " + first + loops + interrupted + "}"),
         ("panic_return", "{ panic (if false then return else return); assert false }"),
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'

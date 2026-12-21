@@ -507,7 +507,7 @@ fn discover tree ref types.Source, t ref types.Table, body u32, root bool, infer
           if interrupted then depth = instance.save stack depth skip_end
           depth = instance.save stack depth (int n.a)
           if interrupted then depth = instance.save stack depth skip_start
-        } else if n.kind == parse.Assign then {
+        } else if !skipped && n.kind == parse.Assign then {
           let place = types.operand tree n.a
           if place.kind != parse.Name then {
             if symbols.len > 1 then return "unsupported local assignment"
