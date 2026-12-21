@@ -1,4 +1,5 @@
 """N8.5. Compare source-built entry points with the checked-stream control."""
+import operator
 from pathlib import Path
 import struct
 import subprocess
@@ -21,14 +22,14 @@ def inputs(directory):
     return target, sdk, page
 
 
-def main():
+def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
     with tempfile.TemporaryDirectory(dir=test.BUILD) as tmp:
-        qualify(Path(tmp).resolve().relative_to(Path.cwd()))
+        qualify(Path(tmp).resolve().relative_to(Path.cwd()), scanners)
 
 
-def qualify(model_dir):
+def qualify(model_dir, scanners):
     profiles = [inputs(d) for d in (test.BUILD, linker.WEB)]
     # A later scope reuses the same slots. Carrying all 100 bindings
     # through 90 unrelated loops would exceed the SSA value limit.
@@ -1328,14 +1329,15 @@ def qualify(model_dir):
 
     test.session(control)
     images = {}
+    diagnostics = {}
 
-    def check(peer):
+    def check(peer, matches=operator.eq):
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                assert actual == expected[name, target], (name, target)
-                images[name, target] = actual
+                assert matches(expected[name, target], actual), (name, target)
+                assert images.setdefault((name, target), actual) == actual, (name, target)
         # The final literal starts beyond the 2 MiB instruction buffer.
         # Compare scanners directly and execute the load on each profile.
         for target, sdk, page in profiles:
@@ -1343,14 +1345,15 @@ def qualify(model_dir):
             actual = test.exchange(peer, data, linker.PROGRAM_MAX)
             first = images.setdefault(("large", target), actual)
             assert len(actual) > 2**21 and actual == first
-        for raw, error in refusals:
+        for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
-                test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+                why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+                assert diagnostics.setdefault((i, target), why) == why, (i, why)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
         print(len(images), "complete application images matched")
 
-    lex.main(check)
+    scanners(check)
     # The model tests supply their own Mac image and disposable store.
     for program in models.MAINS:
         for prefix in ("src.", "model."):

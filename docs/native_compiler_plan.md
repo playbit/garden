@@ -31,8 +31,10 @@ The installed compiler still uses C and LLVM. In a test image the
 frozen snapshots for all Garden programs. The [source entry
 suite](../tests/compiler/entry.py) builds and runs a subset directly
 from those packs. It compares complete Mac and web images with a
-checked-stream control. The full corpus and the compiler itself still
-require the C frontend.
+checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
+can now rebuild its own frozen closure through the test port, including
+an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
+Full corpus coverage and installed builds still require the C frontend.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app

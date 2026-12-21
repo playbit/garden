@@ -1587,6 +1587,18 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
+Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
+source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
+once. Starting with the C-built G seed, use each output as the next
+compiler in a fresh VM. Compare stages two and three of each revision,
+check a changed MOVZ for 42, then restore the stock inputs and require
+the original bytes. The harness prints input and executable hashes,
+elapsed times and compiler cell RSS bounds. See the
+[build trace](measurements/native-selfhost.md) for the measurement scope.
+After rollback, run lexer, parser, snapshot and application comparisons
+on all six stages. Execute each revision's identical application outputs
+once per target profile. The test uses the Mac runner for both profiles.
+
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
