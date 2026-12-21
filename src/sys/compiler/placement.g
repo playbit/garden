@@ -359,6 +359,42 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
   if item.flags & CAPABILITY != 0 then attachments t tree fields[0..fields.len] values[0..values.len] message
 }
 
+-- A mailbox carries messages across cells. Follow channel payloads as
+-- well as inline fields. Recursive channel types can revisit the root.
+fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
+  var pending = buffer u32
+  var visited = buffer byte
+  push pending root
+  while pending.len != 0 && t.error.len == 0 {
+    let id = pending[pending.len - 1]
+    trim pending
+    while visited.len <= int id { push visited 0 }
+    if visited[int id] != 0 then continue
+    visited[int id] = 1
+    layout t tree fields values id
+    if t.error.len != 0 then return
+    let item = values[int id]
+    let ty = t.items[int id]
+    if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
+    if item.shape >= SIZED then {
+      types.reject t 29 "variable-size mailbox message"
+      return
+    }
+    if item.flags & HANDLE == 0 then continue
+    match ty.kind {
+      types.Cap => {
+        if ty.a == types.capability "Any" || ty.a == types.capability "Channel" then types.reject t 25 "capability stays in its cell"
+      }
+      types.Program | types.Cell => { }
+      types.Named | types.Tuple => {
+        for i in 0..int ty.count { push pending fields[int ty.first + int ty.count - 1 - i] }
+      }
+      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
+      _ => types.reject t 25 "handle stays in its cell"
+    }
+  }
+}
+
 -- Each concrete record or enum gets the site of its first use.
 -- A reference ends inline layout but still names its target. A type
 -- argument can itself be an instance even if no field uses it.
@@ -784,7 +820,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let element = if ty.kind == types.Slice then ty.a else id
         if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements" else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
-      instance.Message => check_message t tree fields values seen id
+      instance.Message | instance.MailboxMessage => {
+        check_message t tree fields values seen id
+        if t.error.len == 0 && site.kind == instance.MailboxMessage then mailbox_message t tree fields values id
+      }
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len != 0 then return

@@ -1600,7 +1600,14 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
-    if local == 1 && imports.direction != 0 && (item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive) then return "unsupported peer use"
+    if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive then {
+      if local == 1 || imports.direction != 3 || stack.len == 0 then return "unsupported peer use"
+      let parent = tree.nodes[int stack[stack.len - 1].node]
+      if parent.kind != parse.Assign || parent.b != id then return "unsupported endpoint use"
+      put s s.path.slots[local]
+      s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
+      return ""
+    }
     let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
     if (address || discarded && instance.stack_sequence (instance.through t value).kind) && counted (instance.through t value).kind then {
       put s s.path.slots[local]
@@ -1842,6 +1849,10 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     if !inline_value item then {
+      if item.kind == types.Send || item.kind == types.Receive then {
+        put s s.path.slots[local]
+        if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return "drop capacity"
+      }
       s.path.slots[local] = value
       s.path.slots[local + input.LOCALS] = s.extra[s.count]
       return ""

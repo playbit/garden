@@ -77,7 +77,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | MailboxMessage#19
 
 -- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. HoldStack uses zero for a known place
@@ -1448,7 +1448,8 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if fold.maximum (outer t ty).kind == 0 then types.fail t "atomic load takes an integer type"
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments"
     } else if t.recording_body then {
-      push t.uses Use { t.statement, u16 ty, Message, false }
+      let kind = if lex.same word "std.mailbox.split" then MailboxMessage else Message
+      push t.uses Use { t.statement, u16 ty, kind, false }
     }
     frame.call.bindings[0] = ty
     return frame.call.signature
@@ -4548,7 +4549,7 @@ fn peer_direction t ref types.Table, signature u32 -> int = {
   }
 }
 
-fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped byte, reads ref arr 3 int, inferred opt view u32, stack slice Frame, trims ref bool -> u32, Place = {
+fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped ref byte, reads ref arr 3 int, inferred opt view u32, stack slice Frame, trims ref bool -> u32, Place = {
   let n = types.operand tree frame.node
   if tree.refs[int n.token] < 0x80000000 then {
     let value = named_value q t tree frame n context calls access
@@ -4565,7 +4566,11 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
     reads[int index] = reads[int index] + 1
-    if dropped & byte 1 << index != 0 && q.peer_error == 0 then q.peer_error = t.statement
+    if copy dropped & byte 1 << index != 0 && q.peer_error == 0 then q.peer_error = t.statement
+    if index != 0 then {
+      let _, usage = destination t tree stack frame.node locals[slot].ty false (types.intern t types.Unit 0 0)
+      if usage == Move then dropped = copy dropped | consume q t tree stack locals frame.node
+    }
   }
   if let _ = inferred then {
     record_slot t tree n (slot + 1)
@@ -5394,6 +5399,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           assign t tree locals[0..count] frame.mark frame.param value access frame.access trims frame.held
+          if peer && frame.mark > 0 && locals[frame.mark - 1].endpoint != 0 then {
+            let bit = byte 1 << locals[frame.mark - 1].endpoint
+            dropped = dropped - (dropped & bit)
+          }
           access = Access { }
           value = types.intern t types.Unit 0 0
         }
