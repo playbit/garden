@@ -281,6 +281,21 @@ def main():
                         "a = buffer int; push a 42; let w = a[0..1]; assert w[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
                            "let v = a[0..1]; assert v[0] == i } }"),
+        ("trim_scalar", "fn first v view byte -> byte = v[0]\n"
+                        "fn main = { var a = buffer 3 byte; push a 42; let n = first a[0..1]; "
+                        "trim a; push a 7; assert n == 42 && a[0..1].len == 1 }"),
+        ("trim_generic", "fn first a view T -> T = a[0]\n"
+                         "fn main = { var a = buffer int; push a 42; let n = first a[0..1]; "
+                         "trim a; assert n == 42 }"),
+        ("trim_element", "fn read v ref int -> int = copy v\n"
+                         "fn main = { var a = buffer int; push a 42; let n = read a[0]; "
+                         "trim a; assert n == 42 && a[0..0].len == 0 }"),
+        ("trim_pair", "fn pair v view int -> int, bool = v[0], v.len == 1\n"
+                      "fn main = { var a = buffer int; push a 42; let n, ok = pair a[0..1]; "
+                      "trim a; assert n == 42 && ok && a.len == 0 }"),
+        ("trim_result", "fn fill q ref buffer int -> bool = { push q 42; true }\n"
+                        "fn main = { var q = buffer int; assert fill q; let other = arr 2 int; "
+                        "let view_of_other = other[0..2]; trim q; assert fill q && view_of_other.len == 2 }"),
         ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
                             "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
                             "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
@@ -768,15 +783,26 @@ def main():
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
-    # An argument that always returns still contributes a checked edge.
-    leaf = b"\x01fn f x int = {\n  var a = buffer int\n  push a x\n}\n"
-    main = b"\x01fn main = {\n" + live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)\n}\n"
+    # A scalar result releases argument borrows only after the
+    # call. Returning a view keeps its source live in the caller.
+    buffer = b"  var b = buffer int\n  push b 1\n"
     one = struct.pack("<I", 1)
-    callee = b"\x04" + one + b"f\0" + snapshot.digest(leaf) + bytes(4)
-    caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"f\0" + snapshot.digest(callee)
-    pack = lex.unit(caller, main, callee, leaf)
-    raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
-    refusals.append((raw, "E026 f:0 "))
+    for leaf, body, why in [
+        (b"fn f a view int, n int -> bool = a[0] == n",
+         buffer + b"  assert @f b[0..1] (if true then {\n    trim b\n    1\n  } else 0)", "E022 main:3 "),
+        (b"fn f a view int -> view int = a",
+         buffer + b"  let v = @f b[0..1]\n  trim b\n  assert v[0] == 1", "E022 main:4 "),
+        # An argument that always returns still contributes a checked edge.
+        (b"fn f x int = {\n  var a = buffer int\n  push a x\n}",
+         live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)", "E026 f:0 "),
+    ]:
+        leaf = b"\x01" + leaf + b"\n"
+        main = b"\x01fn main = {\n" + body + b"\n}\n"
+        callee = b"\x04" + one + b"f\0" + snapshot.digest(leaf) + bytes(4)
+        caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"f\0" + snapshot.digest(callee)
+        pack = lex.unit(caller, main, callee, leaf)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
+        refusals.append((raw, why))
     for value, main, why in [
         (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
