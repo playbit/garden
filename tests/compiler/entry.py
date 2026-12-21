@@ -54,6 +54,14 @@ def main():
         ("tuple", "fn pair x int -> byte, int, bool, f32 = { if x == 0 then return 1, 2, false, 0.5; 3, x, true, 1.5 }\n"
                   "fn main = { let a, b, c, d = pair 42; assert a == 3 && b == 42 && c && d == 1.5; "
                   "let _, n, ok, _ = pair 0; assert n == 2 && !ok }"),
+        ("view_field", "type Row = rec n int, v view byte\n"
+                       "fn main = { var a = arr 3 byte; var r = Row { 9, a }; let other = r; "
+                       "r.v = a[1..2]; r.v[0] = 42; assert r.v.len == 1 && other.v.len == 3 && "
+                       "other.v[1] == 42 && a[1] == 42 && r.n == 9 }"),
+        ("view_field_buffer", "type Row = rec v view int, n byte\n"
+                              "fn get r Row -> int = r.v[0] + int r.n\n"
+                              "fn main = { var a = buffer int; push a 40; let r = Row { n = 2, v = a }; "
+                              "assert r.v.len == 1 && get r == 42 }"),
         ("tuple_string", 'fn compile ok bool -> int, str = { if ok then return 42, ""; 0, "error" }\n'
                          'fn main = { let n, why = compile true; assert n == 42 && why.len == 0; '
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
