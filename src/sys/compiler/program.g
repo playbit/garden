@@ -365,6 +365,7 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
+  child bool,
   fixed bool,
   root int,
   relative int,
@@ -626,7 +627,7 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
     for edge in callees[start..paths[id + 1].cursor] {
       let child = int edge % ssa.source.SPAWNED
       let spawned = int edge >= ssa.source.SPAWNED
-      if spawned then paths[child].task = true
+      if int edge >= ssa.source.CHILD then paths[child].child = true else if spawned then paths[child].task = true
       if paths[child].base < end then paths[child].base = end
       if !spawned && (owner == 0 || !functions[order[child - 1]].suspends) then {
         paths[child].fixed = true
@@ -698,6 +699,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var index = 0
   var first_body_call = 0
   var tasks = false
+  var children = false
   var catalog = source.Catalog { count = layout.FIRST }
   for _ in t.items { push catalog.ids 0 }
   while index < order.len {
@@ -725,7 +727,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   push paths Usage { cursor = callees.len, first_write = changes.len }
   let count, issue_stacks = stack_ranges q.globals (message && record == 0) functions order[0..order.len] postorder paths[0..paths.len] symbols[0..functions.len] callees[0..callees.len] first_body_call
   if issue_stacks.len != 0 then return issue_stacks
-  for path in paths { if path.task then tasks = true }
+  for path in paths {
+    if path.task then tasks = true
+    if path.child then children = true
+  }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
@@ -823,12 +828,22 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     pool.n = pool.n + schema.bytes.len
   }
   var plans = buffer source.TaskPlan
-  if tasks then {
+  if children then {
+    imports.start = object.symbol obj "app_child"
+    imports.forkcell = object.symbol obj "app_cell_spawn"
+    imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  }
+  if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
       let root_id = paths[i + 1].root
       var plan = source.TaskPlan { }
-      if root_id != 0 && paths[root_id].height != 0 then {
+      if paths[i + 1].child then {
+        if paths[i + 1].task then return "mixed coroutine and child entry"
+        plan.child = source.child_shape t functions[order[i]].signature
+        if plan.child == 0 then return "unsupported child parameters"
+      }
+      if root_id != 0 && paths[root_id].height != 0 || plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]
         let name = source.fault_name tree tree.nodes[int def.node]
         if pool.n >= linker.PROGRAM_MAX - name.len then return "literal pool capacity"
@@ -837,12 +852,14 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
         pool.bytes[pool.n + name.len] = 0
         plan.name = pool.n
         pool.n = pool.n + name.len + 1
-        plan.stacks = paths[root_id].height * 256 + count
+        if paths[root_id].height != 0 then plan.stacks = paths[root_id].height * 256 + count
       }
       push plans plan
     }
     imports.plans = plans[0..plans.len]
     imports.idle = object.symbol obj "app_stack_idle"
+  }
+  if tasks then {
     imports.claim = object.symbol obj "app_claim_push"
     imports.newtask = object.symbol obj "app_coro_spawn"
     imports.taskarg = object.symbol obj "app_coro_arg"
@@ -922,6 +939,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if total > 1024 * 1024 then return "cell stack capacity"
       if task_bytes < total then task_bytes = layout.round total 4096
     }
+  }
+  if children then for path in paths {
+    if path.child && path.peak + paths[1].frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
   }
   if tasks then store pool.bytes imports.task_bytes task_bytes
   if !paths[1].done then return "missing entry frame"

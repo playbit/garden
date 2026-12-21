@@ -145,6 +145,24 @@ fn roots f ref Func, s ref Builder, p ref input.Program, boot int, id int -> boo
   invoke f s p.release_snapshot 0 input.UNIT
 }
 
+fn dispatch f ref Func, s ref Builder, symbol int, boot int, id int, sig ref input.Signature, width int, slots ref arr input.MESSAGE_FIELDS int -> bool = {
+  put s boot
+  put s (aggregate.literal f s id)
+  put s (aggregate.literal f s (sig.child - 1))
+  put s (emit f s { op = ENTRY, ty = PTR, imm = id })
+  plan f s sig
+  if sig.arg_len == 0 then {
+    let zero = aggregate.literal f s 0
+    putwide s zero zero
+    put s zero
+  } else {
+    putwide s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape }) (aggregate.literal f s sig.arg_len)
+    put s (aggregate.literal f s width)
+  }
+  attachments f s slots
+  invoke f s symbol 10 input.BOOL
+}
+
 -- Select only an entry supplied by a relocation. A matching child
 -- loads its own roots, then takes the ordinary global initializer path.
 -- READY invokes the selected function instead of entering main.
@@ -152,20 +170,10 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   for id in 2..p.count + 1 {
     let sig = ref p.functions[id]
     if sig.child == 0 then continue
-    put s boot
-    put s (aggregate.literal f s id)
-    put s (aggregate.literal f s (sig.child - 1))
-    put s (emit f s { op = ENTRY, ty = PTR, imm = id })
-    plan f s sig
-    if sig.arg_len == 0 then {
-      let zero = aggregate.literal f s 0
-      putwide s zero zero
-      put s zero
-    } else {
-      putwide s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape }) (aggregate.literal f s sig.arg_len)
-      put s (aggregate.literal f s p.table.types[sig.arg_type].size)
-    }
-    if !child_fields f s p sig || !invoke f s p.start 10 input.BOOL then return false
+    var slots = arr input.MESSAGE_FIELDS int
+    if !child_fields p sig slots then return false
+    let width = if sig.arg_len == 0 then 0 else p.table.types[sig.arg_type].size
+    if !dispatch f s p.start boot id sig width slots then return false
     if sig.child > input.CHILD_NAMED && p.rootread != 0 then {
       var frame = Frame { }
       branch f s (ref frame) input.UNIT
@@ -212,25 +220,38 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     boot_layout f s p op.id slots
     if !invoke f s p.spawnprog 9 input.STR then return false
   } else {
-    let n = op.imm % 16
-    let args = aggregate.slot f s 64
-    for i in 0..n {
-      let arg = take s
-      aggregate.store_value f s (aggregate.address f s args ((n - i - 1) * 8)) arg
-    }
-    let word = if op.imm >= input.CHILD_NAMED then take s else aggregate.literal f s 0
-    let size = if op.imm >= input.CHILD_NAMED then s.extra[s.count] else aggregate.literal f s 0
-    put s (aggregate.literal f s op.id)
-    let mask = int (p.functions[op.id].reads & 0xfffffffe)
-    put s (aggregate.literal f s op.imm)
-    put s (aggregate.literal f s mask)
-    put s args
-    putwide s word size
-    put s (emit f s { op = DATA, ty = PTR, imm = p.functions[op.id].task_name })
     let sig = ref p.functions[op.id]
-    put s (aggregate.literal f s (if sig.arg_len == 0 then 0 else p.table.types[sig.arg_type].size))
-    if !child_fields f s p sig || !invoke f s p.forkcell 9 input.STR then return false
+    let width = if sig.arg_len == 0 then 0 else p.table.types[sig.arg_type].size
+    var slots = arr input.MESSAGE_FIELDS int
+    if !child_fields p sig slots then return false
+    return fork f s p.forkcell op dst sig width slots
   }
+  finish_fork f s dst
+}
+
+fn fork f ref Func, s ref Builder, symbol int, op input.Op, dst int, sig ref input.Signature, width int, slots ref arr input.MESSAGE_FIELDS int -> bool = {
+  let mask = int (sig.reads & 0xfffffffe)
+  let n = op.imm % 16
+  let args = aggregate.slot f s 64
+  for i in 0..n {
+    let arg = take s
+    aggregate.store_value f s (aggregate.address f s args ((n - i - 1) * 8)) arg
+  }
+  let word = if op.imm >= input.CHILD_NAMED then take s else aggregate.literal f s 0
+  let size = if op.imm >= input.CHILD_NAMED then s.extra[s.count] else aggregate.literal f s 0
+  put s (aggregate.literal f s op.id)
+  put s (aggregate.literal f s op.imm)
+  put s (aggregate.literal f s mask)
+  put s args
+  putwide s word size
+  put s (emit f s { op = DATA, ty = PTR, imm = sig.task_name })
+  put s (aggregate.literal f s width)
+  attachments f s slots
+  if !invoke f s symbol 9 input.STR then return false
+  finish_fork f s dst
+}
+
+fn finish_fork f ref Func, s ref Builder, dst int -> bool = {
   let ok = take s
   aggregate.store_value f s dst ok
   aggregate.store_value f s (aggregate.address f s dst 8) s.extra[s.count]
@@ -238,10 +259,8 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   true
 }
 
-fn child_fields f ref Func, s ref Builder, p ref input.Program, sig ref input.Signature -> bool = {
-  var slots = arr input.MESSAGE_FIELDS int
+fn child_fields p ref input.Program, sig ref input.Signature, slots ref arr input.MESSAGE_FIELDS int -> bool = {
   if sig.arg_roles != 0 && !input.tasks.fields p.table { id = input.RECV_TYPED, imm = sig.arg_type + sig.arg_roles * input.TYPE_RADIX } slots then return false
-  attachments f s slots
   true
 }
 

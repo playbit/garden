@@ -120,7 +120,9 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
-    parse.Prefix => if p.flags == 1 then argument g tree frame.node id else {
+    parse.Prefix => if p.flags == 1 then argument g tree frame.node id else if p.flags == 2 then {
+      let _ = join g id 0
+    } else {
       let _ = join g id frame.node
     }
     parse.Multi | parse.Index | parse.If | parse.Match => { let _ = join g id frame.node }

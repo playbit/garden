@@ -125,6 +125,17 @@ def qualify(model_dir, scanners):
                          "fn main = { let tx, rx = channel M 2; try send tx M { 1, 23 }; "
                          "try send tx M { 2, 19 }; drop tx; var total = 0; "
                          "for m in rx { total = total + int m.value }; assert total == 42 }"),
+        ("child", Path("tests/compiler/child.g").read_text()),
+        ("child_args", Path("tests/compiler/child_args.g").read_text()),
+        ("child_words", "fn work a int, b byte, c u32, d bool = { assert a + int b + int c == 42 && d }\n"
+                        "fn main = { let c = try spawn cell work 20 (byte 2) (u32 20) true; assert try await c == 0 }"),
+        ("child_endpoints", "fn work rx rchan int, tx wchan int = { try send tx ((try recv rx) + 1) }\n"
+                            "fn main = { let tx, rx = channel int 1; let out, replies = channel int; "
+                            "let c = try spawn cell work rx out; try send tx 41; "
+                            "assert try recv replies == 42; assert try await c == 0 }"),
+        ("child_memory", "fn work m cap Memory = { let a = try map m; a[0] = 42 }\n"
+                         "fn main = { let m = try memcreate 4096; let reader = clone m; let c = try spawn cell work m; "
+                         "assert try await c == 0; let a = map slice byte reader; assert a[0] == 42 }"),
         ("task_buffers", "fn delay x int -> int = { var xs = buffer int; push xs x; yield (); xs[0] }\n"
                          "fn work x int -> int = { var xs = buffer int; push xs x; let y = delay 1; xs[0] + y }\n"
                          "fn main = { var xs = buffer int; push xs 7; let a = spawn coro work 18; "
@@ -1112,7 +1123,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("task_frames", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("child_args", "child", "task_frames", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1148,7 +1159,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1495,6 +1506,7 @@ def qualify(model_dir, scanners):
                           "build_fixed": b"3\n3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true\n30 4 2 -3 255 0\n",
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
+                          "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "task_frames": b"task frames: 42\n",
                           "build_co": b"co: 6 9\nco: 30\nco: canceled\nco: 4\nco: ok\n",
                           "build_chan": b"chan: ok\n", "build_co_tags": b"co_tags: 32895\n",

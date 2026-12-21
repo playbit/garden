@@ -57,7 +57,7 @@ fn memory_handle item types.Type -> bool = item.kind == types.Cap && item.a == t
 -- element type determines the stride at each projection.
 fn representation t ref types.Table, id u32 -> int = {
   let x = storage_type t id
-  if memory_handle x || endpoint x || x.kind == types.Task then return input.CAP
+  if memory_handle x || endpoint x || x.kind == types.Task || x.kind == types.Cell then return input.CAP
   if (x.kind == types.Slice || x.kind == types.View) && stride_of t x != 0 then return input.STR
   scalar x.kind
 }
@@ -130,12 +130,16 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 }
 
 -- Callees marked with this bit start on a separate native stack.
-const SPAWNED int = 0x8000
+const SPAWNED int = 0x4000
 
-type TaskPlan = rec stacks int, name int
+const CHILD int = 0x8000
+
+type TaskPlan = rec stacks int, name int, child int
 
 type Imports = rec
   plans slice TaskPlan,
+  start int,
+  forkcell int,
   idle int,
   offers arr input.BINDINGS byte,
   claim int,
@@ -203,7 +207,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let item = storage_type t value
   let ty = scalar item.kind
   if ty >= 0 then return ty
-  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task then return input.CAP
+  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
   if id == 0 || id >= c.ids.len then return 0
@@ -437,7 +441,8 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
 -- boolean condition and a non-binding test need no temporary.
 fn option_base f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, save bool -> int = {
   if optional_bytes t item then return take s
-  let size = if memory_handle (instance.outer t item.a) then 16 else option_size t item
+  let part = instance.outer t item.a
+  let size = if memory_handle part || part.kind == types.Cell then 16 else option_size t item
   if size == 0 then return -1
   let base = take s
   if !save then return base
@@ -1384,7 +1389,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       initializing = false
     }
     let form = tree.nodes[id]
-    let spawn_task = form.kind == parse.Prefix && form.flags == 1
+    let spawn_task = form.kind == parse.Prefix && (form.flags == 1 || form.flags == 2)
     let n = if spawn_task then resolve.invocation tree.nodes form else form
     if n.kind == parse.Let then {
       let _ = remember catalog t inferred[int n.b]
@@ -1550,7 +1555,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           symbols[target] = u32 order.len
         }
         targets[id] = symbols[target]
-        push callees (u16 (int symbols[target] + (if spawn_task then SPAWNED else 0)))
+        push callees (u16 (int symbols[target] + (if !spawn_task then 0 else if form.flags == 2 then CHILD else SPAWNED)))
       }
       parse.Global => {
         initializer = n.b
@@ -2488,7 +2493,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
-    if item.kind == types.Cap || endpoint item || item.kind == types.Task then {
+    if item.kind == types.Cap || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
       if item.kind == types.Cap && !memory_handle item then return "unsupported peer use"
       if address || targets[int id] == instance.NARROWED then return "unsupported handle reference"
       put s s.path.slots[local]
@@ -2922,7 +2927,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     if !inline_value t item then {
-      if memory_handle item || endpoint item || item.kind == types.Task then {
+      if memory_handle item || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
         put s s.path.slots[local]
         if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return "drop capacity"
       }
@@ -3090,6 +3095,77 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
   ""
 }
 
+-- SYS_ENTRY kinds occupy four bits per word after the count.
+-- Zero marks a plain integer. Add one to distinguish a child
+-- taking no arguments from an ordinary function.
+fn child_shape t ref types.Table, signature u32 -> int = {
+  var param = t.items[int signature].a
+  var shape = 0
+  var scale = 16
+  var count = 0
+  while param != 0 {
+    if count == 8 then return 0
+    let formal = t.items[int param]
+    let item = instance.outer t formal.a
+    let kind = match item.kind {
+      types.Int => 0
+      types.Cap => if memory_handle item then 1 else -1
+      types.Cell => 7
+      types.Send => 9
+      types.Receive => 10
+      types.Byte => 11
+      types.U32 => 12
+      types.Bool => 14
+      _ => -1
+    }
+    if kind < 0 then return 0
+    shape = shape + kind * scale
+    count = count + 1
+    scale = scale * 16
+    param = formal.b
+  }
+  shape + count + 1
+}
+
+fn children f ref Func, s ref Builder, imports ref Imports, boot int -> bool = {
+  for id in 2..imports.plans.len {
+    let plan = imports.plans[id]
+    if plan.child == 0 then continue
+    var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child }
+    var slots = arr input.MESSAGE_FIELDS int
+    if !tasks.dispatch f s imports.start boot id sig 0 slots then return false
+    let _ = take s
+  }
+  true
+}
+
+fn spawn_child f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+  let target = int targets[int step.node]
+  if target <= 1 || target >= imports.plans.len then return "unsupported child target"
+  let plan = imports.plans[target]
+  if plan.child == 0 then return "missing child shape"
+  if step.phase == 0 then {
+    let call = resolve.invocation tree.nodes n
+    let original = tree.nodes[int n.a]
+    if original.kind == parse.Call && original.b != call.b then return "unsupported named child"
+    var args = arr 8 u32
+    let count = (plan.child - 1) % 16
+    var arg = call.b
+    for i in 0..count {
+      args[i] = arg
+      arg = tree.nodes[int arg].next
+    }
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    for i in 0..count { depth = instance.save stack (copy depth) Step { args[count - 1 - i], 0 } }
+    return ""
+  }
+  let dst = aggregate.slot f s 16
+  var sig = input.Signature { task_name = plan.name }
+  var slots = arr input.MESSAGE_FIELDS int
+  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig 0 slots then return "cell spawn capacity"
+  ""
+}
+
 -- Spawn arguments are evaluated left to right before starting the task.
 -- The scheduler takes one word directly or receives the saved arguments
 -- in reverse order. A moved endpoint is owned by the new frame.
@@ -3162,19 +3238,23 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   var arg = n.a
   if step.phase != 0 then {
     let task = instance.outer t inferred[step.phase]
-    if task.kind != types.Task then return "expected task"
-    let result = instance.outer t task.a
-    let symbol = imports.builtin[input.WAIT_TASK]
-    if result.kind == types.Unit then {
-      put s (aggregate.literal f s 0)
-      put s (aggregate.literal f s 0)
-      if !invoke f s symbol 3 BOOL then return "await capacity"
-    } else if !input.scalar (scalar result.kind) then {
-      let width, offset = payload_layout t result
-      if width == 0 then return "unsupported await payload"
-      if !tasks.wait_record f s symbol (width + offset) offset imports.clear imports.move then return "await capacity"
+    if task.kind == types.Cell then {
+      if !tasks.word_result f s imports.builtin[input.WAIT_CELL] input.WAIT_CELL 1 0 false then return "cell wait capacity"
     } else {
-      if !tasks.word_result f s symbol input.WAIT_TASK 1 0 (placement.width result.kind == 1) then return "await capacity"
+      if task.kind != types.Task then return "expected task"
+      let result = instance.outer t task.a
+      let symbol = imports.builtin[input.WAIT_TASK]
+      if result.kind == types.Unit then {
+        put s (aggregate.literal f s 0)
+        put s (aggregate.literal f s 0)
+        if !invoke f s symbol 3 BOOL then return "await capacity"
+      } else if !input.scalar (scalar result.kind) then {
+        let width, offset = payload_layout t result
+        if width == 0 then return "unsupported await payload"
+        if !tasks.wait_record f s symbol (width + offset) offset imports.clear imports.move then return "await capacity"
+      } else {
+        if !tasks.word_result f s symbol input.WAIT_TASK 1 0 (placement.width result.kind == 1) then return "await capacity"
+      }
     }
     arg = tree.nodes[step.phase].next
   }
@@ -3192,6 +3272,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n
+  if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports tree targets stack depth step n
   if token.kind == lex.Spawn then return spawn_task f s imports tree t targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {
     depth = instance.save stack (copy depth) Step { n.a, 0 }
@@ -3648,6 +3729,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
       name = imports.assets * 32 + 16
     }
+    if imports.start != 0 && !children f s imports boot_arg then return "child dispatch capacity"
     if imports.grants != 0 then {
       message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
