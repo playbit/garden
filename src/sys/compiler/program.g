@@ -254,6 +254,7 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
+  var stacks = u32 0
   for member in tree.program {
     let d = tree.definitions[int member]
     let decl = tree.nodes[int d.node]
@@ -268,7 +269,13 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
-      if item.kind == types.Optional then {
+      if item.kind == types.Buffer then {
+        if ssa.source.stride_of t item == 0 then return "unsupported global buffer"
+        stacks = stacks + 1
+        offsets[int member].stack = stacks
+        alignment = 8
+        size = 8
+      } else if item.kind == types.Optional then {
         alignment = ssa.source.payload_offset t item
         size = 2 * alignment
       } else if item.kind == types.Named then {
@@ -653,7 +660,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let checked = functions[order[id - 1]].base
     if paths[id].base < checked then paths[id].base = checked
     let end = paths[id].base + paths[id].need
-    if end > input.STACKS then return "data stack capacity"
+    if q.globals + end > input.STACKS then return "data stack capacity"
     let start = if id == 1 then first_body_call else paths[id].cursor
     for target in callees[start..paths[id + 1].cursor] {
       if paths[int target].base < end then paths[int target].base = end
@@ -735,12 +742,12 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
     }
     code.swap_slots item targets
-    if paths[i + 1].need != 0 && imports.stack == 0 then {
+    if (q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
       imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.trim = object.symbol obj "app_stack_trim"
     }
-    imports.base = paths[i + 1].base
+    imports.base = q.globals + paths[i + 1].base
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
     for note in notes { writes[int note.node] = 0 }
