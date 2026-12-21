@@ -85,6 +85,17 @@ def qualify(model_dir):
         ("memory_record", "type R = rec mem cap Memory, tail arr byte\n"
                           "fn main = { let m = try memcreate 4096; let r = R { mem = m }; "
                           "let a = try map r.mem; assert a.len == 4096 }"),
+        ("memory_region", "type Region = rec memory cap Memory, data view byte in memory\n"
+                          "fn create -> Region = { let m = try memcreate 4096; let d = try map m; "
+                          "d[0] = 42; Region { m, d } }\n"
+                          "fn main = { let r = create (); assert r.data.len == 4096 && r.data[0] == 42 }"),
+        ("memory_replace", "type Box = rec m cap Memory, n int\n"
+                           "fn consume b Box = { assert b.n == 2 && memsize b.m == 8192 }\n"
+                           "fn main = { let m = try memcreate 4096; var r = Box { m, 1 }; "
+                           "let z = try memcreate 8192; let b = Box { z, 2 }; r = b; consume r }"),
+        ("channel_pair_record", "type Pair = rec tx wchan int, rx rchan int\n"
+                                "fn main = { let tx, rx = channel int 1; let p = Pair { tx, rx }; "
+                                "try send p.tx 8; assert try recv p.rx == 8 }"),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
                           "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
                           "if let n = recv rx then assert n == 42 else assert false }"),

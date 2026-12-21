@@ -1570,7 +1570,9 @@ one and check for closure. Exchange encoded records with
 `tests.compiler.messages.main`, including a receive inside a decoder.
 Receive into the counted tail of a record through a reference. Check
 mapping through a Memory field and alternate transferring an endpoint
-pair to a callee with retiring it at the end of a branch.
+pair to a callee with retiring it at the end of a branch. Return a fixed
+record containing a Memory and its mapped view, read the view and check
+replacement of a live owner before passing its successor to a helper.
 In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built
