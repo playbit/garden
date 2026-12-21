@@ -35,6 +35,7 @@ global heldx f32
 global slide int = frame.NONE
 global resizing bool
 global dropping bool
+global revealing bool
 global transition bool
 global phase f32
 global sampled MonoTime
@@ -77,7 +78,7 @@ fn nearest i int -> int = {
   if j < 0 then frame.NONE else frame.stack[j].id
 }
 
--- Offset is the position of the active page in screen widths. Settle
+-- Offset is the position of the active page in screen heights. Settle
 -- to zero with the release velocity and a stationary end. Limit the
 -- initial tangent so the curve stays between the two pages.
 fn settle velocity f32 = {
@@ -145,30 +146,30 @@ fn switchspace step int = {
 -- Project the last 180 ms of motion forward. Ignore tiny flicks.
 fn swipe event sys.desktop.Pick = {
   use std.scene.elastic std.ui sys.desktop
-  if transition || dialog () || moving != frame.NONE || resizing || ui.winw <= 0 then {
+  if overview () || transition || dialog () || moving != frame.NONE || resizing || ui.winh <= 0 then {
     if tracking then settle 0
     return
   }
-  let width = f32 ui.winw
+  let height = f32 ui.winh
   let n = spaceof active
   if direction == 0 then offset = 0
-  let delta = offset * width + band.shift * elastic.RESISTANCE + event.delta
+  let delta = offset * height + band.shift * elastic.RESISTANCE + event.delta
   let past = n == 0 && delta > 0 || n == nspaces && delta < 0
   tracking = event.kind == desktop.Swipe
   if past then {
     direction = 0
     offset = 0
-    band = elastic.pull delta width
-    if !tracking then elastic.release (ref band) (if event.kind == desktop.Lift then event.speed else 0) width
+    band = elastic.pull delta height
+    if !tracking then elastic.release (ref band) (if event.kind == desktop.Lift then event.speed else 0) height
     return ui.again ()
   }
   band = elastic.Band { }
-  offset = ui.clampf (delta / width) (-1) 1
+  offset = ui.clampf (delta / height) (-1) 1
   direction = if offset < 0 then -1 else if offset > 0 then 1 else 0
   let other = n - direction
   outgoing = if other == 0 then frame.NONE else spaces[other - 1]
   if !tracking && direction != 0 then {
-    let velocity = if event.kind == desktop.Lift then event.speed / width else 0
+    let velocity = if event.kind == desktop.Lift then event.speed / height else 0
     let distance = f32 direction * offset
     if event.kind == desktop.Lift && distance >= 0.03 && distance + f32 direction * velocity * 0.18 >= 0.5 then switchspace (-direction)
     settle velocity
@@ -298,14 +299,17 @@ fn outside x f32, y f32 -> bool = {
 
 -- Match the same logical keys at the display and in the rail, including
 -- when an embedded client or a text field owns the rest of the keyboard.
-type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | Space#4
+type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | Space#4 | Map#5
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
   if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT then {
     if mods == scene.MOD_META | scene.MOD_ALT then return Step
-    if mods & (0xFFFFFFFF ^ (scene.MOD_SHIFT | scene.MOD_ALT)) == scene.MOD_CTRL then return Space
   }
+  if logical == ui.KEY_UP || logical == ui.KEY_DOWN then {
+    if mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return Space
+  }
+  if logical == 32 && mods == scene.MOD_ALT || logical == ui.KEY_ESC && mapping then return Map
   if logical == ui.edit.KEY_TAB && mods & (0xFFFFFFFF ^ scene.MOD_SHIFT) == scene.MOD_META then return Step
   if mods == scene.MOD_META && logical == u32 "w"[0] then return Close
   if mods == scene.MOD_META | scene.MOD_SHIFT && logical == u32 "f"[0] then return Fullscreen
@@ -320,14 +324,24 @@ const SLIDE int = 180
 const SWITCH Duration = 320ms
 
 fn advance = {
+  use std.ui
   dropping = false
+  revealing = false
   panning = false
   scroll = None
   let now = monotime ()
+  if flying () then {
+    let step = f32 (now - sampled) / f32 SWITCH
+    altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
+    if altitude == 0 then {
+      if !fullscreen then scroll = Some mapoff
+      frame.focus active
+    }
+  }
   std.scene.elastic.advance (ref band) now
-  elapsed = std.ui.clampf (f32 (now - sampled) / f32 1000ms) 0 0.033
+  elapsed = ui.clampf (f32 (now - sampled) / f32 1000ms) 0 0.033
   if direction != 0 && !tracking then {
-    travel = std.ui.clampf (travel + f32 (now - sampled) / f32 SWITCH) 0 1
+    travel = ui.clampf (travel + f32 (now - sampled) / f32 SWITCH) 0 1
     let t = travel
     offset = (1 - t) * (1 - t) * ((1 + 2 * t) * startoffset + t * tangent)
     if t >= 1 then direction = 0
@@ -335,11 +349,13 @@ fn advance = {
   let step = f32 (now - sampled) / f32 ZOOM
   sampled = now
   if !transition then return
-  phase = std.ui.clampf (phase + (if fullscreen then step else -step)) 0 1
+  phase = ui.clampf (phase + (if fullscreen then step else -step)) 0 1
   transition = if fullscreen then phase < 1 else phase > 0
 }
 
 fn leave = {
+  mapping = false
+  altitude = 0
   stopslide ()
   fullscreen = false
   forget active
@@ -384,11 +400,14 @@ fn navigation = {
   var n = 0
   for i in 0..ui.keyn {
     let k = ui.keyevents[i]
-    let step = if k.logical == ui.KEY_LEFT || k.logical == ui.edit.KEY_TAB && k.modifiers & std.scene.MOD_SHIFT != 0 then -1 else 1
-    match shortcut k.logical k.modifiers {
+    let step = if k.logical == ui.KEY_UP || k.logical == ui.KEY_LEFT || k.logical == ui.edit.KEY_TAB && k.modifiers & std.scene.MOD_SHIFT != 0 then -1 else 1
+    let action = shortcut k.logical k.modifiers
+    if overview () && action != Map then continue
+    match action {
+      Map => if mapping then dive active else climb ()
       Space => switchspace step
       Step => {
-        if fullscreen then continue
+        if fullscreen || transition then continue
         var j = neighbor (frame.index active) step
         if j < 0 && k.logical == ui.edit.KEY_TAB then j = neighbor (if step > 0 then -1 else frame.count) step
         if j >= 0 then choose frame.stack[j].id else reveal = active
@@ -519,12 +538,14 @@ fn tile i int, x int, amount f32 = {
   let panel = if amount == 0 && id <= frame.SHEET then trial.panel (frame.SHEET - id) w full else 0
   let h = full - panel
   let dx = if moving == id then heldx - f32 x else if amount == 1 && !transition then -f32 GAP else if amount > 0 then (viewport () - f32 (x + GAP)) * amount else 0
-  let animate = id != moving && !resizing && !transition && amount == 0
+  let animate = id != moving && !resizing && !transition && !overview () && amount == 0
+  let lift = phase * phase * (3 - 2 * phase)
+  let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
   origin = id
   ui.key (3000 + id)
   ui.box { row = true, h = ui.winh } {
     ui.rect { w = x }
-    ui.box { row = true, w = w + GAP, h = ui.winh, offsetx = dx, offsety = f32 (inset - GAP), curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
+    ui.box { row = true, w = w + GAP, h = ui.winh, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
       ui.box { w = w, h = full + GAP } {
         if amount == 1 then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
         let first = ui.count
@@ -551,7 +572,10 @@ fn tile i int, x int, amount f32 = {
             break
           }
         }
-        if (reveal == id || dropping && slide == id) && !fullscreen && !transition then ui.reveal ()
+        if (reveal == id || dropping && slide == id) && !fullscreen && !transition && !overview () then {
+          revealing = !dropping
+          ui.reveal ()
+        }
       }
       if amount == 0 && moving != id then {
         ui.key (4000 + id)
@@ -575,6 +599,8 @@ fn tile i int, x int, amount f32 = {
 fn desktop = {
   use std.ui
   navigation ()
+  zoom = 1
+  if overview () then return atlas ()
   let full = fullscreen && !transition
   if let off = parked then {
     if !full then {
@@ -590,10 +616,10 @@ fn desktop = {
     }
     scroll = Some off
   }
-  var dx = band.shift
+  var dy = band.shift
   if direction != 0 then {
-    let span = f32 (direction * ui.winw)
-    dx = offset * f32 ui.winw
+    let span = f32 (direction * ui.winh)
+    dy = offset * f32 ui.winh
     let keys = ui.keyn
     let grab = ui.grabbing
     let field = ui.focus
@@ -602,26 +628,26 @@ fn desktop = {
     ui.grabbing = false
     ui.focus = 0
     ui.fieldbefore = 0
-    page false outgoing (dx - span)
+    page false outgoing (dy - span)
     ui.keyn = keys
     ui.grabbing = grab
     ui.focus = field
     ui.fieldbefore = before
   }
-  page true (if full then active else frame.NONE) dx
+  page true (if full then active else frame.NONE) dy
   if !transition || fullscreen then reveal = frame.NONE
 }
 
 -- Two live, independently clipped pages slide together. The outgoing
 -- page keeps its key until it has left the screen, even on reversal.
-fn page current bool, window int, dx f32 = {
+fn page current bool, window int, dy f32 = {
   use std.ui
   let full = window != frame.NONE
   let amount = if transition then phase * phase * (3 - 2 * phase) else 0
   let lifted = if transition then active else slide
   let off = if current then scroll else parked
   ui.key (if current == alternate then 2901 else 2900)
-  ui.box { overlay = true, w = ui.winw, h = ui.winh, row = true, clip = true, scroll = !full, scrollto = off, offsetx = dx, padx = GAP, color = BACKGROUND } {
+  ui.box { overlay = true, w = ui.winw, h = ui.winh, row = true, clip = true, scroll = !full, scrollto = off, offsety = dy, padx = GAP, color = BACKGROUND } {
     if current then scrollkey = ui.els[ui.current].key
     if !full && frame.count == nspaces && !transition then plus frame.NONE else ui.box { w = (if full then ui.winw else extent ()), h = ui.winh, gap = -ui.winh } {
       if full then tile (frame.index window) 0 1 else {
@@ -639,5 +665,116 @@ fn page current bool, window int, dx f32 = {
         if front >= 0 then tile front pos amount
       }
     }
+  }
+}
+
+-- The map is a camera over full-size, live pages. One unit in a client
+-- always means the same thing to its layout, even while zooming out.
+global mapping bool
+
+global altitude f32
+global zoom f32 = 1
+global mapoff f32
+
+fn overview -> bool = mapping || altitude > 0
+fn flying -> bool = if mapping then altitude < 1 else altitude > 0
+
+fn climb = {
+  if dialog () || moving != frame.NONE || resizing || transition then return
+  if altitude == 0 then mapoff = if let off = parked then off else viewport ()
+  stopslide ()
+  mapping = true
+  sampled = monotime ()
+  std.ui.letgo ()
+  std.ui.again ()
+}
+
+fn dive id int = {
+  use std.ui
+  if !mapping then return
+  let i = frame.index id
+  if i < 0 && id != frame.NONE then return
+  mapping = false
+  activate id
+  stopslide ()
+  if !fullscreen && i >= 0 then mapoff = -ui.shown (f32 (left i)) (f32 (width i + 2 * GAP)) (-mapoff) (f32 ui.winw)
+  mapoff = ui.clampf mapoff 0 (limit ())
+  parked = if fullscreen then Some mapoff else None
+  sampled = monotime ()
+  if altitude == 0 then frame.focus active
+  ui.again ()
+}
+
+-- A single hit layer over the live clients keeps a map click out of
+-- their content. Keyboard input is reserved until the dive ends.
+fn destination id int, x f32, y f32, w int, h int = {
+  std.ui.key (6000 + id)
+  std.ui.box { overlay = true, offsetx = x, offsety = y } {
+    let edge = if active == id then u64 0x3C00371B33CC2E66 else 0
+    let hit = std.ui.press 1 { w = w, h = h, radius = 5, border = 3 / zoom, bordercolor = edge, pressed = 0x30003C003C003C00 } { }
+    if hit.clicked then dive id
+  }
+}
+
+fn atlas = {
+  use std.ui
+  let t = altitude * altitude * (3 - 2 * altitude)
+  let w = f32 ui.winw
+  let h = f32 ui.winh
+  let railw = ui.max ui.winw (left frame.count + GAP)
+  let stride = ui.winh + 2 * GAP
+  let height = ui.winh + nspaces * stride
+  let fit = std.paint.low (w / f32 (railw + 2 * GAP)) (h / f32 (height + 2 * GAP))
+  let target = std.paint.low 0.82 fit
+  zoom = 1 - (1 - target) * t
+  let current = spaceof active
+  let top = (h - f32 height * target) / 2
+  let x = ((w - f32 railw * target) / 2 * t - mapoff * (1 - t)) / zoom
+  let y = (top * t - f32 current * h * (1 - t)) / zoom
+  let column = (w - w * target) / 2 * t / zoom
+  let step = (f32 stride * target * t + h * (1 - t)) / zoom
+  let wide = int (w / zoom) + 1
+  let tall = int (h / zoom) + 1
+  ui.key 5000
+  ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
+  ui.key 5001
+  ui.box { overlay = true, offsetx = x, offsety = y } {
+    ui.box { w = railw, h = ui.winh, padx = GAP, gap = -ui.winh, clip = true, color = BACKGROUND, radius = 8 } {
+      if frame.count == nspaces then plus frame.NONE
+      var pos = 0
+      for i in 0..frame.count {
+        if !visible i then continue
+        tile i pos 0
+        pos = pos + width i + GAP
+      }
+    }
+  }
+  for i in 0..nspaces {
+    let id = spaces[i]
+    ui.key (5100 + i)
+    ui.box { overlay = true, offsetx = column, offsety = y + f32 (i + 1) * step } {
+      ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = 8, color = BACKGROUND } {
+        tile (frame.index id) 0 1
+      }
+    }
+  }
+  ui.key 5002
+  ui.box { overlay = true } {
+    let back = ui.press 1 { w = wide, h = tall } { }
+    if back.clicked then dive active
+  }
+  ui.key 5003
+  ui.box { overlay = true, offsetx = x, offsety = y } {
+    let rail = ui.press 1 { w = railw, h = ui.winh } { }
+    if rail.clicked then dive railactive
+  }
+  var pos = x + f32 GAP
+  for i in 0..frame.count {
+    let id = frame.stack[i].id
+    let n = spaceof id
+    if n == 0 then {
+      destination id pos (y + f32 GAP) (width i) (ui.winh - 2 * GAP)
+      pos = pos + f32 (width i + GAP)
+    } else destination id column (y + f32 n * step) ui.winw ui.winh
   }
 }

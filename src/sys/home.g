@@ -289,7 +289,7 @@ fn draw w ref std.ui.Window = {
     if uploading then files.publish ()
     rail.advance ()
     ui.describe { screen () }
-    if rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
+    if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
     if uploading then {
       files.replaceimage = false
       ui.again ()

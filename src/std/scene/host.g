@@ -1011,6 +1011,7 @@ type Ack = rec
 -- and what each is owed when it is shown (shown).
 type Snapshot = rec
   frame store.Frame,
+  zoom f32,
   tiles u32,
   clients u32,
   w u32,
@@ -1020,6 +1021,10 @@ type Snapshot = rec
   py f32,
   showing arr 7 bool,
   ack arr 7 Ack
+
+-- The local display owner can zoom out without resizing its clients.
+-- Freeze the zoom with the frame so input follows the last presentation.
+global zoom f32 = 1
 
 global snapshots arr 2 Snapshot
 global visible int = 0
@@ -1035,7 +1040,8 @@ global visible int = 0
 -- since the last one is told of this one, and no other.
 fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
   let s = id % 2
-  store.open snapshots[s].frame id scale ux uy
+  snapshots[s].zoom = zoom
+  store.open snapshots[s].frame id (scale * zoom) (ux / zoom) (uy / zoom)
   snapshots[s].w = mode.w
   snapshots[s].h = mode.h
   snapshots[s].px = px
@@ -1046,7 +1052,15 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
   for k in 0..CLIENTS {
     if tiled k || store.mounts[k].node != 0 then store.advance k tick else store.barsdrop k
   }
-  for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
+  for k in 0..CLIENTS {
+    if !tiled k then continue
+    var clip = tileof k
+    if k == own && zoom != 1 then {
+      clip.x1 = clip.x1 / zoom
+      clip.y1 = clip.y1 / zoom
+    }
+    store.place snapshots[s].frame k clip (u32 (rank k))
+  }
   snapshots[s].frame.above = snapshots[s].frame.rows.len
   store.above snapshots[s].frame paint.Clip { 0, 0, f32 mode.w, f32 mode.h, 0 }
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len

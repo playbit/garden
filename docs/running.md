@@ -540,8 +540,9 @@ It seeds the source graph on first use like `dev`. Its instance is
 the first build of the files service. Use `background=1` or `offscreen=1`
 for tests and `_build/garden halt -n home2` to quit.
 
-Press a tile to activate it. Option-Command-Left/Right activates and
-reveals the neighboring tile. Command-Tab cycles forward through the
+Press a tile to activate it. Option-Command-Left/Right activates the
+neighboring tile. If needed, the rail scrolls just enough to reveal
+it with a 100 ms ease-out. Command-Tab cycles forward through the
 rail and Shift-Command-Tab cycles back when the host passes those keys
 through. macOS usually keeps Command-Tab for its own app switcher.
 Pan horizontally, or scroll vertically over a
@@ -559,13 +560,18 @@ The square or Shift-Command-F expands it into its own fullscreen space.
 Control-Escape or Shift-Command-F returns it to the rail. Use
 Control-Command-F for the Mac window's own fullscreen mode.
 
-Hold Option and swipe horizontally with two fingers to switch spaces.
+Hold Option and swipe vertically with two fingers to switch spaces.
 Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
-Control-Left/Right switches spaces from anywhere, with or without Shift.
-If macOS takes the shortcut, use Option-Control-Left/Right. The rail
-comes first, followed by fullscreen windows in creation order. A pull
+Control-Up/Down switches spaces. If macOS takes the shortcut, use
+Option-Control-Up/Down. The rail is at the top, with fullscreen
+windows below it in creation order. A pull
 past either end stretches the space and springs back on release.
+
+Press Option-Space to zoom out to a live map of the rail and every
+fullscreen space. Click a window to zoom into it, including one beyond
+the edge of the display. Escape or Option-Space returns to the current
+window.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press

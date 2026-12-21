@@ -741,7 +741,7 @@ fn routes = {
   if keyswanted && host.clientof keysto >= 0 then givekeys keysto
 }
 
--- Capture one Option swipe through lift and its entire momentum tail.
+-- Capture one vertical Option swipe through lift and its entire momentum tail.
 -- A stationary contact can last indefinitely. Only unphased wheels use
 -- the gap between records to delimit a gesture.
 global swipetime u64
@@ -782,7 +782,7 @@ fn swipe c ref Caps, r InputRecord, moved f32 -> bool = {
   if phase == 0 && swipetime != 0 && (r.time < swipetime || r.time - swipetime > 180000000) then swipetime = 0
   if !swiping && (phase != 0 || swipetime == 0) then {
     if phase == WHEEL_END || phase == WHEEL_CANCEL then return false
-    if r.code != 1 || moved == 0 || modifiers != std.scene.MOD_ALT || phase == 0 && home.rail.nspaces == 0 || buttonsheld != 0 || home.dialog () || std.scene.host.chain () then return false
+    if r.code != 0 || moved == 0 || modifiers != std.scene.MOD_ALT || phase == 0 && home.rail.nspaces == 0 || buttonsheld != 0 || home.dialog () || std.scene.host.chain () then return false
     swiped = 0
     switched = false
     swiping = phase != 0
@@ -791,8 +791,8 @@ fn swipe c ref Caps, r InputRecord, moved f32 -> bool = {
     swipetime = r.time
     panned = arr 2 u64
   }
-  let dx = if r.code == 1 then moved else 0
-  swiped = swiped + dx
+  let dy = if r.code == 0 then moved else 0
+  swiped = swiped + dy
   if !swiping then {
     swipetime = r.time
     if !switched && (swiped <= -64 || swiped >= 64) then {
@@ -804,8 +804,8 @@ fn swipe c ref Caps, r InputRecord, moved f32 -> bool = {
     }
     return true
   }
-  if dx != 0 || phase == WHEEL_END then speed = velocity speed dx swipetime r.time
-  if phase == WHEEL_END || phase == WHEEL_CANCEL then finishswipe c (phase == WHEEL_CANCEL) else if dx != 0 then {
+  if dy != 0 || phase == WHEEL_END then speed = velocity speed dy swipetime r.time
+  if phase == WHEEL_END || phase == WHEEL_CANCEL then finishswipe c (phase == WHEEL_CANCEL) else if dy != 0 then {
     swipetime = r.time
     select {
       send c.picked Pick { kind = Swipe, delta = swiped } _ => swiped = 0
@@ -1495,6 +1495,10 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Wheel then {
     if r.code > 1 then host.fail "a wheel of no axis"
     let moved = wheelunits r.value
+    if rail.overview () then {
+      if swiping then finishswipe c true
+      return
+    }
     if rail.enabled && swipe c r moved then return
     if moved == 0 then return
     let held = scrolls[int r.code]
@@ -1549,7 +1553,7 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     if scalekey c r then return
-    if rail.fullscreen && modifiers == scene.MOD_CTRL && r.logical == KEY_ESC && r.value == 1 then {
+    if rail.fullscreen && !rail.overview () && modifiers == scene.MOD_CTRL && r.logical == KEY_ESC && r.value == 1 then {
       if host.chain () then endchain ()
       railheld[int r.code] = true
       if let pick = c.picked then {
@@ -1563,6 +1567,7 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     if rail.enabled && railkey c r then return
+    if rail.overview () then return
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
     if rail.enabled && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
       send c.picked Pick { scene = host.cellof focus, kind = Typing } _ => { }
@@ -1759,7 +1764,7 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
   let none = host.Hit { slot = -1 }
   let keys = if host.onscreen f focus.slot then focus else none
   let held = if host.onscreen f grab.slot then grab else none
-  let under = if f.cursor then host.pickframe f f.px f.py (-1) else none
+  let under = if f.cursor then host.pickframe f (f.px / f.zoom) (f.py / f.zoom) (-1) else none
   let over = if held.slot >= 0 then held else if host.chainin f && !under.above then none else under
   host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
 }
@@ -1777,7 +1782,20 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
   store v 0 (u64 0)
   let count = host.min f.frame.rows.len host.TREE_NODES_MAX
   for i in 0..count {
-    store v (host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES) f.frame.rows[i].tree
+    var row = f.frame.rows[i].tree
+    if f.zoom != 1 then {
+      row.x = row.x * f.zoom
+      row.y = row.y * f.zoom
+      row.visx = row.visx * f.zoom
+      row.visy = row.visy * f.zoom
+      row.visw = row.visw * f.zoom
+      row.vish = row.vish * f.zoom
+      row.node.w = row.node.w * f.zoom
+      row.node.h = row.node.h * f.zoom
+      row.scrollx = row.scrollx * f.zoom
+      row.scrolly = row.scrolly * f.zoom
+    }
+    store v (host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES) row
   }
   store v (host.TREE_HEADER_BYTES + count * host.TREE_NODE_BYTES) (u64 f.frame.id)
   let took = host.us (cpuTicks () - t0)
@@ -1842,12 +1860,14 @@ fn localcommand c ref Caps, m std.scene.Msg = {
       }
       default => { }
     }
-    let settling = if rail.dropping then ui.find (ui.mix rail.scrollkey 2) else u32 0
+    let zoomed = host.zoom != rail.zoom
+    host.zoom = rail.zoom
+    let settling = if rail.dropping || rail.revealing then ui.find (ui.mix rail.scrollkey 2) else u32 0
     ui.changes { remove id node bytes =>
       var n = node
       if id == settling then {
         n.curve = scene.EaseOut
-        n.duration = u32 rail.SLIDE
+        n.duration = if rail.revealing then 100 else u32 rail.SLIDE
       }
       if remove then assert store.delete 0 id else assert store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
@@ -1863,7 +1883,7 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     host.embeds c.peers
     routes ()
     host.clients[0].heard = false
-    if ui.records != 0 || ui.nstates != 0 || ui.ndrawn != 0 || ui.assets.len != 0 then {
+    if zoomed || ui.records != 0 || ui.nstates != 0 || ui.ndrawn != 0 || ui.assets.len != 0 then {
       host.clients[0].presented = true
       host.dirty = true
     } else {
