@@ -263,7 +263,7 @@ fn sequence_ref t ref types.Table, value types.Type -> bool = {
 fn supported_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Ref then return false
   let target = instance.outer t item.a
-  input.scalar (scalar target.kind) || target.kind == types.Named && inline_size imports tree t target != 0
+  input.scalar (scalar target.kind) || (target.kind == types.Named || target.kind == types.Fixed) && inline_size imports tree t target != 0
 }
 
 -- Scalar options store a boolean tag followed by the aligned value.
@@ -272,11 +272,17 @@ fn payload_offset t ref types.Table, option types.Type -> int = {
   if input.scalar ty then input.width ty / 8 else 0
 }
 
+-- A fixed array reference supplies its count at a view parameter
+-- or a builtin byte operand (no declared parameter type).
 -- A plain value can initialize an option. Schedule the tag before
 -- evaluating the payload, just like an explicit Some constructor.
 fn schedule_value t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
   let item = instance.outer t want
   let actual = instance.outer t inferred[int node]
+  if (want == 0 || item.kind == types.View || item.kind == types.Slice) && actual.kind == types.Ref && (instance.outer t actual.a).kind == types.Fixed then {
+    let pending = instance.save stack depth Step { 0, -3 - int inferred[int node] }
+    return instance.save stack pending Step { node, 0 }
+  }
   if item.kind != types.Optional || actual.kind == types.Optional || actual.kind == types.Never then return instance.save stack depth Step { node, 0 }
   var top = instance.save stack depth Step { 0, -3 - int want }
   top = instance.save stack top Step { node, 0 }
@@ -380,6 +386,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     if pending.node == 0 && pending.phase == -2 then {
       next = next - 3
       later = later + 1
+    } else if pending.node == 0 && pending.phase <= -3 then {
+      next = next - 1
     } else if pending.node == 0 && pending.phase >= 0 then {
       next = next - 1
       scopes = scopes + 1
@@ -804,6 +812,10 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
     let actual = types.operand tree id
     if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Ref then return ""
     if actual.kind != parse.Name || tree.refs[int actual.token] <= 0x80000000 then return "expected local buffer argument"
+    push writes Write { id, ADDRESS }
+    return ""
+  }
+  if (instance.outer t inferred[int id]).kind == types.Fixed then {
     push writes Write { id, ADDRESS }
     return ""
   }
@@ -1573,7 +1585,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         let base, length = aggregate.counted f s header
         putwide s base length
       }
-    } else if inline_value item then {
+    } else if item.kind == types.Fixed && address then put s s.path.slots[local] else if inline_value item then {
       let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
       if why.len != 0 then return why
     } else if input.scalar ty && writes.len != 0 && writes[int targets[int id]] & ADDRESS != 0 then {
@@ -1610,7 +1622,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       }
       let base, _ = global_place f s imports.offsets[member] false
       let item = instance.outer t value
-      if inline_value item then {
+      if item.kind == types.Fixed && address then put s base else if inline_value item then {
         let why = inline_result f s imports targets tree stack t item base false
         if why.len != 0 then return why
       } else put s (if address then base else aggregate.read f s base ty)
@@ -1645,7 +1657,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       for i in 0..args.len {
         let child = args[args.len - 1 - i]
-        if child != 0 then depth = instance.save stack (copy depth) Step { child, 0 }
+        if child != 0 then depth = schedule_value t inferred stack (copy depth) child 0
       }
     } else {
       let why = byte_call f s imports tree t inferred service_id args[0..args.len] ty
@@ -1753,7 +1765,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if enum_tag tree operand == 0 && !input.numeric (scalar operand.kind) then return "unsupported conversion operand"
       }
       depth = instance.save stack (copy depth) Step { step.node, 1 }
-      depth = instance.save stack (copy depth) Step { n.b, 0 }
+      depth = schedule_value t inferred stack (copy depth) n.b 0
     } else if op != 0 || lex.same word "exit" then {
       let callee = if op != 0 then imports.builtin[op] else imports.quit
       if !invoke f s callee 1 ty then return "call capacity"
@@ -1837,8 +1849,8 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
   } else {
     let base = take s
     if entry == 0 then {
-      let length = s.extra[s.count]
       let seq = instance.through t inferred[int place.a]
+      let length = if seq.kind == types.Fixed && (instance.outer t inferred[int place.a]).kind == types.Ref then aggregate.literal f s (int seq.b) else s.extra[s.count]
       let part = instance.outer t seq.a
       let element = scalar part.kind
       let stride = stride_of t seq
@@ -1861,6 +1873,34 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
     }
   }
   return ""
+}
+
+fn function_result f ref Func, imports ref Imports, tree ref types.Source, t ref types.Table, signature u32, result_size ref int -> str = {
+  let result = instance.result t signature
+  let output = instance.outer t result
+  if instance.stack_sequence output.kind then {
+    if stride_of t output == 0 then return "unsupported sequence result"
+    f.result = layout.FIRST
+  } else if output.kind == types.Ref && (instance.outer t output.a).kind == types.Fixed && supported_ref imports tree t output then {
+    f.result = layout.FIRST
+  } else if inline_value output then {
+    result_size = inline_size imports tree t output
+    if copy result_size == 0 then return "unsupported array result"
+    f.result = layout.FIRST
+  } else {
+    f.result = representation t result
+    if f.result < 0 then return "expected a scalar result"
+  }
+  return ""
+}
+
+fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table, n parse.Node, id u32 -> int = {
+  let result = instance.outer t id
+  if n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match then {
+    if supported_ref imports tree t result then return PTR
+  }
+  if n.kind == parse.Call && result.kind == types.Ref && (instance.outer t result.a).kind == types.Fixed then return layout.FIRST
+  representation t id
 }
 
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
@@ -1892,19 +1932,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   } else if ready != 0 then {
     boot_arg = emit f s { op = ARG, ty = PTR, imm = 0 }
   } else {
-    let result = instance.result t signature
-    let output = instance.outer t result
-    if instance.stack_sequence output.kind then {
-      if stride_of t output == 0 then return "unsupported sequence result"
-      f.result = layout.FIRST
-    } else if inline_value output then {
-      result_size = inline_size imports tree t output
-      if result_size == 0 then return "unsupported array result"
-      f.result = layout.FIRST
-    } else {
-      f.result = representation t result
-      if f.result < 0 then return "expected a scalar result"
-    }
+    let issue = function_result f imports tree t signature result_size
+    if issue.len != 0 then return issue
     let error = parameters f s imports tree t signature locals result_size result_addr
     if error.len != 0 then return error
   }
@@ -1918,7 +1947,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var stack = buffer Step
   var choices = buffer Choice
   var open = 0
-  let output_type = if result_size == 0 then u32 0 else instance.result t signature
+  let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   var name = 0
@@ -1958,7 +1987,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if s.path.current == 0 then continue
         if step.phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else {
           let item = instance.outer t (u32 (-3 - step.phase))
-          if !some f s imports t item then return "unsupported option"
+          if item.kind == types.Ref then {
+            let base = take s
+            putwide s base (aggregate.literal f s (int (instance.outer t item.a).b))
+          } else if !some f s imports t item then return "unsupported option"
         }
         continue
       }
@@ -1988,8 +2020,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let n = types.operand tree step.node
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
-    let branch_value = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match
-    let ty = if branch_value && supported_ref imports tree t (instance.outer t inferred[int step.node]) then PTR else representation t inferred[int step.node]
+    let ty = expression_type imports tree t n inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty != input.UNIT then { let _ = take s }
@@ -2109,7 +2140,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         if phase == 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
-          depth = instance.save stack depth Step { n.a, 0 }
+          depth = schedule_value t inferred stack depth n.a 0
         } else {
           if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
           finish f s TRAP 0 0 0
@@ -2151,14 +2182,17 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
           let part = instance.outer t inferred[int step.node]
-          if part.kind == types.Named || part.kind == types.Fixed then {
+          if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s addr else if part.kind == types.Named || part.kind == types.Fixed then {
             let why = inline_result f s imports targets tree stack[0..depth] t part addr false
             if why.len != 0 then return why
           } else put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
         } else {
           if !lex.same (types.spelling tree n) "len" then return "unsupported runtime field"
           let _ = take s
-          put s (if entry == 0 then s.extra[s.count] else size)
+          let seq = instance.through t inferred[int n.a]
+          if entry == 0 && seq.kind == types.Fixed && (instance.outer t inferred[int n.a]).kind == types.Ref then {
+            put s (aggregate.literal f s (int seq.b))
+          } else put s (if entry == 0 then s.extra[s.count] else size)
         }
       }
       parse.Let => {
@@ -2275,7 +2309,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               }
             }
           }
-          if ty < 0 then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
+          if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
         } else if s.path.current != 0 && ty < 0 then {
           let base = take s
           let issue = inline_result f s imports targets tree stack[0..depth] t (instance.outer t inferred[int step.node]) base true
@@ -2316,7 +2350,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             lastset[locals] = 0
             s.path.slots[locals] = payload f s t condition subject
           }
-          if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
+          if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed || ty == input.STR then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
           other f s s.frames[s.top - 1]
           depth = instance.save stack depth Step { step.node, 3 }
@@ -2324,7 +2358,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if token.kind == lex.And then put s (emit f s { op = CONST, ty = BOOL }) else {
             let arm = if logical then n.b else n.c
             if arm != 0 then {
-              if ty < 0 then depth = schedule_value t inferred stack depth arm inferred[int step.node] else depth = schedule stack depth arm s.count (ty == input.UNIT)
+              if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth arm inferred[int step.node] else depth = schedule stack depth arm s.count (ty == input.UNIT)
             }
           }
         } else {
@@ -2397,7 +2431,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else {
             let seq = instance.through t inferred[int n.a]
             let slot = tree.refs[int tree.nodes[int n.a].token]
-            let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 then int (slot - 0x80000000) else 0
+            let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 && !((instance.outer t inferred[int n.a]).kind == types.Ref && seq.kind == types.Fixed) then int (slot - 0x80000000) else 0
             if locals == limit then return "local capacity"
             lastset[limit] = 0
             if !iterate f s imports seq (scalar (instance.outer t seq.a).kind) (stride_of t seq) local global_slot locals limit lastset start then return "invalid iterable"

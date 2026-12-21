@@ -303,6 +303,12 @@ def main():
                         "assert n == 3 && v[0] == 7 && a.len == 1 }"),
         ("grow_replace", "{ var a = buffer byte; push a 7; var b = buffer byte; for _ in 0..3 { b = a; push b 8 }; "
                          "b = b; assert a.len == 1 && b.len == 2 && b[1] == 8 }"),
+        ("grow_shared_interrupted", "fn f x int = { var a = buffer int; push a x }\n"
+                             "fn mid = { var b = buffer int; push b 1; f (if true then return else return) }\n"
+                             "fn main = { f 2; mid () }"),
+        ("grow_skipped", "fn f x int = { var a = buffer int; push a x }\n"
+                         "fn skip n int = { var b = buffer int; push b n; f n }\n"
+                         "fn main = { skip (if true then return else return); f 1 }"),
         ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
                        "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
                        "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),
@@ -531,6 +537,29 @@ def main():
                           "fn set n ref i16 = { n = -42 }\n"
                           "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
                           "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("array_ref_bytes", "{ var a = arr 8 byte; let p = ref a; store p 0 42; assert (load int p 0) == 42; "
+                            "erasebytes p; assert a[0] == 0; let _ = randombytes p }"),
+        ("array_ref_print", "{ var a = arr 2 byte; let p = ref a; a[0] = 65; a[1] = 66; print p; write p }"),
+        ("array_ref_panic", "{ var a = arr 1 byte; a[0] = 65; let p = ref a; panic p }"),
+        ("array_ref_join", "fn check x view int = { assert x.len == 2 }\n"
+                           "fn main = { var a = arr 2 int; let p = ref a; let v = a[0..1]; "
+                           "check (if false then v else p); check (match 1 { 0 => v; _ => p }); check (if true then p else v) }"),
+        ("array_ref_return", "fn id x ref arr 2 byte -> ref arr 2 byte = x\n"
+                             "fn viewit x ref arr 2 byte -> view byte = { return x }\n"
+                             "fn text x ref arr 2 byte -> str = x\n"
+                             "fn main = { var a = arr 2 byte; let p = id a; p[1] = 42; "
+                             "assert (viewit p).len == 2 && (text p)[1] == 42 }"),
+        ("array_reference", "type Row = rec tag byte, a arr 2 int\n"
+                            "fn set a ref arr 2 int, n int = { assert a.len == 2; a[1] = n }\n"
+                            "fn main = { var r = Row { }; set r.a 42; let p = ref r.a; let v = copy p; "
+                            "set p 7; assert p[1] == 7 && v[1] == 42 && r.a[1] == 7 }"),
+        ("array_ref_view", "fn useit a view int, n int = { a[1] = n }\n"
+                           "fn f p ref arr 2 int = { useit p 42; var n = 0; for x in p { n = n + x }; assert n == 42 }\n"
+                           "fn main = { var a = arr 2 int; f a; assert a[1] == 42 }"),
+        ("array_ref_global", "global a arr 2 byte\n"
+                             "fn set a ref arr 2 byte = { a[0] = 42 }\n"
+                             "fn main = { var b = arr 2 byte; set (ref a); set b; "
+                             "let x = ref b; assert a[0] == 42 && x[0..2][0] == 42 && x.len == 2 }"),
         ("array_field", "type Row = rec tag byte, cells arr 3 i16, n u32\n"
                         "fn set x ref i16 = { x = -42 }\n"
                         "fn main = { var a = Row { n = 8 }; set a.cells[1]; var b = Row { }; b.cells = a.cells; "
@@ -625,7 +654,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -673,6 +702,15 @@ def main():
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    # An argument that always returns still contributes a checked edge.
+    leaf = b"\x01fn f x int = {\n  var a = buffer int\n  push a x\n}\n"
+    main = b"\x01fn main = {\n" + live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)\n}\n"
+    one = struct.pack("<I", 1)
+    callee = b"\x04" + one + b"f\0" + snapshot.digest(leaf) + bytes(4)
+    caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"f\0" + snapshot.digest(callee)
+    pack = lex.unit(caller, main, callee, leaf)
+    raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
+    refusals.append((raw, "E026 f:0 "))
     for value, main, why in [
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
                       b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "E026 main:127 "),
@@ -860,7 +898,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
-                          "array_forward": b"AB2",
+                          "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "build_move": b"3 0 1 2 6 0",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
@@ -873,7 +911,7 @@ def main():
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"enum_init": b"global later used before initialization", "asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
-                          "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                          "array_ref_panic": b"A", "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
@@ -894,7 +932,7 @@ def main():
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
-                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:

@@ -2260,7 +2260,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2340,10 +2340,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       types.Array | types.Buffer | types.Packed => {
         if sized_part || part == StackResult then return true
       }
-      types.Slice => { if part == StackResult || sized_part && depth != 0 then return true }
+      types.Slice => {
+        if part == StackResult || part == InlineSlice || sized_part && depth != 0 then return true
+      }
       _ => { }
     }
     if depth == 64 && (part == Objects || part == Handles) then continue
+    if part == InlineSlice && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Packed || x.kind == types.Tuple) then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
@@ -3785,6 +3788,8 @@ type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 -- A move through try takes the option after the operand completes.
 -- An arm can acquire its option only at the join. Only unwrap
 -- known options here. The prefix checks the joined operand later.
+-- A record owning slice bytes needs separate backing for the
+-- option before try copies the payload into its destination.
 -- Only a place can survive a match that binds nothing.
 fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32 -> bool, Consumption = {
   var implied = value
@@ -3820,7 +3825,10 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
         if parent.flags == 1 || parent.flags == 2 then return wrapped, if !borrows t t.items[int stack[depth].param].a then Move else Read
         if tree.input.tokens[int parent.token].kind != lex.Try then return wrapped, Read
         let operand = outer t implied
-        if operand.kind == types.Optional then implied = operand.a
+        if operand.kind == types.Optional then {
+          implied = operand.a
+          if (outer t implied).kind == types.Named && contains t tree implied InlineSlice then return wrapped, Move
+        }
       }
       parse.Construct => {
         let field = outer t stack[depth].expected
@@ -4583,10 +4591,15 @@ fn arm_places t ref types.Table, frame ref Frame, held int, last bool -> int = {
 
 -- A projection of a temporary has no binding to supply its
 -- storage. Unless built into a destination, it stays live
--- through the remaining operands of this statement.
+-- through the remaining operands of this statement. A try
+-- preserves storage even though it cannot narrow a guard.
 fn hold_projection t ref types.Table, tree ref types.Source, stack slice Frame, node u32, value u32, global_init bool, result_type u32, held int -> int = {
-  let kind = tree.nodes[int node].kind
-  if !t.recording_body || kind != parse.Field && kind != parse.Index || !contains t tree value VariableSize then return held
+  var base = tree.nodes[int node]
+  if !t.recording_body || base.kind != parse.Field && base.kind != parse.Index || !contains t tree value VariableSize then return held
+  while base.kind == parse.Field || base.kind == parse.Index && tree.nodes[int base.b].kind != parse.Range || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Try {
+    base = tree.nodes[int base.a]
+  }
+  if base.kind == parse.Name || base.kind == parse.At then return held
   let sink, _ = destination t tree stack node value global_init result_type
   if sink then return held
   let _ = open_binding t value t.uses.len
@@ -5030,7 +5043,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if value != 0 then {
       join_result t tree.nodes[int completed].kind value
-      if place == Temporary then held = hold_projection t tree stack[0..depth] completed value global_init body_result held
+      held = hold_projection t tree stack[0..depth] completed value global_init body_result held
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }

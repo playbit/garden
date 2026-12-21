@@ -588,6 +588,7 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- A generic assignment can retarget a local in one instance
 -- and write through a reference in another. Replay just this
 -- instance's positions and address uses in the shared scratch.
+-- An argument may return before its checked call emits a relocation.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -643,6 +644,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
     if id == 0 || id == 1 && i != 0 then continue
+    let checked = functions[order[id - 1]].base
+    if paths[id].base < checked then paths[id].base = checked
     let end = paths[id].base + paths[id].need
     if end > input.STACKS then return "data stack capacity"
     let start = if id == 1 then first_body_call else paths[id].cursor
