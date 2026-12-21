@@ -1110,6 +1110,7 @@ def qualify(model_dir, scanners):
         frozen(name, Path("src"), f"tests.{name}.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("guest", Path("src"), "tests.compiler.guest.main")
+    frozen("worker", Path("src"), "tests.entry.worker")
 
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
@@ -1318,16 +1319,9 @@ def qualify(model_dir, scanners):
 
     expected = {}
 
-    # The checked worker shares the caller with the byte entry.
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "worker.in"
-        subprocess.run([test.BUILD / "export", "--program", "src", "tests.entry.worker", path], check=True)
-        worker_input = path.read_bytes()
-
     def control(peer):
         target, sdk, page = profiles[0]
         expected["caller", target] = linker.link(peer, target, caller_input, sdk, page)
-        expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
             for checked, why in rejected:
                 linker.link(peer, target, checked, sdk, page, error=why)
@@ -1415,7 +1409,7 @@ def qualify(model_dir, scanners):
         child = home / "bytes.bin"
         child.write_bytes(images["entry_bytes", profiles[0][0]])
         worker = home / "worker.bin"
-        worker.write_bytes(expected["worker", profiles[0][0]])
+        worker.write_bytes(images["worker", profiles[0][0]])
         choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
                                           "--bind", f"tests.entry.worker={worker}", "--fixture", worker,
                                           "--bind", f"tests.entry_bytes.main={child}", "--fixture", child], text=True)
@@ -1423,8 +1417,8 @@ def qualify(model_dir, scanners):
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "entry: three workers and empty entry passed" in log and ": fault:" not in log, log[-1800:]
         assert "cell 0: exit 0:" in log, log[-1800:]
-        del cases["entry_bytes"], cases["named_bytes"]
-        print("byte entry passed")
+        del cases["entry_bytes"], cases["named_bytes"], cases["worker"]
+        print("byte entry and record receive passed")
     # A typed entry needs another cell at startup. Exercise explicit
     # release, fallthrough and an early return with a real endpoint.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:

@@ -2005,25 +2005,50 @@ fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
 
 -- Each field names one aligned word. The low two bits select a
 -- writer, reader or Memory. Reject owners we cannot release here.
-fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32 -> bool = {
+fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32, slots ref arr input.MESSAGE_FIELDS int, boot bool -> int = {
   let item = t.items[int record]
   var count = 0
   var scale = 16
+  var direction = 4
   for i in 0..int item.count {
     let id = int imports.fields[int item.first + i]
-    if t.layouts[id].flags & placement.HANDLE == 0 then continue
+    if t.layouts[id].flags & placement.HANDLE == 0 then {
+      if !boot && t.layouts[id].flags != 0 then return 0
+      continue
+    }
     let part = t.items[id]
     let role = if part.kind == types.Send then 1 else if part.kind == types.Receive then 2 else if memory_handle part then 3 else 0
-    if role == 0 || count == imports.slots.len then return false
+    if role == 0 || count == slots.len then return 0
     let size, offset, _ = field_layout imports tree t item (u32 i + 1)
-    if offset % 8 != 0 || offset + 8 > size then return false
-    imports.slots[count] = offset + role
-    imports.direction = imports.direction + scale * role
+    if offset % 8 != 0 || offset + 8 > size then return 0
+    slots[count] = offset + role
+    direction = direction + scale * role
     scale = scale * 4
     count = count + 1
   }
-  imports.owner = record
-  count != 0
+  if count == 0 then 0 else direction
+}
+
+-- A receive with attachments first returns a tagged record.
+-- Only a successful try transfers the owners into the caller.
+fn receive_record f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, stack slice Step -> str = {
+  if stack.len == 0 || !owns_fields t item then return "unsupported channel payload"
+  let parent = tree.nodes[int stack[stack.len - 1].node]
+  if parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try then return "unsupported owning receive"
+  let row = t.layouts[int item.plain]
+  if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || row.alignment != 8 then return "unsupported record message"
+  var slots = arr input.MESSAGE_FIELDS int
+  if attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
+  let size = int row.size
+  let dst = aggregate.slot f s (size + 8)
+  if !aggregate.transfer_bytes f s dst 0 (size + 8) imports.clear imports.move then return "receive capacity"
+  put s (aggregate.address f s dst 8)
+  put s (aggregate.literal f s size)
+  tasks.attachments f s slots
+  if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
+  aggregate.store_value f s dst (take s)
+  put s dst
+  ""
 }
 
 -- A fixed record uses an inline destination and the checked schema.
@@ -2667,11 +2692,14 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if op == input.SEND_WORD || op == input.RECV_WORD then {
       let port = instance.outer t inferred[int n.b]
       let bytes = byte_message t port
-      if !endpoint port || !bytes && (instance.outer t port.a).kind != types.Int then return "unsupported channel payload"
+      if !endpoint port then return "unsupported channel payload"
       if phase == 0 then {
         depth = instance.save stack (copy depth) Step { step.node, 1 }
         if op == input.SEND_WORD then depth = instance.save stack (copy depth) Step { tree.nodes[int n.b].next, 0 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
+      } else if !bytes && (instance.outer t port.a).kind != types.Int then {
+        if op == input.SEND_WORD then return "unsupported channel payload"
+        return receive_record f s imports tree t (instance.outer t port.a) stack[0..copy depth]
       } else if op == input.SEND_WORD then {
         let symbol = imports.builtin[if bytes then input.SEND_BYTES else input.SEND_WORD]
         if !invoke f s symbol 2 BOOL then return "send capacity"
@@ -2984,6 +3012,14 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     if why.len != 0 then return why
   } else {
     let item = instance.outer t inferred[int n.a]
+    if item.kind == types.Optional && owns_fields t (instance.outer t item.a) && receive_port tree tree.nodes[int n.a] != 0 then {
+      let size = int t.layouts[int (instance.outer t item.a).plain].size + 8
+      let dst = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
+      guard f s (aggregate.read f s dst BOOL) true input.TRY_RECV
+      put s (aggregate.address f s dst 8)
+      return ""
+    }
     let base, length = test_value f s imports t item true
     if base < 0 then return "unsupported option"
     let call = tree.nodes[int n.a]
@@ -3431,7 +3467,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let ty = expression_type imports tree t n inferred[int step.node]
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
-        if ty == input.CAP then return "discarded owner"
+        if ty == input.CAP || entry == 0 && owns_fields t (instance.outer t inferred[int step.node]) then return "discarded owner"
         if ty != input.UNIT then { let _ = take s }
         if s.failed != 0 || s.count != -1 - phase then return "invalid runtime statement result"
       }
