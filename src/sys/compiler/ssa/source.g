@@ -207,7 +207,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       if !input.scalar (scalar kind) then {
         if plain.kind == types.Tuple || tag == 0 && kind == types.View then {
           if representation t (u32 id) != input.STR then return 0, 0, 0
-        } else if tag != 0 || plain.kind != types.Named then return 0, 0, 0 else if kind == types.Fixed then {
+        } else if tag != 0 || plain.kind != types.Named then return 0, 0, 0 else if inline_array kind then {
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
           if payload_offset t t.items[id] == 0 then return 0, 0, 0
@@ -916,7 +916,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   if counted value.kind || sequence_ref t value then {
     let actual = types.operand tree id
     if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Ref then return ""
-    if actual.kind != parse.Name then return "expected buffer argument"
+    if actual.kind != parse.Name && !(actual.kind == parse.Field && value.kind == types.Bound) then return "expected buffer argument"
     push writes Write { id, ADDRESS }
     return ""
   }
@@ -1073,6 +1073,10 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct then {
           let kind = (instance.outer t inferred[id]).kind
+          if n.b != 0 && (types.operand tree n.b).kind == parse.Field && (instance.outer t inferred[int n.b]).kind == types.Bound then {
+            let word = types.spelling tree tree.nodes[int n.a]
+            if lex.same word "push" || lex.same word "trim" then push writes Write { n.b, ADDRESS }
+          }
           if inline_array kind || kind == types.Buffer then {
             let word = types.spelling tree tree.nodes[int n.a]
             if lex.same word "arr" || lex.same word "buffer" then continue
@@ -1192,7 +1196,10 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       }
       parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
-        if n.kind == parse.For then depth = instance.save stack depth (0 - id)
+        if n.kind == parse.For then {
+          if (types.operand tree n.a).kind == parse.Field && (instance.outer t inferred[int n.a]).kind == types.Bound then push writes Write { n.a, ADDRESS }
+          depth = instance.save stack depth (0 - id)
+        }
         depth = instance.save stack depth (int n.a)
       }
       parse.Index | parse.Field => {
@@ -1434,19 +1441,22 @@ fn assign_buffer f ref Func, s ref Builder, imports ref Imports, tree ref types.
 
 -- A nested push can change the count. Read it only after the
 -- scalar operand has finished, for both kinds of buffer.
+-- Evaluate a field address once, after the pushed element.
 fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, stack ref buffer Step, depth ref int, step Step, locals int -> str = {
   let phase = step.phase
   let dst = types.operand tree n.b
   let slot = tree.refs[int dst.token]
   let seq = instance.through t inferred[int n.b]
-  if dst.kind != parse.Name || slot > 0x80000000 + u32 locals || !counted seq.kind then return "expected buffer"
-  if dst.next != 0 && phase == 0 then {
+  let field = dst.kind == parse.Field && seq.kind == types.Bound
+  if !field && (dst.kind != parse.Name || slot > 0x80000000 + u32 locals || !counted seq.kind) then return "expected buffer"
+  if phase == 0 && (field || dst.next != 0) then {
     depth = instance.save stack (copy depth) Step { step.node, 1 }
-    depth = instance.save stack (copy depth) Step { dst.next, 0 }
+    if field then depth = instance.save stack (copy depth) Step { n.b, 0 }
+    if dst.next != 0 then depth = instance.save stack (copy depth) Step { dst.next, 0 }
     return ""
   }
   var header = 0
-  if slot > 0x80000000 then header = s.path.slots[int (slot - 0x80000000)] else {
+  if field then header = take s else if slot > 0x80000000 then header = s.path.slots[int (slot - 0x80000000)] else {
     let member = compiler.fold.declaration tree dst
     if member < 0 || imports.offsets[member].stack == 0 then return "expected global buffer"
     let base, _ = global_place f s imports.offsets[member] false
@@ -2264,7 +2274,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     putwide s data (aggregate.read f s (aggregate.address f s addr 8) INT)
   } else if field.kind == types.Optional && part.kind != types.Optional then {
     put s (payload f s t field addr)
-  } else if part.kind == types.Fixed && address then put s addr else if inline_value part then {
+  } else if inline_array part.kind && address then put s addr else if inline_value part then {
     let why = inline_result f s imports targets tree stack t part addr false
     if why.len != 0 then return why
   } else put s (if address then addr else aggregate.read f s addr ty)
