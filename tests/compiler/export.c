@@ -1204,8 +1204,15 @@ static bool read_base(struct writer* w, uint32_t n) {
         return false;
     /* A borrowed fixed block or choice has its own statement temporary.
      * A direct name still borrows the original array. */
-    if (w->program && ck->types[t].kind == TY_FIX && !is_varsize(w->st, t)) {
+    if (w->program && (ck->types[t].kind == TY_FIX || ck->types[t].kind == TY_BOUND)
+        && !is_varsize(w->st, t))
+    {
         const struct node* e = &ck->u->nodes[n];
+        /* As in body, an implicit array-to-slice return lends the
+         * original storage. A callee temporary would die on return. */
+        if (e->kind == N_BLOCK && !w->inline_depth && n == w->top
+            && type_is_reference(ck, w->result))
+            return true;
         if (e->kind == N_BLOCK || e->kind == N_IF || e->kind == N_IFLET || e->kind == N_MATCH
             || e->kind == N_SELECT)
         {
@@ -3155,9 +3162,22 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
 static bool body(struct writer* w, uint32_t n, bool discard) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
+    /* A fixed-size push evaluates the element before the buffer.
+     * If it never returns there is no address or reference to discard. */
+    if (w->program && discard && e->kind == N_CALL) {
+        uint32_t b = builtin_of(ck, n);
+        if (b && sys_at(b)->special == SB_PUSH) {
+            uint32_t arg = ck->u->nodes[e->b].next;
+            uint32_t base = type_through(ck, ck->ntype[e->b]);
+            if (ck->ntype[arg] == TY_NEVER && !is_varsize(w->st, ck->types[base].a))
+                return expression(w, arg);
+        }
+    }
     /* A discarded integer block may end in a batched nop, which
-     * leaves no result for a DROP outside the block. */
-    if (discard && e->kind == N_BLOCK && ck->ntype[n] == TY_INT)
+     * leaves no result for a DROP outside the block. Likewise a
+     * discarded final push need not produce its reference. */
+    if (discard && e->kind == N_BLOCK
+        && (ck->ntype[n] == TY_INT || (w->program && ck->types[ck->ntype[n]].kind == TY_REF)))
         return block(w, n, TY_UNIT, 0);
     if (!expression(w, n))
         return false;
@@ -3323,6 +3343,8 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
  * address into a fixed array rather than copying the whole array. */
 static bool read_iterable(
     struct writer* w, const struct node* e, enum kind t, uint32_t base, enum kind ptr) {
+    if (!base)
+        return read_base(w, e->a);
     if (ptr == UNIT)
         return record(w, e, LOCAL, t, base, 0);
     return record(w, e, LOCAL, ptr, base, 0) && record(w, e, DEREF, t, 0, ptr);
@@ -3355,8 +3377,17 @@ static bool iterate(struct writer* w, const struct node* e) {
         if (!record(w, e, LET, ptr, base, 0))
             return false;
     }
-    if (!base) {
-        if (!read_base(w, e->a))
+    /* A named global slice can change address and length in the loop.
+     * Leave base zero to reload the descriptor at each use. */
+    uint32_t def =
+        !base && iterable->kind == N_NAME && ck->types[t].kind == TY_SLICE
+            ? names_lookup(ck, iterable->tok)
+            : 0;
+    if (!base && (!def || ck->defs[def].kind != D_GLOBAL)) {
+        /* LET owns a counted value below. Only a borrow needs a
+         * separate temporary for the result of a choice or block. */
+        bool counted = ck->types[ck->ntype[e->a]].kind == TY_BOUND;
+        if (!(counted ? expression(w, e->a) : read_base(w, e->a)))
             return false;
         if (ck->types[t].kind == TY_FIX) {
             uint32_t view = type_new(ck, TY_VIEW, elem, 0);

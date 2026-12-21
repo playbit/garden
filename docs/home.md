@@ -517,11 +517,12 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Startup plan.** Apply the [scene storage measurement](scene.md#node-payloads)
-to the kit independently. Check which explicit zero initializers on
-element, sent and outgoing arrays actually touch pages in a fresh cell.
-Remove redundant writes. Keep the resets that let a second frame or a
-reused element start clean. Measure Home and a small standalone client.
+**Startup.** Like the [scene store](scene.md#node-payloads), the
+[kit](../src/std/ui.g) relies on zero-filled storage for its element
+arrays and its initially empty sent and outgoing buffers. Each
+description still resets its counts and replaces the records it reuses.
+[Startup measurements](measurements/scene-startup.md) separate the kit
+from the store in Home and a standalone client.
 
 **Elements.** Six kinds:
 
@@ -1405,6 +1406,36 @@ continues to use the separate `OpenFile` session and view protocol.
 Tide clock reads UTC from the wall clock and draws an illustrative
 tide cycle. Its sample times are not predictions.
 
+### Try a private version of a window program
+
+From Tide clock, choose **Show Source → Customize**. Name the branch
+“South pier”, select `caption` and choose **Edit Definition**. Replace
+“North Beach” with “South Pier”, save the draft and choose **Try Privately**.
+The original clock keeps running. Each clock has its own scene channels.
+
+```mermaid
+sequenceDiagram
+    participant H as Home
+    participant S as Source
+    participant P as Window launcher
+    H->>S: Open private-south-pier from saved hash A
+    S-->>H: Working tree
+    H->>S: Save tide_clock.caption against that tree
+    S-->>H: Updated tree
+    H->>S: Hash tide_clock.main if the draft still matches
+    S-->>H: Exact entry hash B
+    H->>P: Check and prepare B with window grants
+    P-->>H: South Pier window alongside North Beach
+```
+
+Home stores the original hash and entry name in its own persistent
+table, keyed by branch name. Source owns the editable definitions.
+Reopen the draft in **Sources → My private branches** in the same Home.
+Trying the same revision again raises its window. A changed
+revision opens separately. **Show Branch** returns to the editable copy,
+while **Show Source** always shows the revision running in that window.
+**Keep Offline** saves that exact revision even if the draft has moved on.
+
 ### Share a function and play a pin
 
 In Source, select a committed function and press **Share**. Home keeps the
@@ -1670,11 +1701,11 @@ stays local, though its immutable objects can replicate with the
 source windows keep their selection and edits independently. **Save Draft**
 replaces one definition and checks the session's base and working tree.
 If the draft changed elsewhere, the text stays available to copy before
-cancelling the edit and reloading. Programs and Sources both reopen saved
-drafts. Saving a draft leaves the default, existing drawings and their
-open views alone.
+cancelling the edit and reloading. Sources reopens all private branches.
+Programs → Sketch lists Sketch branches. Saving a draft leaves the default,
+existing drawings and their open views alone.
 
-**Try Privately** checks the same draft state before asking Source for
+For Sketch, **Try Privately** checks the same draft state before asking Source for
 the exact hash of `sketch.window.main`. Choose a saved drawing or a blank
 page. Home retains that entry on demand and uses the [preparation
 service](source-build.md) through a send-only loan from init. Other views

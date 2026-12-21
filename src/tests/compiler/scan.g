@@ -63,7 +63,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- A pin needs a checked binary expression.
 -- Even a dead read can require initialization before main.
 fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, sites ref buffer sys.compiler.instance.Call, calls ref buffer u32, postorder ref buffer u16, inferred opt view u32 = {
-  use sys.compiler sys.compiler.types
+  use sys.compiler
   compiler.instance.seed q t tree root s
   let with_code = op != 0xfffffffc
   var pins = buffer arr 32 byte
@@ -79,11 +79,12 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     if op == 0xfffffff8 then {
       if t.error.len != 0 then return
       if deps.len != 0 || schemas.len != 0 || executable.len != 0 then {
-        types.fail t "unsupported application dependencies"
+        compiler.types.fail t "unsupported application dependencies"
         return
       }
-      let unit = types.intern t types.Unit 0 0
-      let boot = compiler.boot.digest t tree fields unit
+      let argument = compiler.boot.check t tree s.definitions[root].node
+      if t.error.len != 0 then return
+      let boot = compiler.boot.digest t tree fields argument
       for c in boot { push out c }
       return
     }
@@ -106,7 +107,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     for c in tree.input.source[d.name..d.end] { push out c }
     if !named then {
       let expr = tree.nodes[int tree.nodes[int d.node].b]
-      let text = types.spelling tree expr
+      let text = compiler.types.spelling tree expr
       push out 32
       for c in text[1..65] { push out c }
     }
@@ -144,7 +145,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, op u32, tx wchan arr byte = {
-  use sys.compiler sys.compiler.parse sys.compiler.bind sys.compiler.instance sys.compiler.fold
+  use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
   var s = snapshot.create ()
   let runtime = op == 0xfffffff9
@@ -183,6 +184,8 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var uses = buffer instance.Use
+  var loans = buffer instance.Loan
+  var positions = buffer instance.LocalSlot
   var concrete = buffer compiler.placement.Concrete
   var layouts = buffer compiler.placement.Value
   var reads = buffer u32
@@ -190,7 +193,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
   var operands = buffer instance.Operand
-  var types = compiler.types.Table { operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var types = compiler.types.Table { operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = application || op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
@@ -277,13 +280,17 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     }
     if application then {
       let support = input[pack_end..input.len]
-      if support.len < 38 || int (load u32 support 34) > support.len - 38 || manifest.assets.len != 0 then {
+      if support.len < 38 || int (load u32 support 34) > support.len - 38 then {
         sendbytes (clone tx) "invalid application support"
         return
       }
       var obj = compiler.arm64.object.create false
       var pool = ssa.Pool { }
-      let failure = compiler.program.entry obj pool types tree s.root q edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len]
+      if positions.len != 0 then {
+        for slot in positions { scope.refs[int slot.token] = slot.position }
+        tree.refs = scope.refs[0..slots]
+      }
+      let failure = compiler.program.entry obj pool types tree s.root q edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return

@@ -1383,6 +1383,20 @@ def bad_bindings(peer):
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
 
+    compare_site(b"fn main = { if let y = Some (@make ())[0..1] then { let _ = y.len } }",
+                 b"fn make -> arr 2 int = arr 2 int\n")
+
+    compare_site(b"""fn main = {
+  match Some (@make ())[0..1] {
+    Some y => {
+      var z = y
+      z = (@make ())[0..1]
+      let _ = z.len
+    }
+    None => { }
+  }
+}""", b"fn make -> arr 2 int = arr 2 int\n")
+
     # Dependencies precede users. Check that neither a child program
     # nor the hash walk changes which initializer fails first.
     def compare_order(*decls):
@@ -3331,6 +3345,411 @@ def bad_bindings(peer):
     compare_site(b"fn main = { let _ = @take () }",
                  b"fn take -> opt opt ref int = {\n  var n = 1\n  @relay n\n}\n",
                  dependency=b"fn relay x opt opt ref int -> opt opt ref int = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> view int = {\n  var a = arr 3 int\n  let v = @relay a\n  v[1..2]\n}\n",
+                 dependency=b"fn relay x view T -> view T = x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b'fn take -> str = {\n  var a = arr 2 byte\n  return @choose "ok" a\n}\n',
+                 dependency=b"fn choose p str, q str -> str = if true then p else q\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> ref int = {\n  var a = buffer int\n  @relay a\n}\n",
+                 dependency=b"fn relay x ref buffer int -> ref int = push x 1\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> slice int = {\n  var a = arr 2 int\n  @relay a\n}\n",
+                 dependency=b"fn relay x ref arr 2 int -> slice int = copy x\n")
+    compare_site(b"fn main = { let _ = @take () }",
+                 b"fn take -> view int = {\n  var a = arr 2 int\n  if true then return @relay a\n  a\n}\n",
+                 dependency=b"fn relay x view int -> view int = x\n")
+    compare_site(b"fn main = {\n  var a = buffer 8 int\n  if let r = Some (push a 1) then {\n"
+                 b"    trim a\n    let _ = r\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer 8 int\n  push a 1\n  match Some (ref a[0]) {\n"
+                 b"    Some r => {\n      trim a\n      let _ = r\n    }\n    None => { }\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer str\n  for x in a {\n    trim a\n    let _ = x\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer 4 int\n  var b = buffer 4 int\n"
+                 b"  let v, _ = { push a 1, push b 1 }\n  trim a\n  let _ = v\n}")
+    compare_site(b"fn main = @take { a b =>\n  var c = buffer int\n  let v = if true then a else b\n"
+                 b"  trim c\n  let _ = v\n}", b"fn take f (fn view int, view int) = { }\n")
+    compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer opt view int\n  push a (Some b[0..1])\n"
+                 b"  if let r = a[0] then {\n    trim a\n    let _ = r\n  }\n}")
+    # Reserve the destination before a nested initializer. Graph
+    # overflow belongs to the deepest callee at statement zero.
+    stacks = b"  let _ = buffer int\n"
+    compare_site(b"fn main = {\n" + stacks * 64 + b"  if true then let _ = buffer int\n}")
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 63 + b"  if let _ = x then { }\n}")
+    compare_site(b"fn main x buffer int = {\n  let _, _ = { { x, x }, 0 }\n" + stacks * 62 + b"}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
+                 b"  let _, _ = {\n    let _ = buffer int\n    { x, 1 }, 0\n  }\n" + stacks + b"}")
+    compare_site(b"fn main = {\n  let _ = @text\n" + stacks * 64 + b"}", b"persist text str\n")
+    compare_site(b"fn main x buffer int = {\n  let _ = x.len\n  let _ = @y\n}",
+                 b"global y int = @deep ()\n", dependency=b"fn deep -> int = {\n" + stacks * 64 + b"  1\n}\n")
+    compare_site(b"fn main = {\n" + stacks * 65 + b"}")
+    # The two arms yield different slots. Either may be read
+    # after the last operand allocates its own buffer.
+    place = b"    var a = buffer int\n    push a 42\n    a[0]\n"
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  assert (if true then {\n" + place +
+                 b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  } == 42\n}")
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    var b = buffer int\n    (if true then a else b).len\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 42\n    (@relay a)[0]\n  } + {\n" + place + b"  }\n}",
+                 b"fn relay a view int -> view int = a\n")
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    (if true then a else b).n\n  } + {\n" + place + b"  }\n}",
+                 b"type R = rec n int, a buffer int\n")
+    # A variable-size projection needs an extra stack unless
+    # the base is a place or the binding supplies the destination.
+    row = b"type R = rec n int, a buffer int\n"
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let a = @R { }\n  let _ = a.a.len\n"
+                 b"  let _ = { a }.a.len\n" + stacks + b"}", row)
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let a = @R { }\n  let _ = { a }.a\n" + stacks + b"}", row)
+    compare_site(b"fn main = {\n" + stacks * 61 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    (if true then a else b).a.len\n  } + {\n" + place + b"  }\n}", row)
+    compare_site(b"fn main x opt opt cap Memory = { assert try x }")
+    compare_site(b"fn main x opt @R = { assert (try x).a }", b"type R = rec a opt cap Memory\n")
+    compare_site(b"fn main x @Outer = {\n" + stacks * 62 + b"  let _ = try { x }.a\n}",
+                 b"type Outer = rec a opt @Inner\n", dependency=b"type Inner = rec s str\n")
+    compare_site(b"fn main x @Outer = {\n" + stacks * 62 + b"  let _ = try x.a\n" + stacks + b"}",
+                 b"type Outer = rec a opt @Inner\n", dependency=b"type Inner = rec s str\n")
+    compare_site(b"fn main x opt @R = {\n" + stacks * 63 + b"  let _ = (try x).a.len\n" + stacks + b"}", row)
+    compare_site(b"fn main x opt @R = {\n" + stacks * 63 + b"  let _ = (try { x }).a.len\n" + stacks + b"}", row)
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let a = buffer arr 1 str\n"
+                 b"  let _ = a[0].len\n  let _ = { a }[0].len\n" + stacks + b"}")
+    # The scalar copy keeps one place. The third later buffer
+    # should fail, not the sibling operand.
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 1\n    var b = buffer int\n    push b 2\n"
+                 b"    copy (if true then ref a[0] else ref b[0])\n  } + {\n" + place + b"  }\n" + stacks * 3 + b"}")
+    sibling = b" + {\n    let c = buffer int\n    c.len\n  }\n" + stacks * 4 + b"}"
+    for then_ref, else_ref in [(b"ref a[0]", b"ref b[0]"), (b"ref b[0]", b"ref a[0]")]:
+        compare_site(b"fn main = {\n" + stacks * 62 + b"  var a = buffer int\n  push a 0\n"
+                     b"  let _ = {\n    var b = buffer int\n    push b 1\n    copy (if true then " + then_ref +
+                     b" else " + else_ref + b")\n  }" + sibling)
+    compare_site(b"fn main = {\n" + stacks * 63 + b"  let _ = {\n    var a = buffer int\n"
+                 b"    push a 0\n    var b = 0\n    copy (if true then ref a[0] else ref b)\n  }" + sibling)
+    compare_site(b"fn main = {\n" + stacks * 62 + b"  let _ = {\n    let a = @R { }\n"
+                 b"    let b = @R { }\n    if true then a else b\n  }.n" + sibling,
+                 b"type R = rec n int, a buffer int\n")
+    compare_site(b"fn main = {\n" + stacks * 61 + b"  let _ = {\n    let _ = buffer int\n"
+                 b"    (if true then {\n      let a = buffer int\n      a\n    } else {\n"
+                 b"      let _ = buffer int\n      let b = buffer int\n      b\n    }).len\n  }" + sibling)
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 62 +
+                 b"  let _ = (if let y = x then y.len else 0) + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
+                 b"  let _ = {\n    let y = Some x\n    (try y).len\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x opt buffer int = {\n" + stacks * 61 +
+                 b"  let _ = match x {\n    None => {\n      let a = buffer int\n      a.len\n    }\n"
+                 b"    Some _ => {\n      let b = buffer int\n      b.len\n    }\n  } + {\n" + place + b"  }\n}")
+    compare_site(b"fn main x buffer int = {\n" + stacks * 61 +
+                 b"  let _ = (if true then {\n    let _, y = { { x, 1 }, x }\n    y.len\n"
+                 b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  }\n}")
+    compare_site(b"fn main = {\n" + stacks * 63 +
+                 b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")
+    compare_site(b"fn main = {\n" + stacks * 60 + b"  @deep ()\n}",
+                 b"fn deep = {\n" + stacks * 5 + b"}\n")
+    compare_site(b"fn main = {\n  var a = buffer byte\n  var b = buffer byte\n  var c = buffer byte\n"
+                 b"  print (if true then a[0..0] else @hold b) {\n    trim c\n    1\n  }\n}",
+                 b"fn hold a ref buffer byte -> view byte = a[0..0]\n")
+    compare_site(b"fn main = {\n  var a = buffer arr 1 byte\n  push a (arr 1 byte)\n"
+                 b"  print a[0] {\n    trim a\n    1\n  }\n}")
+    compare_site(b"fn main = {\n  print {\n    var a = buffer 1 byte\n    ref a\n  } {\n"
+                 b"    var b = buffer byte\n    trim b\n    1\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer byte\n  print a {\n    trim a\n    1\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer 2 byte\n  print a[0..0] {\n    trim a\n    1\n  }\n}")
+    compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @relay a\n  let _ = v\n}",
+                 b"fn relay p ref buffer int = @clear p\n", dependency=b"fn clear x ref buffer int = { trim x }\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  @clear (ref ref a)\n  let _ = v\n}",
+                 b"fn clear x ref buffer int = { trim (ref ref x) }\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  for x in a[0..0] {\n    @clear a\n    let _ = x\n  }\n}",
+                 b"fn clear x ref buffer int = { trim x }\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  let v = a[0..0]\n  let p = ref a\n  @clear (ref p)\n  let _ = v\n}",
+                 b"fn clear x ref buffer int = { trim x }\n")
+    compare_site(b"fn main = {\n  var a = buffer 4 int\n  for x in ref a {\n    @clear a\n    let _ = x\n  }\n}",
+                 b"fn clear x ref buffer 4 int = { trim x }\n")
+    compare_site(b"fn main = {\n  var a = buffer 4 int\n  @clear a[0..0] a\n}",
+                 b"fn clear v view int, x ref buffer 4 int = {\n  trim x\n  let _ = v\n}\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  @reset a\n}",
+                 b"fn reset x ref buffer int = {\n  let v = x[0..0]\n  x = buffer int\n  let _ = v\n}\n")
+    compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer @Row\n  push a @Full { b[0..1] }\n"
+                 b"  match a[0] {\n    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
+                 b"type Row = enum Full v view int | Empty\n")
+    compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
+                 b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
+                 b"type Row = enum Full v ref int | Empty\n")
+    # Placement checks the selected loan after the callee's result
+    # is known. A joined view can protect either earlier local.
+    compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
+                 b"fn keep v view int -> view int = v\n")
+    compare_site(b"fn main = {\n  var a = buffer 4 byte\n  var b = buffer 4 byte\n  var c = buffer 4 byte\n"
+                 b"  let v = if true then a[0..0] else b[0..0]\n  trim c\n  assert v.len == 0\n}")
+    compare_site(b'fn main = {\n  var a = copy "abc"\n  let _ = a[0..1]\n  a = copy ""\n}')
+    compare_site(b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}",
+                 b"fn take p view int -> view int = {\n  var c = arr 2 int\n  @relay p p c\n}\n",
+                 dependency=b"fn relay a view int, b view int, c view int -> view int = if true then a else b\n")
+    compare_order(b"fn relay s str -> str = s",
+                  b"fn make -> str = {\n  var a = buffer 1 byte\n  push a 42\n  @relay a\n}",
+                  b"fn main = {\n  let s = @make ()\n  assert s[0] == 42\n}")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  let v = @relay (buffer 1 byte)\n  v.len\n}",
+                  b"fn main = { assert @g == 0 }")
+    compare_order(b"fn relay s str -> str = s",
+                  b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
+                  b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
+                  b"fn main = { assert @g == 1 }")
+    compare_order(b"global g buffer int", b"fn relay -> view int = @g[0..0]",
+                  b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn main = { let _ = @H { @g[0..0] } }")
+    compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn main = {\n  var m = try memcreate 4096\n  let _ = if true then @g else m\n}")
+    compare_order(b"global g opt cap Memory",
+                  b"fn main = {\n  match @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"global g opt cap Memory",
+                  b"fn main x int = {\n  let _ = match @g {\n    Some _ => 0\n    None => x\n  }\n}")
+    compare_order(b"global g opt opt cap Memory",
+                  b"fn main = {\n  match try @g {\n    Some m => drop m\n    None => { }\n  }\n}")
+    compare_order(b"type H = rec n int, p opt link int",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var b = @H { 2, None }\n"
+                  b"  let d = if true then ref a else ref b\n  d.p = ref a.n\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"type T = rec v ref @H",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var t = @T { ref a }\n  t.v.p = ref a.n\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"fn visit x ref @H, f (fn ref @H) = f x",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var b = @H { 2, None }\n  @visit a { it.p = ref b.n }\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"type T = rec n int, v ref @H",
+                  b"fn get t ref @T -> ref @H = t.v",
+                  b"fn main = {\n  var a = @H { 1, None }\n  var t = @T { 2, ref a }\n"
+                  b"  let b = @get t\n  b.p = ref t.n\n}")
+    compare_order(b"type H = rec n int, p opt link int", b"global g buffer @H", b"global other buffer @H",
+                  b"fn main = {\n  let h = push @g @H { 1, None }\n  push @other @H { 2, None }\n"
+                  b"  h.p = ref @other[0].n\n}")
+    compare_order(b"global g opt cap Space", b"fn main = { let _ = recordmount (try @g) }")
+    compare_order(b"type A = " + b"opt " * 32 + b"cap Memory", b"type B = " + b"opt " * 33 + b"@A",
+                  b"global g @B", b"fn main x @A = {\n  let _ = x\n  let _ = @g\n}")
+    compare_order(b"global g opt cap Memory", b"fn main = { if let m = @g then drop m }")
+    compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn take m cap Memory = drop m", b"fn main = @take @g")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem",
+                  b"fn main = {\n  let other = try memcreate 64\n  let mem = try memcreate 64\n"
+                  b"  let _ = @M { mem, try map other }\n}")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem",
+                  b"fn build m cap Memory, f (fn view byte -> view byte) -> @M = @M { m, f (try map m) }",
+                  b"fn main = {\n  let other = try memcreate 64\n"
+                  b"  let _ = @build (try memcreate 64) { try map other }\n}")
+    compare_order(b"fn apply f (fn view byte -> view byte) -> view byte = {\n  var a = arr 4 byte\n  f a\n}",
+                  b"fn main = { let _ = @apply { it } }")
+    compare_order(b"type M = rec mem cap Memory, bytes view byte in mem", b"global g buffer byte",
+                  b"fn main = {\n  let mem = try memcreate 64\n  let _ = @M { mem, @g[0..0] }\n}")
+    compare_order(b"type H = rec r opt view int", b"global g buffer @H",
+                  b"global h buffer @H = @g", b"fn main = { let _ = @h }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn build x view int -> @H = @H { x }",
+                  b"fn main = { let _ = @build @g[0..0] }")
+    compare_order(b"global g buffer int", b"type H = rec r view int",
+                  b"fn build x view int -> @H = @H { x }",
+                  b"fn relay x view int -> @H = @build x",
+                  b"fn main = { let _ = @relay @g[0..0] }")
+    compare_order(b"global g buffer int", b"fn build -> opt opt view int = @g[0..0]",
+                  b"fn main = { let _ = @build () }")
+    for body in (b"@g", b"return @g"):
+        compare_order(b"type H = rec r opt view int", b"global g buffer @H",
+                      b"fn useb f (fn -> buffer @H) = { let _ = f () }",
+                      b"fn main = @useb { " + body + b" }")
+    for body in (b"@g[0..0]", b"return @g[0..0]"):
+        compare_order(b"global g buffer int", b"fn useb f (fn -> view int) = { let _ = f () }",
+                      b"fn main = @useb { " + body + b" }")
+    for kind in (b"arr 1 opt cap Memory", b"buffer 2 opt cap Memory"):
+        compare_order(b"global g " + kind, b"global h " + kind,
+                      b"fn main = { let _ = (if true then @g else @h).len }")
+        compare_order(b"global g " + kind, b"fn id x view opt cap Memory -> view opt cap Memory = x",
+                      b"fn main = {\n  let _ = @id (if true then @g else @g)\n  let _, _ = channel str 1\n}")
+        compare_order(b"global g " + kind,
+                      b"fn main = {\n  let _ = try map (try (if true then @g else @g)[0])\n  let _, _ = channel str 1\n}")
+    compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn relay x view byte -> view byte = if true then try map @g else x",
+                  b"fn main = {\n  var a = arr 1 byte\n  let _ = @relay a\n}")
+    compare_order(b"global g cap Memory = try memcreate 4096", b"global h cap Memory = try memcreate 4096",
+                  b"fn main = {\n  var p = try map int @g\n  p = try map int @h\n  let _ = p.len\n}")
+    compare_order(b"global g cap Memory = try memcreate 4096",
+                  b"fn relay x ref cap Memory -> ref cap Memory = if true then ref @g else x",
+                  b"fn main = {\n  var m = try memcreate 4096\n  let _ = @relay m\n}")
+    compare_order(b"global g buffer int", b"global h buffer int",
+                  b"fn main = { let _ = (if true then @g else @h).len }")
+    compare_order(b"global g buffer int", b"global h buffer int",
+                  b"fn pick x view int, y view int -> view int = if true then x else y",
+                  b"fn main = { let _ = (@pick @g[0..0] @h[0..0]).len }")
+    compare_order(b"global g buffer int",
+                  b"fn main = { let _ = (if true then @g else buffer int).len }")
+    compare_order(b"global g buffer int", b"fn pick x view int, y view int -> view int = y",
+                  b"fn relay x view int -> view int = @pick (if true then @g[0..0] else x) x",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @relay b\n}")
+    for expr in (b"if true then @g[0..0] else x", b"{\n  if true then return x\n  @g[0..0]\n}",
+                 b"{\n  if true then return @g[0..0]\n  x\n}"):
+        compare_order(b"global g buffer int", b"fn relay x view int -> view int = " + expr,
+                      b"fn main = {\n  var b = arr 2 int\n  let _ = @relay b\n}")
+    compare_order(b"global g arr 2 int", b"persist h arr 2 int",
+                  b"fn pick -> view int = {\n  if true then return @g[0..0]\n  @h[0..0]\n}",
+                  b"fn main = {\n  var x = @pick ()\n  x = @h[0..0]\n  let _ = x.len\n}")
+    choose = b"fn choose x view int, y view int -> view int = if true then x else y"
+    compare_order(choose, b"fn main = {\n  var a = arr 2 int\n  {\n    var b = arr 2 int\n"
+                  b"    var v = @choose a b\n    v = a[0..1]\n    let _ = v.len\n  }\n}")
+    compare_order(choose, b"fn main = {\n  var a = buffer int\n  var b = arr 2 int\n"
+                  b"  var v = @choose a b\n  v = a[0..1]\n  let _ = v.len\n}")
+    compare_order(b"fn id x str -> str = x",
+                  b'fn get -> str = {\n  var b = arr 2 str\n  for row in b {\n    let _ = row\n    return @id row\n  }\n  "none"\n}',
+                  b"fn main = { let _ = @get () }")
+    compare_order(b"fn first a view str, b view str -> str = if true then a[0] else b[0]",
+                  b"fn main = {\n  let _ = {\n    var b = arr 2 str\n    @first b (arr 2 str)\n  }.len\n"
+                  b"  let _, _ = channel str 1\n}")
+    compare_order(b"fn first a view str -> str = a[0]",
+                  b"fn main = {\n  let _ = {\n    let _ = 1\n    @first (if true then {\n      var b = arr 2 str\n"
+                  b"      b\n    } else {\n      var c = arr 2 str\n      c[0..1]\n    })\n  }.len\n"
+                  b"  let _, _ = channel str 1\n}")
+    compare_order(b"fn first a view str -> str = a[0]",
+                  b"fn main = {\n  let _ = {\n    let _ = 1\n    @first (arr 2 str)\n  }.len\n  let _, _ = channel str 1\n}")
+    compare_order(b"type Box = rec r ref int", b"fn id x ref int -> ref int = x",
+                  b"fn get -> ref int = {\n  var x = 1\n  {\n    var b = @Box { @id x }\n    b\n  }.r\n}",
+                  b"fn main = { let _ = @get () }")
+    compare_order(b"type Box = rec r ref int, xs buffer int", b"fn get b ref @Box -> ref int = b.r",
+                  b"fn main = {\n  var x = 42\n  let _ = copy {\n    var b = @Box { r = ref x }\n    @get b\n  }\n}")
+    compare_order(b"fn id x ref int -> ref int = x",
+                  b"fn main = {\n  let _ = copy {\n    var b = buffer int\n    @id (push b 1)\n  }\n  let _, _ = channel str 1\n}")
+    compare_order(b"type Box = rec other ref int, own int", b"fn get b ref @Box -> ref int = b.other",
+                  b"fn main = {\n  var x = 1\n  var b = @Box { ref x, 2 }\n  var r = ref b.own\n"
+                  b"  r = @get b\n  let _ = r\n}")
+    compare_order(b"fn first x ref buffer int -> view int = x[0..1]",
+                  b"fn main = {\n  let _ = {\n    var b = buffer int\n    push b 7\n    @first (ref b)\n  }[0]\n"
+                  b"  let _, _ = channel str 1\n}")
+    compare_order(b"type Box = rec xs buffer int", b"fn get b ref @Box -> view int = b.xs[0..1]",
+                  b"fn main = {\n  let _ = {\n    var b = @Box { }\n    @get b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x str -> str = x", b"fn rows x view arr 2 byte -> view arr 2 byte = x",
+                  b"fn main = {\n  var a = arr 1 arr 2 byte\n  var v = @id a[0]\n  for row in @rows a {\n"
+                  b"    let _ = row\n    v = @id row\n  }\n  let _ = v\n}")
+    for source in (b"@id (arr 2 int)", b"{\n  var b = buffer int\n  @id b\n}"):
+        compare_order(b"fn id x view int -> view int = x", b"global g view int = " + source,
+                      b"fn main = { let _ = @g }")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = {\n  let _ = {\n    var b = buffer int\n    push b 7\n    @id b[0..1]\n  }[0]\n"
+                  b"  let _, _ = channel str 1\n}")
+    for kind in (b"arr 2 int", b"buffer 1 int", b"buffer int"):
+        compare_order(b"fn id x view int -> view int = x",
+                      b"fn main = {\n  let _ = {\n    var b = " + kind + b"\n    @id b\n  }[0]\n  let _, _ = channel str 1\n}")
+    compare_order(b"fn id x view int -> view int = x",
+                  b"fn main = { let _ = (if true then @id (arr 2 int) else @id (arr 2 int))[0] }")
+    for arg in (b"arr 2 byte", b"buffer 1 byte"):
+        compare_order(b"fn id x str -> str = x", b"fn main = { let _ = @id (" + arg + b") }")
+    compare_order(b"fn id x str -> str = x",
+                  b"fn main = {\n  var a = buffer 1 byte\n  let v = @id (if true then a else a)\n  let _ = v.len\n}")
+    compare_order(b"fn choose x view int, y view int -> view int = if true then x else y",
+                  b"fn main = {\n  var a = arr 2 int\n  let v = {\n    var b = arr 2 int\n"
+                  b"    @choose a b\n  }\n  let _ = v.len\n}")
+    for choice in (b"b", b"b[0..1]"):
+        compare_order(b"fn id s view int -> view int = s",
+                      b"fn relay p view int -> view int = {\n  var b = arr 2 int\n  var v = @id p\n"
+                      b"  v = if true then " + choice + b" else p\n  v\n}",
+                      b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for body in (b"  let v = {\n    var b = buffer 1 byte\n    push b 77\n    @relay b\n  }",
+                 b"  var a = buffer 1 byte\n  var b = buffer 1 byte\n  var v = @relay a\n  v = @relay b"):
+        compare_order(b"fn relay s str -> str = s", b"fn main = {\n" + body + b"\n  assert v[0] == 77\n}")
+    compare_order(b"fn id s view int -> view int = s",
+                  b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  @id (if true then a[0..2] else p)\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    compare_order(b"fn id s view int -> view int = s",
+                  b"fn relay p view int -> view int = {\n  var a = arr 2 int\n  var b = arr 2 int\n  var v = @id a\n  v = @id b\n  let _ = v.len\n  p\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @relay a\n}")
+    for choice in (b"if true then x else @g[0..2]", b"if true then @g[0..2] else x"):
+        compare_order(b"global g arr 2 int",
+                      b"fn relay x slice int, y slice int -> slice int = " + choice,
+                      b"fn take x slice int -> slice int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                      b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b"global g arr 2 int",
+                  b"fn choose p view int -> view int = {\n  if true then return p\n  @g[0..2]\n}",
+                  b"fn relay x view int, y view int -> view int = @choose x",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b"fn choose a view int, b view int -> view int = if true then a else b",
+                  b"fn relay x view int, y view int -> view int = @choose x x",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 int\n  let _ = @take a\n}")
+    compare_order(b'fn relay x view int, y view int -> view int, str = x, "abc"',
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let v, _ = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b'fn literal -> str = "abc"',
+                  b'fn relay x view int, y view int -> str, view int = @literal (), x',
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let _, v = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    compare_order(b'fn pick p opt view byte -> str = {\n  if let z = p then return z\n  "abc"\n}',
+                  b"fn relay x view int, y view int -> view int, str = x, @pick None",
+                  b"fn take x view int -> view int = {\n  var a = arr 2 int\n  let v, _ = @relay x a\n  v\n}",
+                  b"fn main = {\n  var b = arr 2 int\n  let _ = @take b\n}")
+    for initial, last in ((b'@choose "a" "b"', b"x"), (b"x", b'@choose "a" "a"')):
+        compare_order(b"fn choose a str, b str -> str = if true then a else b",
+                      b"fn relay x str -> str = {\n  if true then return " + initial + b"\n  " + last + b"\n}",
+                      b"fn forward x str, y str -> str = @relay x",
+                      b"fn take x str -> str = {\n  var a = arr 2 byte\n  @forward x a\n}",
+                      b'fn main = { let _ = @take "x" }')
+    compare_order(b'fn choose s str -> opt view int, str = {\n  if true then return None, "abc"\n  None, s\n}',
+                  b'fn relay x str -> str = {\n  let _, s = @choose "a"\n  if true then return s\n  x\n}',
+                  b"fn forward x str, y str -> str = @relay x",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @forward x a\n}",
+                  b'fn main = { let _ = @take "x" }')
+    compare_order(b"fn choose a str, b str -> str = if true then a else b",
+                  b"fn relay x str, y str -> str = {\n  var s = @choose x x\n  s = x\n  s\n}",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b'fn main = { let _ = @take "x" }')
+    for choice, args in ((b"a", b'"b" x'), (b"b", b'x "b"'), (b"if true then a else b", b"x x")):
+        compare_order(b"fn choose a str, b str -> str = " + choice,
+                      b"fn relay x str, y str -> str = {\n  var s = x\n  s = @choose " + args + b"\n  s\n}",
+                      b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                      b'fn main = { let _ = @take "x" }')
+    optional_take = b"fn take x view byte -> opt view byte = {\n  var a = arr 2 byte\n  let v, _ = @relay x a\n  v\n}"
+    byte_main = b"fn main = {\n  var b = arr 2 byte\n  let _ = @take b\n}"
+    compare_order(b'fn relay x view byte, y view byte -> opt view byte, str = if true then { None, "abc" } else { x, x }',
+                  optional_take, byte_main)
+    compare_order(b'fn choose x view byte -> opt view byte, str = {\n  if true then return None, "abc"\n  x, x\n}',
+                  b"fn relay x view byte, y view byte -> opt view byte, str = @choose x", optional_take, byte_main)
+    compare_order(b"fn relay a ref arr 2 int -> slice int, int = copy a, 1",
+                  b"fn take -> slice int = {\n  var c = arr 2 int\n  let p, _ = @relay c\n  p\n}",
+                  b"fn main = { let _ = @take () }")
+    compare_order(b"fn choose a str, b str -> str = {\n  if true then return a\n  b\n}",
+                  b'fn relay x str, y str -> str = @choose x "abc"',
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    compare_order(b'fn literal -> str = "abc"',
+                  b"fn choose a str, b str -> str = {\n  if true then return a\n  b\n}",
+                  b"fn relay x str, y str -> str = @choose x (@literal ())",
+                  b"fn take x str -> str = {\n  var a = arr 2 byte\n  @relay x a\n}",
+                  b"fn main = {\n  var a = arr 2 byte\n  let _ = @take a\n}")
+    for args in (b"a None", b"None a"):
+        compare_order(b"fn choose a opt view int, b opt view int -> opt view int = {\n  if true then return a\n  b\n}",
+                      b"fn take -> opt view int = {\n  var a = arr 2 int\n  @choose " + args + b"\n}",
+                      b"fn main = { let _ = @take () }")
+    compare_order(b'fn relay x str -> opt str, str = {\n  if true then return x, x\n  None, "abc"\n}',
+                  b'fn main = { let _, _ = @relay "a" }')
+    compare_order(b"fn relay x str -> opt str, opt ref str = {\n  if true then return x, None\n  None, None\n}",
+                  b'fn main = { let _, _ = @relay "a" }')
+    compare_order(b"fn relay x view T -> " + b"opt " * 63 + b"T, bool = {\n  if true then return {\n"
+                  b"    let _, _ = channel str 1\n    None\n  }, true\n  None, false\n}",
+                  b"fn main = {\n  var a = arr 1 arr 2 byte\n  let _, _ = @relay a\n}")
+    compare_order(b"fn relay x ref arr 1 byte, y ref T -> view byte, int = {\n  if true then return x, 1\n"
+                  b"  let _, _ = channel " + b"opt " * 63 + b"T 1\n  x, 1\n}",
+                  b"fn main = {\n  var x = arr 1 byte\n  var y = arr 1 opt view byte\n  let _, _ = @relay x y\n}")
+    for part in (b'"x"', b"arr 1 byte"):
+        compare_order(b"fn relay x T, y ref U -> U, int = {\n  if true then return {\n    let _, _ = channel str 1\n"
+                      b"    x\n  }, 1\n  loop { }\n}",
+                      b'fn main = {\n  var y, _ = { { Some "x", 1 }, 1 }\n  let _, _ = @relay (if true then { '
+                      + part + b", 1 } else { " + part + b", 1 }) y\n}")
+    compare_order(b'fn relay y ref U -> int, U = {\n  if true then return 1, {\n    {\n      let _, _ = channel str 1\n'
+                  b'      arr 1 byte\n    }, "x"\n  }\n  loop { }\n}',
+                  b'fn main = {\n  var y, _ = { { Some "x", "x" }, 1 }\n  let _, _ = @relay y\n}')
+    compare_order(b'fn relay y ref U -> U, int = {\n  if true then return {\n    {\n      let _, _ = channel str 1\n'
+                  b'      1\n    }, "x"\n  }, 1\n  loop { }\n}',
+                  b'fn main = {\n  var y, _ = { { 1, Some "x" }, 1 }\n  let _, _ = @relay y\n}')
+    for scalar in (b"byte", b"int"):
+        compare_order(b"fn relay x view T -> " + scalar + b", " + b"opt " * 63 + b"T = {\n  if true then return 1, {\n"
+                      b"    let _, _ = channel str 1\n    None\n  }\n  2, None\n}",
+                      b"fn main = {\n  var x = arr 1 arr 1 arr 2 byte\n  let _, _ = @relay x\n}")
+    for part in (b"arr 1 byte", b'"x"'):
+        compare_order(b"fn relay -> opt str, int = {\n  if true then return {\n    let _, _ = channel str 1\n    "
+                      + part + b"\n  }, 1\n  None, 2\n}", b"fn main = { let _, _ = @relay () }")
     for result in (b"str", b"opt opt view byte"):
         main = b"fn main = {\n  let a, _ = @take ()\n  let _ = a\n}"
         head = b"fn take -> " + result + b", int = "
@@ -3862,6 +4281,53 @@ fn main received Job = {
         # The parent and its named children have separate storage slots.
         names = "".join(f"persist v{i} int in space{i}\n" for i in range(32))
         reads = "".join(f"let _ = v{i}; " for i in range(31))
+        compare_rows("global_ref_arm", """global other opt cap Space
+global g ref opt cap Space = ref other
+fn main = { match g { Some m => drop m; None => { } } }""", "")
+        compare_rows("variant_arm", """type Event = enum Idle | Offer m cap Memory
+fn main = { match Idle { Offer m => drop m; Idle => { } } }""", "")
+        compare_rows("global_scalar_arm", """type Event = enum Idle | Count n int | Offer m cap Memory
+global g Event = Idle
+fn main = { match g { Count n => { let _ = n }; _ => { } } }""", "")
+        compare_rows("plain_callback_tuple", """fn apply f (fn -> int, int) -> int, int = f ()
+fn main = { let _, _ = apply { 1, 2 } }""", "")
+        compare_rows("named_mapping", """type M = rec mem cap Memory, bytes view byte in mem
+fn relay v view byte -> view byte = v
+fn build m cap Memory -> M = {
+  let b = try map m
+  M { bytes = relay b, mem = m }
+}
+fn main = { let _ = build (try memcreate 64) }""", "")
+        compare_rows("owned_mapping", """type M = rec mem cap Memory, bytes view byte in mem
+fn make -> M = {
+  let mem = try memcreate 64
+  let bytes = try map mem
+  M { mem, bytes }
+}
+fn main = { let _ = make () }""", "")
+        compare_rows("cleared_link", """type H = rec n int, p opt link int, slots buffer opt link int
+fn passthru v opt ref int -> opt ref int = v
+fn main = {
+  var t = H { 1, None, buffer opt link int }
+  push t.slots None
+  t.slots[0] = ref t.n
+  for x in t.slots { t.p = x }
+  t.p = passthru None
+}""", "")
+        compare_rows("global_link", """type H = rec prev opt link H
+global g buffer H
+fn main = {
+  let h = push g (H { None })
+  h.prev = ref g[0]
+}""", "")
+        compare_rows("wide_inputs", """type H = rec r opt view int
+global g buffer H
+fn pick x view int, y view int, z H -> view int = if true then x else y
+fn main = {
+  push g (H { None })
+  var b = arr 1 int
+  let _ = pick b b g[0]
+}""", "")
         compare_rows("persist_fits", "persist doc arr 1048487 byte\nfn main = { let _ = doc }", "")
         resized = "".join(f"persist v{i} arr byte\n" for i in range(33))
         uses = "".join(f"let _ = v{i}; " for i in range(32))
@@ -4380,6 +4846,15 @@ fn main = { var x = 0; let r = ref x; set (ref r) 1; assert copy r == 1 }"""),
 global pages arr 2 Page
 fn get -> ref byte = ref pages[0].cells[1]
 fn main = { let p = ref (get ()); p = 255 }"""),
+                ("print_held", """fn separate a ref buffer byte = { print (copy a) { trim a; 1 } }
+fn main = {
+  var a = buffer byte
+  var b = buffer byte
+  var c = buffer byte
+  print (if true then a[0..0] else if false then b[0..0] else a[0..0]) { trim c; 1 }
+  print { var x = buffer byte; x } { var y = buffer byte; trim y; 1 }
+  separate a
+}"""),
                 ("print_ref_view", """fn get xs view T -> ref T = ref xs[0]
 fn main = { var xs = arr 2 int; let r = get xs; r = 3; print (copy (ref xs[0])) }"""),
                 ("ref_select", """type Item = rec a int, b int
@@ -4537,6 +5012,14 @@ fn main = { var n = 1; let _ = pick n }"""),
                 ("caller_optional", """type Box = rec p opt opt ref int
 fn pick x ref int -> ref int = try try (Box { p = Some (Some x) }).p
 fn main = { var n = 1; let _ = pick n }"""),
+                ("subject_loan", """type Pair = enum Both v view int, b buffer int | Neither
+global g arr 2 int
+fn make -> arr 2 int = g
+fn useview v view int = { let _ = v.len }
+fn main = useview (match (Both { (make ())[0..1], buffer int }) {
+  Both v b => { let z = v[0..1]; if true then z else b[0..0] }
+  Neither => g[0..0]
+})"""),
                 ("caller_variant", """type Wrap = enum Full y ref int | No
 fn pick x ref int -> ref int = match (if true then Full { x } else No) { Full y => y; No => panic "no" }
 fn main = { var n = 1; let _ = pick n }"""),
@@ -5077,9 +5560,14 @@ fn main = { let _ = run 1; let _ = run true }"""),
                 ("start_cycle", "fn main = { let _ = spawn cell main }"),
                 ("select_recv", """fn main rx rchan byte = { let _ = select { recv rx v => try v; default => 0 } }"""),
                 ("select_send", """fn main tx wchan byte = { let _ = select { send tx 255 ok => ok; default => false } }"""),
+                ("select_payload", """fn main rx rchan int = {
+  let _ = select { recv rx a => a; until 0 => return }
+}"""),
                 ("select_ordered", """fn main = { let tx, rx = channel byte; let n = select { send tx 1 ok => if ok then 1 else 0; recv rx value => int (try value); default => 2 }; assert n == 1 }"""),
                 ("select_cell", """fn watch c opt cell -> int = select { await c v => try v; default => 0 }
 fn main = { let _ = watch None }"""),
+                ("select_places", "fn main = {\n" + "  let _ = buffer int\n" * 63 +
+                 "  let _ = select { default => { let a = buffer int; a.len }; until 0 => { let b = buffer int; b.len } }\n}"),
                 ("select_until", """fn main = { select { until 0 => { }; default => { } } }"""),
                 ("select_alias", """type Inbox = opt rchan int
 fn main x Inbox = select { recv x _ => { }; default => { } }"""),
@@ -5390,6 +5878,57 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("borrow_one", """fn choose a opt view int, b opt view int -> opt view int = { if true then return a; b }
+fn relay x opt view int, y opt view int -> opt view int = choose x None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_absent", """fn choose a opt view int, b opt view int -> opt view int = if true then a else b
+fn relay x opt view int, y opt view int -> opt view int = if true then x else choose None None
+fn take x opt view int -> opt view int = { var a = arr 2 int; relay x a }
+fn main = { var a = arr 2 int; let _ = take a }"""),
+                ("borrow_literal_cursor", """fn id s str -> str = s
+fn relay p str -> str = { var a = arr 2 byte; var v = id a; v = if true then id "xyz" else id a; let _ = v.len; p }
+fn main = { let _ = relay "ok" }"""),
+                ("borrow_cursor", """fn id s view int -> view int = s
+fn relay p view int -> view int = { var a = arr 2 int; var v = id a; v = a[0..1]; v = id a; let _ = v.len; p }
+fn main = { var a = arr 2 int; let _ = relay a }"""),
+                ("borrow_retarget", """fn choose a str, b str -> str = a
+fn relay x str -> str = { var s = x; s = choose x "b"; s }
+fn main = { let _ = relay "a" }"""),
+                ("borrow_persistent_order", """global g arr 2 int
+persist h arr 2 int
+fn pick -> view int = { if true then return g[0..0]; h[0..0] }
+fn main = { var x = pick (); x = g[0..0]; let _ = x.len }"""),
+                ("borrow_literal_first", """global g arr 2 byte
+fn pick -> str = if true then "abc" else g[0..2]
+fn relay x str, y str -> str = if true then x else pick ()
+fn take x str -> str = { var a = arr 2 byte; relay x a }
+fn main = { let _ = take "x" }"""),
+                ("borrow_separate_global", """global g arr 2 int
+fn relay x view int, y view int -> view int = { if true then return x; g[0..2] }
+fn take x view int -> view int = { var a = arr 2 int; relay x a }
+fn main = { var b = arr 2 int; let _ = take b }"""),
+                ("borrow_static", """fn id a str -> str = a
+fn relay x str, y str -> str = id (if true then x else id "abc")
+fn take x str -> str = { var a = arr 2 byte; relay x a }
+fn main = { var a = arr 2 byte; let _ = take a }"""),
+                ("borrow_separate", """fn relay x view byte, y view byte -> opt view byte, str = { if true then return None, "abc"; x, x }
+fn take x view byte -> opt view byte = { var a = arr 2 byte; let v, _ = relay x a; v }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
+                ("borrow_readonly", """fn literal -> str = "abc"
+fn relay x view byte, y view byte -> str = if true then literal () else x
+fn take x view byte -> str = { var a = arr 2 byte; relay x a }
+fn main = { var b = arr 2 byte; let _ = take b }"""),
+                ("borrow_slices", """fn pick p opt view byte -> str = { if let z = p then return z; "abc" }
+fn relay x slice int, y slice int -> slice int, str = x, pick None
+fn take x slice int -> slice int = { var a = arr 2 int; let v, _ = relay x a; v }
+fn main = { var b = arr 2 int; let _ = take b }"""),
+                ("borrow_source", """fn second p view int, q view int -> view int = q
+fn forward p view int -> view int = {
+  var a = arr 2 int
+  second a (second a p)
+}
+fn main = { var b = arr 2 int; let v = forward b; v[0] = 1 }"""),
                 ("nested_borrow", """fn take x opt opt ref T = { }
 fn edit x opt opt ref int = { }
 fn relay p opt opt ref int -> opt opt ref int = p
@@ -5634,6 +6173,10 @@ fn main b Bag = {
                 ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
+                ("callback_tuple_layout", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore "x" { "x", 1 }"""),
+                ("callback_tuple_return", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore "x" { return "x", 1 }"""),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),
@@ -5805,7 +6348,7 @@ fn printbool x T = { let _ = prog draft; let _ = binary PIN }
                                      "match_digits", "match_literal", "match_never", "match_nested", "match_scope",
                                      "write_field", "write_view", "write_positions", "write_nested", "write_mapped",
                                      "global_zero", "global_one", "global_call", "global_record", "global_cycle", "global_effect",
-                                     "select_recv", "select_send", "select_ordered", "select_cell", "select_until",
+                                     "select_recv", "select_send", "select_ordered", "select_cell", "select_places", "select_until",
                                      "select_optional", "select_nested", "select_generic", "select_alias", "select_deadline",
                                      "await_task", "await_result", "await_cell", "await_many", "await_lent",
                                      "start_task", "start_cell", "start_name", "start_generic", "start_cycle", "start_bound", "start_draft",

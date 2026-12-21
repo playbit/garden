@@ -25,10 +25,30 @@ fn publish s ref std.fs.Session, row files.Entry, separate bool, memory cap Memo
 
 fn session bytes str -> bool = bytes.len >= std.session.SIZE && bytes[0] == std.session.VERSION && !std.ap.equal bytes[1..std.session.SIZE] (arr 32 byte)
 
+-- Both automatic and manual recovery use the same suspending path.
+-- Run it once as a coroutine instead of inlining all file operations
+-- into each caller. The file worker waits and takes back its session.
+type Result = rec status std.fs.Status, session std.fs.Session
+
+fn reconcile s ref std.fs.Session, row files.Entry, action files.Action -> std.fs.Status = {
+  let work = spawn coro recover std.fs.Session { s.tx, s.rx, s.busy } row action
+  var result = try await work
+  s.tx = result.session.tx
+  s.rx = result.session.rx
+  s.busy = result.session.busy
+  result.status
+}
+
+fn recover session std.fs.Session, row files.Entry, action files.Action -> Result = {
+  var s = session
+  let status = resolve (ref s) row action
+  Result { status, s }
+}
+
 -- Never resolve against a live owner's back. Browse tries only the
 -- provable case. Review is read-only. Keep Both repeats the lookup
 -- with the revision the person actually saw.
-fn reconcile s ref std.fs.Session, row files.Entry, action files.Action -> std.fs.Status = {
+fn resolve s ref std.fs.Session, row files.Entry, action files.Action -> std.fs.Status = {
   use std.fs
   if files.attached row.id >= 0 then return fs.Busy
   let reply, answer = channel volume.Versions 1

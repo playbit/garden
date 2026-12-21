@@ -251,7 +251,7 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 -- Bind SDK printers only when their prelude closures match.
 -- The initializer can have the payload type of an option.
 -- Keep its declared destination alongside the expression types.
-fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32, inferred view u32 -> str = {
+fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
   for member in tree.program {
@@ -275,6 +275,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         let bytes, _, width = ssa.source.field_layout imports tree t item 0
         alignment = width
         size = bytes
+      } else if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then {
+        alignment = 8
+        size = 16
       } else {
         let fixed = item.kind == types.Fixed
         let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
@@ -283,7 +286,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         size = if fixed then int item.b * alignment else alignment
       }
       if size == 0 then return "unsupported application global"
+      let global_slot = ref offsets[int member]
       if decl.b != 0 then {
+        global_slot.name = u32 pool.n
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
         ssa.extend pool word.len
@@ -293,8 +298,25 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       }
       obj.bss = layout.round obj.bss alignment
       if size > linker.MAX - obj.bss then return "global storage capacity"
-      offsets[int member] = u32 (obj.bss + 1)
+      global_slot.offset = u32 (obj.bss + 1)
       obj.bss = obj.bss + size
+      if !instance.has_zero t tree inferred[int d.node] true then {
+        if decl.b == 0 || t.error.len != 0 then return "missing global initializer"
+        if obj.bss == linker.MAX then return "global storage capacity"
+        global_slot.ready = u32 obj.bss
+        obj.bss = obj.bss + 1
+      }
+    } else if decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.Blob then {
+      let word = types.spelling tree tree.nodes[int decl.b]
+      if let digest = std.base58.decode32 word[1..word.len - 1] then {
+        for slot in 0..imports.assets {
+          if lex.same digest pool.bytes[slot * 32..(slot + 1) * 32] then {
+            offsets[int member].offset = u32 (slot + 1)
+            break
+          }
+        }
+      }
+      if offsets[int member].offset == 0 then return "missing asset ID"
     } else if !imports.source_print && d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
@@ -319,6 +341,8 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
   first_write int,
+  base int,
+  need int,
   frame int,
   caller int,
   cursor int,
@@ -379,6 +403,17 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
   ""
 }
 
+-- Both input paths put the sorted blob IDs at pool offset zero.
+-- The linker publishes the table including its count and signature.
+fn finish_assets obj ref arm64.object.File, pool ref ssa.Pool, count int -> bool = {
+  let bytes = count * 32
+  obj.assets = bytes + 16
+  std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
+  store pool.bytes (bytes + 8) count
+  pool.n = obj.assets
+  linker.metadata { assets = pool.bytes[0..pool.n] }
+}
+
 -- A scrub body also enters the C and assembly scrub wrappers.
 -- Private records own the default store even when there are no roots.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
@@ -396,15 +431,11 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   if p.assets > 0 then {
     let bytes = 32 * p.assets
     if pool.n != 0 then return "nonempty literal pool"
-    obj.assets = bytes + 16
-    ssa.extend pool obj.assets
+    ssa.extend pool (bytes + 16)
     for i in 0..bytes / 8 {
       store pool.bytes (8 * i) (input.read data (p.table.end - bytes / 8 + i)).imm
     }
-    std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
-    store pool.bytes (bytes + 8) p.assets
-    if !linker.metadata { assets = pool.bytes[0..obj.assets] } then return "bad metadata"
-    pool.n = obj.assets
+    if !finish_assets obj pool p.assets then return "bad metadata"
     p.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
     p.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
   }
@@ -551,15 +582,27 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
+-- Callers precede callees in reverse postorder. Every callee
+-- needs disjoint data stacks above its deepest caller.
+-- Initializers finish before main takes its local stacks.
 -- A generic assignment can retarget a local in one instance
 -- and write through a reference in another. Replay just this
 -- instance's positions and address uses in the shared scratch.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32 -> str = {
+-- An argument may return before its checked call emits a relocation.
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
-  if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   let functions = q.functions[0..q.functions.len]
+  if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  let direction = instance.peer_direction t functions[0].signature
+  let bytes = decl.a != 0 && direction == 0
+  if bytes then {
+    let signature = t.items[int t.items[int functions[0].signature].plain]
+    let param = t.items[int signature.a]
+    let arg = t.items[int param.a]
+    if param.b != 0 || arg.kind != types.Array || t.items[int arg.a].kind != types.Byte then return "unsupported application entry"
+  }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
     if !item.live || item.started || item.blocks[0] != 0 then return "expected ordinary scalar functions"
@@ -576,6 +619,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   push order 0
   symbols[0] = 1
   var index = 0
+  var first_body_call = 0
   while index < order.len {
     let item = functions[order[index]]
     specialize q t item sites inferred targets symbols[0..0]
@@ -584,18 +628,44 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len, first_write = changes.len }
-    let error = source.discover tree t functions body.c (index == 0) inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)]
+    var param = t.items[int item.signature].a
+    while param != 0 {
+      let parameter = t.items[int param]
+      if instance.stack_sequence (instance.outer t parameter.a).kind then paths[index + 1].need = paths[index + 1].need + 1
+      param = parameter.b
+    }
+    let error = source.discover tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
   }
   push paths Usage { cursor = callees.len, first_write = changes.len }
+  if bytes then for target in callees[0..first_body_call] { paths[int target].base = 1 }
+  for i in 0..postorder.len + 1 {
+    let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
+    if id == 0 || id == 1 && i != 0 then continue
+    let checked = functions[order[id - 1]].base
+    if paths[id].base < checked then paths[id].base = checked
+    let end = paths[id].base + paths[id].need
+    if end > input.STACKS then return "data stack capacity"
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for target in callees[start..paths[id + 1].cursor] {
+      if paths[int target].base < end then paths[int target].base = end
+    }
+  }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
-  var offsets = buffer u32
-  for _ in tree.definitions { push offsets 0 }
+  var offsets = buffer source.Global
+  for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.builtin[input.DECODE] = object.symbol obj "app_decode"
+  if bytes then imports.grants = object.symbol obj "app_grants"
+  if direction != 0 then {
+    imports.direction = direction
+    imports.argument = object.symbol obj "app_argument"
+    imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
   imports.builtin[input.ERASE] = object.symbol obj "cell_erase"
@@ -608,6 +678,14 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
   imports.fields = fields
+  if assets.len != 0 then {
+    ssa.extend pool (assets.len * 32 + 16)
+    for i in 0..assets.len { std.blit pool.bytes[i * 32..(i + 1) * 32] assets[i] }
+    if !finish_assets obj pool assets.len then return "bad metadata"
+    imports.assets = assets.len
+    imports.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
+    imports.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
+  }
   if local_print then {
     imports.source_print = true
     for i in 0..printers.len {
@@ -634,6 +712,12 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
     }
     code.swap_slots item targets
+    if paths[i + 1].need != 0 && imports.stack == 0 then {
+      imports.stack = object.symbol obj "app_stack"
+      imports.stackcopy = object.symbol obj "app_stack_copy"
+      imports.trim = object.symbol obj "app_stack_trim"
+    }
+    imports.base = paths[i + 1].base
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
     for note in notes { writes[int note.node] = 0 }
@@ -658,6 +742,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
+  store obj.catalog 74 (u16 (if bytes then 1 else 4 * direction))
   let name = tree.input.source[d.name..d.end]
   var end = name.len
   while end > 0 && name[end - 1] != 46 { end = end - 1 }

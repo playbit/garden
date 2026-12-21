@@ -163,7 +163,8 @@ fn bounds id int -> Rect = {
   let h = ui.min 750 available
   if iscode id then {
     let offset = (CODE - id) * 33
-    let w = ui.min 852 (width - gap * 2)
+    let beside = width - (31 + offset) - 16 - 444 - 24
+    let w = ui.min 852 (if revision.standalone (revision.page id) && beside >= 620 && ui.winh >= 680 then beside else width - gap * 2)
     return area (ui.min (width - w) (31 + offset)) (BAR + gap + offset) w (ui.min 934 (available - offset))
   }
   if id == FILES then {
@@ -265,6 +266,7 @@ fn sync = {
   }
   if closing != NONE then remove (index closing)
   if opening != NONE then bring opening
+  if launch.arrange != 0 then launch.compare ()
   if trial.arrange then trial.compare ()
   if trial.placing then trial.place ()
   let id = front ()
@@ -536,7 +538,13 @@ fn commands which int, id int = {
   if which == 0 then {
     if command 1 "Show Home" then open HOME
     if files.available () then if command 2 "Drawings" then open FILES
-    if isapp id && command 5 "Show Source" then revision.show launch.windows[APP - id].hash 0
+    if isapp id then {
+      let app = ref launch.windows[APP - id]
+      if command 5 "Show Source" then revision.show app.hash 0
+      if app.branch.len > 0 && command 6 "Show Branch" then revision.reopen app.branch
+      programs.load ()
+      if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash
+    }
     if id >= 0 && command 3 "Inspect Cell" then {
       selectcell id
       open HOME
