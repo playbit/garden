@@ -662,7 +662,10 @@ def main():
                          + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
         ("nested_entry", "type Row = rec x byte, n int\ntype R = rec grid arr 2 arr 2 byte, rows arr 2 Row, y int\n"
-                         "fn main a R = { assert a.y == 42 && a.grid[1][0] == 7 && a.rows[0].n == 3 }"),
+                         "fn set x ref arr 2 byte, n byte = { x[0] = n }\n"
+                         "fn main a R = { var b = a; set b.grid[0] 42; set (ref b.grid[1]) 8; "
+                         "assert b.grid[0][0] == 42 && b.grid[1][0] == 8 && "
+                         "a.y == 42 && a.grid[1][0] == 7 && a.rows[0].n == 3 }"),
         ("record_entry", "type Input = rec tag byte, n int, data arr 2 byte\nglobal answer int = 42\n"
                          "fn main arg Input = { var q = buffer int; push q arg.n; "
                          "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),

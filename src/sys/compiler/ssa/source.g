@@ -1871,7 +1871,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
-          } else {
+          } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s ptr else {
             let why = inline_result f s imports targets tree stack[0..copy depth] t part ptr false
             if why.len != 0 then return why
           }
