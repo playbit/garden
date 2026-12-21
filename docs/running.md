@@ -1573,6 +1573,9 @@ mapping through a Memory field and alternate transferring an endpoint
 pair to a callee with retiring it at the end of a branch. Return a fixed
 record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
+Construct nested records containing strings in their enclosing storage,
+check the order of fixed and nested operands, replace a field and iterate
+a buffer through a reference stored in a record.
 In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built

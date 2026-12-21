@@ -136,6 +136,24 @@ def qualify(model_dir):
         ("view_field_ref", "type Row = rec v view byte\n"
                            "fn set b ref buffer byte = { var r = Row { b }; r.v[0] = 9; r.v = b; assert b[0] == 9 }\n"
                            "fn main = { var b = buffer byte; push b 1; set b; assert b[0] == 9 }"),
+        ("nested_slices", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                          "type Sheet = rec head str, x Table, y Table, tail int\n"
+                          'fn main = { let s = Sheet { "h", Table { Row { "123", 1 }, "a" }, '
+                          'Table { Row { "456", 2 }, "b" }, 7 }; assert s.x.row.n == 1 && s.y.extra[0] == 98 '
+                          '&& s.y.row.bytes[0] == 52 && s.tail == 7 }'),
+        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                           "type Top = rec t Table, c str\n"
+                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
+                           'assert x.t.row.n == 8 }'),
+        ("nested_order", "type Row = rec bytes str, n int\ntype T = rec a Row, b int\n"
+                         "global counter int\nfn inc -> int = { counter = counter + 1; counter }\n"
+                         'fn main = { let s = T { Row { "123", inc () }, inc () }; '
+                         'assert s.a.n == 2 && s.b == 1 }'),
+        ("record_pending", "type Table = rec pending ref buffer int, items buffer int\n"
+                           "fn check t ref Table = { var sum = 0; for i in t.pending { sum = sum + i }; "
+                           "assert sum == 7; push t.pending 8 }\n"
+                           "fn main = { var xs = buffer int; push xs 7; var t = Table { pending = ref xs }; "
+                           "check t; assert t.pending.len == 2 }"),
         ("view_nested", "type Row = rec v view byte\ntype Table = rec r Row\n"
                         "fn main = { var a = arr 2 byte; var t = Table { Row { a } }; "
                         "t.r.v[0] = 9; assert a[0] == 9 }"),
