@@ -57,7 +57,7 @@ fn memory_handle item types.Type -> bool = item.kind == types.Cap && item.a == t
 -- element type determines the stride at each projection.
 fn representation t ref types.Table, id u32 -> int = {
   let x = storage_type t id
-  if memory_handle x || endpoint x then return input.CAP
+  if memory_handle x || endpoint x || x.kind == types.Task then return input.CAP
   if (x.kind == types.Slice || x.kind == types.View) && stride_of t x != 0 then return input.STR
   scalar x.kind
 }
@@ -129,7 +129,14 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
   base, flag
 }
 
+-- Callees marked with this bit start on a separate native stack.
+const SPAWNED int = 0x8000
+
 type Imports = rec
+  claim int,
+  newtask int,
+  taskarg int,
+  task_bytes int,
   channels slice u32,
   grants int,
   message_size int,
@@ -1368,7 +1375,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       first_body_call = callees.len
       initializing = false
     }
-    let n = tree.nodes[id]
+    let form = tree.nodes[id]
+    let spawn_task = form.kind == parse.Prefix && form.flags == 1
+    let n = if spawn_task then resolve.invocation tree.nodes form else form
     if n.kind == parse.Let then {
       let _ = remember catalog t inferred[int n.b]
     } else if n.kind == parse.Call || n.kind == parse.Field || n.kind == parse.Construct || n.kind == parse.Index || n.kind == parse.Prefix then {
@@ -1392,7 +1401,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     }
     if n.kind == parse.Loop || n.kind == parse.While then push writes Write { u32 id, position }
     match n.kind {
-      parse.Block | parse.Call | parse.Construct | parse.Multi => {
+      parse.Block | parse.Call | parse.Construct | parse.Multi | parse.Await => {
         if n.kind == parse.Call then {
           if instance.split_port tree n != 0 then continue
           if tree.refs[int tree.nodes[int n.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "channel" then {
@@ -1456,12 +1465,13 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
         }
         let first = depth
-        var arg = if n.kind == parse.Construct || n.kind == parse.Multi then n.a else n.b
+        var arg = if n.kind == parse.Construct || n.kind == parse.Multi || n.kind == parse.Await then n.a else n.b
         let record = instance.outer t inferred[id]
         let held = n.kind == parse.Construct && stack_record t record && t.layouts[int record.plain].shape == placement.HELD
         var ordinal = u32 0
         while arg != 0 {
           if (op == input.PRINT || op == input.OUT || n.kind == parse.Multi) && (types.operand tree arg).kind == parse.Name && counted (instance.through t inferred[int arg]).kind then push writes Write { arg, SEQUENCE_DATA }
+          if n.kind == parse.Await then push writes Write { arg, BORROW_HANDLE }
           let field = tree.nodes[int arg]
           let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
           if n.kind == parse.Construct && owns_fields t record then {
@@ -1532,7 +1542,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           symbols[target] = u32 order.len
         }
         targets[id] = symbols[target]
-        push callees (u16 symbols[target])
+        push callees (u16 (int symbols[target] + (if spawn_task then SPAWNED else 0)))
       }
       parse.Global => {
         initializer = n.b
@@ -1940,6 +1950,11 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let count = if seq.kind == types.Bound then aggregate.checked_count f s header (int seq.b) else aggregate.read f s header INT
     let base = aggregate.address f s header 8
     let addr = emit f s { op = (if seq.kind == types.Bound then ELEMENT else NEXT), ty = PTR, a = base, b = count, imm = stride }
+    if imports.claim != 0 && seq.kind == types.Buffer then {
+      put s addr
+      put s (aggregate.literal f s stride)
+      if !invoke f s imports.claim 2 input.UNIT then return "push capacity"
+    }
     let value = take s
     if inline_value t (instance.outer t seq.a) then {
       if !aggregate.transfer_bytes f s addr value stride imports.clear imports.move then return "buffer element capacity"
@@ -2465,8 +2480,8 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
-    if item.kind == types.Cap || endpoint item then {
-      if !endpoint item && !memory_handle item then return "unsupported peer use"
+    if item.kind == types.Cap || endpoint item || item.kind == types.Task then {
+      if item.kind == types.Cap && !memory_handle item then return "unsupported peer use"
       if address || targets[int id] == instance.NARROWED then return "unsupported handle reference"
       put s s.path.slots[local]
       if writes[int id] != BORROW_HANDLE then s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
@@ -2899,7 +2914,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     if !inline_value t item then {
-      if memory_handle item || endpoint item then {
+      if memory_handle item || endpoint item || item.kind == types.Task then {
         put s s.path.slots[local]
         if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return "drop capacity"
       }
@@ -3067,9 +3082,86 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
   ""
 }
 
+-- Spawn arguments are evaluated left to right before starting the task.
+-- The scheduler takes one word directly or receives the saved arguments
+-- in reverse order. A moved endpoint is owned by the new frame.
+fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+  let target = int targets[int step.node]
+  if n.flags != 1 || target <= 1 || target > imports.signatures.len || imports.newtask == 0 then return "unsupported spawn target"
+  let call = resolve.invocation tree.nodes n
+  let signature = imports.signatures[target - 1]
+  let result = instance.outer t (instance.result t signature)
+  if result.kind != types.Unit && !input.scalar (scalar result.kind) then return "unsupported coroutine result"
+  let count = int (boot.count tree call.b)
+  if count > 8 then return "coroutine argument capacity"
+  if step.phase == 0 then {
+    var args = arr 8 u32
+    var arg = call.b
+    var p = t.items[int signature].a
+    for i in 0..count {
+      let formal = t.items[int p]
+      let ty = representation t formal.a
+      if !input.scalar ty && ty != input.CAP then return "unsupported coroutine argument"
+      args[i] = arg
+      p = formal.b
+      arg = tree.nodes[int arg].next
+    }
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    for i in 0..count { depth = instance.save stack (copy depth) Step { args[count - 1 - i], 0 } }
+    return ""
+  }
+  let owners = aggregate.literal f s 0
+  let first = if count == 1 then take s else aggregate.literal f s 0
+  var sig = input.Signature { }
+  let task = tasks.launch f s imports.newtask sig target first owners 0 0 imports.task_bytes
+  if task == 0 then return "coroutine capacity"
+  if count > 1 then for i in 0..count {
+    let value = take s
+    put s task
+    put s (aggregate.literal f s (count - i - 1))
+    put s value
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+    if !invoke f s imports.taskarg 5 input.UNIT then return "coroutine argument capacity"
+  }
+  put s task
+  ""
+}
+
+-- Await borrows a task and takes only the result. A second await
+-- observes an empty result. Scope cleanup still drops the task.
+fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+  var arg = n.a
+  if step.phase != 0 then {
+    let task = instance.outer t inferred[step.phase]
+    if task.kind != types.Task then return "expected task"
+    let result = instance.outer t task.a
+    let symbol = imports.builtin[input.WAIT_TASK]
+    if result.kind == types.Unit then {
+      put s (aggregate.literal f s 0)
+      put s (aggregate.literal f s 0)
+      if !invoke f s symbol 3 BOOL then return "await capacity"
+    } else {
+      if !input.scalar (scalar result.kind) then return "unsupported await payload"
+      if !tasks.word_result f s symbol input.WAIT_TASK 1 0 (placement.width result.kind == 1) then return "await capacity"
+    }
+    arg = tree.nodes[step.phase].next
+  }
+  if arg != 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, int arg }
+    depth = instance.save stack (copy depth) Step { arg, 0 }
+  } else if tree.nodes[int n.a].next != 0 then {
+    let item = instance.outer t inferred[int step.node]
+    return construct f s imports tree t item targets n 0 0
+  }
+  ""
+}
+
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, header bool -> str = {
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
+  if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n
+  if token.kind == lex.Spawn then return spawn_task f s imports tree t targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {
     depth = instance.save stack (copy depth) Step { n.a, 0 }
     return ""
@@ -3639,7 +3731,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let why = text f s pool tree step.node false
         if why.len != 0 then return why
       }
-      parse.Prefix => {
+      parse.Prefix | parse.Await => {
         if entry != 0 then return "unsupported application prefix"
         let why = lower_prefix f s imports tree t inferred targets stack depth step n ty (writes[int step.node] & ADDRESS != 0)
         if why.len != 0 then return why

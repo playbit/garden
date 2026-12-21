@@ -365,6 +365,7 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
+  in_task bool,
   done bool
 
 -- The checked call graph is acyclic. Walk it in postorder, recording
@@ -627,7 +628,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
-    if !item.live || item.started || item.blocks[0] != 0 then return "expected ordinary scalar functions"
+    if !item.live || item.blocks[0] != 0 then return "expected ordinary scalar functions"
   }
   var printers = arr resolve.PRINTERS int
   let local_print = source_print tree
@@ -642,6 +643,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   symbols[0] = 1
   var index = 0
   var first_body_call = 0
+  var tasks = false
   var catalog = source.Catalog { count = layout.FIRST }
   for _ in t.items { push catalog.ids 0 }
   while index < order.len {
@@ -667,8 +669,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     index = index + 1
   }
   push paths Usage { cursor = callees.len, first_write = changes.len }
-  if message && record == 0 then for target in callees[0..first_body_call] {
-    paths[int target].base = 1
+  for target in callees[0..first_body_call] {
+    if int target >= source.SPAWNED then return "spawn in initializer"
+    if message && record == 0 then paths[int target].base = 1
   }
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
@@ -679,6 +682,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if q.globals + end > input.STACKS then return "data stack capacity"
     let start = if id == 1 then first_body_call else paths[id].cursor
     for target in callees[start..paths[id + 1].cursor] {
+      if int target >= source.SPAWNED then {
+        paths[int target - source.SPAWNED].task = true
+        paths[int target - source.SPAWNED].in_task = true
+        tasks = true
+        continue
+      }
+      if paths[id].in_task then paths[int target].in_task = true
       if paths[int target].base < end then paths[int target].base = end
     }
   }
@@ -778,6 +788,16 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
     pool.n = pool.n + schema.bytes.len
   }
+  if tasks then {
+    imports.claim = object.symbol obj "app_claim_push"
+    imports.newtask = object.symbol obj "app_coro_spawn"
+    imports.taskarg = object.symbol obj "app_coro_arg"
+    imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+    if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
+    ssa.extend pool 8
+    imports.task_bytes = pool.n
+    pool.n = pool.n + 8
+  }
   if catalog.needed then {
     if !holders.from_source obj pool catalog t tree fields imports then return "unsupported record storage"
     imports.descriptors = catalog.ids[0..catalog.ids.len]
@@ -814,19 +834,25 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame
   }
+  var task_bytes = 64 * 1024
   for i in 0..postorder.len + 1 {
     let id = if i == postorder.len then 1 else int symbols[int postorder[i]]
     if id == 0 || id == 1 && i < postorder.len then continue
     var peak = 0
     for target in callees[paths[id].cursor..paths[id + 1].cursor] {
+      if int target >= source.SPAWNED then continue
       let callee = int target
       if !paths[callee].done then return "invalid call order"
       if peak < paths[callee].peak then peak = paths[callee].peak
     }
     paths[id].peak = paths[id].frame + peak
     paths[id].done = true
-    if paths[id].peak + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+    let need = paths[id].peak + 16 * 1024
+    if need > 1024 * 1024 then return "cell stack capacity"
+    if paths[id].in_task && (paths[id].need != 0 || functions[order[id - 1]].stacks != 0) then return "unsupported coroutine data stacks"
+    if paths[id].task && task_bytes < need then task_bytes = layout.round need 4096
   }
+  if tasks then store pool.bytes imports.task_bytes task_bytes
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity

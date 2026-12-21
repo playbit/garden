@@ -47,7 +47,7 @@ fn name tree ref types.Source, locals slice instance.Local, n parse.Node -> u32 
 
 -- An attachment or an argument passed through a system interface.
 fn argument g ref types.Table, tree ref types.Source, call u32, id u32 = {
-  let n = tree.nodes[int call]
+  let n = resolve.invocation tree.nodes tree.nodes[int call]
   let head = tree.nodes[int n.a]
   let member = fold.declaration tree head
   if member >= 0 then {
@@ -120,9 +120,10 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
-    parse.Multi | parse.Prefix | parse.Index | parse.If | parse.Match => {
+    parse.Prefix => if p.flags == 1 then argument g tree frame.node id else {
       let _ = join g id frame.node
     }
+    parse.Multi | parse.Index | parse.If | parse.Match => { let _ = join g id frame.node }
     _ => { }
   }
 }

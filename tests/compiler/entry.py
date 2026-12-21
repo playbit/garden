@@ -125,6 +125,11 @@ def qualify(model_dir, scanners):
                          "fn main = { let tx, rx = channel M 2; try send tx M { 1, 23 }; "
                          "try send tx M { 2, 19 }; drop tx; var total = 0; "
                          "for m in rx { total = total + int m.value }; assert total == 42 }"),
+        ("build_co", Path("lang/test/build_co.g").read_text()),
+        ("build_chan", Path("lang/test/build_chan.g").read_text()),
+        ("build_co_tags", Path("lang/test/build_co_tags.g").read_text()),
+        ("await_again", "fn worker -> int = 42\nfn main = { let t = spawn coro worker; "
+                        "assert try await t == 42; if await t then assert false }"),
         ("drain", "{ let tx, rx = channel int 2; try send tx 7; try send tx 8; drop tx; "
                   "var total = 0; for n in rx { total = total + n }; assert total == 15 }"),
         ("channel_closed", "{ let tx, rx = channel int; drop tx; let _ = try recv rx }"),
@@ -1089,7 +1094,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1472,6 +1477,8 @@ def qualify(model_dir, scanners):
                           "build_fixed": b"3\n3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true\n30 4 2 -3 255 0\n",
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
+                          "build_co": b"co: 6 9\nco: 30\nco: canceled\nco: 4\nco: ok\n",
+                          "build_chan": b"chan: ok\n", "build_co_tags": b"co_tags: 32895\n",
                           "build_move": b"3 0 1 2 6 0",
                           "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
