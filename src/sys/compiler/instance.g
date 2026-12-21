@@ -102,6 +102,8 @@ type Loan = rec
   link_store bool,
   first_closed u16,
   shrink u16,
+  field byte,
+  affected u64,
   invalidated bool,
   callback bool,
   shrink_root u32,
@@ -2608,7 +2610,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     local.trimmed = true
     if local.lent then trims = true
   }
-  if (whole == types.Buffer || whole == types.Array) && !reference t value then shrink t locals slot 0 0 held 0
+  if (whole == types.Buffer || whole == types.Array) && !reference t value then shrink t locals slot 0 0 held 0 0
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -3632,8 +3634,12 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let formal = outer t (subst t frame.call item.a)
       if formal.kind == types.Ref then {
         let ty = (outer t formal.a).kind
-        if ty == types.Buffer || ty == types.Bound || ty == types.Array then {
+        if ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
+          if access.loan != 0 && input.receiver == 0 then {
+            input.field = t.loans[int access.loan - 1].field
+            if input.field != 0 then input.receiver = borrow_root t value access & PARTIAL - 1
+          }
           if ty == types.Buffer then input.shrink_root = access.loan
         }
       }
@@ -3937,7 +3943,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     while arg != 0 {
       let input = t.loans[int arg - 1]
       if input.shrink_root != 0 then {
-        shrink t locals (int input.receiver) 0 0 frame.held input.held
+        shrink t locals (int input.receiver) 0 0 frame.held input.held 0
         if q.has_globals then global_shrink t locals input.shrink_root 0 0 frame.held input.held input.receiver
       }
       arg = input.prior
@@ -3974,7 +3980,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     while arg != 0 {
       t.loans[int arg - 1].callee = u16 target
       let input = t.loans[int arg - 1]
-      if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t locals (int input.receiver) (u16 target) input.argument frame.held input.held
+      if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t locals (int input.receiver) (u16 target) input.argument frame.held input.held input.field
       if !start && target != 0 && q.has_globals && input.shrink_root != 0 then {
         global_shrink t locals input.shrink_root (u16 target) input.argument frame.held input.held input.receiver
       }
@@ -4423,23 +4429,30 @@ fn global_shrink t ref types.Table, locals view Local, root u32, callee u16, arg
 -- The receiver itself is exempt. Other live references and
 -- earlier operands stay live through the call. Check only
 -- after the callee's parameter effects are known.
--- A projection into an aggregate does not shrink the
--- entire owner. Only follow aliases of the sequence itself.
-fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument byte, held u32, own u32 = {
+-- A fixed field keeps its ordinal through a let reference.
+-- A mutable reference can retarget anywhere within its root.
+fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument byte, held u32, own u32, field byte = {
   if !t.recording_body || slot == 0 || slot > locals.len then return
   var root = slot
-  if (outer t locals[slot - 1].ty).kind == types.Ref then {
-    root = int (locals[slot - 1].target & PARTIAL - 1)
+  var part = field
+  var wide = false
+  let binding = locals[slot - 1]
+  if (outer t binding.ty).kind == types.Ref then {
+    root = int (binding.target & PARTIAL - 1)
     if root == 0 || root > slot then return
     let owner_type = through t locals[root - 1].ty
-    let sequence = through t locals[slot - 1].ty
-    if owner_type.kind != sequence.kind || owner_type.a != sequence.a then return
+    let sequence = through t binding.ty
+    if owner_type.kind == types.Named && sequence.kind == types.Bound && binding.loan != 0 then {
+      part = t.loans[int binding.loan - 1].field
+      if part == 0 then return
+    } else if owner_type.kind != sequence.kind || owner_type.a != sequence.a then return
+    wide = binding.binding == Var
   }
   let target = locals[root - 1]
   let param = (outer t target.ty).kind == types.Ref
   if param && (root > 32 || target.loan == 0 || t.loans[int target.loan - 1].sources != u32 1 << u32 (root - 1)) then return
   let live = active_loans t locals
-  let site = loan t { shrink = u16 root, outer_count = target.outer_count, statement = t.statement, when_called = callee, argument = argument, through_parameter = param, receiver = u16 slot, live = live, held = held, source = own }
+  let site = loan t { shrink = u16 root, field = part, wide = wide, outer_count = target.outer_count, statement = t.statement, when_called = callee, argument = argument, through_parameter = param, receiver = u16 slot, live = live, held = held, source = own }
   push t.uses Use { site, u16 target.ty, LoanCheck, false }
 }
 
@@ -4707,12 +4720,20 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   lend t 0 value access
   frame.param = buffer_element t value access
   if !pushing then {
+    if dst.kind == parse.Field && (outer t value).kind == types.Bound && access.loan != 0 then {
+      let field = t.loans[int access.loan - 1].field
+      let binding = local_slot tree locals tree.nodes[int dst.a]
+      if field != 0 && binding >= 0 then {
+        shrink t locals (binding + 1) 0 0 frame.held 0 field
+        return types.intern t types.Unit 0 0
+      }
+    }
     let slot = receiver tree dst access
     if access.loan != 0 && (through t value).kind == types.Buffer then {
       global_shrink t locals access.loan 0 0 frame.held 0 slot
       if t.loans[int access.loan - 1].definition != 0 && (slot != 0 || fold.declaration tree dst >= 0) then return types.intern t types.Unit 0 0
     }
-    shrink t locals (int slot) 0 0 frame.held 0
+    shrink t locals (int slot) 0 0 frame.held 0 0
     if slot == 0 || (outer t value).kind == types.Ref && (dst.kind != parse.Name || int slot > inputs) then trims = true
     return types.intern t types.Unit 0 0
   }
@@ -4775,6 +4796,15 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
     access.made = false
   }
   let ty, position = field t tree value (types.spelling tree tree.nodes[int node]) access
+  if t.recording_body && position > 0 && position < 64 && !borrows t ty then {
+    let name = types.operand tree tree.nodes[int node].a
+    if name.kind == parse.Name && tree.refs[int name.token] > 0x80000000 then {
+      let source = stored_loan t tree ty (copy access)
+      if source != 0 && (access.loan == 0 || t.loans[int source - 1].sources != 0 || t.loans[int source - 1].local != 0 && t.loans[int source - 1].field == 0) then {
+        access.loan = loan t { source = source, field = byte position }
+      }
+    }
+  }
   let _ = join_use t ty t.uses.len
   selection q t tree calls node position
   if place == Immutable && facts.len != 0 && (outer t ty).kind == types.Optional then return refined tree facts node ty, place
@@ -6336,7 +6366,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len != 0 then return
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
-  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len]
+  var effects = buffer u64
+  if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len] effects
   if t.error.len != 0 then return
   if t.uses.len != 0 then {
     for k in 0..total {
@@ -6344,7 +6375,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       let d = s.definitions[int member]
       if d.reverse != 0 && d.roles & resolve.LIVE != 0 && tree.nodes[int d.node].kind == parse.Global then {
         let init = bodies[int d.reverse - 1]
-        placement.results q t tree init (-1)
+        placement.results q t tree init (-1) effects
         var stacks = 0
         if init.first_use != 0 then placement.uses t tree fields values messages member init.first_use stacks
         if t.error.len != 0 then return

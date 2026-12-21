@@ -687,7 +687,8 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
       id = item.alternatives
       continue
     }
-    if id != check.source && item.receiver != check.receiver then {
+    let same_field = item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
+    if same_field && id != check.source && item.receiver != check.receiver then {
       if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
       } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
@@ -843,16 +844,19 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
 -- Initializers also call functions but have no callers of their own.
+-- Allocate one summary word per parameter only for functions
+-- that shrink through a parameter. Bit zero denotes the whole
+-- binding, bits 1 through 63 denote top-level record fields.
 -- A shrinkable root takes precedence. Among fixed roots,
 -- keep the first persistent one until a global replaces it.
-fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int = {
+fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.shrink == instance.STATIC then {
       var mask = if item.shrink_root == 0 then u64 0 else global_bit t tree t.loans[int item.shrink_root - 1].definition
       if item.when_called != 0 then {
         let callee = q.functions[int item.when_called - 1]
-        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks & u32 1 << u32 item.argument == 0 then mask = 0
+        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then mask = 0
       }
       if mask != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
@@ -861,12 +865,31 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       continue
     }
     if item.shrink != 0 then {
-      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
+      var mask = u64 1 << u64 item.field
+      if item.when_called != 0 then {
+        let start = q.functions[int item.when_called - 1].shrinks
+        let effect = if start == 0 then u64 0 else effects[int start - 1 + int item.argument]
+        if item.field == 0 || effect == 0 then mask = effect
+      }
+      if mask != 0 && item.wide then mask = 1
+      t.loans[i].affected = mask
+      if mask == 0 then {
         t.loans[i].live = 0
         t.loans[i].held = 0
-        continue
+      } else if item.through_parameter && index >= 0 then {
+        let fnc = ref q.functions[index]
+        if fnc.shrinks == 0 then {
+          let count = int (types.count t t.items[int fnc.signature].a)
+          if effects.len + count > 16384 then {
+            types.reject t 4 "more than 16384 parameters of functions that shrink"
+            return
+          }
+          fnc.shrinks = u32 effects.len + 1
+          for _ in 0..count { push effects 0 }
+        }
+        let offset = int fnc.shrinks - 1 + int item.shrink - 1
+        effects[offset] = effects[offset] | mask
       }
-      if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
       continue
     }
     if item.callee != 0 then {
@@ -894,6 +917,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
       item.far = item.far || source.far
       item.sources = source.sources
+      if item.field == 0 && !item.far then item.field = source.field
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
@@ -902,6 +926,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
@@ -979,7 +1004,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
-fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body = {
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body, effects ref buffer u64 = {
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
@@ -998,7 +1023,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     }
     if index == 0 then q.entry_stacks = peak
     let body = bodies[int f.body - 1]
-    results q t tree body (int index)
+    results q t tree body (int index) effects
     if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
     q.functions[int index].stacks = peak
     if t.error.len != 0 then return
