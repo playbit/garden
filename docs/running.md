@@ -1562,7 +1562,10 @@ a reference and byte access through the tail. Transfer Memory to a callee
 clones, mapping failures, mapped atomics and an array returned from a
 mapping whose owner leaves scope. Check that records retain their own
 copies of byte and integer slices. Run `tests.memory.main` through the
-last mapping refusal. In `tests.math.main`, collect
+last mapping refusal. Exercise queued integers across a yield, byte
+messages and faults on closed channels. On Mac, pair boot peers to send
+through a cloned endpoint, transfer a reader to a helper and echo bytes
+over a split mailbox. In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built
 SSA evaluator and check 30,000 comparisons across 10,000 generated programs.

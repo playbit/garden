@@ -47,8 +47,25 @@ def qualify(model_dir):
     long_name = "k" * 64
     cases = {}
     peers = [("sender", "receiver"), ("mailbox", "mailbox"),
-             ("split_return", "split_scope"), ("split_branch", "split_assign")]
+             ("split_return", "split_scope"), ("split_branch", "split_assign"),
+             ("send_word", "receive_word"), ("split_send", "split_reply")]
     for name, body in [
+        ("send_word", "fn send_value tx wchan int = { try send tx 42 }\n"
+                      "fn main p wchan int = { send_value (clone p); drop p }"),
+        ("receive_word", "fn get rx rchan int -> int = try recv rx\n"
+                         "fn main p rchan int = { assert get p == 42 }"),
+        ("split_send", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                       'try send tx (copy "abc"); let b = try recv rx; assert b.len == 3 && b[2] == 99 }'),
+        ("split_reply", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                        "let a = try recv rx; assert a.len == 3 && a[0] == 97; try send tx a }"),
+        ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
+                          "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
+                          "if let n = recv rx then assert n == 42 else assert false }"),
+        ("channel_bytes", '{ let tx, rx = channel arr byte 1; try send tx (copy "abc"); '
+                          'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("channel_loop", "{ for i in 0..4000 { let tx, rx = channel int 1; "
+                         "try send tx i; assert (try recv rx) == i } }"),
+        ("channel_closed", "{ let tx, rx = channel int; drop tx; let _ = try recv rx }"),
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
         ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
@@ -1011,7 +1028,7 @@ def qualify(model_dir):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "math", "memory", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
 
@@ -1163,6 +1180,8 @@ def qualify(model_dir):
         refusals.append((raw, f"E{error:03} main:{site} "))
     for main, site in [
         (b"  drop p\n  drop p", 2),
+        (b"  let q = p\n  drop q\n  drop p", 3),
+        (b"  drop p\n  try send p 42", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
         (b"  for _ in 0..2 { drop p }", 1),
         (b"  for _ in 0..({\n    drop p\n    2\n  }) { }", 1),
@@ -1360,6 +1379,7 @@ def qualify(model_dir):
                           "option_fail": b"try failed", "try_fail": b"try failed",
                           "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
                           "bytes_bad_blit": b"std.blit: different lengths",
+                          "closed": b"send on a closed channel", "channel_closed": b"recv on a closed channel",
                           "memory_create": b"memcreate failed", "memory_map": b"map failed",
                           "memory_atomic": b"std.atomic.load misaligned",
                           "bytes_misaligned": b"std.atomic.load misaligned",
@@ -1375,6 +1395,7 @@ def qualify(model_dir):
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
+                                  "closed": b"main:4 ", "channel_closed": b"main:3 ",
                                   "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
                                   "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b"", "panic_probe": b""}

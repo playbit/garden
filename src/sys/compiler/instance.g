@@ -4679,7 +4679,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     let index = locals[slot].endpoint
     reads[int index] = reads[int index] + 1
     if copy dropped & byte 1 << index != 0 && q.peer_error == 0 then q.peer_error = t.statement
-    if index != 0 then {
+    if index != 0 || (outer t locals[slot].ty).kind != types.Cap then {
       let _, usage = destination t tree stack frame.node locals[slot].ty false (types.intern t types.Unit 0 0)
       if usage == Move then dropped = copy dropped | consume q t tree stack locals frame.node
     }

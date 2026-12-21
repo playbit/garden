@@ -440,17 +440,23 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
     put s (aggregate.literal f s (op.imm / input.TYPE_RADIX))
     return invoke f s symbol 4 BOOL
   }
-  if op.imm != 0 then {
-    put s (aggregate.literal f s (s.private_base + op.imm - 1))
+  let result = p.table.types[op.ty]
+  let offset = if result.kind == layout.SIZED then 0 else p.table.fields[result.first + 1].offset
+  receive_bytes f s symbol p.stack (if op.imm == 0 then 0 else s.private_base + op.imm) offset
+}
+
+-- A direct receive traps on failure. An optional receive places
+-- the same payload behind the tag, then saves the status there.
+fn receive_bytes f ref Func, s ref Builder, symbol int, stack int, home int, offset int -> bool = {
+  if home != 0 then {
+    put s (aggregate.literal f s (home - 1))
     put s (aggregate.literal f s 0)
-    if !invoke f s p.stack 2 op.ty then return false
+    if !invoke f s stack 2 layout.FIRST then return false
   }
   let dst = take s
-  let result = p.table.types[op.ty]
-  let direct = result.kind == layout.SIZED
-  if direct then put s dst else put s (aggregate.address f s dst p.table.fields[result.first + 1].offset)
+  put s (aggregate.address f s dst offset)
   if !invoke f s symbol 2 BOOL then return false
-  if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
+  if offset == 0 then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
   put s dst
   true
 }
@@ -538,11 +544,16 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s dst
     return true
   }
+  let width = if op.id == input.FIXED_CHANNEL then p.table.types[op.imm % input.TYPE_RADIX].size else 0
+  word_result f s symbol op.id op.imm width (result.size == 2)
+}
+
+fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, narrow bool -> bool = {
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.PACKED_CHANNEL || op.id == input.SIZED_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
-    if op.id == input.FIXED_CHANNEL then put s (aggregate.literal f s p.table.types[op.imm % input.TYPE_RADIX].size)
-    if !invoke f s symbol (if op.id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
+  if id == input.SPLIT_MAILBOX || id == input.CHANNEL_PAIR || id == input.WIRE_CHANNEL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL then {
+    if id == input.FIXED_CHANNEL then put s (aggregate.literal f s width)
+    if !invoke f s symbol (if id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
     let tx = take s
     aggregate.store_value f s dst tx
     aggregate.store_value f s payload s.extra[s.count]
@@ -550,10 +561,10 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     let zero = aggregate.literal f s 0
     aggregate.store_value f s payload zero
     put s payload
-    if op.id == input.WAIT_TASK then put s zero
-    if !invoke f s symbol (if op.id == input.WAIT_TASK then 3 else op.imm + 1) BOOL then return false
+    if id == input.WAIT_TASK then put s zero
+    if !invoke f s symbol (if id == input.WAIT_TASK then 3 else imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
-    if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 2 then {
+    if id == input.WAIT_TASK && narrow then {
       aggregate.store_value f s (aggregate.address f s dst 1) (aggregate.read f s payload BOOL)
     }
   }

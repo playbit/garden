@@ -700,6 +700,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
+  imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
+  imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
+  imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
+  imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
+  imports.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   if message then imports.grants = object.symbol obj "app_grants"
   if direction != 0 then {
     imports.direction = direction
