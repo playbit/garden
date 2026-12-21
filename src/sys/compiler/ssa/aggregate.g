@@ -171,6 +171,17 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   true
 }
 
+-- A reference to a plain buffer points at the live header.
+-- Replace its contents without changing the caller's address.
+fn replace_buffer f ref Func, s ref Builder, stackcopy int, dst int, src int, length int, stride int -> bool = {
+  put s dst
+  put s src
+  put s length
+  put s (literal f s stride)
+  put s (literal f s 1)
+  invoke f s stackcopy 5 input.UNIT
+}
+
 -- Callee slots may be used again at the next call. Materialize the
 -- value at its checked destination as soon as its expression finishes.
 fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, source int -> bool = {
