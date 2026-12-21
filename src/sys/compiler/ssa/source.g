@@ -776,10 +776,14 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 
 -- A returned sequence lives on the callee's stacks until its
 -- caller copies it. A named result already has a header.
+-- Preserve the callee until discovery reaches this operand.
+-- A whole result keeps its header after copying to our stack.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, id u32 -> bool = {
   let actual = types.operand tree id
   if actual.kind == parse.Name then {
     push writes Write { id, ADDRESS }
+  } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] != 0 then {
+    targets[int id] = targets[int id] | ADDRESS
   } else if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Copy && (representation t inferred[int actual.a] == input.STR || sequence_ref t (instance.outer t inferred[int actual.a])) then {
     targets[int id] = TEMPORARY
   } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int actual.a]) "buffer" then {
@@ -1068,7 +1072,8 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         if !direct then continue
         let stop = arg
         var unsupported = false
-        let target = int targets[id] - 1
+        let header = targets[id] & ADDRESS
+        let target = int (targets[id] & ADDRESS - 1) - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         var formal = t.items[int functions[target].signature].a
         arg = n.b
@@ -1092,11 +1097,11 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
         }
         if unsupported then return "unsupported sequence argument"
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
-          if !projected then return "expected sequence binding"
+          if !projected && header == 0 then return "expected sequence binding"
           if initializing then return "unsupported buffer in initializer"
           let home = take_stack scopes[0..open] TEMPORARY active need
           if home == 0 then return "data stack capacity"
-          push writes Write { u32 id, home }
+          push writes Write { u32 id, home | header }
         }
         if symbols[target] == 0 then {
           push order target
@@ -1923,10 +1928,13 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       let header = take s
       let stride = stride_of t item
       if stride == 0 then return "unsupported sequence element"
-      let why = fill_stack f s imports (imports.base + home) stride header (aggregate.read f s header INT) false
+      let slot = int (u32 home & ADDRESS - 1)
+      let why = fill_stack f s imports (imports.base + slot) stride header (aggregate.read f s header INT) false
       if why.len != 0 then return why
-      let base, length = aggregate.counted f s (take s)
-      putwide s base length
+      if home == slot then {
+        let base, length = aggregate.counted f s (take s)
+        putwide s base length
+      }
     }
   } else {
     if head.kind != parse.Name then return "unsupported application call"

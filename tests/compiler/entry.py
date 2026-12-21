@@ -201,6 +201,13 @@ def main():
                                "fn main = { var b = buffer R; push b R { 42 }; "
                                "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
         ("build_buffer", Path("lang/test/build_buffer.g").read_text()),
+        ("stack_calls", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
+                        "fn relay x A -> A = x\n"
+                        "fn build n int -> buffer int = { return relay (make n) }\n"
+                        "fn main = { let a = build 42; let b = build 7; assert a[0] == 42 && b[0] == 7 }"),
+        ("stack_siblings", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
+                           "fn pair x buffer int, y buffer int -> int = x[0] * 10 + y[0]\n"
+                           "fn main = { assert pair (make 4) (make 2) == 42 }"),
         ("global_buffer_call", "fn make x int -> buffer int = { var b = buffer int; push b x; b }\n"
                                "global a buffer int = make 42\n"
                                "fn main = { assert a[0] == 42; a = make 7; assert a[0] == 7 }"),
