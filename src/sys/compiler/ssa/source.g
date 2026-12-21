@@ -2235,12 +2235,11 @@ fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types
 
 -- Moving a scalar handle leaves a null handle for scope cleanup.
 -- A fixed result may still point into this owner's mapping.
--- A fresh constructor or zero already lives in the current
--- frame. Dropping a mapping cannot invalidate that storage.
+-- Capture a result before releasing any owner that may back it.
+-- The aggregate pass can forward this copy to the hidden result.
 fn release f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, locals int, keep int, bytes int, captures ref arr SLOTS bool -> bool = {
   var save = bytes
   if s.path.current == 0 then return true
-  if save != 0 && s.count != 0 && f.values[s.stack[s.count - 1]].op == FRAME then save = 0
   for i in 0..locals - keep {
     let local = locals - i
     let value = s.path.slots[local]
@@ -2275,6 +2274,18 @@ fn capture_size t ref types.Table, result u32 -> int = {
   let row = t.layouts[int item.plain]
   if row.shape != placement.FIXED || row.flags & (placement.HANDLE | placement.REFERENCE | placement.SLICE | placement.LINK) != 0 then return 0
   int row.size
+}
+
+-- Fresh aggregates already occupy independent storage. A call
+-- or a named result can still alias storage held by the scope.
+fn return_capture tree ref types.Source, t ref types.Table, id u32, result u32 -> int = {
+  let n = tree.nodes[int id]
+  if n.kind == parse.Multi || n.kind == parse.Construct then return 0
+  if n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] == 0 then {
+    let word = types.spelling tree tree.nodes[int n.a]
+    if lex.same word "arr" || lex.same word "buffer" || lex.same word "Some" then return 0
+  }
+  capture_size t result
 }
 
 fn return_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, dst int, bytes int, locals int, save int, captures ref arr SLOTS bool -> bool = {
@@ -4238,7 +4249,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = schedule_value t inferred stack depth n.a output_type
         } else if s.path.current != 0 then {
-          if !return_value f s imports tree t result_addr result_size locals (capture_size t output_type) captures then return "return capacity"
+          if !return_value f s imports tree t result_addr result_size locals (return_capture tree t n.a output_type) captures then return "return capacity"
           s.path.current = 0
         }
       }
@@ -4249,7 +4260,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     if s.count > f.operands then f.operands = s.count
   }
   if s.path.current != 0 then {
-    if !return_value f s imports tree t result_addr result_size locals (capture_size t output_type) captures then return "return capacity"
+    if !return_value f s imports tree t result_addr result_size locals (return_capture tree t decl.c output_type) captures then return "return capacity"
   }
   if s.top != 0 || s.path.current != 0 && s.count != 0 || s.failed != 0 then return "invalid runtime result"
   f.peak = f.nv
