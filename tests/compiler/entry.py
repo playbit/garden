@@ -60,6 +60,15 @@ def qualify(model_dir, scanners):
                               'a[0] = R { k }; var h = H { a[0..1] }; let b = part h; '
                               'assert sum h.items[0].key == 3; assert h.items[0].key.len == 2; '
                               'assert h.items[0].key[0] == 1 && sum b == 2 }'),
+        ("split_raw", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                      'let first = try recv rx; let second = try recv rx; assert first.len == 8 && second.len == 4; '
+                      'let m = try memcreate 4096; var b = buffer 4 byte; push b 111; '
+                      'try sendraw tx b[0..b.len] (Some ({ push b 107; m })); '
+                      'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("split_raw_clone", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                            'let _ = try recv rx; let _ = try recv rx; let m = try memcreate 4096; '
+                            'try sendraw tx "ok" (Some (clone m)); assert memsize m == 4096; '
+                            'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
         ("split_share", 'type Reply = rec text str\n'
                         'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
                         'var out = tx; let first = try recv rx; let second = try recv rx; '
@@ -1506,7 +1515,7 @@ def qualify(model_dir, scanners):
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
-        for name in ("split_share", "compiler.counted"):
+        for name in ("split_share", "split_raw", "split_raw_clone", "compiler.counted"):
             sender = home / "share.bin"
             sender.write_bytes(images[name, profiles[0][0]])
             log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],

@@ -468,11 +468,7 @@ fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
 fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id == input.SEND_BYTES then return invoke f s symbol 2 BOOL
-  if op.id == input.SEND_RAW then {
-    if !holder.unpack f s p (s.count - 1) then return false
-    put s (aggregate.literal f s (op.imm / input.TYPE_RADIX))
-    return invoke f s symbol 4 BOOL
-  }
+  if op.id == input.SEND_RAW then return send_raw f s symbol p.unpack (op.imm / input.TYPE_RADIX)
   let result = p.table.types[op.ty]
   let offset = if result.kind == layout.SIZED then 0 else p.table.fields[result.first + 1].offset
   receive_bytes f s symbol p.stack (if op.imm == 0 then 0 else s.private_base + op.imm) offset
@@ -616,4 +612,10 @@ fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int
   }
   put s dst
   true
+}
+
+fn send_raw f ref Func, s ref Builder, symbol int, unpack int, how int -> bool = {
+  if !holder.unpack_with f s unpack (s.count - 1) then return false
+  put s (aggregate.literal f s how)
+  invoke f s symbol 4 BOOL
 }

@@ -847,6 +847,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
 }
 
 fn service word str -> int = {
+  if lex.same word "sendraw" then return input.SEND_RAW
   if lex.same word "send" then return input.SEND_WORD
   if lex.same word "recv" then return input.RECV_WORD
   if lex.same word "yield" then return input.YIELD_TASK
@@ -1478,17 +1479,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let printing = printers.len != 0 && n.kind == parse.Call && !direct && lex.same (types.spelling tree tree.nodes[int n.a]) "print" && pushable tree (u32 id) false == 0
         if printing then depth = instance.save stack depth (tree.nodes.len + id)
         let op = if n.kind == parse.Call && !direct then service (types.spelling tree tree.nodes[int n.a]) else 0
-        if op == input.SEND_WORD || op == input.RECV_WORD || op == input.CAP_CLONE || op == input.MEM_MAP || op == input.MEM_SIZE then {
-          var handle = n.b
-          if op == input.MEM_MAP then {
-            while tree.nodes[int handle].next != 0 { handle = tree.nodes[int handle].next }
-          }
-          if tree.nodes[int handle].kind != parse.Name && tree.nodes[int handle].kind != parse.Field then return "expected handle binding"
-          push writes Write { handle, BORROW_HANDLE }
-          if op == input.SEND_WORD && byte_message t (instance.outer t inferred[int handle]) then {
-            let message = tree.nodes[int handle].next
-            if !sequence_source tree t inferred targets writes message then return "unsupported byte message"
-          }
+        if op != 0 then {
+          let why = handle_operands tree t inferred targets writes op n
+          if why.len != 0 then return why
         }
         let first = depth
         var arg = if n.kind == parse.Construct || n.kind == parse.Multi || n.kind == parse.Await then n.a else n.b
@@ -1496,7 +1489,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let held = n.kind == parse.Construct && stack_record t record && t.layouts[int record.plain].shape == placement.HELD
         var ordinal = u32 0
         while arg != 0 {
-          if (op == input.PRINT || op == input.OUT || n.kind == parse.Multi) && (types.operand tree arg).kind == parse.Name && counted (instance.through t inferred[int arg]).kind then push writes Write { arg, SEQUENCE_DATA }
+          if (op == input.PRINT || op == input.OUT || op == input.SEND_RAW || n.kind == parse.Multi) && (types.operand tree arg).kind == parse.Name && counted (instance.through t inferred[int arg]).kind then push writes Write { arg, SEQUENCE_DATA }
           if n.kind == parse.Await then push writes Write { arg, BORROW_HANDLE }
           let field = tree.nodes[int arg]
           let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
@@ -2838,6 +2831,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if head.kind != parse.Name then return "unsupported application call"
     let word = types.spelling tree head
     let op = service word
+    if op == input.SEND_RAW then return raw_send f s imports tree t inferred stack depth step n
     if lex.same word "commit" then return commit_roots f s imports tree n.b
     if lex.same word "sourceof" then {
       let member = compiler.fold.declaration tree (types.operand tree n.b)
@@ -4614,6 +4608,71 @@ fn commit_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     left = left - 1
     if !fixed_root f s imports.offsets[member] left imports.commit then return "root commit capacity"
     id = arg.next
+  }
+  ""
+}
+
+-- A gift expression may resize the message buffer. Evaluate the
+-- port and gift before borrowing the bytes, even for an empty gift.
+fn raw_send f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+  let msg = tree.nodes[int n.b].next
+  let gift = tree.nodes[int msg].next
+  let node = tree.nodes[int gift]
+  let writer = (instance.outer t inferred[int gift]).kind == types.Send
+  let absent = node.kind == parse.Name && tree.refs[int node.token] == 0 && lex.same (types.spelling tree node) "None"
+  let id = raw_operand tree gift
+  let value = tree.nodes[int id]
+  let cloned = value.kind == parse.Call && tree.refs[int tree.nodes[int value.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int value.a]) "clone"
+  if step.phase == 0 then {
+    if !writer && !absent && !memory_handle (instance.outer t inferred[int id]) then return "unsupported raw gift"
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    if !absent then {
+      depth = instance.save stack (copy depth) Step { id, 0 }
+      if !writer then depth = instance.save stack (copy depth) Step { 0, -2 }
+    }
+    depth = instance.save stack (copy depth) Step { n.b, 0 }
+  } else if step.phase == 1 then {
+    if !writer then {
+      let slot = aggregate.slot f s 16
+      if !aggregate.transfer_bytes f s slot 0 16 imports.clear imports.move then return "gift capacity"
+      if !absent then {
+        let handle = take s
+        aggregate.store_value f s slot (take s)
+        aggregate.store_value f s (aggregate.address f s slot 8) handle
+        if !move_field f s tree id then return "expected gift binding"
+      }
+      put s slot
+    }
+    depth = instance.save stack (copy depth) Step { step.node, 2 }
+    depth = schedule_value t inferred stack (copy depth) msg 0
+  } else if !tasks.send_raw f s imports.builtin[input.SEND_RAW] imports.unpack (if writer then 2 else if cloned then 1 else 0) then return "sendraw capacity"
+  ""
+}
+
+fn raw_operand tree ref types.Source, gift u32 -> u32 = {
+  let node = tree.nodes[int gift]
+  if node.kind == parse.Call && tree.refs[int tree.nodes[int node.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int node.a]) "Some" then return node.b
+  gift
+}
+
+-- These calls borrow their channel or mapping. A named Memory
+-- gift moves only once its optional payload has been constructed.
+fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, op int, n parse.Node -> str = {
+  if op == input.SEND_RAW || op == input.SEND_WORD || op == input.RECV_WORD || op == input.CAP_CLONE || op == input.MEM_MAP || op == input.MEM_SIZE then {
+    var handle = n.b
+    if op == input.MEM_MAP then {
+      while tree.nodes[int handle].next != 0 { handle = tree.nodes[int handle].next }
+    }
+    if tree.nodes[int handle].kind != parse.Name && tree.nodes[int handle].kind != parse.Field then return "expected handle binding"
+    push writes Write { handle, BORROW_HANDLE }
+    if op == input.SEND_RAW then {
+      let gift = raw_operand tree tree.nodes[int tree.nodes[int handle].next].next
+      if tree.nodes[int gift].kind == parse.Name && memory_handle (instance.outer t inferred[int gift]) then push writes Write { gift, BORROW_HANDLE }
+    }
+    if op == input.SEND_WORD && byte_message t (instance.outer t inferred[int handle]) then {
+      let message = tree.nodes[int handle].next
+      if !sequence_source tree t inferred targets writes message then return "unsupported byte message"
+    }
   }
   ""
 }

@@ -821,6 +821,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  imports.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
   mail_symbols obj imports.builtin[0..imports.builtin.len]
