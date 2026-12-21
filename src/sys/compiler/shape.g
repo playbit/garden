@@ -1,6 +1,10 @@
 -- Persistent values use the stored representation in lib/schema.h.
 -- Field and variant names survive. Declaration names do not.
-type Writer = rec bytes buffer 4096 byte, failed bool, invalid bool
+type Writer = rec
+  bytes buffer 4096 byte,
+  failed bool,
+  invalid bool,
+  message bool
 
 fn put w ref Writer, value byte = {
   if w.bytes.len == 4096 then w.failed = true else push w.bytes value
@@ -128,6 +132,8 @@ fn close_row w ref Writer, f ref Frame = {
 -- Distinct specializations of a declaration have different type IDs.
 -- The schema reader also opens a frame per enclosing variant except
 -- for empty tagged variants. A scalar or back edge opens no frame.
+-- A message carries an attachment index in the payload. Only
+-- the separately validated attachment table supplies a handle.
 fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
@@ -139,7 +145,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         w.failed = true
         return
       }
-      let ty = t.items[int id]
+      var ty = t.items[int id]
+      if w.message && (ty.kind == types.Send || ty.kind == types.Receive || ty.kind == types.Cap) then ty = types.Type { kind = types.U64 }
       let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
       if ty.kind != types.Named then {
         let tag = code ty.kind

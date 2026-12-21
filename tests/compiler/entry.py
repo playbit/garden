@@ -1102,6 +1102,7 @@ def qualify(model_dir, scanners):
                  "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.messages",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
+    frozen("job", Path("src"), "tests.compiler.job.worker")
 
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
@@ -1377,6 +1378,18 @@ def qualify(model_dir, scanners):
         assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
         del cases["record_entry"], cases["nested_entry"]
         print("record entry passed")
+        # The worker receives Memory and a reply channel in one record.
+        caller = Path("_build/tests/compiler/job.g.bin")
+        child = home / "job.bin"
+        child.write_bytes(images["job", profiles[0][0]])
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
+                                          "--bind", f"tests.compiler.job.worker={child}", "--fixture", child], text=True)
+        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "job: memory and reply passed" in log and ": fault:" not in log, log[-1800:]
+        assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+        del cases["job"]
+        print("job entry passed")
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:

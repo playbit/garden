@@ -132,6 +132,8 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 type Imports = rec
   grants int,
   message_size int,
+  slots arr input.MESSAGE_FIELDS int,
+  owner u32,
   schema int,
   schema_len int,
   direction int,
@@ -1984,9 +1986,31 @@ fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   ""
 }
 
+-- Each field names one aligned word. The low two bits select a
+-- writer, reader or Memory. Reject owners we cannot release here.
+fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32 -> bool = {
+  let item = t.items[int record]
+  var count = 0
+  var scale = 16
+  for i in 0..int item.count {
+    let id = int imports.fields[int item.first + i]
+    if t.layouts[id].flags & placement.HANDLE == 0 then continue
+    let part = t.items[id]
+    let role = if part.kind == types.Send then 1 else if part.kind == types.Receive then 2 else if memory_handle part then 3 else 0
+    if role == 0 || count == imports.slots.len then return false
+    let size, offset, _ = field_layout imports tree t item (u32 i + 1)
+    if offset % 8 != 0 || offset + 8 > size then return false
+    imports.slots[count] = offset + role
+    imports.direction = imports.direction + scale * role
+    scale = scale * 4
+    count = count + 1
+  }
+  imports.owner = record
+  count != 0
+}
+
 -- A fixed record uses an inline destination and the checked schema.
--- A byte message uses a stack header and no schema. Neither carries
--- attachments, held fields or programs.
+-- A byte message uses a stack header and no schema.
 fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
   var dst = 0
   if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
@@ -2001,7 +2025,8 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
   put s (emit f s { op = DATA, ty = PTR, imm = imports.schema })
   put s (aggregate.literal f s imports.schema_len)
   put s (aggregate.literal f s imports.message_size)
-  for _ in 0..5 { put s (aggregate.literal f s 0) }
+  tasks.attachments f s imports.slots
+  for _ in 0..3 { put s (aggregate.literal f s 0) }
   if !invoke f s imports.grants 10 input.UNIT then return 0
   dst
 }
@@ -3320,7 +3345,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
     }
-    if imports.direction != 0 then {
+    if imports.argument != 0 then {
       put s boot_arg
       put s (aggregate.literal f s imports.direction)
       if !invoke f s imports.argument 2 input.CAP then return "program argument capacity"
@@ -3356,8 +3381,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           locals = 1
           s.path.slots[1] = message
           if imports.message_size == 0 then homes[1] = 1
+          if imports.owner != 0 then retain f s imports 1 imports.owner
         }
-        put s (aggregate.literal f s (if message != 0 then 4 else imports.direction))
+        put s (aggregate.literal f s imports.direction)
         if !invoke f s ready 2 input.UNIT then return "entry call capacity"
         if peer != 0 then {
           locals = 1

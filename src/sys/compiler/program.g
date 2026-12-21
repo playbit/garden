@@ -707,7 +707,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
   imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
   imports.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
-  if message then imports.grants = object.symbol obj "app_grants"
+  if message then {
+    imports.grants = object.symbol obj "app_grants"
+    imports.direction = 4
+  }
   if direction != 0 then {
     imports.direction = direction
     imports.argument = object.symbol obj "app_argument"
@@ -743,8 +746,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if issue.len != 0 then return issue
   if record != 0 then {
     let row = t.layouts[int record]
-    if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.flags != 0 || row.size == 0 || row.size > 4000 then return "unsupported application entry"
-    var schema = shape.Writer { }
+    if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.size == 0 || row.size > 4000 then return "unsupported application entry"
+    if row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return "unsupported application entry"
+    if row.flags & placement.HANDLE != 0 && !source.attachments imports tree t record then return "unsupported entry attachments"
+    var schema = shape.Writer { message = true }
     shape.write schema t tree record false
     if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
     if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
