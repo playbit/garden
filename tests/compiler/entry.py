@@ -970,7 +970,7 @@ def main():
             cases[name] = request, checked.read_bytes()
 
     for name in ("hello", "entropy", "math", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.printers", "compiler.ssa"):
+                 "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.printers", "compiler.ssa"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -1284,6 +1284,7 @@ def main():
                           "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
+                          "compiler.inventory": b"inventory: pull and cancellation\n",
                           "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",

@@ -16,6 +16,19 @@ fn symbol obj ref arm64.object.File, id int -> int = {
   index
 }
 
+fn inventory_symbols obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  if builtin[input.KVTS_RESET] != 0 then builtin[input.KVTS_RESET] = object.symbol obj "cell_kvts_reset"
+  if builtin[input.KVTS_INSERT] != 0 then builtin[input.KVTS_INSERT] = object.symbol obj "cell_kvts_insert"
+  if builtin[input.KVTS_BEGIN] != 0 then builtin[input.KVTS_BEGIN] = object.symbol obj "cell_kvts_begin"
+  if builtin[input.KVTS_NEXT] != 0 then builtin[input.KVTS_NEXT] = object.symbol obj "cell_kvts_next"
+  if builtin[input.KVTS_SELECTED] != 0 then builtin[input.KVTS_SELECTED] = object.symbol obj "cell_kvts_selected"
+  if builtin[input.KVTS_PULL] != 0 then builtin[input.KVTS_PULL] = object.symbol obj "cell_kvts_pull"
+  if builtin[input.KVTS_SNAPSHOT] != 0 then builtin[input.KVTS_SNAPSHOT] = object.symbol obj "cell_kvts_snapshot"
+  if builtin[input.KVTS_FEED] != 0 then builtin[input.KVTS_FEED] = object.symbol obj "cell_kvts_feed"
+  if builtin[input.KVTS_CANCEL] != 0 then builtin[input.KVTS_CANCEL] = object.symbol obj "cell_kvts_cancel"
+}
+
 fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
@@ -53,15 +66,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.INSTANCE_IDENTITY] != 0 then p.builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
   if p.builtin[input.INPUT_CARET] != 0 then p.builtin[input.INPUT_CARET] = object.symbol obj "app_input_caret"
   if p.builtin[input.INPUT_EVENTS] != 0 then p.builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
-  if p.builtin[input.KVTS_RESET] != 0 then p.builtin[input.KVTS_RESET] = object.symbol obj "cell_kvts_reset"
-  if p.builtin[input.KVTS_INSERT] != 0 then p.builtin[input.KVTS_INSERT] = object.symbol obj "cell_kvts_insert"
-  if p.builtin[input.KVTS_BEGIN] != 0 then p.builtin[input.KVTS_BEGIN] = object.symbol obj "cell_kvts_begin"
-  if p.builtin[input.KVTS_NEXT] != 0 then p.builtin[input.KVTS_NEXT] = object.symbol obj "cell_kvts_next"
-  if p.builtin[input.KVTS_SELECTED] != 0 then p.builtin[input.KVTS_SELECTED] = object.symbol obj "cell_kvts_selected"
-  if p.builtin[input.KVTS_PULL] != 0 then p.builtin[input.KVTS_PULL] = object.symbol obj "cell_kvts_pull"
-  if p.builtin[input.KVTS_SNAPSHOT] != 0 then p.builtin[input.KVTS_SNAPSHOT] = object.symbol obj "cell_kvts_snapshot"
-  if p.builtin[input.KVTS_FEED] != 0 then p.builtin[input.KVTS_FEED] = object.symbol obj "cell_kvts_feed"
-  if p.builtin[input.KVTS_CANCEL] != 0 then p.builtin[input.KVTS_CANCEL] = object.symbol obj "cell_kvts_cancel"
+  inventory_symbols obj p.builtin[0..p.builtin.len]
   if p.builtin[input.REPLICA_ADAPT] != 0 then p.builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
   if p.builtin[input.REPLICA_IDENTIFY] != 0 then p.builtin[input.REPLICA_IDENTIFY] = object.symbol obj "cell_replica_identify"
   if p.builtin[input.REPLICA_RESTRICT] != 0 then p.builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
@@ -683,6 +688,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var offsets = buffer source.Global
   for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.builtin = catalog.builtin
+  inventory_symbols obj imports.builtin[0..imports.builtin.len]
   imports.builtin[input.SHA] = object.symbol obj "sha256"
   imports.builtin[input.AES] = object.symbol obj "aes_encrypt"
   imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"

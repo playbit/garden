@@ -161,6 +161,7 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 -- Remember the erased types in expression order, then complete
 -- their fields once all reachable bodies have been discovered.
 type Catalog = rec
+  builtin arr input.BUILTINS int,
   count int,
   needed bool,
   order arr layout.TYPES u32,
@@ -662,7 +663,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     let pushing = tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "push"
     borrowed = !pushing && !encoding tree parent
     if pushing && later != 0 then capture = true
-    if item.kind != types.Tuple && later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
+    if item.kind != types.Tuple && later == 1 && intrinsic tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
       if target < 2 || target > imports.signatures.len then return "missing array callee"
@@ -1002,7 +1003,7 @@ fn encoding tree ref types.Source, n parse.Node -> bool = {
 -- A dead suffix may never need them.
 -- Builtin names can be shadowed. Select a device operation only
 -- for a resolved bodyless declaration with its checked signature.
-fn byte_op tree ref types.Source, head parse.Node -> int = {
+fn intrinsic tree ref types.Source, head parse.Node -> int = {
   let refid = tree.refs[int head.token]
   if refid == 0 then {
     let word = types.spelling tree head
@@ -1017,6 +1018,14 @@ fn byte_op tree ref types.Source, head parse.Node -> int = {
   let name = tree.input.source[d.name..d.end]
   if lex.same name "std.crypto.aes" then return input.AES
   if lex.same name "std.crypto.ghashmul" then return input.GHASH
+  if lex.same name "std.kvts.reset" then return input.KVTS_RESET
+  if lex.same name "std.kvts.insert" then return input.KVTS_INSERT
+  if lex.same name "std.kvts.begin" then return input.KVTS_BEGIN
+  if lex.same name "std.kvts.next" then return input.KVTS_NEXT
+  if lex.same name "std.kvts.pull" then return input.KVTS_PULL
+  if lex.same name "std.kvts.snapshot" then return input.KVTS_SNAPSHOT
+  if lex.same name "std.kvts.feed" then return input.KVTS_FEED
+  if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
   if lex.same name "std.blit" then return input.BLIT
   if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
   if lex.same name "std.atomic.store" then return input.ATOMIC_STORE
@@ -1029,11 +1038,11 @@ fn byte_op tree ref types.Source, head parse.Node -> int = {
 
 -- Discovery and emission visit the same expressions in the same
 -- order. The byte address is taken after the offset and values.
-fn byte_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
+fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH then {
+  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1223,8 +1232,9 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
       parse.Block | parse.Call | parse.Construct | parse.Multi => {
         if n.kind == parse.Call then {
           if instance.split_port tree n != 0 then continue
-          let op = byte_op tree tree.nodes[int n.a]
+          let op = intrinsic tree tree.nodes[int n.a]
           if op != 0 then {
+            if record.inventory_op op then catalog.builtin[op] = -1
             if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
               let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
               if bytes == 0 then return "missing byte view"
@@ -1232,7 +1242,7 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
               while catalog.ids.len < t.items.len { push catalog.ids 0 }
               let _ = remember catalog t bytes
             }
-            let args = byte_args tree op n.b
+            let args = intrinsic_args tree op n.b
             for i in 0..args.len {
               let child = args[args.len - 1 - i]
               if child != 0 then {
@@ -2183,9 +2193,9 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
   let phase = step.phase
   let head = tree.nodes[int n.a]
   if instance.split_port tree n != 0 then return "expected mailbox binding"
-  let service_id = byte_op tree head
+  let service_id = intrinsic tree head
   if service_id != 0 then {
-    let args = byte_args tree service_id n.b
+    let args = intrinsic_args tree service_id n.b
     if phase == 0 then {
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       for i in 0..args.len {
@@ -2197,6 +2207,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
         depth = schedule_value t inferred stack (copy depth) child 0
       }
+      return ""
+    }
+    if record.inventory_op service_id then {
+      if !record.inventory f s imports.builtin[service_id] service_id (int (boot.count tree n.b)) imports.unpack imports.clear imports.move then return "inventory call capacity"
       return ""
     }
     if !bytes.unpack_args f s imports.unpack service_id then return "byte slice capacity"
