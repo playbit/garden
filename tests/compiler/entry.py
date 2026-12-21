@@ -878,6 +878,9 @@ def main():
                          "assert (try decode buffer 2 int b)[0] == 42 }"),
         ("encode_nested", "{ let a = Some (Some (int 42)); let b = encode a; "
                           "assert try (try (try decode opt opt int b)) == 42 }"),
+        ("encode_block_iter", "fn get -> arr byte = encode (byte 2)\n"
+                              "fn main = { var total = 0; for x in { { encode (byte 40) } } { total = total + int x }; "
+                              "for x in get () { total = total + int x }; assert total == 42 }"),
         ("encode_scalar", "fn get -> arr byte = encode true\n"
                           "fn main = { let a = encode (int 42); let b = get (); assert (try decode int a) == 42; "
                           "assert try decode bool b; assert (encode (byte 42)).len == 1 }"),

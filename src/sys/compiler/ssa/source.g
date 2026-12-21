@@ -759,6 +759,7 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, eleme
     base = take s
     length = if seq.kind == types.Fixed && local == 0 then aggregate.literal f s (int seq.b) else s.extra[s.count]
   }
+  if counted seq.kind && length != 0 then return false
   var header = base
   s.path.slots[index] = aggregate.literal f s 0
   if global_slot != 0 then global_string f s global_slot base length
@@ -863,7 +864,13 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- caller copies it. A named result already has a header.
 -- Preserve the callee until discovery reaches this operand.
 -- A whole result keeps its header after copying to our stack.
-fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, id u32 -> bool = {
+fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, node u32 -> bool = {
+  var id = node
+  while tree.nodes[int id].kind == parse.Block {
+    id = tree.nodes[int id].b
+    if id == 0 then return false
+    while tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  }
   let actual = types.operand tree id
   if actual.kind == parse.Name || encoding tree actual then {
     push writes Write { id, ADDRESS }
@@ -1024,12 +1031,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
   let root = function_index == 0
   let output = instance.result t functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    var last = body
-    if tree.nodes[int body].kind == parse.Block then {
-      last = tree.nodes[int body].b
-      while tree.nodes[int last].next != 0 { last = tree.nodes[int last].next }
-    }
-    if !sequence_source tree t inferred targets writes last then return "unsupported sequence result"
+    if !sequence_source tree t inferred targets writes body then return "unsupported sequence result"
   }
   var initializer = u32 0
   var initializing = root
@@ -1267,7 +1269,9 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
         if n.kind == parse.For then {
-          if encoding tree tree.nodes[int n.a] || (types.operand tree n.a).kind == parse.Field && (instance.outer t inferred[int n.a]).kind == types.Bound then push writes Write { n.a, ADDRESS }
+          let kind = (instance.outer t inferred[int n.a]).kind
+          if instance.stack_sequence kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence iterable"
+          if kind == types.Bound && (types.operand tree n.a).kind == parse.Field then push writes Write { n.a, ADDRESS }
           depth = instance.save stack depth (0 - id)
         }
         depth = instance.save stack depth (int n.a)
