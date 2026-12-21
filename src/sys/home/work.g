@@ -374,8 +374,8 @@ fn history pane ref files.Browser, where str = {
       ui.title "Related work" look.BLACK
       files.link pane (roots[t] - 1) data.threads[t].name (look.num2 (data.count t) " messages")
     }
-    if row == 0 && !p.partial then ui.para "No commits yet." look.GREY
-    if p.partial then ui.para "Showing the most recent complete records. Open an older commit to continue from there." look.GREY
+    if row == 0 then ui.para "No commits yet." look.GREY
+    if p.partial then ui.para "For earlier records, open the oldest commit shown and select History." look.GREY
     if sources.nodes.len == sources.LIMIT then ui.para "Home reached its source browser limit." look.GREY
     ui.box { row = true, gap = 8 } {
       if p.first > 0 && look.button 14 "Newer" false then {
@@ -509,7 +509,7 @@ fn view pane ref files.Browser, w int = {
   if n.root != 0 then return history pane (sources.node n.root).tag
   let t = n.thread
   let root = ensure t
-  data.wantchanges t
+  if n.kind != sources.History then data.wantchanges t
   ui.box { row = true, w = ui.FILL, padx = 16, h = 52, color = look.LIGHTGREY, gap = 8, across = ui.Center } {
     ui.icon ui.icons.Branch false
     ui.box { w = ui.FILL, gap = 2 } {
@@ -528,11 +528,7 @@ fn view pane ref files.Browser, w int = {
       files.link pane (root - 3) "Committed snapshot" ""
       files.link pane (root - 4) "Browse all commits" ""
     }
-  } else if n.kind == sources.Chat then conversation pane w t else if n.kind == sources.Changes then changes pane w t else if data.diffs[t] == data.Filled && (data.hasref[t] || data.hassession[t]) then {
-    history pane (data.readat t)
-  } else ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
-    if data.diffs[t] == data.Filled then ui.para "No branch commit yet. The conversation starts from the original project." look.GREY else ui.para (if data.diffs[t] == data.Refused then "Could not check the branch." else "Checking the branch...") look.GREY
-  }
+  } else if n.kind == sources.Chat then conversation pane w t else if n.kind == sources.Changes then changes pane w t else history pane (data.refname t)
 }
 
 fn footer pane ref files.Browser = {

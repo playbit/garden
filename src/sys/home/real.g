@@ -216,6 +216,32 @@ global freshcaps arr 64 data.Capability = arr 64 data.Capability
 global nfreshcaps int = 0
 global text buffer 65536 byte = buffer 65536 byte
 global cut bool = false
+
+-- LOG messages may individually fill the entire reply buffer. Keep the
+-- hash, date and a UTF-8 prefix of each subject across packet boundaries.
+global record buffer 256 byte
+
+fn historybytes part str = {
+  for c in part {
+    if cut then return
+    if c == 10 then {
+      if text.len + record.len + 1 > 65536 then {
+        cut = true
+        return
+      }
+      var end = record.len
+      if end == 256 then {
+        end = 252
+        while end > 0 && record[end] & 192 == 128 { end = end - 1 }
+      }
+      for b in record[0..end] { push text b }
+      if end < record.len then { for b in "..." { push text b } }
+      push text 10
+      trim record
+    } else if record.len < 256 then push record c
+  }
+}
+
 global err buffer 512 byte = buffer 512 byte
 
 -- A message from the gateway: a thread request, served at once, or a
@@ -259,7 +285,7 @@ fn take g ref std.gateway.Gateway, m str = {
       incarnation = load u64 p 8
     }
   } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
-    if asks[0].kind == AskTree then {
+    if asks[0].kind == AskHistory then historybytes p else if asks[0].kind == AskTree then {
       for c in p {
         if sources.listing.len < sources.LIST_BYTES then push sources.listing c else cut = true
       }
@@ -364,7 +390,10 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
-  if a.kind == AskHistory || a.kind == AskBefore || a.kind == AskAfter then work.received a result text
+  if a.kind == AskHistory then {
+    trim record
+    work.received a (if result != 0 && noref () then 0 else result) text
+  } else if a.kind == AskBefore || a.kind == AskAfter then work.received a result text
   if a.kind == AskSnapshot then {
     let n = sources.node a.cell
     n.state = data.Refused

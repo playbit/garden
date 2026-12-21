@@ -81,14 +81,7 @@ fn read id int = {
   let n = node id
   if n.state != data.Unasked || n.kind == Definition || n.kind == Binary then return
   if n.kind == Code && n.tag.len == 0 then {
-    data.wantchanges n.thread
-    if data.diffs[n.thread] == data.Filled then {
-      if !data.hassession[n.thread] && !data.hasref[n.thread] then {
-        n.state = data.Refused
-        return
-      }
-      if real.offer real.AskSnapshot id "" (data.readat n.thread) "" then n.state = data.Asked
-    } else if data.diffs[n.thread] == data.Refused then n.state = data.Refused
+    if real.offer real.AskSnapshot id "" (data.refname n.thread) "" then n.state = data.Asked
     return
   }
   if n.kind == Namespace && (path id).len == 0 then {

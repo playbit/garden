@@ -3,7 +3,7 @@
 -- Each Agent branch is a stable object even when the title changes.
 -- A Source notification invalidates both sides of an in-flight comparison.
 fn main = {
-  use sys.home sys.home.data sys.home.work sys.home.files sys.home.real
+  use sys.home sys.home.data sys.home.real sys.home.work sys.home.files
   sourcebrowser ()
   data.live = false
   data.begin ()
@@ -16,6 +16,17 @@ fn main = {
   let b = files.bywindow (home.frame.FILES - 1)
   let root = work.ensure t
   let other = work.ensure u
+  data.hassession[t] = true
+  data.diffs[t] = data.Refused
+  real.nasks = 0
+  home.sources.read (root - 3)
+  assert real.nasks == 1 && data.same real.asks[0].where (data.refname t)
+  trim real.text
+  real.historybytes "1020304050607080900010203040506070809000102030405060708090000000 merge "
+  for _ in 0..65536 { real.historybytes "x" }
+  real.historybytes "\n2020304050607080900010203040506070809000102030405060708090000000 merge next\n"
+  assert !real.cut && real.text.len < 340 && real.ends real.text "...\n2020304050607080900010203040506070809000102030405060708090000000 merge next\n"
+  trim real.text
   files.visit a root (root - 1)
   files.visit b other (other - 1)
   assert files.makeoutline a == 1 && files.outline.len == 5
