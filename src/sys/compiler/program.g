@@ -254,6 +254,7 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
+  var stacks = u32 0
   for member in tree.program {
     let d = tree.definitions[int member]
     let decl = tree.nodes[int d.node]
@@ -268,7 +269,13 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
-      if item.kind == types.Optional then {
+      if item.kind == types.Buffer then {
+        if ssa.source.stride_of t item == 0 then return "unsupported global buffer"
+        stacks = stacks + 1
+        offsets[int member].stack = stacks
+        alignment = 8
+        size = 8
+      } else if item.kind == types.Optional then {
         alignment = ssa.source.payload_offset t item
         size = 2 * alignment
       } else if item.kind == types.Named then {
@@ -596,12 +603,16 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   let functions = q.functions[0..q.functions.len]
   if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   let direction = instance.peer_direction t functions[0].signature
-  let bytes = decl.a != 0 && direction == 0
-  if bytes then {
+  let message = decl.a != 0 && direction == 0
+  var record = u32 0
+  if message then {
     let signature = t.items[int t.items[int functions[0].signature].plain]
     let param = t.items[int signature.a]
-    let arg = t.items[int param.a]
-    if param.b != 0 || arg.kind != types.Array || t.items[int arg.a].kind != types.Byte then return "unsupported application entry"
+    let arg = instance.outer t param.a
+    if param.b != 0 then return "unsupported application entry"
+    if arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+      record = arg.plain
+    } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
@@ -640,14 +651,16 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     index = index + 1
   }
   push paths Usage { cursor = callees.len, first_write = changes.len }
-  if bytes then for target in callees[0..first_body_call] { paths[int target].base = 1 }
+  if message && record == 0 then for target in callees[0..first_body_call] {
+    paths[int target].base = 1
+  }
   for i in 0..postorder.len + 1 {
     let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
     if id == 0 || id == 1 && i != 0 then continue
     let checked = functions[order[id - 1]].base
     if paths[id].base < checked then paths[id].base = checked
     let end = paths[id].base + paths[id].need
-    if end > input.STACKS then return "data stack capacity"
+    if q.globals + end > input.STACKS then return "data stack capacity"
     let start = if id == 1 then first_body_call else paths[id].cursor
     for target in callees[start..paths[id + 1].cursor] {
       if paths[int target].base < end then paths[int target].base = end
@@ -663,11 +676,12 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.AES] = object.symbol obj "aes_encrypt"
   imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
   imports.builtin[input.DECODE] = object.symbol obj "app_decode"
-  if bytes then imports.grants = object.symbol obj "app_grants"
+  if message then imports.grants = object.symbol obj "app_grants"
   if direction != 0 then {
     imports.direction = direction
     imports.argument = object.symbol obj "app_argument"
     imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+    if direction == 3 then imports.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
@@ -697,6 +711,20 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   }
   let issue = globals obj pool tree t imports offsets inferred
   if issue.len != 0 then return issue
+  if record != 0 then {
+    let row = t.layouts[int record]
+    if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.flags != 0 || row.size == 0 || row.size > 4000 then return "unsupported application entry"
+    var schema = shape.Writer { }
+    shape.write schema t tree record false
+    if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
+    if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+    imports.message_size = int row.size
+    imports.schema = pool.n
+    imports.schema_len = schema.bytes.len
+    ssa.extend pool schema.bytes.len
+    std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
+    pool.n = pool.n + schema.bytes.len
+  }
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer u32
   for id in order { push signatures functions[id].signature }
@@ -715,12 +743,12 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
     }
     code.swap_slots item targets
-    if paths[i + 1].need != 0 && imports.stack == 0 then {
+    if (q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
       imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.trim = object.symbol obj "app_stack_trim"
     }
-    imports.base = paths[i + 1].base
+    imports.base = q.globals + paths[i + 1].base
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
     for note in notes { writes[int note.node] = 0 }
@@ -745,7 +773,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
-  store obj.catalog 74 (u16 (if bytes then 1 else 4 * direction))
+  store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
   let name = tree.input.source[d.name..d.end]
   var end = name.len
   while end > 0 && name[end - 1] != 46 { end = end - 1 }

@@ -359,6 +359,42 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
   if item.flags & CAPABILITY != 0 then attachments t tree fields[0..fields.len] values[0..values.len] message
 }
 
+-- A mailbox carries messages across cells. Follow channel payloads as
+-- well as inline fields. Recursive channel types can revisit the root.
+fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
+  var pending = buffer u32
+  var visited = buffer byte
+  push pending root
+  while pending.len != 0 && t.error.len == 0 {
+    let id = pending[pending.len - 1]
+    trim pending
+    while visited.len <= int id { push visited 0 }
+    if visited[int id] != 0 then continue
+    visited[int id] = 1
+    layout t tree fields values id
+    if t.error.len != 0 then return
+    let item = values[int id]
+    let ty = t.items[int id]
+    if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
+    if item.shape >= SIZED then {
+      types.reject t 29 "variable-size mailbox message"
+      return
+    }
+    if item.flags & HANDLE == 0 then continue
+    match ty.kind {
+      types.Cap => {
+        if ty.a == types.capability "Any" || ty.a == types.capability "Channel" then types.reject t 25 "capability stays in its cell"
+      }
+      types.Program | types.Cell => { }
+      types.Named | types.Tuple => {
+        for i in 0..int ty.count { push pending fields[int ty.first + int ty.count - 1 - i] }
+      }
+      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
+      _ => types.reject t 25 "handle stays in its cell"
+    }
+  }
+}
+
 -- Each concrete record or enum gets the site of its first use.
 -- A reference ends inline layout but still names its target. A type
 -- argument can itself be an instance even if no field uses it.
@@ -531,7 +567,10 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
         if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then {
-        if values[int id].shape != FIXED then q.globals = q.globals + 1
+        if values[int id].shape != FIXED then {
+          q.globals = q.globals + 1
+          if t.items[int id].kind == types.Buffer then t.values[int member].placement = u16 q.globals
+        }
         channels t tree fields values seen id
       }
     }
@@ -656,6 +695,24 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
+-- Each global buffer has one of the program's 64 data stacks.
+fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = {
+  if definition == 0 || tree.nodes[int tree.definitions[int definition - 1].node].kind != parse.Global then return 0
+  let slot = t.values[int definition - 1].placement
+  if slot == 0 || int slot > input.STACKS then return 0
+  u64 1 << u64 (slot - 1)
+}
+
+fn global_overlap t ref types.Table, tree ref types.Source, mask u64, head u32, own u32, receiver u16 -> bool = {
+  var id = head
+  while id != 0 {
+    let item = t.loans[int id - 1]
+    if id != own && (receiver == 0 || receiver != item.receiver) && item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    id = item.live
+  }
+  false
+}
+
 fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
   var id = head
   while id != 0 {
@@ -666,7 +723,9 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
       id = item.alternatives
       continue
     }
-    if id != check.source && item.receiver != check.receiver then {
+    let same_field = item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
+    if same_field && id != check.source && item.receiver != check.receiver then {
+      if item.holds_root then return true
       if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
       } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
@@ -746,7 +805,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.stored then {
           if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
         } else if loan.shrink != 0 then {
-          if overlaps t loan loan.live || overlaps t loan loan.held then types.reject t 22 "shrink under live reference"
+          let conflict = if loan.shrink == instance.STATIC then loan.invalidated else overlaps t loan loan.live || overlaps t loan loan.held
+          if conflict then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
           if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
@@ -784,7 +844,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let element = if ty.kind == types.Slice then ty.a else id
         if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements" else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
-      instance.Message => check_message t tree fields values seen id
+      instance.Message | instance.MailboxMessage => {
+        check_message t tree fields values seen id
+        if t.error.len == 0 && site.kind == instance.MailboxMessage then mailbox_message t tree fields values id
+      }
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len != 0 then return
@@ -821,18 +884,52 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
 -- Initializers also call functions but have no callers of their own.
+-- Allocate one summary word per parameter only for functions
+-- that shrink through a parameter. Bit zero denotes the whole
+-- binding, bits 1 through 63 denote top-level record fields.
 -- A shrinkable root takes precedence. Among fixed roots,
 -- keep the first persistent one until a global replaces it.
-fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int = {
+fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
+    if item.shrink == instance.STATIC then {
+      var mask = if item.shrink_root == 0 then u64 0 else global_bit t tree t.loans[int item.shrink_root - 1].definition
+      if item.when_called != 0 then {
+        let callee = q.functions[int item.when_called - 1]
+        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then mask = 0
+      }
+      if mask != 0 then {
+        if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
+        t.loans[i].invalidated = item.callback || global_overlap t tree mask item.live 0 item.receiver || global_overlap t tree mask item.held item.source 0
+      }
+      continue
+    }
     if item.shrink != 0 then {
-      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
+      var mask = u64 1 << u64 item.field
+      if item.when_called != 0 then {
+        let start = q.functions[int item.when_called - 1].shrinks
+        let effect = if start == 0 then u64 0 else effects[int start - 1 + int item.argument]
+        if item.field == 0 || effect == 0 then mask = effect
+      }
+      if mask != 0 && item.wide then mask = 1
+      t.loans[i].affected = mask
+      if mask == 0 then {
         t.loans[i].live = 0
         t.loans[i].held = 0
-        continue
+      } else if item.through_parameter && index >= 0 then {
+        let fnc = ref q.functions[index]
+        if fnc.shrinks == 0 then {
+          let count = int (types.count t t.items[int fnc.signature].a)
+          if effects.len + count > 16384 then {
+            types.reject t 4 "more than 16384 parameters of functions that shrink"
+            return
+          }
+          fnc.shrinks = u32 effects.len + 1
+          for _ in 0..count { push effects 0 }
+        }
+        let offset = int fnc.shrinks - 1 + int item.shrink - 1
+        effects[offset] = effects[offset] | mask
       }
-      if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
       continue
     }
     if item.callee != 0 then {
@@ -860,6 +957,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
       item.far = item.far || source.far
       item.sources = source.sources
+      if item.field == 0 && !item.far then item.field = source.field
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
@@ -868,6 +966,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
@@ -945,7 +1044,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
-fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body = {
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body, effects ref buffer u64 = {
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
@@ -964,7 +1063,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     }
     if index == 0 then q.entry_stacks = peak
     let body = bodies[int f.body - 1]
-    results q t tree body (int index)
+    results q t tree body (int index) effects
     if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
     q.functions[int index].stacks = peak
     if t.error.len != 0 then return

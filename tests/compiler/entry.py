@@ -40,11 +40,18 @@ def main():
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
-    peers = [("sender", "receiver"), ("mailbox", "mailbox")]
+    peers = [("sender", "receiver"), ("mailbox", "mailbox"),
+             ("split_return", "split_scope"), ("split_branch", "split_assign")]
     for name, body in [
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
         ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
+        ("split_return", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                         "drop tx; if true then return; drop rx }"),
+        ("split_scope", "fn main p cap Mailbox = { { let _, rx = std.mailbox.split int p; drop rx }; assert true }"),
+        ("split_assign", "fn main p cap Mailbox = { var tx, rx = std.mailbox.split int p; tx = tx; drop tx; drop rx }"),
+        ("split_branch", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split int p; "
+                         "if true then drop tx else drop rx }"),
         # The index runs first. The base loops need no phis for these writes.
         ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
@@ -54,6 +61,23 @@ def main():
         ("tuple", "fn pair x int -> byte, int, bool, f32 = { if x == 0 then return 1, 2, false, 0.5; 3, x, true, 1.5 }\n"
                   "fn main = { let a, b, c, d = pair 42; assert a == 3 && b == 42 && c && d == 1.5; "
                   "let _, n, ok, _ = pair 0; assert n == 2 && !ok }"),
+        ("view_field", "type Row = rec n int, v view byte\n"
+                       "fn main = { var a = arr 3 byte; var r = Row { 9, a }; let other = r; "
+                       "r.v = a[1..2]; r.v[0] = 42; assert r.v.len == 1 && other.v.len == 3 && "
+                       "other.v[1] == 42 && a[1] == 42 && r.n == 9 }"),
+        ("view_field_buffer", "type Row = rec v view int, n byte\n"
+                              "fn get r Row -> int = r.v[0] + int r.n\n"
+                              "fn main = { var a = buffer int; push a 40; let r = Row { n = 2, v = a }; "
+                              "assert r.v.len == 1 && get r == 42 }"),
+        ("view_field_sources", "type Row = rec v view byte\ntype Store = rec a arr 2 byte\nglobal a arr 3 byte\n"
+                               "fn main = { var b = Store { }; var r = Row { a }; r.v[1] = 42; "
+                               "r.v = b.a; r.v[0] = 7; assert a[1] == 42 && b.a[0] == 7 && r.v.len == 2 }"),
+        ("view_field_ref", "type Row = rec v view byte\n"
+                           "fn set b ref buffer byte = { var r = Row { b }; r.v[0] = 9; r.v = b; assert b[0] == 9 }\n"
+                           "fn main = { var b = buffer byte; push b 1; set b; assert b[0] == 9 }"),
+        ("view_nested", "type Row = rec v view byte\ntype Table = rec r Row\n"
+                        "fn main = { var a = arr 2 byte; var t = Table { Row { a } }; "
+                        "t.r.v[0] = 9; assert a[0] == 9 }"),
         ("tuple_string", 'fn compile ok bool -> int, str = { if ok then return 42, ""; 0, "error" }\n'
                          'fn main = { let n, why = compile true; assert n == 42 && why.len == 0; '
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
@@ -200,6 +224,31 @@ def main():
                                "fn produce a buffer R -> buffer R = { var b = a; set b; b }\n"
                                "fn main = { var b = buffer R; push b R { 42 }; "
                                "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
+        ("build_buffer", Path("lang/test/build_buffer.g").read_text()),
+        ("stack_calls", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
+                        "fn relay x A -> A = x\n"
+                        "fn build n int -> buffer int = { return relay (make n) }\n"
+                        "fn main = { let a = build 42; let b = build 7; assert a[0] == 42 && b[0] == 7 }"),
+        ("stack_siblings", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
+                           "fn pair x buffer int, y buffer int -> int = x[0] * 10 + y[0]\n"
+                           "fn main = { assert pair (make 4) (make 2) == 42 }"),
+        ("global_buffer_call", "fn make x int -> buffer int = { var b = buffer int; push b x; b }\n"
+                               "global a buffer int = make 42\n"
+                               "fn main = { assert a[0] == 42; a = make 7; assert a[0] == 7 }"),
+        ("global_buffer_ref", "global a buffer int\nglobal b buffer int\n"
+                              "fn set x ref buffer int = { x = a }\n"
+                              "fn main = { push a 42; { let r = ref b; r = a }; "
+                              "assert b.len == 1 && b[0] == 42; a[0] = 7; assert b[0] == 42; "
+                              "set b; assert b[0] == 7 }"),
+        ("global_buffer_zero", "global a buffer int\nglobal b buffer int = a\n"
+                               "fn main = { assert b.len == 0 }"),
+        ("global_buffer_early", "global a buffer int\nfn setup -> int = { push a 42; a.len }\n"
+                                "global n int = setup ()\nfn main = { assert n == 1 && a[0] == 42 }"),
+        ("global_buffer", "global a buffer int = buffer int\nglobal b buffer int\n"
+                          "fn add x ref buffer int = { push x 42 }\n"
+                          "fn main = { add a; b = a; let c = b; a = buffer int; "
+                          "{ let r = ref b; r[0] = 7 }; assert a.len == 0 && b[0] == 7 && c[0] == 42; "
+                          "let q = ref b; trim q; assert b.len == 0 }"),
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
@@ -279,6 +328,16 @@ def main():
                           "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
         ("grow_closed", "{ var a = buffer int; push a 3; { let v = a[0..1]; assert v[0] == 3 }; "
                         "a = buffer int; push a 42; let w = a[0..1]; assert w[0] == 42 }"),
+        ("bound_field", "type Row = rec n byte, a buffer 3 int\n"
+                        "fn main = { var x = buffer 3 int; push x 9; var r = Row { 1, x }; "
+                        "push r.a ({ push r.a 2; 3 }); let q = r; trim r.a; "
+                        "assert q.a.len == 3 && q.a[0] == 9 && q.a[1] == 2 && q.a[2] == 3 && r.a.len == 0 }"),
+        ("bound_field_loop", "type Row = rec a buffer 2 int\ntype Table = rec row Row\n"
+                             "fn fill a ref buffer 2 int = { push a 1; push a 2 }\n"
+                             "fn main = { var t = Table { }; fill t.row.a; var n = 0; "
+                             "for x in t.row.a { n = n + x; t.row.a[1] = 41 }; assert n == 42 }"),
+        ("bound_field_ref", "type Row = rec a buffer 3 int\n"
+                            "fn main = { var r = Row { }; let a = ref r.a; push a 42; assert r.a[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
                            "let v = a[0..1]; assert v[0] == i } }"),
         ("trim_scalar", "fn first v view byte -> byte = v[0]\n"
@@ -743,6 +802,14 @@ def main():
                          + "".join(f"{i} => y = {i + 1}; " for i in range(18))
                          + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("nested_entry", "type Row = rec x byte, n int\ntype R = rec grid arr 2 arr 2 byte, rows arr 2 Row, y int\n"
+                         "fn set x ref arr 2 byte, n byte = { x[0] = n }\n"
+                         "fn main a R = { var b = a; set b.grid[0] 42; set (ref b.grid[1]) 8; "
+                         "assert b.grid[0][0] == 42 && b.grid[1][0] == 8 && "
+                         "a.y == 42 && a.grid[1][0] == 7 && a.rows[0].n == 3 }"),
+        ("record_entry", "type Input = rec tag byte, n int, data arr 2 byte\nglobal answer int = 42\n"
+                         "fn main arg Input = { var q = buffer int; push q arg.n; "
+                         "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
         ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
         ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
                          'if decode bool "x" then assert false; assert decode byte "*" }'),
@@ -751,7 +818,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -759,6 +826,9 @@ def main():
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             if name in ("bytes_blit", "bytes_bad_blit"):
                 (tree / "std.g").write_text(Path("src/std.g").read_text())
+            if name.startswith("split_"):
+                (tree / "std").mkdir()
+                (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
@@ -767,6 +837,13 @@ def main():
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
             subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
+            if name == "record_entry":
+                (tree / "caller.g").write_text(
+                    "fn main = { var b = arr 2 byte; b[1] = 7; "
+                    "let child = try spawn prog probe.main probe.Input { 3, 42, b }; assert try await child == 0 }\n")
+                caller_path = tree / "caller.in"
+                subprocess.run([test.BUILD / "export", "--program", tree, "caller.main", caller_path], check=True)
+                caller_input = caller_path.read_bytes()
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
@@ -819,6 +896,38 @@ def main():
         pack = lex.unit(caller, main, callee, leaf)
         raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
         refusals.append((raw, why))
+    # The checked snapshot refuses the shrink, so assemble the
+    # definitions directly. Both paths invalidate the same view.
+    data = b"\x01global b buffer int\n"
+    glob = b"\x04" + one + b"b\0" + snapshot.digest(data) + bytes(4)
+    for reset, call, site in [
+        (b"fn reset = { trim @b }", b"@reset ()", "main:3"),
+        (b"fn reset f (fn ref buffer int) = f @b", b"@reset { trim it }", "main:3"),
+        (b"fn reset x ref buffer int, f (fn ref buffer int) = f x", b"@reset @b { trim it }", "main:3"),
+        (b"fn reset f (fn ref buffer int, view int) = f @b @b[0..1]",
+         b"@reset { x a => assert x.len == a.len }", "reset:1"),
+        (b"fn reset -> ref buffer int = ref @b", b"trim (@reset ())", "main:3"),
+        (b"fn reset x ref buffer int = { trim x }", b"@reset @b", "main:3"),
+    ]:
+        leaf = b"\x01" + reset + b"\n"
+        edge = b"b\0" + snapshot.digest(glob)
+        callee = b"\x04" + one + b"reset\0" + snapshot.digest(leaf) + (one + edge if b"@b" in reset else bytes(4))
+        main = b"\x01fn main = {\n  push @b 42\n  let v = @b[0..1]\n  " + call + b"\n  assert v[0] == 42\n}\n"
+        caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + struct.pack("<I", 2) + edge + b"reset\0" + snapshot.digest(callee)
+        pack = lex.unit(caller, main, glob, data, callee, leaf)
+        refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack), f"E022 {site} "))
+    row = b"\x01type Row = rec v view byte\n"
+    declaration = b"\x04" + one + b"Row\0" + snapshot.digest(row) + bytes(4)
+    for body, error in [
+        (b"  let r = @Row { a }\n  trim a\n  assert r.v[0] == 2", "E022 main:4 "),
+        (b"  let r = @Row { a }\n  let q = r\n  trim a\n  assert q.v[0] == 2", "E022 main:5 "),
+        (b"  var d = arr 1 byte\n  var r = @Row { d }\n  r.v = a\n  trim a\n  assert r.v[0] == 2", "E022 main:6 "),
+        (b"  let r = @Row { }\n  assert r.v.len == 0", "E009 main:3 "),
+    ]:
+        main = b"\x01fn main = {\n  var a = buffer byte\n  push a 2\n" + body + b"\n}\n"
+        caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"Row\0" + snapshot.digest(declaration)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(lex.unit(caller, main, declaration, row))
+        refusals.append((raw, error))
     for value, main, why in [
         (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
@@ -867,6 +976,24 @@ def main():
     nested = (f"type R = rec {fields.rsplit(', ', 1)[0]}\nfn sink x int, y R = {{ }}\n"
               f"fn main = sink 42 (R {{ {values.rsplit(', ', 1)[0]} }})")
     rejected = []
+    split = b"\x01fn split port cap Mailbox -> wchan T, rchan T\n"
+    leaf = b"\x04" + one + b"std.mailbox.split\0" + snapshot.digest(split) + bytes(4)
+    for payload, extra, error, site in [
+        (b"int", b"drop p", 27, 2),
+        (b"int", b"drop tx", 27, 3),
+        (b"int", b"if true then drop rx", 27, 4),
+        (b"int", b"for _ in 0..2 { drop tx }", 27, 2),
+        (b"int", b"for _ in 0..1 { tx = tx }", 27, 2),
+        (b"int", b"return\n  let _ = tx", 27, 4),
+        (b"buffer int", b"", 29, 1),
+        (b"cap Any", b"", 25, 1),
+        (b"cap Channel", b"", 25, 1),
+    ]:
+        text = (b"\x01fn main p cap Mailbox = {\n  var tx, rx = @std.mailbox.split " + payload + b" p\n" +
+                (b"  " + extra + b"\n" if extra else b"") + b"  drop tx\n  drop rx\n}\n")
+        group = b"\x04" + one + b"main\0" + snapshot.digest(text) + one + b"std.mailbox.split\0" + snapshot.digest(leaf)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(lex.unit(group, text, leaf, split))
+        refusals.append((raw, f"E{error:03} main:{site} "))
     for main, site in [
         (b"  drop p\n  drop p", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
@@ -934,6 +1061,7 @@ def main():
 
     def control(peer):
         target, sdk, page = profiles[0]
+        expected["caller", target] = linker.link(peer, target, caller_input, sdk, page)
         expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
             for checked, why in rejected:
@@ -967,6 +1095,19 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # Supply a real first message to the source-built record receiver.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        home = Path(tmp).relative_to(Path.cwd())
+        caller = home / "caller.bin"
+        caller.write_bytes(expected["caller", profiles[0][0]])
+        child = home / "record.bin"
+        child.write_bytes(images["record_entry", profiles[0][0]])
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller, "--fixture", child], text=True)
+        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
+        del cases["record_entry"], cases["nested_entry"]
+        print("record entry passed")
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
@@ -1011,6 +1152,7 @@ def main():
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "build_move": b"3 0 1 2 6 0",
+                          "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
