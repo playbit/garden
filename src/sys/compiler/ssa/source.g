@@ -177,6 +177,7 @@ fn variant tree ref types.Source, n parse.Node -> int, u32 = {
 -- within the union. Position zero requests only the extent.
 -- NONPLAIN alone only rules out a raw mapping. An embedded
 -- scalar option can still travel with its enclosing record.
+-- A tuple carries the borrowed address and count together.
 fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
   let plain = t.items[int item.plain]
   if plain.first == 0 || position > plain.count then return 0, 0, 0
@@ -195,8 +196,9 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       let id = int imports.fields[int (plain.first + cursor)]
       let kind = t.items[id].kind
       if !input.scalar (scalar kind) then {
-        if tag != 0 || plain.kind != types.Named then return 0, 0, 0
-        if kind == types.Fixed then {
+        if plain.kind == types.Tuple then {
+          if representation t (u32 id) != input.STR then return 0, 0, 0
+        } else if tag != 0 || plain.kind != types.Named then return 0, 0, 0 else if kind == types.Fixed then {
           if !input.scalar (scalar (instance.outer t t.items[id].a).kind) then return 0, 0, 0
         } else if kind == types.Optional then {
           if payload_offset t t.items[id] == 0 then return 0, 0, 0
@@ -340,6 +342,28 @@ fn begin_variant f ref Func, s ref Builder, tree ref types.Source, item types.Ty
   skip
 }
 
+-- A comma expression can initialize a local tuple inside a
+-- function returning another tuple. Use the declared layout only
+-- when this result goes directly to the caller.
+fn constructor_type tree ref types.Source, t ref types.Table, stack slice Step, actual u32, output u32 -> types.Type = {
+  let item = instance.outer t actual
+  if item.kind != types.Tuple || actual == output || output == 0 then return item
+  let result = instance.outer t output
+  if result.kind != types.Tuple then return item
+  var i = stack.len
+  while i > 0 {
+    i = i - 1
+    let step = stack[i]
+    if step.node == 0 then continue
+    match tree.nodes[int step.node].kind {
+      parse.Return => return result
+      parse.If | parse.IfLet | parse.Match => { }
+      _ => return item
+    }
+  }
+  result
+}
+
 -- Schedule operands in reverse so implicit Some tags stay with
 -- their payloads, including reordered named fields.
 fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32 -> str = {
@@ -385,7 +409,13 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let part = int imports.fields[int (t.items[int item.plain].first + start + ordinal - 1)]
     if inline_value t.items[part] then {
       if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
-    } else aggregate.store_value f s addr s.stack[i]
+    } else {
+      aggregate.store_value f s addr s.stack[i]
+      if representation t (u32 part) == input.STR then {
+        if s.extra[i] == 0 then return "missing tuple length"
+        aggregate.store_value f s (aggregate.address f s addr 8) s.extra[i]
+      }
+    }
     arg = field.next
   }
   s.count = if tagged then first - 1 else first
@@ -467,7 +497,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       parse.Let | parse.For | parse.Construct => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
-      parse.Call | parse.Panic | parse.Field | parse.Index => true
+      parse.Call | parse.Panic | parse.Field | parse.Index | parse.Multi => true
       _ => { return "unsupported array use" }
     }
     let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
@@ -1155,8 +1185,14 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       locals = locals + 1
       let _, offset, _ = field_layout imports tree t item (u32 (i + 1))
       let part = t.items[int imports.fields[int plain.first + i]]
-      let scalar_value = aggregate.read f s (aggregate.address f s base offset) (scalar part.kind)
-      s.path.slots[locals] = bind_scalar f s scalar_value writes[int binding]
+      let addr = aggregate.address f s base offset
+      if part.kind == types.Slice || part.kind == types.View then {
+        s.path.slots[locals] = aggregate.read f s addr PTR
+        s.path.slots[locals + input.LOCALS] = aggregate.read f s (aggregate.address f s addr 8) INT
+      } else {
+        let scalar_value = aggregate.read f s addr (scalar part.kind)
+        s.path.slots[locals] = bind_scalar f s scalar_value writes[int binding]
+      }
       lastset[locals] = int (writes[int binding] & ADDRESS - 1)
       binding = tree.nodes[int binding].next
     }
@@ -2178,7 +2214,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
       parse.Construct | parse.Multi => {
         if entry != 0 then return "unsupported runtime expression"
-        let item = instance.outer t inferred[int step.node]
+        let item = constructor_type tree t stack[0..depth] inferred[int step.node] output_type
         if phase == 0 then {
           let start = begin_variant f s tree item n
           depth = instance.save stack depth Step { step.node, int start + 1 }
