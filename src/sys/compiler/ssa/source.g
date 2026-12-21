@@ -110,6 +110,9 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 
 type Imports = rec
   grants int,
+  message_size int,
+  schema int,
+  schema_len int,
   direction int,
   argument int,
   assets int,
@@ -1330,20 +1333,26 @@ fn decode_scalar f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   ""
 }
 
--- A byte message has no schema, attachments or held fields.
--- The first stack holds the byte count and the message body.
-fn byte_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
-  put s (aggregate.literal f s 0)
-  put s (aggregate.literal f s 0)
-  if !invoke f s imports.stack 2 layout.FIRST then return 0
-  let header = take s
-  aggregate.store_value f s header (aggregate.literal f s 0)
+-- A fixed record uses an inline destination and the checked schema.
+-- A byte message uses a stack header and no schema. Neither carries
+-- attachments, held fields or programs.
+fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
+  var dst = 0
+  if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+    if !invoke f s imports.stack 2 layout.FIRST then return 0
+    dst = take s
+    aggregate.store_value f s dst (aggregate.literal f s 0)
+  }
   put s boot
-  put s header
-  put s (emit f s { op = DATA, ty = PTR, imm = 0 })
-  for _ in 0..7 { put s (aggregate.literal f s 0) }
+  put s dst
+  put s (emit f s { op = DATA, ty = PTR, imm = imports.schema })
+  put s (aggregate.literal f s imports.schema_len)
+  put s (aggregate.literal f s imports.message_size)
+  for _ in 0..5 { put s (aggregate.literal f s 0) }
   if !invoke f s imports.grants 10 input.UNIT then return 0
-  header
+  dst
 }
 
 fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes int, peer bool -> bool = {
@@ -1960,7 +1969,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       name = imports.assets * 32 + 16
     }
     if imports.grants != 0 then {
-      message = byte_argument f s imports boot_arg
+      message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
     }
     if imports.direction != 0 then {
@@ -2000,7 +2009,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if message != 0 then {
           locals = 1
           s.path.slots[1] = message
-          homes[1] = 1
+          if imports.message_size == 0 then homes[1] = 1
         }
         put s (aggregate.literal f s (if message != 0 then 4 else imports.direction))
         if !invoke f s ready 2 input.UNIT then return "entry call capacity"
