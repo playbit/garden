@@ -1014,8 +1014,14 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
             for i in 0..args.len {
               let child = args[args.len - 1 - i]
               if child != 0 then {
-                if (types.operand tree child).kind == parse.Name && instance.stack_sequence (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA }
-                depth = instance.save stack depth (int child)
+                let arg = types.operand tree child
+                let item = instance.outer t inferred[int child]
+                var returned = false
+                if arg.kind == parse.Name && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
+                  returned = arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] != 0
+                  if !returned && !sequence_source tree t inferred targets writes child then return "unsupported byte sequence"
+                }
+                depth = instance.save stack depth (if returned then 0 - tree.nodes.len - int child else int child)
               }
             }
             continue
@@ -1820,7 +1826,12 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       for i in 0..args.len {
         let child = args[args.len - 1 - i]
-        if child != 0 then depth = schedule_value t inferred stack (copy depth) child 0
+        if child == 0 then continue
+        let arg = types.operand tree child
+        let item = instance.outer t inferred[int child]
+        let temporary = instance.stack_sequence item.kind && (arg.kind == parse.Prefix || arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0)
+        if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
+        depth = schedule_value t inferred stack (copy depth) child 0
       }
     } else if service_id >= input.SHA && service_id <= input.GHASH then {
       let item = instance.outer t inferred[int step.node]
@@ -2171,7 +2182,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if s.path.current == 0 then continue
         if step.phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else {
           let item = instance.outer t (u32 (-3 - step.phase))
-          if item.kind == types.Ref then {
+          if instance.stack_sequence item.kind || sequence_ref t item then {
+            let data, length = aggregate.counted f s (take s)
+            putwide s data length
+          } else if item.kind == types.Ref then {
             let base = take s
             putwide s base (aggregate.literal f s (int (instance.outer t item.a).b))
           } else if !some f s imports t item then return "unsupported option"
