@@ -680,6 +680,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.SHA] = object.symbol obj "sha256"
   imports.builtin[input.AES] = object.symbol obj "aes_encrypt"
   imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
+  imports.builtin[input.ENCODE] = object.symbol obj "app_encode"
   imports.builtin[input.DECODE] = object.symbol obj "app_decode"
   if message then imports.grants = object.symbol obj "app_grants"
   if direction != 0 then {

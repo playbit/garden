@@ -859,6 +859,12 @@ def main():
                          "fn main arg Input = { var q = buffer int; push q arg.n; "
                          "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
         ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
+        ("encode_scalar", "fn get -> arr byte = encode true\n"
+                          "fn main = { let a = encode (int 42); let b = get (); assert (try decode int a) == 42; "
+                          "assert try decode bool b; assert (encode (byte 42)).len == 1 }"),
+        ("encode_argument", "fn size a slice byte -> int = a.len\n"
+                            "fn main = { assert size (encode (u16 42)) == 2; "
+                            "assert (try decode byte (encode (byte 42))) == 42 }"),
         ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
                          'if decode bool "x" then assert false; assert decode byte "*" }'),
         ("decode_scalar", '{ assert try decode byte "*" == 42; assert try decode bool "\\0" == false }'),
@@ -896,7 +902,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "math", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
@@ -1210,6 +1216,7 @@ def main():
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
                           "compiler.assets": b"native assets ready\n",
+                          "math": b"math: the bits of 4000 results hash to e78e842f60d4827d\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",

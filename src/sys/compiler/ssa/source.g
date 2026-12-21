@@ -854,7 +854,7 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 -- A whole result keeps its header after copying to our stack.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, id u32 -> bool = {
   let actual = types.operand tree id
-  if actual.kind == parse.Name then {
+  if actual.kind == parse.Name || encoding tree actual then {
     push writes Write { id, ADDRESS }
   } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] != 0 then {
     targets[int id] = targets[int id] | ADDRESS
@@ -864,6 +864,12 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
     targets[int id] = TEMPORARY
   } else return false
   true
+}
+
+fn encoding tree ref types.Source, n parse.Node -> bool = {
+  if n.kind != parse.Call then return false
+  let head = tree.nodes[int n.a]
+  tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "encode"
 }
 
 -- Number a call before its arguments, even though the checker
@@ -1123,6 +1129,12 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
             let word = types.spelling tree tree.nodes[int n.a]
             if lex.same word "push" || lex.same word "trim" then push writes Write { n.b, ADDRESS }
           }
+          if kind == types.Array && encoding tree n && u32 id != initializer then {
+            if initializing then return "unsupported array in initializer"
+            let home = take_stack scopes[0..open] TEMPORARY active need
+            if home == 0 then return "data stack capacity"
+            push writes Write { u32 id, home }
+          }
           if inline_array kind || kind == types.Buffer then {
             let word = types.spelling tree tree.nodes[int n.a]
             if lex.same word "arr" || lex.same word "buffer" then continue
@@ -1203,6 +1215,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
           }
           targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
+          if encoding tree tree.nodes[int n.b] then push writes Write { n.b, targets[id] | ADDRESS }
         }
         if n.kind == parse.Assign && (tree.nodes[int n.a].kind == parse.Index || (types.operand tree n.a).kind == parse.Field) then {
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
@@ -1243,7 +1256,7 @@ fn discover tree ref types.Source, t ref types.Table, functions slice instance.F
       parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
         if n.kind == parse.For then {
-          if (types.operand tree n.a).kind == parse.Field && (instance.outer t inferred[int n.a]).kind == types.Bound then push writes Write { n.a, ADDRESS }
+          if encoding tree tree.nodes[int n.a] || (types.operand tree n.a).kind == parse.Field && (instance.outer t inferred[int n.a]).kind == types.Bound then push writes Write { n.a, ADDRESS }
           depth = instance.save stack depth (0 - id)
         }
         depth = instance.save stack depth (int n.a)
@@ -1340,7 +1353,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- supplies the data and length separately.
 fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
-  if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then return id, ""
+  if init.kind == parse.Call && (tree.refs[int tree.nodes[int init.a].token] != 0 || encoding tree init) then return id, ""
   if init.kind == parse.Prefix then {
     if targets[int id] == TEMPORARY then return 0, "expected local array reference"
     let source = instance.outer t inferred[int init.a]
@@ -1354,11 +1367,13 @@ fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32
 -- Empty construction keeps mapped pages. On assignment the
 -- destination already exists. A local copy includes its header.
 -- A view supplies only data and the element count.
+-- Encode already wrote the array at the binding’s destination.
 fn place_sequence f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, item types.Type, home int, locals int, current int -> str = {
   let init = types.operand tree n.b
   let stride = stride_of t item
   if stride == 0 || n.kind == parse.Let && tree.nodes[int n.a].next != 0 then return "unsupported buffer initializer"
   if home == 0 && current == 0 || imports.stack == 0 then return "buffer capacity"
+  if n.kind == parse.Let && encoding tree init then return ""
   var source = 0
   var length = 0
   let from_view = init.kind == parse.Prefix && representation t inferred[int init.a] == input.STR
@@ -1535,36 +1550,49 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
--- The caller owns the return slot and passes it after the ordinary
--- arguments. Complete the copy before leaving the callee's frame.
--- SSA needs only the aggregate calling convention (layout.FIRST).
--- The byte count comes from the checked source type.
--- A primitive schema is a single tag. The decoder fills the
--- aligned payload of a cleared optional, then returns its tag.
-fn decode_scalar f ref Func, s ref Builder, imports ref Imports, pool ref Pool, kind types.Kind -> str = {
+-- A primitive schema is a single tag. Decode fills the aligned
+-- payload of a cleared optional. Encode writes to a fresh byte array.
+fn scalar_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, kind types.Kind, home int -> str = {
   let ty = scalar kind
-  if !input.scalar ty || pool.n >= linker.PROGRAM_MAX then return "unsupported decode"
+  if !input.scalar ty || pool.n >= linker.PROGRAM_MAX then return "unsupported scalar codec"
   let width = input.width ty / 8
-  let bytes = take s
+  let value = take s
   let length = s.extra[s.count]
-  if length == 0 then return "expected byte slice"
   extend pool 1
   pool.bytes[pool.n] = compiler.shape.code kind
   let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
   pool.n = pool.n + 1
   let schema_length = aggregate.literal f s 1
-  let base = aggregate.slot f s (2 * width)
-  if !aggregate.transfer_bytes f s base 0 (2 * width) imports.clear imports.move then return "decode capacity"
+  let decode = home == 0
+  var result = 0
+  if decode then {
+    if length == 0 then return "expected byte slice"
+    result = aggregate.slot f s (2 * width)
+    if !aggregate.transfer_bytes f s result 0 (2 * width) imports.clear imports.move then return "decode capacity"
+  } else {
+    put s (aggregate.literal f s (imports.base + home - 1))
+    put s (aggregate.literal f s 0)
+    if !invoke f s imports.stack 2 layout.FIRST then return "encode capacity"
+    result = take s
+    aggregate.store_value f s result (aggregate.literal f s 0)
+  }
   putwide s schema schema_length
-  putwide s bytes length
-  put s (aggregate.address f s base width)
+  if decode then {
+    putwide s value length
+    put s (aggregate.address f s result width)
+  } else {
+    let tmp = aggregate.slot f s width
+    aggregate.store_value f s tmp value
+    put s tmp
+    put s result
+    put s (aggregate.literal f s 0)
+  }
   put s (aggregate.literal f s width)
   let zero = aggregate.literal f s 0
   put s zero
   put s zero
-  if !invoke f s imports.builtin[input.DECODE] 6 BOOL then return "decode capacity"
-  aggregate.store_value f s base (take s)
-  put s base
+  let op = if decode then input.DECODE else input.ENCODE
+  if !codec.finish f s imports.builtin[op] decode result then return "codec capacity"
   ""
 }
 
@@ -2076,14 +2104,28 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if head.kind != parse.Name then return "unsupported application call"
     let word = types.spelling tree head
     let op = service word
-    if lex.same word "decode" then {
+    if lex.same word "encode" then {
+      let slot = int (u32 home & ADDRESS - 1)
+      if slot == 0 then return "missing encode destination"
+      if phase == 0 then {
+        depth = instance.save stack (copy depth) Step { step.node, 1 }
+        depth = instance.save stack (copy depth) Step { n.b, 0 }
+      } else {
+        let why = scalar_codec f s imports pool (instance.outer t inferred[int n.b]).kind slot
+        if why.len != 0 then return why
+        if home == slot then {
+          let base, length = aggregate.counted f s (take s)
+          putwide s base length
+        }
+      }
+    } else if lex.same word "decode" then {
       let result = instance.outer t inferred[int step.node]
       let arg = tree.nodes[int n.b].next
       if arg == 0 || result.kind != types.Optional then return "unsupported decode"
       if phase == 0 then {
         depth = instance.save stack (copy depth) Step { step.node, 1 }
         depth = instance.save stack (copy depth) Step { arg, 0 }
-      } else return decode_scalar f s imports pool (instance.outer t result.a).kind
+      } else return scalar_codec f s imports pool (instance.outer t result.a).kind 0
     } else if lex.same word "drop" then {
       let operand = tree.nodes[int n.b]
       if peer == 0 || operand.kind != parse.Name then return "unsupported drop"
