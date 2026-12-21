@@ -26,8 +26,13 @@ Require identical bytes across repeated builds by the **same** compiler.
 **Implemented through N8.0 in a test image.** The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
-The C frontend still reads and checks source. The installed compiler
-still uses C and LLVM.
+The installed compiler still uses C and LLVM. In a test image the
+[G source reader and checker](../tests/compiler/snapshot.py) compare
+frozen snapshots for all Garden programs. The [source entry
+suite](../tests/compiler/entry.py) builds and runs a subset directly
+from those packs. It compares complete Mac and web images with a
+checked-stream control. The full corpus and the compiler itself still
+require the C frontend.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app

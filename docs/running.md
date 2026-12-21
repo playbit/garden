@@ -1537,9 +1537,9 @@ if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
-Run `python3 -Bu tests/compiler/entry.py` to compile argument-free
-application entries and their scalar call graphs from frozen Source
-packs on both builds of the G scanner. Compare the complete flat images,
+Run `python3 -Bu tests/compiler/entry.py` to compile application entries
+from frozen Source packs on both builds of the G scanner. Include entries
+with a record, byte array or mailbox argument. Compare the complete flat images,
 including program identity, with the checked-stream control for Mac and
 web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
@@ -1552,7 +1552,12 @@ a block result. Check console output, literal-only print, panic and exit.
 Check that a nested print finishes before the outer print starts writing,
 that all 32 arguments retain their order and that an edited printer is
 refused. Compile and run `tests.hello.main` from its frozen pack and check
-the greeting, timings and counter frequency.
+the greeting, timings and counter frequency. Check that a pushed array
+retains its value when the destination expression writes to the original.
+Exercise optional records and arrays, nested options, tuple returns and
+fixed-size encode/decode round trips. In `tests.math.main`, collect the
+bytes of 4,000 floating-point results in a bounded global buffer and check
+the printed hash.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
