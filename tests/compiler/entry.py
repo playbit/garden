@@ -906,6 +906,18 @@ def main():
         caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + struct.pack("<I", 2) + edge + b"reset\0" + snapshot.digest(callee)
         pack = lex.unit(caller, main, glob, data, callee, leaf)
         refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack), f"E022 {site} "))
+    row = b"\x01type Row = rec v view byte\n"
+    declaration = b"\x04" + one + b"Row\0" + snapshot.digest(row) + bytes(4)
+    for body, error in [
+        (b"  let r = @Row { a }\n  trim a\n  assert r.v[0] == 2", "E022 main:4 "),
+        (b"  let r = @Row { a }\n  let q = r\n  trim a\n  assert q.v[0] == 2", "E022 main:5 "),
+        (b"  var d = arr 1 byte\n  var r = @Row { d }\n  r.v = a\n  trim a\n  assert r.v[0] == 2", "E022 main:6 "),
+        (b"  let r = @Row { }\n  assert r.v.len == 0", "E009 main:3 "),
+    ]:
+        main = b"\x01fn main = {\n  var a = buffer byte\n  push a 2\n" + body + b"\n}\n"
+        caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"Row\0" + snapshot.digest(declaration)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(lex.unit(caller, main, declaration, row))
+        refusals.append((raw, error))
     for value, main, why in [
         (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "

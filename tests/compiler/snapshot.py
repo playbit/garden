@@ -4098,7 +4098,7 @@ def bad_bindings(peer):
             (b" = rec x int", b"y = 1", "unknown field"),
             (b" = rec x int deprecated", b"1", "deprecated field"),
             (b" = rec x byte", b"256", "integer literal out of range"),
-            (b" = rec x cap prog0", b"", "missing field without a zero value"),
+            (b" = rec x cap prog0", b"", "E009 main:1 "),
             (b" A = rec x A, y A", b"1, true", "incompatible field"),
             (b" A = rec x A", b"", "unbound type variable")):
         record = b"\x01type Box" + decl + b"\n"
@@ -4205,7 +4205,7 @@ def bad_bindings(peer):
     deep_group = group(member(b"Deep", deep, (b"Leaf", digest(leaf_group))))
     for fields in (b"warm @Leaf, deep @Deep", b"deep @Deep, warm @Leaf"):
         omitted(fields, [(b"Deep", deep_group, deep), (b"Leaf", leaf_group, leaf)],
-                "missing field without a zero value")
+                "E009 main:1 ")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
