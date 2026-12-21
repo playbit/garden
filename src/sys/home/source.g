@@ -864,13 +864,12 @@ fn code text str, width int, home str, stop int = {
       let row = text[s..e]
       let lead = indent row
       count = usescope uses count row lead
-      codeline row (line * 1000) width lead uses[0..count] home
-      shown = shown + 1
+      if codeline row (line * 1000) width lead uses[0..count] home stop then shown = shown + 1
     }
     line = line + 1
     s = e + 1
   }
-  if line > shown then std.ui.text (look.num2 (line - shown) " more lines") look.GREY
+  if line > shown then std.ui.text (look.num2 (line - shown) (if line == shown + 1 then " line not shown in full" else " lines not shown in full")) look.GREY
 }
 
 const LINES int = 200
@@ -885,32 +884,35 @@ const HANG int = 24
 -- dropped. lang laid the text out for this width already (real.fitto),
 -- so a line that fits is one row, and only what lang cannot break, a
 -- long string or name, a call's arguments, comes here longer.
-fn codeline s str, base int, width int, lead int, uses view str, home str = {
-  use std.ui.latin std.ui
+fn codeline s str, base int, width int, lead int, uses view str, home str, limit int -> bool = {
+  use std.ui std.ui.latin
   var run = latin.shaperun s (latin.medium ())
   let marks = latin.breakmap run.source
   let n = run.glyphs.len
   let hang = look.min (latin.across (std.text.caretx (ref run) lead) + HANG) (width / 2)
   var g = 0
   loop {
+    if ui.count >= limit then return false
     let room = if g == 0 then width else width - hang
     let stop, next = latin.wrap (ref run) marks g room
     let a = if g < n then run.glyphs[g].cluster else s.len
     let b = if stop < n then run.glyphs[stop].cluster else s.len
+    var complete = false
     ui.box { row = true, h = LINEHEIGHT, across = ui.Center } {
       if g > 0 then ui.rect { w = hang }
-      codepiece s a b base uses home
+      complete = codepiece s a b base uses home limit
     }
+    if !complete then return false
     g = next
     while g < n && s[run.glyphs[g].cluster] == 32 { g = g + 1 }
-    if g >= n then break
+    if g >= n then return true
   }
 }
 
 -- The bytes a to b of line s as runs of plain text and links, the links
 -- keyed from base by their place in the line. A name is looked up whole
 -- when the row breaks inside it. Nothing in a string is a link.
-fn codepiece s str, a int, b int, base int, uses view str, home str = {
+fn codepiece s str, a int, b int, base int, uses view str, home str, limit int -> bool = {
   var quoted = false
   var i = 0
   while i < a {
@@ -931,6 +933,7 @@ fn codepiece s str, a int, b int, base int, uses view str, home str = {
       let r = linked s[w..e] uses home
       let end = look.min e b
       if r >= 0 then {
+        if std.ui.count >= limit then return false
         if i > plain then std.ui.text s[plain..i] look.BLACK
         if look.link (base + i) s[i..end] look.BLACK then gonode data.refs[r].name
         plain = end
@@ -939,6 +942,7 @@ fn codepiece s str, a int, b int, base int, uses view str, home str = {
     } else i = i + 1
   }
   if b > plain then std.ui.text s[plain..b] look.BLACK
+  true
 }
 
 -- Whether the byte at k of s is part of a name as written: a letter, a
