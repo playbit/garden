@@ -174,8 +174,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
   p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
   if p.builtin[input.SELECT_SIZED] != 0 then p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
-  p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
-  p.builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
   p.builtin[input.POST_RECORD] = object.symbol obj "app_post_record"
   p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
@@ -1016,6 +1014,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
 fn select_symbols obj ref arm64.object.File, builtin view int = {
   use arm64.object
   builtin[input.SELECT_START] = object.symbol obj "app_select_start"
+  builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
+  builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
   builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
   builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"

@@ -355,21 +355,27 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   true
 }
 
-fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let ty = op.imm % input.TYPE_RADIX
+fn offer_array f ref Func, s ref Builder, symbol int, stride int, selecting bool -> bool = {
   let schema = take s
   let length = s.extra[s.count]
+  put s (aggregate.literal f s stride)
+  putwide s schema length
+  if selecting then put s (aggregate.slot f s 16)
+  if !invoke f s symbol (if selecting then 5 else 4) INT then return false
+  let status = take s
+  let zero = aggregate.literal f s 0
+  guard f s (emit f s { op = GE, ty = BOOL, a = status, b = zero }) true 102
+  if !selecting then put s (emit f s { op = NE, ty = BOOL, a = status, b = zero })
+  true
+}
+
+fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let ty = op.imm % input.TYPE_RADIX
   if op.id == input.SEND_ARRAY || op.id == input.SELECT_ARRAY then {
-    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
-    putwide s schema length
-    if op.id == input.SELECT_ARRAY then put s (aggregate.slot f s 16)
-    if !invoke f s p.builtin[op.id] (if op.id == input.SELECT_ARRAY then 5 else 4) INT then return false
-    let status = take s
-    let zero = aggregate.literal f s 0
-    guard f s (emit f s { op = GE, ty = BOOL, a = status, b = zero }) true 102
-    if op.id == input.SEND_ARRAY then put s (emit f s { op = NE, ty = BOOL, a = status, b = zero })
-    return true
+    return offer_array f s p.builtin[op.id] p.table.types[layout.element p.table ty].size (op.id == input.SELECT_ARRAY)
   }
+  let schema = take s
+  let length = s.extra[s.count]
   if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX % input.TYPE_RADIX) (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
