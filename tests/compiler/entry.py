@@ -54,6 +54,39 @@ def main():
         ("tuple", "fn pair x int -> byte, int, bool, f32 = { if x == 0 then return 1, 2, false, 0.5; 3, x, true, 1.5 }\n"
                   "fn main = { let a, b, c, d = pair 42; assert a == 3 && b == 42 && c && d == 1.5; "
                   "let _, n, ok, _ = pair 0; assert n == 2 && !ok }"),
+        ("tuple_string", 'fn compile ok bool -> int, str = { if ok then return 42, ""; 0, "error" }\n'
+                         'fn main = { let n, why = compile true; assert n == 42 && why.len == 0; '
+                         'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
+        ("tuple_strings", 'fn split text str -> str, str = text[0..1], text[1..text.len]\n'
+                          'fn main = { let a, b = split "ABC"; assert a[0] == 65 && b.len == 2 && b[1] == 67 }'),
+        ("tuple_view", "fn part a view int -> byte, view int, int = 7, a[1..a.len], a.len\n"
+                       "fn main = { var a = arr 3 int; let n, v, length = part a; v[1] = 42; "
+                       "assert n == 7 && length == 3 && v.len == 2 && a[2] == 42 }"),
+        ("tuple_ref", "fn pair a ref arr 2 byte -> str, int = a, 2\n"
+                      "fn main = { var a = arr 2 byte; a[1] = 42; let s, n = pair a; assert s.len == n && s[1] == 42 }"),
+        ("tuple_inner", 'fn pair -> int, str = { let a, b = { 40, 2 }; a + b, "ok" }\n'
+                        'fn main = { let n, s = pair (); assert n == 42 && s.len == 2 }'),
+        ("tuple_join", 'fn pair a view byte -> view byte, int = a, 2\n'
+                       'fn main = { var a = arr 2 byte; a[1] = 42; '
+                       'let s, n = if true then { ref a, 2 } else { "abc", 3 }; '
+                       'let t, m = match n { 2 => pair a; _ => { "abc", 3 } }; '
+                       'assert s.len == n && t.len == m && s[1] == 42 && t[1] == 42 }'),
+        ("tuple_if", "fn pair a ref arr 2 byte, ok bool -> str, int = if ok then { a, 2 } else { a, 3 }\n"
+                     "fn main = { var a = arr 2 byte; let s, n = pair a true; assert s.len == n }"),
+        ("tuple_match", "global a arr 2 byte\nfn pair x int -> view byte, int = "
+                        "match x { 1 => { a, 0 }; _ => { a, 1 } }\n"
+                        "fn main = { let s, n = pair 2; s[n] = 42; assert a[1] == 42 }"),
+        ("tuple_buffer", "fn pair b ref buffer byte -> str, int = b, b.len\n"
+                         "fn main = { var b = buffer byte; push b 42; let s, n = pair b; "
+                         "assert s.len == n && s[0] == 42 }"),
+        ("tuple_slice", "fn pair a view int -> view int, int = a, 2\n"
+                        "fn relay a view int -> slice int, int = pair a\n"
+                        "fn main = { var a = arr 2 int; a[1] = 42; let v, n = relay a; "
+                        "assert v.len == n && v[1] == 42 }"),
+        ("tuple_lend", "global a arr 2 byte\nfn pair -> view byte, int = { a, 2 }\n"
+                       "fn main = { let v, n = pair (); v[0] = 42; assert n == 2 && a[0] == 42 }"),
+        ("tuple_array", "global a arr 2 byte\nfn pair -> str, int = a, 2\n"
+                        "fn main = { let s, n = pair (); assert s.len == n }"),
         ("tuple_loop", "{ let n = 1; var a, b = { n, n }; while a < 4 { a = a + 1; b = b + a }; assert b == 10 }"),
         ("tuple_forward", "fn pair x T -> T, bool = x, true\nfn relay x T -> T, bool = pair x\n"
                           "fn main = { let a, _ = relay 42; let b, ok = relay false; assert a == 42 && !b && ok }"),
