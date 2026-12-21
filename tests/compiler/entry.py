@@ -263,6 +263,16 @@ def main():
         ("record_tail_assign", "type Pool = rec n int, bytes buffer byte\n"
                                "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
                                "q = p; q.bytes[0] = 0; assert p.bytes[0] == 42 && q.bytes[0] == 0 }"),
+        ("opt_ref", Path("tests/compiler/opt_ref.g").read_text()),
+        ("opt_ref_match", "fn set x opt ref int = { match x { Some p => p = 42; None => { } } }\n"
+                          "fn main = { var n = 7; let x = if n == 7 then Some (ref n) else None; "
+                          "set x; assert n == 42 }"),
+        ("opt_view", "fn pass x opt view int -> opt view int = x\n"
+                     "fn set x opt view int = { if let p = pass x then p[0] = p.len }\n"
+                     "fn main = { var a = arr 3 int; set None; set a[1..3]; "
+                     "assert a[0] == 0 && a[1] == 2 && (try pass a).len == 3 }"),
+        ("opt_view_match", "fn set x opt view int = { match x { Some p => p[0] = p.len; None => { } } }\n"
+                           "fn main = { var a = arr 2 int; set a; assert a[0] == 2 }"),
         ("tails", Path("tests/compiler/tails.g").read_text()),
         ("record_tail", "type Pool = rec n int, bytes buffer byte\n"
                         "fn add p ref Pool = { push p.bytes 42 }\n"
@@ -909,7 +919,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1250,6 +1260,7 @@ def main():
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "opt_ref": b"7 23\n",
                           "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
