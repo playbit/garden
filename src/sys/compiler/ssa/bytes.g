@@ -4,17 +4,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   if id == input.BLIT then return blit f s p.move
   if id >= input.SHA && id <= input.GHASH then {
-    let dst = aggregate.slot f s p.table.types[op.ty].size
-    put s dst
-    let aes = id == input.AES
-    if !invoke f s p.builtin[id] (op.imm + 1) (if aes then I32 else input.UNIT) then return false
-    if aes then {
-      let ok = take s
-      let zero = emit f s { op = CONST, ty = I32 }
-      guard f s (emit f s { op = NE, ty = BOOL, a = ok, b = zero }) true id
-    }
-    put s dst
-    return true
+    return fixed_call f s p.builtin[id] id op.imm p.table.types[op.ty].size
   }
   if id == input.FENCE then {
     fence f s
@@ -29,6 +19,21 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   access f s id ty op.ty size
   true
+}
+
+-- The runtime writes a fixed array at the final argument.
+fn fixed_call f ref Func, s ref Builder, symbol int, id int, count int, size int -> bool = {
+  let dst = aggregate.slot f s size
+  put s dst
+  let aes = id == input.AES
+  if !invoke f s symbol (count + 1) (if aes then I32 else input.UNIT) then return false
+  if aes then {
+    let ok = take s
+    let zero = emit f s { op = CONST, ty = I32 }
+    guard f s (emit f s { op = NE, ty = BOOL, a = ok, b = zero }) true id
+  }
+  put s dst
+  return true
 }
 
 fn blit f ref Func, s ref Builder, move int -> bool = {

@@ -659,6 +659,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var offsets = buffer source.Global
   for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.builtin[input.SHA] = object.symbol obj "sha256"
+  imports.builtin[input.AES] = object.symbol obj "aes_encrypt"
+  imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
   imports.builtin[input.DECODE] = object.symbol obj "app_decode"
   if bytes then imports.grants = object.symbol obj "app_grants"
   if direction != 0 then {

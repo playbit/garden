@@ -689,7 +689,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.printers"):
+    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.bytes", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -921,6 +921,7 @@ def main():
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
+                          "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
                           "compiler.assets": b"native assets ready\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
