@@ -52,7 +52,7 @@ fn answer result int, text str, sessions bool = {
       s = end + 1
     }
   }
-  if !sessions then {
+  if sessions then sources.sessions () else {
     requested = real.queue real.AskBranches 0 "" "" ""
     if !requested then problem = true
   }
@@ -105,7 +105,7 @@ fn copies sketch bool = {
   if requested then ui.text "Checking private branches..." look.GREY
   if problem then ui.para "Some revisions could not be listed." look.GREY
   if !requested && !problem && shown == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.GREY
-  if look.button 916 "Refresh" false then refresh ()
+  if sketch && look.button 916 "Refresh" false then refresh ()
 }
 
 fn installedrow key int, hash arr 32 byte, label str, detail str = {
