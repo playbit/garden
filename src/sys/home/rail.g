@@ -614,6 +614,8 @@ fn tile i int, x int, amount f32 = {
 -- Each row paints one tile at its slot, with the lifted tile last.
 -- Park the viewport while fullscreen so the rail and its scrollbar
 -- cannot receive input over the app. Keep the same clipping group.
+-- A later window step in the same batch takes precedence over the
+-- saved map position. An explicit scroll offset would mask ui.reveal.
 fn desktop = {
   use std.ui
   navigation ()
@@ -622,7 +624,7 @@ fn desktop = {
   let full = fullscreen && !transition
   if let off = parked then {
     if !full then {
-      scroll = Some (ui.clampf off 0 (limit ()))
+      if reveal == frame.NONE || transition then scroll = Some (ui.clampf off 0 (limit ()))
       parked = None
     }
   } else if full then parked = Some (viewport ())
@@ -739,6 +741,7 @@ fn dive id int, confirm bool = {
   stopslide ()
   if confirm && !fullscreen && i >= 0 then mapoff = -ui.shown (f32 (left i)) (f32 (width i + 2 * GAP)) (-mapoff) (f32 ui.winw)
   mapoff = ui.clampf mapoff 0 (limit ())
+  reveal = frame.NONE
   parked = Some mapoff
   sampled = monotime ()
   if altitude == 0 then frame.focus active
