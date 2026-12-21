@@ -257,6 +257,10 @@ def main():
                              "fn main = { var a = buffer Row; push a Row { 42 }; let row = a[0]; "
                              "a[0].value = 7; let n = int a[0].value; trim a; "
                              "assert row.value == 42 && n == 7 && a[0..0].len == 0 }"),
+        ("trim_record_assign", "type Row = rec value u32\n"
+                               "fn main = { var a = buffer Row; push a Row { 42 }; var row = Row { 0 }; "
+                               "row = a[0]; a[0] = a[0]; a[0].value = a[0].value + 1; trim a; "
+                               "assert row.value == 42 && a[0..0].len == 0 }"),
         ("trim_generic", "fn first a view T -> T = a[0]\n"
                          "fn main = { var a = buffer int; push a 42; let n = first a[0..1]; "
                          "trim a; assert n == 42 }"),

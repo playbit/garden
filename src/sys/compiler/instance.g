@@ -4464,7 +4464,8 @@ fn consumed_element t ref types.Table, tree ref types.Source, stack slice Frame,
       let head = tree.nodes[int n.a]
       return head.kind == parse.Name && tree.refs[int head.token] == 0 && numeric (types.scalar (types.spelling tree head))
     }
-    return n.kind == parse.Let && n.b == id && (outer t element).kind == types.Named && !contains t tree element StackResult && !contains t tree element AnyLinks
+    if n.kind != parse.Binary && n.kind != parse.Unary && n.kind != parse.Let && n.kind != parse.Assign then return false
+    return (outer t element).kind == types.Named && !contains t tree element StackResult && !contains t tree element AnyLinks
   }
   false
 }
