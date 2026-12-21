@@ -201,6 +201,10 @@ def main():
                                "fn main = { var b = buffer R; push b R { 42 }; "
                                "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
         ("build_buffer", Path("lang/test/build_buffer.g").read_text()),
+        ("global_buffer_zero", "global a buffer int\nglobal b buffer int = a\n"
+                               "fn main = { assert b.len == 0 }"),
+        ("global_buffer_early", "global a buffer int\nfn setup -> int = { push a 42; a.len }\n"
+                                "global n int = setup ()\nfn main = { assert n == 1 && a[0] == 42 }"),
         ("global_buffer", "global a buffer int = buffer int\nglobal b buffer int\n"
                           "fn add x ref buffer int = { push x 42 }\n"
                           "fn main = { add a; b = a; let c = b; a = buffer int; "
