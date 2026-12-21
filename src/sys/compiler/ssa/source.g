@@ -1959,6 +1959,8 @@ fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table
   representation t id
 }
 
+-- Even an earlier initializer can read or grow a zero-valued
+-- global buffer. Set up every header before the first expression.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -2025,12 +2027,20 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       if !invoke f s imports.argument 2 input.CAP then return "program argument capacity"
       peer = take s
     }
+    for member in tree.program {
+      let g = imports.offsets[int member]
+      if g.stack == 0 then continue
+      let why = fill_stack f s imports (int g.stack) 0 0 0 false
+      if why.len != 0 then return why
+      let base, _ = global_place f s g true
+      aggregate.store_value f s base (take s)
+    }
     depth = instance.save stack depth Step { 0, -1 }
     for i in 0..tree.program.len {
       let member = int tree.program[tree.program.len - 1 - i]
       let node = tree.definitions[member].node
       let data = tree.nodes[int node]
-      if data.kind != parse.Global || data.b == 0 && imports.offsets[member].stack == 0 then continue
+      if data.kind != parse.Global || data.b == 0 then continue
       depth = instance.save stack depth Step { node, member + 1 }
       if imports.offsets[member].stack == 0 then depth = schedule_value t inferred stack depth data.b inferred[int node]
     }
@@ -2118,7 +2128,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let g = imports.offsets[phase - 1]
           let item = instance.outer t inferred[int step.node]
           if g.stack != 0 then {
-            let why = if n.b == 0 then fill_stack f s imports (int g.stack) 0 0 0 false else place_sequence f s imports tree t inferred n item (int g.stack) locals 0
+            let why = place_sequence f s imports tree t inferred n item (int g.stack) locals 0
             if why.len != 0 then return why
           }
           let base, flag = global_place f s g true
@@ -2130,7 +2140,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else aggregate.store_value f s base value
           if flag != 0 then aggregate.store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
         }
-        if n.b == 0 then continue
         let length = (fault_name tree n).len
         for block in first_initializer..f.nb + 1 {
           if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
