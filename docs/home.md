@@ -1430,7 +1430,7 @@ sequenceDiagram
 
 Home stores the original hash and entry name in its own persistent
 table, keyed by branch name. Source owns the editable definitions.
-Reopen the draft in **Sources → My private branches** in the same Home.
+Reopen the draft in **Sources → Private branches** in the same Home.
 Trying the same revision again raises its window. A changed
 revision opens separately. **Show Branch** returns to the editable copy,
 while **Show Source** always shows the revision running in that window.
@@ -1584,7 +1584,35 @@ a file operation receives its result even if focus changes in the
 meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
-and Sources lead to the existing cell inspector and source browser.
+leads to the existing cell inspector.
+
+**Go → Sources** opens the source graph in the same two-pane browser.
+Choose **Garden → Refs → main → tide_clock → next_high**. Open the
+definition in another window, select `caption` there and use Up to widen
+the root. Each window keeps its own selection, code page and navigation
+history. **Reveal in Home** selects the same node in the first browser.
+
+Home checks the project's known refs (`main`, `stable` and `upstream`)
+and lists those with a commit. It reads namespaces on demand. Refresh
+checks for new heads. Visiting an earlier selection still shows the
+commit from that visit. Private branches return to their editable
+Source windows. **Source and Agent** opens the older interface for
+conversations, project editing and review.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Source
+  B->>S: Resolve main
+  S-->>B: Commit A
+  B->>S: List tide_clock at A
+  S-->>B: Names and kinds
+  B->>S: Read tide_clock.next_high at A
+  S-->>B: Definition
+  B->>S: Refresh main
+  S-->>B: Commit B
+  B->>B: Keep open visits at A and offer B under Refs
+```
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

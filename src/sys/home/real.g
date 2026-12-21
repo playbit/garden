@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39
 
 type Ask = rec
   kind RequestKind,
@@ -164,6 +164,12 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
+  if kind == AskRef then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" where "" "" ""
+  if kind == AskTree || kind == AskBody then {
+    let path = sources.path asks[i].cell
+    if kind == AskBody then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where path "" ""
+    return gateway.list g where path
+  }
   if kind == AskCode then return revision.sendone g asks[i].cell
   if kind == AskPrograms then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
   if kind == AskBranches then return gateway.source g gateway.SourceSessions 0 "" "" "" "" ""
@@ -251,7 +257,11 @@ fn take g ref std.gateway.Gateway, m str = {
       incarnation = load u64 p 8
     }
   } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
-    if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
+    if asks[0].kind == AskTree then {
+      for c in p {
+        if sources.listing.len < sources.LIST_BYTES then push sources.listing c else cut = true
+      }
+    } else if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
   } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
@@ -344,7 +354,7 @@ fn finish result int = {
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   if a.kind == AskEditor then editor.answer result text err
   sharing.answer a outcome text err
-  if cut then print "home: a source operation's output past 65536 bytes was cut\n"
+  if cut then print "home: a source operation's output exceeded its buffer\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
     printbytes err
@@ -352,6 +362,12 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
+  if a.kind == AskRef then sources.resolved a.cell result text
+  if a.kind == AskTree then {
+    sources.listed a.cell result sources.listing
+    trim sources.listing
+  }
+  if a.kind == AskBody then sources.received a.cell result text
   if a.kind == AskCode then revision.answer a.cell result text err
   nfresh = 0
   stillrunning = false
