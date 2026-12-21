@@ -838,17 +838,22 @@ def main():
     # definitions directly. Both paths invalidate the same view.
     data = b"\x01global b buffer int\n"
     glob = b"\x04" + one + b"b\0" + snapshot.digest(data) + bytes(4)
-    for reset, call in [(b"fn reset = { trim @b }", b"@reset ()"),
-                        (b"fn reset f (fn ref buffer int) = f @b", b"@reset { trim it }"),
-                        (b"fn reset -> ref buffer int = ref @b", b"trim (@reset ())"),
-                        (b"fn reset x ref buffer int = { trim x }", b"@reset @b")]:
+    for reset, call, site in [
+        (b"fn reset = { trim @b }", b"@reset ()", "main:3"),
+        (b"fn reset f (fn ref buffer int) = f @b", b"@reset { trim it }", "main:3"),
+        (b"fn reset x ref buffer int, f (fn ref buffer int) = f x", b"@reset @b { trim it }", "main:3"),
+        (b"fn reset f (fn ref buffer int, view int) = f @b @b[0..1]",
+         b"@reset { x a => assert x.len == a.len }", "reset:1"),
+        (b"fn reset -> ref buffer int = ref @b", b"trim (@reset ())", "main:3"),
+        (b"fn reset x ref buffer int = { trim x }", b"@reset @b", "main:3"),
+    ]:
         leaf = b"\x01" + reset + b"\n"
         edge = b"b\0" + snapshot.digest(glob)
         callee = b"\x04" + one + b"reset\0" + snapshot.digest(leaf) + (one + edge if b"@b" in reset else bytes(4))
         main = b"\x01fn main = {\n  push @b 42\n  let v = @b[0..1]\n  " + call + b"\n  assert v[0] == 42\n}\n"
         caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + struct.pack("<I", 2) + edge + b"reset\0" + snapshot.digest(callee)
         pack = lex.unit(caller, main, glob, data, callee, leaf)
-        refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack), "E022 main:3 "))
+        refusals.append((struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack), f"E022 {site} "))
     for value, main, why in [
         (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "

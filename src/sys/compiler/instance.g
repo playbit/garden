@@ -891,6 +891,7 @@ type Frame = rec
   bytes_last bool,
   callbacks bool,
   local_call bool,
+  block_loan u32,
   caller u32,
   order ArmOrder,
   blank bool,
@@ -3580,7 +3581,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.call.signature = unnamed t scope[index].ty
   if t.recording_body then {
     let borrowed, _ = result_loans t tree frame.call.signature
-    if borrowed then frame.access.loan = loan t { local = u16 (index + 1) }
+    if borrowed then frame.block_loan = loan t { local = u16 (index + 1) }
   }
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
@@ -3602,7 +3603,7 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- after evaluating every argument.
 -- The mapped view borrows the handle even though the
 -- formal parameter is a capability taken by value.
-fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals view Local = {
+fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
     let output = block_result t frame.param
@@ -3619,15 +3620,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       types.reject t (if t.conflict then 11 else 8) "incompatible argument"
       return
     }
-    if frame.local_call && access.loan != 0 then {
-      let formal = outer t (subst t frame.call item.a)
-      if formal.kind == types.Ref && (outer t formal.a).kind == types.Buffer then {
-        global_shrink t locals access.loan 0 0 frame.held 0 (receiver tree tree.nodes[int frame.arg] access)
-      }
-    }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t tree value access
-    } else if !frame.local_call && t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
+    } else if t.recording_body && (access.expires || access.loan != 0 || access.root == STATIC) && borrows t (subst t frame.call item.a) then {
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t tree value access
       input.prior = frame.access.loan
@@ -3909,6 +3904,9 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 -- A call with no borrowing arguments can still return static data.
 -- Joining the returned arguments happens at the call, even
 -- when a following projection throws away the borrow.
+-- A block may shrink any buffer passed by reference. Other
+-- arguments stay live in either order. Its result borrows the
+-- block binding, independently of these argument checks.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call, locals view Local -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
     let output = result t frame.call.signature
@@ -3935,6 +3933,16 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value_first t frame.use_start frame.use_split
   if frame.explicit then { let _ = join_use t value t.uses.len }
   if frame.local_call then {
+    var arg = frame.access.loan
+    while arg != 0 {
+      let input = t.loans[int arg - 1]
+      if input.shrink_root != 0 then {
+        shrink t locals (int input.receiver) 0 0 frame.held input.held
+        if q.has_globals then global_shrink t locals input.shrink_root 0 0 frame.held input.held input.receiver
+      }
+      arg = input.prior
+    }
+    frame.access.loan = frame.block_loan
     reserve_items t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
@@ -4773,11 +4781,23 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
   ty, place
 }
 
+fn select_device q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, node u32, calls ref buffer u32 = {
+  if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
+    let d = tree.definitions[int frame.call.member]
+    if belongs tree.input.source[d.name..d.end] "std.instance." then {
+      let ty = frame.call.bindings[0]
+      if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+      selection q t tree calls node t.items[int ty].plain
+    }
+  }
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
 -- directly to the result. A nested block has its own place.
 -- Replacing a growable buffer shrinks its storage, just like trim.
+-- next_argument restores the caller after the last block.
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
   var held = 0
   var targets = buffer types.Kind
@@ -5573,7 +5593,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         if value != 0 then {
           if frame.local_call && frame.call.vertex != 0 then used = save values used value
-          accept_argument t tree frame value access locals[0..count]
+          accept_argument t tree frame value access
           if frame.callbacks then {
             for i in frame.mark..count { check_used t locals[i] "unused binding" }
             count = frame.mark
@@ -5587,6 +5607,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = frame.arg
           depth = save stack depth frame
         } else {
+          t.in_callback = q.active != fnc.vertex
           if frame.local_call then {
             for arg in values[frame.mark..used] { let _ = join_use t arg t.uses.len }
             used = frame.mark
@@ -5594,14 +5615,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           value = finish_call q t tree frame n start edges locals[0..count]
           finish_borrows t tree frame buffers locals[0..count]
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
-          if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
-            let d = tree.definitions[int frame.call.member]
-            if belongs tree.input.source[d.name..d.end] "std.instance." then {
-              let ty = frame.call.bindings[0]
-              if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
-              selection q t tree calls n.a t.items[int ty].plain
-            }
-          }
+          select_device q t tree frame n.a calls
           access = call_access t tree value frame.access.loan
         }
       }
