@@ -1481,6 +1481,10 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if capacity.kind == parse.Name then read_data t tree capacity true
       let count = fold.count t tree rest 0
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
+      if t.parents.len != 0 && count > 0 then {
+        let kind = (outer t ty).kind
+        if kind == types.Send || kind == types.Receive then { let _ = routes.join t frame.node 0 }
+      }
       frame.arg = tree.nodes[int rest].next
     }
     if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }

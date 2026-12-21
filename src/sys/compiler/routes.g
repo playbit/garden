@@ -46,7 +46,7 @@ fn name tree ref types.Source, locals slice instance.Local, n parse.Node -> u32 
 }
 
 -- An attachment or an argument passed through a system interface.
-fn argument g ref types.Table, tree ref types.Source, call u32, id u32 = {
+fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types.Type = {
   let n = resolve.invocation tree.nodes tree.nodes[int call]
   let head = tree.nodes[int n.a]
   let member = fold.declaration tree head
@@ -66,7 +66,23 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32 = {
     }
   } else {
     let word = types.spelling tree head
-    if lex.same word "drop" || lex.same word "recv" || lex.same word "send" && id == n.b then return
+    if lex.same word "drop" then return
+    if lex.same word "recv" then {
+      if ty.kind == types.Receive then {
+        let payload = instance.outer g ty.a
+        if payload.kind == types.Send || payload.kind == types.Receive then {
+          let _ = join g call id
+        }
+      }
+      return
+    }
+    if lex.same word "send" then {
+      if id == n.b then return
+      if ty.kind == types.Send || ty.kind == types.Receive then {
+        let _ = join g n.b id
+        return
+      }
+    }
     if lex.same word "clone" || lex.same word "Some" then {
       let _ = join g call id
       return
@@ -111,7 +127,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
       let lhs = tree.nodes[int p.a]
       let _ = join g id (if lhs.kind == parse.Name then name tree locals lhs else p.a)
     }
-    parse.Call => argument g tree frame.node id
+    parse.Call => argument g tree frame.node id ty
     parse.Construct => push g.projections Field { frame.node, frame.subject, id }
     parse.Return => { let _ = join g id def }
     parse.Block => if n.next == 0 then { let _ = join g id frame.node }
@@ -120,7 +136,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
-    parse.Prefix => if p.flags == 1 then argument g tree frame.node id else if p.flags == 2 then {
+    parse.Prefix => if p.flags == 1 then argument g tree frame.node id ty else if p.flags == 2 then {
       let _ = join g id 0
     } else {
       let _ = join g id frame.node

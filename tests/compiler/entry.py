@@ -128,6 +128,20 @@ def qualify(model_dir, scanners):
                        'var tx = out; var rx = input; let row = Row { "abc" }; '
                        'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
                        'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("move_reader", 'fn main = { let tx, rx = channel rchan int 1; let out, input = channel int 1; '
+                        'try send tx input; let moved = try recv rx; try send out 42; '
+                        'assert try recv moved == 42 }'),
+        ("move_writer", 'fn main = { let tx, rx = channel wchan int 1; let out, input = channel int 1; '
+                        'try send tx out; let moved = try recv rx; try send moved 42; '
+                        'assert try recv input == 42 }'),
+        ("move_mem", 'fn main = { let tx, rx = channel cap Memory 1; let m = try memcreate 4096; '
+                     'try send tx m; let other = try recv rx; assert memsize other == 4096 }'),
+        ("move_cell", 'fn run = exit 37\nfn main = { let tx, rx = channel cell 1; let job = try spawn cell run; '
+                      'try send tx job; let result = try recv rx; assert try await result == 37 }'),
+        ("move_handoff", 'fn give q wchan wchan int, port wchan int = { try send q port }\nfn main = { let tx, rx = channel wchan int; '
+                         'let out, input = channel int; let sender = spawn coro give tx out; '
+                         'let moved = try recv rx; try await sender; drop moved; '
+                         'if let _ = recv input then panic "dangling" }'),
         ("receive_again", '{ let tx, rx = channel arr byte 2; try send tx (copy "ab"); try send tx (copy "x"); '
                           'var b = try recv rx; while b.len == 2 { b = try recv rx }; assert b[0] == 120 }'),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
