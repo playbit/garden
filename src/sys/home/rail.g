@@ -347,10 +347,7 @@ fn advance = {
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
-    if altitude == 0 then {
-      if !fullscreen then scroll = Some mapoff
-      frame.focus active
-    }
+    if altitude == 0 then frame.focus active
   }
   std.scene.elastic.advance (ref band) now
   elapsed = ui.clampf (f32 (now - sampled) / f32 1000ms) 0 0.033
@@ -742,7 +739,7 @@ fn dive id int, confirm bool = {
   stopslide ()
   if confirm && !fullscreen && i >= 0 then mapoff = -ui.shown (f32 (left i)) (f32 (width i + 2 * GAP)) (-mapoff) (f32 ui.winw)
   mapoff = ui.clampf mapoff 0 (limit ())
-  parked = if fullscreen then Some mapoff else None
+  parked = Some mapoff
   sampled = monotime ()
   if altitude == 0 then frame.focus active
   ui.again ()
