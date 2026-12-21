@@ -7,9 +7,10 @@
 -- color font.
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
+-- A single wrapped literal must leave room for the browsers in front.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
-  use sys.home.sign_in std.scene sys.home.art
+  use sys.home.sign_in sys.home.source std.scene sys.home.art
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
@@ -184,7 +185,7 @@ fn main = {
   for _ in 0..100 { for b in "error\n" { push data.runtext b } }
   ui.describe {
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {
-      ui.box { w = 319, h = ui.FILL, scroll = true } { home.source.running 0 }
+      ui.box { w = 319, h = ui.FILL, scroll = true } { source.running 0 }
       panel.view 280
     }
   }
@@ -224,8 +225,8 @@ fn main = {
   ui.describe {
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {
       ui.box { w = 319, h = ui.FILL, scroll = true } {
-        for i in 1..101 { home.source.entryrow 0 i }
-        home.source.running 0
+        for i in 1..101 { source.entryrow 0 i }
+        source.running 0
       }
       panel.view 280
     }
@@ -256,6 +257,22 @@ fn main = {
   }
   assert faces == 1 && waves == 2
   print "home_panel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
+  var literal = buffer 16384 byte
+  push literal 34
+  for _ in 0..1000 { for c in "WWWWWWWWWWWWWW " { push literal c } }
+  push literal 34
+  ui.describe {
+    source.code literal 268 "" 64
+    assert ui.count >= 64 && ui.count <= 68
+  }
+  ui.changes { _ _ _ _ => }
+  trim literal
+  push literal 34
+  for _ in 0..2300 { for c in "A😀" { push literal c } }
+  push literal 34
+  ui.describe { source.code literal 268 "" 512 }
+  ui.changes { _ _ _ _ => }
+  assert ui.nout > 100 && ui.nout <= 520 && ui.dropped == 0 && ui.lost == 0
   waits ()
   separators ()
   art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
