@@ -282,23 +282,29 @@ fn supported_ref imports ref Imports, tree ref types.Source, t ref types.Table, 
 }
 
 -- A fixed option stores the tag followed by its aligned payload.
--- Reject owning fields and links, which need more than a byte copy.
-fn payload_offset t ref types.Table, option types.Type -> int = {
-  let item = instance.outer t option.a
+-- An optional and a decoded value both place a payload after
+-- a one-byte tag. Reject owning fields and links, which need
+-- more than a byte copy.
+fn payload_layout t ref types.Table, item types.Type -> int, int = {
   let ty = scalar item.kind
-  if input.scalar ty then return input.width ty / 8
-  if item.kind != types.Named && item.kind != types.Tuple then return 0
-  if int item.plain >= t.layouts.len then return 0
+  if input.scalar ty then {
+    let width = input.width ty / 8
+    return width, width
+  }
+  if !inline_value item || int item.plain >= t.layouts.len then return 0, 0
   let row = t.layouts[int item.plain]
-  if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 || row.flags & placement.NONPLAIN - 1 != 0 then return 0
-  int row.alignment
+  if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 || row.flags & placement.NONPLAIN - 1 != 0 then return 0, 0
+  int row.size, int row.alignment
+}
+
+fn payload_offset t ref types.Table, option types.Type -> int = {
+  let _, offset = payload_layout t (instance.outer t option.a)
+  offset
 }
 
 fn option_size t ref types.Table, option types.Type -> int = {
-  let offset = payload_offset t option
-  if offset == 0 then return 0
-  let item = instance.outer t option.a
-  if input.scalar (scalar item.kind) then 2 * offset else offset + int t.layouts[int item.plain].size
+  let width, offset = payload_layout t (instance.outer t option.a)
+  width + offset
 }
 
 -- A fixed array reference supplies its count at a view parameter
@@ -313,6 +319,10 @@ fn schedule_value t ref types.Table, inferred slice u32, stack ref buffer Step, 
     return instance.save stack pending Step { node, 0 }
   }
   if item.kind != types.Optional || actual.kind == types.Optional || actual.kind == types.Never then return instance.save stack depth Step { node, 0 }
+  schedule_some stack depth node want
+}
+
+fn schedule_some stack ref buffer Step, depth int, node u32, want u32 -> int = {
   var top = instance.save stack depth Step { 0, -3 - int want }
   top = instance.save stack top Step { node, 0 }
   instance.save stack top Step { 0, -2 }
@@ -531,7 +541,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   let step = if next == 0 then Step { } else stack[next - 1]
   let parent = tree.nodes[int step.node]
   let discard = step.phase < 0
-  if !discard && parent.kind == parse.Global then {
+  if !discard && parent.kind == parse.Global && next == stack.len then {
     put s source
     return ""
   }
@@ -548,8 +558,9 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   if !discard && parent.kind == parse.Call then {
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
-    borrowed = tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "push"
-    if !borrowed && later != 0 then capture = true
+    let pushing = tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "push"
+    borrowed = !pushing && !encoding tree parent
+    if pushing && later != 0 then capture = true
     if item.kind != types.Tuple && later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
@@ -577,7 +588,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     }
   } else {
     let wide = match parent.kind {
-      parse.Let | parse.For | parse.Construct => false
+      parse.Let | parse.For | parse.Construct | parse.Global => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Multi | parse.Call => borrowed
@@ -1550,25 +1561,31 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
--- A primitive schema is a single tag. Decode fills the aligned
--- payload of a cleared optional. Encode writes to a fresh byte array.
-fn scalar_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, kind types.Kind, home int -> str = {
-  let ty = scalar kind
-  if !input.scalar ty || pool.n >= linker.PROGRAM_MAX then return "unsupported scalar codec"
-  let width = input.width ty / 8
+-- Decode fills the aligned payload of a cleared optional.
+-- Encode writes to a fresh byte array. A fixed value needs
+-- its schema and size but no dynamic field-walk table.
+fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, home int -> str = {
+  let item = instance.outer t id
+  let primitive = input.scalar (scalar item.kind)
+  let width, offset = payload_layout t item
+  if width == 0 then return "unsupported codec layout"
+  var w = compiler.shape.Writer { }
+  compiler.shape.write w t tree item.plain false
+  if w.failed || w.invalid || t.error.len != 0 || w.bytes.len == 0 then return "unsupported codec schema"
+  if w.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
   let value = take s
   let length = s.extra[s.count]
-  extend pool 1
-  pool.bytes[pool.n] = compiler.shape.code kind
+  extend pool w.bytes.len
+  std.blit pool.bytes[pool.n..pool.n + w.bytes.len] w.bytes[0..w.bytes.len]
   let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
-  pool.n = pool.n + 1
-  let schema_length = aggregate.literal f s 1
+  pool.n = pool.n + w.bytes.len
+  let schema_length = aggregate.literal f s w.bytes.len
   let decode = home == 0
   var result = 0
   if decode then {
     if length == 0 then return "expected byte slice"
-    result = aggregate.slot f s (2 * width)
-    if !aggregate.transfer_bytes f s result 0 (2 * width) imports.clear imports.move then return "decode capacity"
+    result = aggregate.slot f s (offset + width)
+    if !aggregate.transfer_bytes f s result 0 (offset + width) imports.clear imports.move then return "decode capacity"
   } else {
     put s (aggregate.literal f s (imports.base + home - 1))
     put s (aggregate.literal f s 0)
@@ -1579,11 +1596,13 @@ fn scalar_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, k
   putwide s schema schema_length
   if decode then {
     putwide s value length
-    put s (aggregate.address f s result width)
+    put s (aggregate.address f s result offset)
   } else {
-    let tmp = aggregate.slot f s width
-    aggregate.store_value f s tmp value
-    put s tmp
+    if primitive then {
+      let tmp = aggregate.slot f s width
+      aggregate.store_value f s tmp value
+      put s tmp
+    } else put s value
     put s result
     put s (aggregate.literal f s 0)
   }
@@ -2033,7 +2052,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
   }
   if !direct && lex.same (types.spelling tree head) "Some" then {
     if payload_offset t (instance.outer t inferred[int step.node]) == 0 then return "unsupported option"
-    depth = schedule_value t inferred stack (copy depth) n.b inferred[int step.node]
+    depth = schedule_some stack (copy depth) n.b inferred[int step.node]
     return ""
   }
   if !direct && inline_array (instance.outer t inferred[int step.node]).kind && (lex.same (types.spelling tree head) "arr" || lex.same (types.spelling tree head) "buffer") then {
@@ -2111,7 +2130,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         depth = instance.save stack (copy depth) Step { step.node, 1 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else {
-        let why = scalar_codec f s imports pool (instance.outer t inferred[int n.b]).kind slot
+        let why = fixed_codec f s imports pool tree t inferred[int n.b] slot
         if why.len != 0 then return why
         if home == slot then {
           let base, length = aggregate.counted f s (take s)
@@ -2120,12 +2139,13 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
     } else if lex.same word "decode" then {
       let result = instance.outer t inferred[int step.node]
-      let arg = tree.nodes[int n.b].next
-      if arg == 0 || result.kind != types.Optional then return "unsupported decode"
+      var arg = n.b
+      while tree.nodes[int arg].next != 0 { arg = tree.nodes[int arg].next }
+      if arg == n.b || result.kind != types.Optional then return "unsupported decode"
       if phase == 0 then {
         depth = instance.save stack (copy depth) Step { step.node, 1 }
         depth = instance.save stack (copy depth) Step { arg, 0 }
-      } else return scalar_codec f s imports pool (instance.outer t result.a).kind 0
+      } else return fixed_codec f s imports pool tree t result.a 0
     } else if lex.same word "drop" then {
       let operand = tree.nodes[int n.b]
       if peer == 0 || operand.kind != parse.Name then return "unsupported drop"
@@ -2360,7 +2380,12 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     let base = test_value f s imports t item true
     if base < 0 then return "unsupported option"
     guard f s (take s) true 10
-    if base != 0 then put s (payload f s t item base)
+    if base != 0 then {
+      let value = payload f s t item base
+      let part = instance.outer t item.a
+      if inline_array part.kind then return inline_result f s imports targets tree stack[0..copy depth] t part value false
+      put s value
+    }
   }
   ""
 }

@@ -643,12 +643,18 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("build_global_empty", Path("lang/test/build_global_empty.g").read_text()),
+        ("build_type_names", Path("lang/test/build_type_names.g").read_text()),
         ("build_fixed", Path("lang/test/build_fixed.g").read_text()),
         ("tuples", Path("tests/compiler/tuples.g").read_text()),
         ("global_record_option", "type Row = rec k byte, x int, y int\n"
                                  "global current opt Row = Some (Row { 1, 2, 3 })\nglobal next int = 9\n"
                                  "fn main = { assert (try current).y == 3; current = Row { 2, 3, 42 }; "
                                  "assert next == 9 && (try current).y == 42 }"),
+        ("option_array", "{ var a = arr 2 int; a[1] = 42; let s = Some a; a[1] = 12; "
+                         "assert (try s)[1] == 42; if let v = s then assert v[1] == 42 }"),
+        ("option_bound", "{ var a = buffer 2 byte; push a 42; let s = Some a; trim a; "
+                         "assert (try s).len == 1; assert (try s)[0] == 42 }"),
         ("option_record", "type Row = rec k byte, x int\n"
                           "fn set p ref opt Row = { p = Row { 1, 42 } }\n"
                           "fn main = { var a = Some (Row { }); set a; if let r = a then { a = None; "
@@ -859,6 +865,15 @@ def main():
                          "fn main arg Input = { var q = buffer int; push q arg.n; "
                          "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
         ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
+        ("encode_record", "type Row = rec k byte, x int\n"
+                          "fn main = { let a = encode (Row { 1, 42 }); let r = try decode Row a; "
+                          "assert r.k == 1 && r.x == 42; if decode Row a[0..5] then assert false }"),
+        ("encode_array", "{ var a = arr 2 int; a[1] = 42; let b = encode a; "
+                         "assert (try decode arr 2 int b)[1] == 42 }"),
+        ("encode_bound", "{ var a = buffer 2 int; push a 42; let b = encode a; "
+                         "assert (try decode buffer 2 int b)[0] == 42 }"),
+        ("encode_nested", "{ let a = Some (Some (int 42)); let b = encode a; "
+                          "assert try (try (try decode opt opt int b)) == 42 }"),
         ("encode_scalar", "fn get -> arr byte = encode true\n"
                           "fn main = { let a = encode (int 42); let b = get (); assert (try decode int a) == 42; "
                           "assert try decode bool b; assert (encode (byte 42)).len == 1 }"),
@@ -872,7 +887,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("tuples", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1203,6 +1218,8 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                          "build_global_empty": b"1 0 0 1\n",
+                          "build_type_names": b"parts 7 1 2 3 true 4\nwords 5 6 7 8\nlong 1 8 9 2 9 11\ndeep 1 1 0\n",
                           "build_fixed": b"3\n3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true\n30 4 2 -3 255 0\n",
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
