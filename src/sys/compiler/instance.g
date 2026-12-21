@@ -5871,7 +5871,7 @@ fn index_plain q ref Queue, t ref types.Table, i int = {
 }
 
 fn structural_target q ref Queue, t ref types.Table, f Function, target u32 -> u32 = {
-  if f.arity == 0 && f.blocks[0] == 0 then return target
+  if target == 0 || f.arity == 0 && f.blocks[0] == 0 then return target
   let callee = q.functions[int target - 1]
   if callee.arity == 0 && callee.blocks[0] == 0 then return target
   let id = lookup q callee (bucket callee)
@@ -6398,7 +6398,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.first_type = u32 t.concrete.len
     let first_loan = u32 t.loans.len
     q.functions[i].first_operand = u32 t.operands.len
-    body q graph t tree f b s sites calls pins (if f.blocks[0] == 0 then inferred else None)
+    body q graph t tree f b s sites calls pins inferred
     q.functions[i].end_operand = u32 t.operands.len
     let checks = finish_uses t first_use
     t.recording_body = false

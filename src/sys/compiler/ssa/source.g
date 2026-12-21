@@ -140,6 +140,7 @@ const CHILD int = 0x8000
 type TaskPlan = rec stacks int, name int, child int
 
 type Imports = rec
+  statements slice u32,
   roots int,
   rootread int,
   is_root int,
@@ -1513,6 +1514,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             let plain = t.items[int record.plain]
             if ordinal == 0 || ordinal > plain.count then return "missing field position"
             let want = fields[int (plain.first + ordinal - 1)]
+            if sequence_ref t (instance.outer t want) && tree.nodes[int child].kind == parse.Name then push writes Write { child, ADDRESS }
             if held && tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
             if held || (instance.outer t want).kind == types.View then depth = instance.save stack depth (next_arm + int want)
           }
@@ -3983,10 +3985,20 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       continue
     }
+    if int step.node < imports.statements.len && imports.statements[int step.node] != 0 then s.site = int imports.statements[int step.node]
     let n = types.operand tree step.node
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
     let ty = expression_type imports tree t n inferred[int step.node]
+    if phase == tree.nodes.len && n.kind == parse.Block then {
+      if s.top == 0 then return "missing inline scope"
+      s.top = s.top - 1
+      let frame = ref s.frames[s.top]
+      if !frame.inlined || frame.index != int step.node then return "invalid inline scope"
+      inlinepath f s frame
+      if s.path.current != 0 && frame.ty != input.UNIT then putwide s frame.result frame.second
+      continue
+    }
     if phase < 0 then {
       if s.path.current == 0 then s.count = -1 - phase else {
         if ty == input.CAP || entry == 0 && owns_fields t (instance.outer t inferred[int step.node]) then return "discarded owner"
@@ -4002,7 +4014,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let child = if phase == 0 then n.b else tree.nodes[phase].next
         if child != 0 then {
           if s.path.current == 0 then return "unreachable runtime statement"
-          if phase == 0 && entry == 0 then depth = instance.save stack depth (restore locals inferred[int step.node])
+          if phase == 0 && entry == 0 then {
+            if n.d == step.node && imports.statements.len != 0 then {
+              s.top = instance.save s.frames s.top Frame { inlined = true, index = int step.node, exit = locals, saved = s.path, depth = s.count, ty = ty }
+              depth = instance.save stack depth Step { step.node, tree.nodes.len }
+            }
+            depth = instance.save stack depth (restore locals inferred[int step.node])
+          }
           if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
           let discarded = entry == 0 && ty == INT && depth > 1 && stack[depth - 2].node == step.node && stack[depth - 2].phase < 0
           var last = child
@@ -4368,7 +4386,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Return => {
         if phase == 0 && n.a != 0 then {
           depth = instance.save stack depth Step { step.node, 1 }
-          depth = schedule_value t inferred stack depth n.a output_type
+          depth = schedule_value t inferred stack depth n.a (if n.d == 0 then output_type else inferred[int n.d])
+        } else if n.d != 0 && s.path.current != 0 then {
+          let why = leave_inline f s imports tree t stack[0..depth] writes n.d inferred[int n.d] locals captures
+          if why.len != 0 then return why
         } else if s.path.current != 0 then {
           if !retire_offers f s imports tree stack[0..depth] writes false then return "offer cleanup capacity"
           if !return_value f s imports tree t result_addr result_size locals (return_capture tree t n.a output_type) captures then return "return capacity"
@@ -4909,4 +4930,23 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
     }
   }
   true
+}
+
+-- A plain return leaves the innermost expansion. A named return
+-- can cross several expansions to reach the enclosing function.
+fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, stack slice Step, writes slice u32, id u32, result u32, locals int, captures ref arr SLOTS bool -> str = {
+  var limit = stack.len
+  while limit > 0 && stack[limit - 1].node != id { limit = limit - 1 }
+  if limit == 0 || !retire_offers f s imports tree stack[limit..stack.len] writes false then return "inline offer cleanup"
+  for i in 0..s.top {
+    let frame = ref s.frames[s.top - i - 1]
+    if !frame.inlined || frame.index != int id then continue
+    if !release f s imports tree t locals frame.exit (capture_size t result) captures then return "inline cleanup"
+    inlinepath f s frame
+    finish f s JUMP 0 0 0
+    frame.breaks = s.path
+    s.path.current = 0
+    return ""
+  }
+  "missing inline target"
 }

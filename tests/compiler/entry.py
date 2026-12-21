@@ -244,6 +244,13 @@ def qualify(model_dir, scanners):
                           "assert try recv d == 42 }"),
         ("select_cell", "fn worker = exit 42\n"
                         "fn main = { let c = try spawn cell worker; select { await c v => assert try v == 42 } }"),
+        ("build_blocks", Path("lang/test/build_blocks.g").read_text()),
+        ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
+                       "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
+        ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
+                          "fn main = { assert apply { if it == 3 then return 4; 0 } == 42 }"),
+        ("inline_twice", "fn two a (fn -> int) -> int = a () + a ()\n"
+                         "fn main = { var a = 4; assert two { a = a + 1; a } == 11 }"),
         ("build_names", Path("lang/test/build_names.g").read_text()),
         ("build_select", Path("lang/test/build_select.g").read_text()),
         ("build_until", Path("lang/test/build_until.g").read_text()),
@@ -1216,7 +1223,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("child_args", "child", "task_frames", "select_words", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1639,6 +1646,7 @@ def qualify(model_dir, scanners):
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "task_frames": b"task frames: 42\n",
+                          "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
                           "queued_wait": b"queued_wait: ok\n",

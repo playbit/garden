@@ -1,0 +1,336 @@
+-- A literal block belongs to the caller, even when invoked from
+-- another block. Keep the lexical bindings at the call and give
+-- its parameters fresh slots above the invoking function's locals.
+type Scope = rec
+  fnc int,
+  last int,
+  locals int,
+  local_return u32,
+  home u32,
+  site u32,
+  top u32
+
+type Binding = rec
+  prior int,
+  ordinal int,
+  slot int,
+  name u32,
+  closure u32,
+  capture int,
+  signature u32
+
+type Visit = rec
+  source u32,
+  dest u32,
+  scope Scope,
+  list bool,
+  count bool
+
+type Fault = enum#byte Ok#0 | BodyLimit#1 | LocalLimit#2 | MissingBinding#3 | ExpectedBlock#4
+
+type Expansion = rec
+  nodes ref buffer parse.Node,
+  tokens ref buffer lex.Token,
+  refs ref buffer u32,
+  extra ref buffer u32,
+  inferred ref buffer u32,
+  targets ref buffer u32,
+  roots ref buffer u32,
+  statements ref buffer u32,
+  work ref buffer Visit,
+  unit u32,
+  error Fault,
+  bindings buffer Binding
+
+fn append e ref Expansion, node parse.Node, value u32, target u32 -> u32 = {
+  if e.nodes.len >= lex.MAX then {
+    e.error = BodyLimit
+    return 0
+  }
+  let id = u32 e.nodes.len
+  push e.nodes node
+  push e.inferred value
+  push e.targets target
+  push e.statements 0
+  id
+}
+
+fn token e ref Expansion, id u32, slot u32, source u32 -> u32 = {
+  let result = u32 e.tokens.len
+  push e.tokens e.tokens[int id]
+  push e.refs slot
+  push e.extra source
+  result
+}
+
+fn bind e ref Expansion, scope ref Scope, name u32, closure u32, capture int = {
+  let depth = e.bindings[scope.last].ordinal + 1
+  if closure == 0 then scope.locals = scope.locals + 1
+  if scope.locals > input.LOCALS then e.error = LocalLimit
+  push e.bindings Binding { scope.last, depth, scope.locals, name, closure, capture, 0 }
+  scope.last = e.bindings.len - 1
+}
+
+fn lookup e ref Expansion, scope Scope, slot u32 -> Binding = {
+  var index = scope.last
+  while index != 0 {
+    let b = e.bindings[index]
+    if b.ordinal == int (slot - 0x80000000) then return b
+    index = b.prior
+  }
+  e.error = MissingBinding
+  Binding { }
+}
+
+fn child e ref Expansion, scope Scope, source u32, list bool -> u32 = {
+  if source == 0 then return 0
+  let id = append e { } 0 0
+  push e.work Visit { source, id, scope, list, false }
+  id
+}
+
+fn names e ref Expansion, tree ref types.Source, scope ref Scope, first u32 -> u32 = {
+  var name = first
+  var head = u32 0
+  var prior = u32 0
+  while name != 0 {
+    let n = tree.nodes[int name]
+    let id = append e n e.inferred[int name] 0
+    if prior == 0 then head = id else e.nodes[int prior].next = id
+    bind e scope id 0 0
+    name = n.next
+    prior = id
+  }
+  head
+}
+
+fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, fnc int, source u32 -> u32 = {
+  let f = q.functions[fnc]
+  for edge in sites[f.first..f.end] {
+    if edge.node == source && edge.target != 0 then return instance.structural_target q t f edge.target
+  }
+  0
+}
+
+-- Inline parameters in argument order. A block argument occupies
+-- a lexical position but has no runtime value or stack slot.
+fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, index int, call parse.Node, target u32, closure Binding -> u32 = {
+  let current = e.work[index].scope
+  var scope = Scope { locals = current.locals, local_return = e.work[index].dest, home = e.work[index].dest }
+  var params = u32 0
+  var code = u32 0
+  var signature = u32 0
+  if closure.closure != 0 then {
+    let captured = e.work[closure.capture].scope
+    scope.fnc = captured.fnc
+    scope.site = captured.site
+    scope.last = captured.last
+    scope.home = captured.home
+    signature = t.items[int closure.signature].a
+    code = closure.closure
+    params = tree.nodes[int code].a
+  } else {
+    scope.fnc = int target - 1
+    let f = q.functions[scope.fnc]
+    let decl = tree.nodes[int tree.definitions[int f.member].node]
+    params = decl.a
+    signature = t.items[int f.signature].a
+    code = decl.c
+    scope.top = code
+    scope.site = 1
+  }
+  var head = u32 0
+  var last = u32 0
+  var outer = current
+  var arg = call.b
+  while arg != 0 {
+    let formal = tree.nodes[int params]
+    let param = t.items[int signature]
+    if signature != 0 && (instance.outer t param.a).kind == types.Function then {
+      if tree.nodes[int arg].kind != parse.Block then {
+        e.error = ExpectedBlock
+        return 0
+      }
+      bind e scope params arg index
+      e.bindings[scope.last].signature = param.a
+    } else {
+      var value = child e outer arg false
+      if (instance.outer t param.a).kind == types.Ref && (instance.outer t e.inferred[int arg]).kind != types.Ref then {
+        let op = token e call.token 0 0
+        e.tokens[int op].kind = lex.Ref
+        value = append e { kind = parse.Prefix, token = op, a = value } param.a 0
+      }
+      outer.locals = outer.locals + 1
+      let name = append e { kind = parse.Name, token = (if params == 0 then tree.nodes[int code].token else formal.token) } 0 0
+      bind e scope name 0 0
+      let id = append e { kind = parse.Let, token = call.token, a = name, b = value } e.unit 0
+      if last == 0 then head = id else e.nodes[int last].next = id
+      last = id
+    }
+    arg = tree.nodes[int arg].next
+    params = formal.next
+    signature = param.b
+  }
+  let body = child e scope code false
+  if last == 0 then return body
+  e.nodes[int last].next = body
+  head
+}
+
+-- Only the expression structure changes. Keep declarations and
+-- member references in the original source. Copied names get a
+-- fresh token when their lexical slot needs remapping.
+-- Placement has closed the channel graph. Reuse the source
+-- decision on each expanded occurrence of a channel constructor.
+fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, index int = {
+  let step = e.work[index]
+  let scope = step.scope
+  let id = int step.source
+  var node = tree.nodes[id]
+  var inner = scope
+  var value = e.inferred[id]
+  var target = e.targets[id]
+  let f = q.functions[scope.fnc]
+  for operand in t.operands[int f.first_operand..int f.end_operand] {
+    if operand.node == step.source then value = operand.ty
+  }
+  if node.kind == parse.Let then node.a = names e tree inner node.a
+  var rest = inner
+  if step.count then rest.site = rest.site + 1
+  node.next = if step.list then child e rest node.next true else 0
+  if step.count && node.next != 0 then e.work[e.work.len - 1].count = true
+  match node.kind {
+    parse.Call => {
+      let head = tree.nodes[int node.a]
+      let slot = tree.refs[int head.token]
+      var closure = Binding { }
+      if head.kind == parse.Name && slot > 0x80000000 then closure = lookup e scope slot
+      let callee = selected q t sites scope.fnc step.source
+      if closure.closure != 0 || callee != 0 && q.functions[int callee - 1].blocks[0] != 0 then {
+        node.b = invoke e q t tree index node callee closure
+        node.kind = parse.Block
+        node.a = 0
+        target = 0
+      } else {
+        if callee != 0 then target = callee
+        node.b = child e scope node.b true
+      }
+    }
+    parse.Name => {
+      let slot = tree.refs[int node.token]
+      if slot > 0x80000000 then {
+        let b = lookup e scope slot
+        node.token = token e node.token (0x80000000 + u32 b.slot) b.name
+        if target != instance.NARROWED then target = b.name
+      }
+    }
+    parse.Block | parse.Let => {
+      if node.kind == parse.Block then node.a = 0
+      node.b = child e scope node.b (node.kind == parse.Block)
+      if step.source == scope.top && node.b != 0 then e.work[e.work.len - 1].count = true
+    }
+    parse.If | parse.IfLet | parse.For | parse.While | parse.Match => {
+      if node.kind == parse.IfLet || node.kind == parse.For then bind e inner step.dest 0 0
+      node.a = child e scope node.a false
+      node.b = child e inner node.b (node.kind == parse.Match)
+      if node.kind == parse.If || node.kind == parse.IfLet then node.c = child e scope node.c false
+    }
+    parse.Case => {
+      node.d = names e tree inner node.d
+      node.a = child e scope node.a false
+      node.b = child e scope node.b false
+      node.c = child e inner node.c false
+    }
+    parse.Arm => {
+      node.a = names e tree inner node.a
+      node.b = child e inner node.b false
+    }
+    parse.Binary | parse.Index | parse.Assign | parse.Range => {
+      if node.kind == parse.Assign && tree.nodes[int node.a].kind == parse.Name then {
+        let slot = tree.refs[int tree.nodes[int node.a].token]
+        if slot > 0x80000000 then node.token = token e node.token 0 (lookup e scope slot).name
+      }
+      node.a = child e scope node.a false
+      node.b = child e scope node.b false
+    }
+    parse.Multi | parse.Select | parse.Await | parse.Construct => node.a = child e scope node.a true
+    parse.Return | parse.Named | parse.Prefix | parse.Assert | parse.Panic | parse.Field | parse.Loop | parse.Unary => {
+      if node.kind == parse.Return then {
+        node.d = if node.b == 0 then scope.local_return else scope.home
+        if node.d != 0 then e.nodes[int node.d].d = node.d
+      }
+      node.a = child e scope node.a false
+    }
+    _ => { }
+  }
+  if t.parents.len != 0 && node.kind == parse.Call then {
+    while t.parents.len <= int step.dest { push t.parents 0 }
+    t.parents[int step.dest] = t.parents[id]
+  }
+  e.statements[int step.dest] = scope.site
+  e.nodes[int step.dest] = node
+  e.inferred[int step.dest] = value
+  e.targets[int step.dest] = target
+}
+
+-- The call table has specialized field positions after the nodes.
+-- Leave those indices intact when assigning fresh node numbers.
+fn expand e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32 = {
+  e.unit = types.intern t types.Unit 0 0
+  for node in tree.nodes { push e.nodes node }
+  for item in tree.input.tokens { push e.tokens item }
+  for slot in tree.refs[0..tree.input.tokens.len] { push e.refs slot }
+  for extra in tree.refs[tree.input.tokens.len..tree.refs.len] { push e.extra extra }
+  for value in inferred { push e.inferred value }
+  for value in targets {
+    push e.targets value
+    push e.statements 0
+  }
+  while e.nodes.len < targets.len {
+    push e.nodes parse.Node { }
+    push e.inferred 0
+  }
+  push e.bindings Binding { }
+  for i in 0..q.functions.len {
+    push e.roots 0
+    let f = q.functions[i]
+    if !f.live || f.blocks[0] != 0 then continue
+    for edge in sites[f.first..f.end] {
+      if edge.target == 0 || q.functions[int edge.target - 1].blocks[0] == 0 then continue
+      let decl = tree.nodes[int tree.definitions[int f.member].node]
+      var scope = Scope { fnc = i, top = decl.c, site = 1 }
+      var param = decl.a
+      while param != 0 {
+        bind e scope param 0 0
+        param = tree.nodes[int param].next
+      }
+      e.roots[i] = child e scope decl.c false
+      break
+    }
+  }
+  var i = 0
+  while i < e.work.len && e.error == Ok {
+    visit e q t tree sites i
+    i = i + 1
+  }
+  for extra in e.extra { push e.refs extra }
+}
+
+-- Release the expansion queue and binding chains before lowering.
+-- Keep the resolver's two token tables followed by call targets,
+-- inferred types, body roots and the statement for each copied node.
+fn pack q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32, nodes_data ref buffer parse.Node, tokens_data ref buffer lex.Token, refs_data ref buffer u32 -> Fault = {
+  var extra_data = buffer u32
+  var inferred_data = buffer u32
+  var targets_data = buffer u32
+  var roots_data = buffer u32
+  var statements_data = buffer u32
+  var work_data = buffer Visit
+  var e = Expansion { nodes = nodes_data, tokens = tokens_data, refs = refs_data, extra = ref extra_data, inferred = ref inferred_data, targets = ref targets_data, roots = ref roots_data, work = ref work_data, statements = ref statements_data }
+  expand e q t tree sites inferred targets
+  for v in targets_data { push refs_data v }
+  for v in inferred_data { push refs_data v }
+  for v in roots_data { push refs_data v }
+  for v in statements_data { push refs_data v }
+  e.error
+}

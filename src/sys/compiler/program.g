@@ -715,6 +715,28 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
 -- An argument may return before its checked call emits a relocation.
 -- The runtime table includes types used only by a signature.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
+  if t.parents.len != 0 then routes.finish t tree
+  for item in q.functions {
+    if !item.live || item.blocks[0] == 0 then continue
+    var nodes_data = buffer parse.Node
+    var tokens_data = buffer lex.Token
+    var refs_data = buffer u32
+    let issue = blocks.pack q t tree sites inferred targets nodes_data tokens_data refs_data
+    if issue == blocks.BodyLimit then return "expanded body capacity"
+    if issue == blocks.LocalLimit then return "expanded local capacity"
+    if issue == blocks.MissingBinding then return "missing captured binding"
+    if issue == blocks.ExpectedBlock then return "expected literal callback"
+    let start = tokens_data.len * 2
+    let types_start = start + nodes_data.len
+    let bodies = types_start + nodes_data.len
+    let sites_start = bodies + q.functions.len
+    var expanded = types.Source { parse.Input { tree.input.source, tokens_data[0..tokens_data.len] }, nodes_data[0..nodes_data.len], tree.definitions, refs_data[0..start], tree.program }
+    return emit_entry obj pool t expanded root q sites postorder refs_data[start..types_start] refs_data[types_start..bodies] identity fields assets refs_data[bodies..sites_start] refs_data[sites_start..refs_data.len]
+  }
+  emit_entry obj pool t tree root q sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
+}
+
+fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -733,13 +755,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
   if functions.len > input.FUNCTIONS then return "function capacity"
-  for item in functions {
-    if !item.live || item.blocks[0] != 0 then return "expected ordinary scalar functions"
-  }
   var printers = arr resolve.PRINTERS int
   let local_print = source_print tree
   if local_print then printer_functions tree functions printers[0..printers.len]
-  if t.parents.len != 0 then routes.finish t tree
   var original = buffer int
   var changes = buffer source.Write
   var symbols = arr input.FUNCTIONS u32
@@ -759,7 +777,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     specialize q t item sites inferred targets symbols[0..0]
     if t.error.len != 0 then return "missing specialized call"
     let member = item.member
-    let body = tree.nodes[int tree.definitions[int member].node]
+    var body = tree.nodes[int tree.definitions[int member].node]
+    if roots.len != 0 && roots[original[index]] != 0 then body.c = roots[original[index]]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push templates Usage { cursor = calls.len, first_write = changes.len }
     let _ = source.remember catalog t (instance.result t item.signature)
@@ -806,6 +825,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   var offsets = buffer source.Global
   for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.statements = statements
   imports.builtin = catalog.builtin
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   imports.builtin[input.SHA] = object.symbol obj "sha256"
@@ -965,7 +985,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let item = functions[order[i]]
     specialize q t item sites inferred targets symbols[0..functions.len]
     if t.error.len != 0 then return "missing specialized call"
-    let body = tree.nodes[int tree.definitions[int item.member].node]
+    var body = tree.nodes[int tree.definitions[int item.member].node]
+    if roots.len != 0 && roots[order[i]] != 0 then body.c = roots[order[i]]
     let origin = paths[i + 1].original
     let notes = changes[templates[origin].first_write..templates[origin + 1].first_write]
     for note in notes {
