@@ -130,6 +130,7 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 }
 
 type Imports = rec
+  channels slice u32,
   grants int,
   message_size int,
   slots arr input.MESSAGE_FIELDS int,
@@ -2029,17 +2030,21 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
   if count == 0 then 0 else direction
 }
 
--- A receive with attachments first returns a tagged record.
--- Only a successful try transfers the owners into the caller.
-fn receive_record f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, stack slice Step -> str = {
-  if stack.len == 0 || !owns_fields t item then return "unsupported channel payload"
-  let parent = tree.nodes[int stack[stack.len - 1].node]
-  if parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try then return "unsupported owning receive"
+-- The sending call consumes the attachments on either outcome.
+-- On receipt only a successful test transfers them to the caller.
+fn record_message f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, send_value bool -> str = {
+  if !owns_fields t item then return "unsupported channel payload"
   let row = t.layouts[int item.plain]
   if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   if attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
   let size = int row.size
+  if send_value then {
+    put s (aggregate.literal f s size)
+    tasks.attachments f s slots
+    if !invoke f s imports.builtin[input.SEND_RECORD] 5 BOOL then return "send capacity"
+    return ""
+  }
   let dst = aggregate.slot f s (size + 8)
   if !aggregate.transfer_bytes f s dst 0 (size + 8) imports.clear imports.move then return "receive capacity"
   put s (aggregate.address f s dst 8)
@@ -2048,6 +2053,36 @@ fn receive_record f ref Func, s ref Builder, imports ref Imports, tree ref types
   if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
   aggregate.store_value f s dst (take s)
   put s dst
+  ""
+}
+
+-- A channel loop tests the receive tag at the header. The element
+-- belongs to one turn and must be released on each exit edge.
+fn receive_loop f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, lastset ref arr input.BINDINGS int, start int -> str = {
+  if slot < 1 || slot >= local then return "expected local reader"
+  let item = instance.outer t port.a
+  s.top = instance.save s.frames s.top Frame { }
+  loophead f s s.frames[s.top - 1] 0 lastset start
+  put s s.path.slots[slot]
+  var size = 16
+  if item.kind == types.Int then {
+    if !tasks.word_result f s imports.builtin[input.RECV_WORD] input.RECV_WORD 1 0 false then return "receive capacity"
+  } else {
+    let why = record_message f s imports tree t item false
+    if why.len != 0 then return why
+    size = int t.layouts[int item.plain].size + 8
+  }
+  let dst = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
+  looptest f s s.frames[s.top - 1] (aggregate.read f s dst BOOL)
+  let value = aggregate.address f s dst 8
+  if item.kind == types.Int then s.path.slots[local] = aggregate.read f s value INT else {
+    let base = aggregate.slot f s (size - 8)
+    if !aggregate.transfer_bytes f s base value (size - 8) imports.clear imports.move then return "binding capacity"
+    s.path.slots[local] = base
+    retain f s imports local item.plain
+  }
+  lastset[local] = 0
   ""
 }
 
@@ -2698,8 +2733,12 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.SEND_WORD then depth = instance.save stack (copy depth) Step { tree.nodes[int n.b].next, 0 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else if !bytes && (instance.outer t port.a).kind != types.Int then {
-        if op == input.SEND_WORD then return "unsupported channel payload"
-        return receive_record f s imports tree t (instance.outer t port.a) stack[0..copy depth]
+        if op == input.RECV_WORD then {
+          if copy depth == 0 then return "unsupported owning receive"
+          let parent = tree.nodes[int stack[copy depth - 1].node]
+          if parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try then return "unsupported owning receive"
+        }
+        return record_message f s imports tree t (instance.outer t port.a) (op == input.SEND_WORD)
       } else if op == input.SEND_WORD then {
         let symbol = imports.builtin[if bytes then input.SEND_BYTES else input.SEND_WORD]
         if !invoke f s symbol 2 BOOL then return "send capacity"
@@ -3296,7 +3335,13 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
       if tx.kind != types.Send then return "expected sender"
       if byte_message t tx then op = input.ARRAY_CHANNEL else if (instance.outer t tx.a).kind == types.Int then op = input.CHANNEL_PAIR else return "unsupported channel pair"
       let capacity = tree.refs[tree.input.tokens.len + int tree.nodes[int init.a].token]
-      put s (aggregate.literal f s (if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)))
+      let size = if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)
+      if imports.channels.len == 0 then return "missing channel placement"
+      if imports.channels[int n.b] == 0 then {
+        if size > 16 then return "exported channel exceeds Bedrock capacity"
+        op = input.WIRE_CHANNEL
+      }
+      put s (aggregate.literal f s size)
     } else {
       if peer == 0 || imports.direction != 3 || tree.nodes[int port].kind != parse.Name || tree.refs[int tree.nodes[int port].token] != 0x80000001 then return "expected entry mailbox"
       put s s.path.slots[1]
@@ -3812,6 +3857,22 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.For => {
         let range = types.operand tree n.a
+        if phase == 5 then {
+          s.top = s.top - 1
+          endfor f s s.frames[s.top]
+          continue
+        }
+        if phase == 0 && entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Receive then {
+          if locals == limit then return "local capacity"
+          let slot = int tree.refs[int range.token] - 0x80000000
+          let why = receive_loop f s imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) lastset (int writes[int step.node])
+          if why.len != 0 then return why
+          depth = instance.save stack depth Step { step.node, 5 }
+          depth = instance.save stack depth (restore locals 0)
+          locals = locals + 1
+          depth = schedule stack depth n.b s.count true
+          continue
+        }
         var global_slot = 0
         if entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Slice then {
           let member = compiler.fold.declaration tree range

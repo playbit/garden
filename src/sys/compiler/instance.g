@@ -4631,8 +4631,9 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
 
 -- Keep the body-wide guard for indirect trims or when the
 -- trimmed local may also be lent. Include dead operands.
-fn infer t ref types.Table, tree ref types.Source, result_types view u32, arity int, stack slice Frame, id u32, value u32, borrowed ref bool = {
+fn infer t ref types.Table, tree ref types.Source, result_types view u32, arity int, stack slice Frame, id u32, value u32, borrowed ref bool, locals slice Local = {
   if value != 0 then {
+    if t.parents.len != 0 then routes.trace t tree stack locals id value
     record_operand t result_types arity id value
     let form = tree.nodes[int id]
     if form.kind == parse.Index && tree.nodes[int form.b].kind == parse.Range || form.kind == parse.If && borrows t value then borrowed = true
@@ -4880,6 +4881,20 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
   ty, place
 }
 
+fn check_initializer t ref types.Table, tree ref types.Source, decl parse.Node, body_result u32 = {
+  if decl.kind == parse.Global then {
+    t.statement = 0
+    let _ = join_use t body_result t.uses.len
+    t.statement = 1
+  }
+  if decl.kind == parse.Constant then {
+    let ty = outer t body_result
+    if ty.kind != types.Bool && !numeric ty.kind && !(ty.kind == types.Named && tree.nodes[int tree.nodes[int ty.a].a].kind == parse.Record) && !(ty.kind == types.Slice && t.items[int ty.a].kind == types.Byte) then {
+      types.reject t 8 "a constant needs a scalar, string or record type"
+    }
+  }
+}
+
 fn finish_device q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, calls ref buffer u32, peer bool, stack slice Frame, locals slice Local -> byte = {
   if !frame.device || frame.call.arity != 1 || t.error.len != 0 then return 0
   let d = tree.definitions[int frame.call.member]
@@ -4930,18 +4945,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
-  if decl.kind == parse.Global then {
-    t.statement = 0
-    let _ = join_use t body_result t.uses.len
-    t.statement = 1
-  }
-  if decl.kind == parse.Constant then {
-    let ty = outer t body_result
-    if ty.kind != types.Bool && !numeric ty.kind && !(ty.kind == types.Named && tree.nodes[int tree.nodes[int ty.a].a].kind == parse.Record) && !(ty.kind == types.Slice && t.items[int ty.a].kind == types.Byte) then {
-      types.reject t 8 "a constant needs a scalar, string or record type"
-      return
-    }
-  }
+  if global_init then check_initializer t tree decl body_result
   var completed = id
   var stack = buffer Frame
   var depth = 0
@@ -5227,7 +5231,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
       if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
     }
-    if let result_types = inferred then infer t tree result_types fnc.arity stack[0..depth] completed value borrowed
+    if let result_types = inferred then infer t tree result_types fnc.arity stack[0..depth] completed value borrowed locals[0..count]
     if depth == 0 then {
       if buffers.trims && borrowed then q.unchecked_trim = true
       check_result t tree decl completed body_result value access
@@ -6305,6 +6309,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     return
   }
   let start = t.items.len
+  if let _ = inferred then routes.begin t tree tree.nodes[int tree.definitions[s.root].node]
   q.clock = clock_type t tree b s
   for member in tree.program {
     let d = tree.definitions[int member]

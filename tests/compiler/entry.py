@@ -47,7 +47,7 @@ def qualify(model_dir, scanners):
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
-    peers = [("sender", "receiver"), ("mailbox", "mailbox"),
+    peers = [("ask", "answer"), ("route", "reply"), ("sender", "receiver"), ("mailbox", "mailbox"),
              ("split_return", "split_scope"), ("split_branch", "split_assign"),
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages")]
@@ -121,7 +121,17 @@ def qualify(model_dir, scanners):
                           'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
         ("channel_loop", "{ for i in 0..4000 { let tx, rx = channel int 1; "
                          "try send tx i; assert (try recv rx) == i } }"),
+        ("drain", "{ let tx, rx = channel int 2; try send tx 7; try send tx 8; drop tx; "
+                  "var total = 0; for n in rx { total = total + n }; assert total == 15 }"),
         ("channel_closed", "{ let tx, rx = channel int; drop tx; let _ = try recv rx }"),
+        ("route", "type Request = rec value int, reply wchan int\n"
+                  "type Pair = rec remote wchan int, local wchan int\n"
+                  "fn relay sink wchan Request, p Pair = { try send p.local 19; "
+                  "try send sink Request { 23, clone p.remote } }\n"
+                  "fn main sink wchan Request = { let a, ar = channel int 1; let b, br = channel int 1; "
+                  "relay sink Pair { a, b }; assert (try recv ar) + (try recv br) == 42 }"),
+        ("reply", "type Request = rec value int, reply wchan int\n"
+                  "fn main input rchan Request = { for r in input { try send r.reply r.value; break } }"),
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
         ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
@@ -1111,7 +1121,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.messages",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1437,6 +1447,8 @@ def qualify(model_dir, scanners):
                                           text=True, stderr=subprocess.STDOUT, timeout=90)
             assert "bedrock: boot channel:" in log and ": fault:" not in log, log[-1600:]
             assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+            if left == "ask":
+                assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]

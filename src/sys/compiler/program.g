@@ -703,9 +703,15 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
   imports.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
+  if t.parents.len != 0 then {
+    routes.finish t tree
+    imports.channels = t.parents[0..t.parents.len]
+  }
+  imports.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   imports.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
   imports.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
