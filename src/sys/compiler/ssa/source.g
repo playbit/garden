@@ -185,6 +185,8 @@ fn variant tree ref types.Source, n parse.Node -> int, u32 = {
 -- NONPLAIN alone only rules out a raw mapping. An embedded
 -- scalar option can still travel with its enclosing record.
 -- A tuple carries the borrowed address and count together.
+-- A nested view is a fixed pointer and length. Copies preserve
+-- that borrow. Owning fields and relative links need other paths.
 fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
   let plain = t.items[int item.plain]
   if plain.first == 0 || position > plain.count then return 0, 0, 0
@@ -214,7 +216,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       if id >= t.layouts.len then return 0, 0, 0
       let field = t.layouts[id]
       if field.state < placement.COMPLETE || field.shape != placement.FIXED then return 0, 0, 0
-      if kind == types.Named && field.flags != 0 && field.flags != placement.NONPLAIN then return 0, 0, 0
+      if kind == types.Named && field.flags & (placement.HANDLE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -377,7 +379,8 @@ fn result_type tree ref types.Source, t ref types.Table, stack slice Step, infer
 fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
   let item = instance.outer t want
   let actual = instance.outer t inferred[int node]
-  if tree.nodes[int node].kind == parse.Name && item.kind == types.View && (actual.kind == types.Fixed || counted actual.kind) then {
+  let source = (types.operand tree node).kind
+  if item.kind == types.View && (source == parse.Name || source == parse.Field) && (actual.kind == types.Fixed || counted (instance.through t inferred[int node]).kind) then {
     let pending = instance.save stack depth Step { 0, -3 - int want }
     return instance.save stack pending Step { node, 0 }
   }

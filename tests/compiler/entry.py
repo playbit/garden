@@ -69,6 +69,15 @@ def main():
                               "fn get r Row -> int = r.v[0] + int r.n\n"
                               "fn main = { var a = buffer int; push a 40; let r = Row { n = 2, v = a }; "
                               "assert r.v.len == 1 && get r == 42 }"),
+        ("view_field_sources", "type Row = rec v view byte\ntype Store = rec a arr 2 byte\nglobal a arr 3 byte\n"
+                               "fn main = { var b = Store { }; var r = Row { a }; r.v[1] = 42; "
+                               "r.v = b.a; r.v[0] = 7; assert a[1] == 42 && b.a[0] == 7 && r.v.len == 2 }"),
+        ("view_field_ref", "type Row = rec v view byte\n"
+                           "fn set b ref buffer byte = { var r = Row { b }; r.v[0] = 9; r.v = b; assert b[0] == 9 }\n"
+                           "fn main = { var b = buffer byte; push b 1; set b; assert b[0] == 9 }"),
+        ("view_nested", "type Row = rec v view byte\ntype Table = rec r Row\n"
+                        "fn main = { var a = arr 2 byte; var t = Table { Row { a } }; "
+                        "t.r.v[0] = 9; assert a[0] == 9 }"),
         ("tuple_string", 'fn compile ok bool -> int, str = { if ok then return 42, ""; 0, "error" }\n'
                          'fn main = { let n, why = compile true; assert n == 42 && why.len == 0; '
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
