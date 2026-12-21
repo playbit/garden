@@ -649,7 +649,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     var param = t.items[int item.signature].a
     while param != 0 {
       let parameter = t.items[int param]
-      if instance.stack_sequence (instance.outer t parameter.a).kind then paths[index + 1].need = paths[index + 1].need + 1
+      let value = instance.outer t parameter.a
+      if instance.stack_sequence value.kind || source.tail_record t value then paths[index + 1].need = paths[index + 1].need + 1
       param = parameter.b
     }
     let error = source.discover catalog tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call

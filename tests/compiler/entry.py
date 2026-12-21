@@ -260,6 +260,10 @@ def main():
                              "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
                              "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
                              "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("record_tail_assign", "type Pool = rec n int, bytes buffer byte\n"
+                               "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
+                               "q = p; q.bytes[0] = 0; assert p.bytes[0] == 42 && q.bytes[0] == 0 }"),
+        ("tails", Path("tests/compiler/tails.g").read_text()),
         ("record_tail", "type Pool = rec n int, bytes buffer byte\n"
                         "fn add p ref Pool = { push p.bytes 42 }\n"
                         "fn main = { var p = Pool { n = 1 }; add p; var q = p; q.bytes[0] = 1; "
@@ -905,7 +909,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1246,6 +1250,7 @@ def main():
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",

@@ -1,11 +1,15 @@
 -- Small slices stay in two words through phis, calls and returns. Give
 -- operations needing a pointer a private snapshot in the current frame.
 fn unpack f ref Func, s ref Builder, p ref input.Program, i int -> bool = {
-  if p.unpack == 0 then return true
+  unpack_with f s p.unpack i
+}
+
+fn unpack_with f ref Func, s ref Builder, symbol int, i int -> bool = {
+  if symbol == 0 then return true
   if i < 0 || i >= s.count || s.extra[i] == 0 then return false
   putwide s s.stack[i] s.extra[i]
   put s (aggregate.slot f s 16)
-  if !invoke f s p.unpack 2 input.STR then return false
+  if !invoke f s symbol 2 input.STR then return false
   let ptr = take s
   s.stack[i] = ptr
   s.extra[i] = s.extra[s.count]
@@ -106,15 +110,19 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
 }
 
 fn copy_slice f ref Func, s ref Builder, p ref input.Program, addr int, ty int -> bool = {
-  if !unpack f s p (s.count - 1) then return false
+  copy_tail f s p.unpack p.stackcopy addr p.table.types[layout.element p.table ty].size
+}
+
+fn copy_tail f ref Func, s ref Builder, unpack_symbol int, stackcopy int, addr int, stride int -> bool = {
+  if stride <= 0 || !unpack_with f s unpack_symbol (s.count - 1) then return false
   let src = take s
   let n = s.extra[s.count]
   put s addr
   put s src
   put s n
-  put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+  put s (aggregate.literal f s stride)
   put s (aggregate.literal f s 0)
-  return invoke f s p.stackcopy 5 input.UNIT
+  invoke f s stackcopy 5 input.UNIT
 }
 
 fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, stride int -> bool = {

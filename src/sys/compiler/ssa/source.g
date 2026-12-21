@@ -123,6 +123,8 @@ type Imports = rec
   stack int,
   stackcopy int,
   place int,
+  unpack int,
+  range int,
   desc int,
   descriptors slice u16,
   trim int,
@@ -472,6 +474,9 @@ fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, 
 
 -- Schedule operands in reverse so implicit Some tags stay with
 -- their payloads, including reordered named fields.
+-- A counted tail initializes in place after the fixed operands.
+-- The pending constructor carries its operand instead of an
+-- enum field offset. Only the last written field can be a tail.
 fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32 -> str = {
   var count = 0
   var arg = n.a
@@ -488,9 +493,19 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
     let ordinal = if named then targets[int node] else u32 (count + 1)
     if plain.first == 0 || ordinal == 0 || start + ordinal > plain.count then return "missing field position"
     let want = imports.fields[int (plain.first + start + ordinal - 1)]
-    depth = schedule_field tree t inferred stack (copy depth) (if named then field.a else node) want
+    let operand = if named then field.a else node
+    if instance.stack_sequence (instance.outer t want).kind then {
+      if field.next != 0 || !tail_record t item then return "unsupported tail order"
+      stack[copy depth - 1].phase = int operand + 1
+    } else depth = schedule_field tree t inferred stack (copy depth) operand want
   }
   ""
+}
+
+fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type, home int, src int -> bool = {
+  if home <= 0 || imports.base + home > input.STACKS || int item.plain >= imports.descriptors.len then return false
+  let descriptor = int imports.descriptors[int item.plain]
+  descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (imports.base + home - 1) src
 }
 
 -- Evaluate the written operands before clearing the destination.
@@ -499,9 +514,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   let head = if n.kind == parse.Name || item.kind == types.Tuple then u32 0 else n.a
   var dst = 0
   if tail_record t item then {
-    if home == 0 || int item.plain >= imports.descriptors.len then return "missing record destination"
-    let descriptor = int imports.descriptors[int item.plain]
-    if descriptor < layout.FIRST || !holder.local f s imports.desc imports.place descriptor (imports.base + home - 1) 0 then return "record capacity"
+    if !place_record f s imports item home 0 then return "record capacity"
     dst = take s
   } else {
     let bytes = inline_size imports tree t item
@@ -510,17 +523,19 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     if !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move || s.failed != 0 then return "constructor capacity"
   }
   let tagged = enum_tag tree item != 0
-  let first = s.count - int (if item.kind == types.Tuple then t.items[int item.plain].count else boot.count tree head)
+  let count = if item.kind == types.Tuple then t.items[int item.plain].count else boot.count tree head
+  let first = s.count - int count + (if home != 0 && start != 0 then 1 else 0)
+  let position = if home == 0 then start else u32 0
   if first < 0 || tagged && first == 0 then return "missing field value"
   if tagged then aggregate.store_value f s dst s.stack[first - 1]
   var arg = head
   for i in first..s.count {
     let field = tree.nodes[int arg]
     let ordinal = if field.kind == parse.Named then targets[int arg] else u32 (i - first + 1)
-    let size, offset, _ = field_layout imports tree t item (start + ordinal)
+    let size, offset, _ = field_layout imports tree t item (position + ordinal)
     if ordinal == 0 || size == 0 then return "missing field position"
     let addr = aggregate.address f s dst offset
-    let part = int imports.fields[int (t.items[int item.plain].first + start + ordinal - 1)]
+    let part = int imports.fields[int (t.items[int item.plain].first + position + ordinal - 1)]
     if instance.stack_sequence t.items[part].kind then return "unsupported tail initializer"
     if inline_value t.items[part] then {
       if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
@@ -669,12 +684,13 @@ fn printer t ref types.Table, id u32 -> int = {
 
 -- All arguments have finished evaluating, including nested prints.
 -- Reuse the first consumed slot for each call, in source order.
+-- Unpacking uses extra stack slots. Preserve later print arguments.
 fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> str = {
   let count = int (boot.count tree first)
   if count > s.count then return "missing print arguments"
   if !imports.source_print && imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
   let start = s.count - count
-  s.count = start
+  if imports.unpack == 0 then s.count = start
   var arg = first
   for i in start..start + count {
     let item = instance.through t inferred[int arg]
@@ -695,10 +711,12 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
       let want = representation t t.items[int param].a
       if want == kind then putwide s value s.extra[i] else if input.numeric kind && input.numeric want then convert f s want value else return "unsupported printer parameter"
     } else if kind == input.F32 then put s (emit f s { op = CONVERT, ty = input.F64, a = value }) else putwide s value s.extra[i]
+    if !imports.source_print && kind == input.STR && !holder.unpack_with f s imports.unpack (s.count - 1) then return "print slice capacity"
     if dest == 0 then return "unsupported prelude printer"
     if !invoke f s dest 1 input.UNIT then return "call capacity"
     arg = tree.nodes[int arg].next
   }
+  s.count = start
   let flush = if imports.source_print then imports.local_printers[resolve.PRINTERS - 1] else imports.builtin[input.ENDPRINT]
   if imports.source_print then {
     if flush <= 1 || flush > imports.signatures.len then return "missing prelude printer"
@@ -1148,6 +1166,12 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
     } else if n.kind == parse.Call || n.kind == parse.Field || n.kind == parse.Construct || n.kind == parse.Index || n.kind == parse.Prefix then {
       let _ = remember catalog t inferred[id]
     }
+    if (n.kind == parse.Construct || n.kind == parse.Call) && u32 id != initializer && tail_record t (instance.outer t inferred[id]) then {
+      if initializing then return "unsupported record in initializer"
+      let home = take_stack scopes[0..open] TEMPORARY active need
+      if home == 0 then return "data stack capacity"
+      push writes Write { u32 id, home }
+    }
     if (n.kind == parse.Prefix || n.kind == parse.Call) && targets[id] == TEMPORARY then {
       if initializing then return "unsupported buffer in initializer"
       let sequence = instance.outer t inferred[id]
@@ -1498,7 +1522,7 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   while param != 0 {
     let item = t.items[int param]
     let value = instance.outer t item.a
-    let indirect = inline_value value && inline_size imports tree t value != 0 || supported_ref imports tree t value || sequence_ref t value || instance.stack_sequence value.kind
+    let indirect = tail_record t value || inline_value value && inline_size imports tree t value != 0 || supported_ref imports tree t value || sequence_ref t value || instance.stack_sequence value.kind
     let ty = representation t item.a
     if !indirect && ty <= input.UNIT || copy locals == input.PARAMETERS then return "unsupported parameter"
     locals = copy locals + 1
@@ -1522,7 +1546,12 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
   while param != 0 {
     let item = t.items[int param]
     let ty = instance.outer t item.a
-    if instance.stack_sequence ty.kind then {
+    if tail_record t ty then {
+      home = home + 1
+      homes[local] = byte home
+      if !place_record f s imports ty home s.path.slots[local] then return "record parameter capacity"
+      s.path.slots[local] = take s
+    } else if instance.stack_sequence ty.kind then {
       home = home + 1
       homes[local] = byte home
       let header = s.path.slots[local]
@@ -2164,6 +2193,9 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if printing then {
       let why = print_values f s imports tree t inferred n.b
       if why.len != 0 then return why
+    } else if tail_record t item then {
+      if !invoke f s target (int (boot.count tree n.b)) layout.FIRST then return "call capacity"
+      if home != 0 && !place_record f s imports item home (take s) then return "record call capacity"
     } else if inline_value item then {
       let bytes = inline_size imports tree t item
       if bytes == 0 then return "unsupported array result"
@@ -2328,6 +2360,11 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
     } else depth = instance.save stack (copy depth) Step { place.b, 0 }
     if storing then depth = instance.save stack (copy depth) Step { tree.nodes[int step.node].b, 0 }
   } else {
+    var original = 0
+    if entry == 0 && imports.unpack != 0 && (instance.through t inferred[int place.a]).kind == types.Slice then {
+      original = s.extra[s.count - 1]
+      if !holder.unpack_with f s imports.unpack (s.count - 1) then return "slice capacity"
+    }
     let base = take s
     if entry == 0 then {
       let seq = instance.through t inferred[int place.a]
@@ -2336,7 +2373,14 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       let element = scalar part.kind
       let stride = stride_of t seq
       if stride == 0 then return "unsupported indexed element"
-      if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
+      if tree.nodes[int place.b].kind == parse.Range then {
+        aggregate.subrange f s base length stride
+        if original != 0 && (instance.outer t inferred[int step.node]).kind == types.Slice then {
+          put s original
+          put s (aggregate.literal f s stride)
+          if !invoke f s imports.range 3 input.STR then return "slice range capacity"
+        }
+      } else {
         let ptr = aggregate.element f s base length stride
         if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
@@ -2359,7 +2403,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
 fn function_result f ref Func, imports ref Imports, tree ref types.Source, t ref types.Table, signature u32, result_size ref int -> str = {
   let result = instance.result t signature
   let output = instance.outer t result
-  if instance.stack_sequence output.kind then {
+  if tail_record t output then f.result = layout.FIRST else if instance.stack_sequence output.kind then {
     if stride_of t output == 0 then return "unsupported sequence result"
     f.result = layout.FIRST
   } else if output.kind == types.Ref && (instance.outer t output.a).kind == types.Fixed && supported_ref imports tree t output then {
@@ -2482,6 +2526,76 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let why = inline_result f s imports targets tree stack t part addr false
     if why.len != 0 then return why
   } else put s (if address then addr else aggregate.read f s addr ty)
+  ""
+}
+
+-- A record with a counted tail has three phases. Capture the
+-- fixed operands, place the record, then copy the tail into it.
+fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, fields ref buffer u32, output_type u32 -> str = {
+  let n = tree.nodes[int step.node]
+  let phase = step.phase
+  let item = result_type tree t stack[0..copy depth] inferred step.node output_type
+  if phase == 0 then {
+    let start = begin_variant f s tree item n
+    let resume = if n.kind == parse.Multi then item.plain else start
+    depth = instance.save stack (copy depth) Step { step.node, int resume + 1 }
+    let why = schedule_fields imports tree t inferred targets stack depth fields item n start
+    if why.len != 0 then return why
+  } else {
+    let dynamic = tail_record t item
+    if dynamic && phase == tree.nodes.len + 1 then {
+      if s.count < 2 then return "missing tail source"
+      let plain = t.items[int item.plain]
+      let _, offset, _ = field_layout imports tree t item plain.count
+      let part = t.items[int imports.fields[int (plain.first + plain.count - 1)]]
+      let addr = aggregate.address f s s.stack[s.count - 2] offset
+      if !holder.copy_tail f s imports.unpack imports.stackcopy addr (stride_of t part) then return "tail copy capacity"
+      return ""
+    }
+    let home = if dynamic then int writes[int step.node] else 0
+    let why = construct f s imports tree t item targets n (if n.kind == parse.Multi then 0 else u32 (phase - 1)) home
+    if why.len != 0 then return why
+    if dynamic && phase > 1 then {
+      let tail = tree.nodes[phase - 1]
+      if tail.kind == parse.Call && tree.refs[int tree.nodes[int tail.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int tail.a]) "buffer" then return ""
+      if tail.kind != parse.Prefix || tree.input.tokens[int tail.token].kind != lex.Copy || representation t inferred[int tail.a] != input.STR then return "unsupported tail source"
+      depth = instance.save stack (copy depth) Step { step.node, tree.nodes.len + 1 }
+      depth = instance.save stack (copy depth) Step { tail.a, 0 }
+    }
+  }
+  ""
+}
+
+fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, place parse.Node -> str = {
+  let n = tree.nodes[int step.node]
+  let phase = step.phase
+  if phase == 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    depth = instance.save stack (copy depth) Step { place.a, 0 }
+    if instance.stack_sequence (instance.outer t inferred[int n.a]).kind then {
+      let rhs = tree.nodes[int n.b]
+      if rhs.kind != parse.Prefix || tree.input.tokens[int rhs.token].kind != lex.Copy || representation t inferred[int rhs.a] != input.STR then return "unsupported tail assignment"
+      depth = instance.save stack (copy depth) Step { rhs.a, 0 }
+    } else depth = schedule_field tree t inferred stack (copy depth) n.b inferred[int n.a]
+  } else {
+    let item = instance.through t inferred[int place.a]
+    let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
+    if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
+    let addr = aggregate.address f s (take s) offset
+    let part = instance.outer t inferred[int n.a]
+    if instance.stack_sequence part.kind then {
+      if !holder.copy_tail f s imports.unpack imports.stackcopy addr (stride_of t part) then return "tail assignment capacity"
+    } else if inline_value part then {
+      let length = inline_size imports tree t part
+      if length == 0 || !aggregate.transfer_bytes f s addr (take s) length imports.clear imports.move then return "nested field capacity"
+    } else {
+      aggregate.store_value f s addr (take s)
+      if part.kind == types.View then {
+        if s.extra[s.count] == 0 then return "missing view length"
+        aggregate.store_value f s (aggregate.address f s addr 8) s.extra[s.count]
+      }
+    }
+  }
   ""
 }
 
@@ -2705,17 +2819,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
       parse.Construct | parse.Multi => {
         if entry != 0 then return "unsupported runtime expression"
-        let item = result_type tree t stack[0..depth] inferred step.node output_type
-        if phase == 0 then {
-          let start = begin_variant f s tree item n
-          let resume = if n.kind == parse.Multi then item.plain else start
-          depth = instance.save stack depth Step { step.node, int resume + 1 }
-          let why = schedule_fields imports tree t inferred targets stack depth fields item n start
-          if why.len != 0 then return why
-        } else {
-          let why = construct f s imports tree t item targets n (if n.kind == parse.Multi then 0 else u32 (phase - 1)) (int writes[int step.node])
-          if why.len != 0 then return why
-        }
+        let why = lower_constructor f s imports tree t inferred targets writes stack depth step fields output_type
+        if why.len != 0 then return why
       }
       parse.Field => {
         if phase == 0 then {
@@ -2755,11 +2860,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           }
           if locals == limit || tree.nodes[int n.a].next != 0 || int item.plain >= imports.descriptors.len then return "record binding capacity"
           if tree.nodes[int n.b].kind != parse.Construct then {
-            let descriptor = int imports.descriptors[int item.plain]
-            let home = imports.base + int targets[int step.node] - 1
-            if descriptor < layout.FIRST || !holder.local f s imports.desc imports.place descriptor home (take s) then return "record copy capacity"
+            if !place_record f s imports item (int targets[int step.node]) (take s) then return "record copy capacity"
           }
           locals = locals + 1
+          homes[locals] = byte targets[int step.node]
           lastset[locals] = 0
           s.path.slots[locals] = take s
         } else if instance.stack_sequence item.kind then {
@@ -2793,6 +2897,20 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let storing = n.kind == parse.Assign
         let place = if storing then types.operand tree n.a else n
         if entry == 0 && storing && place.kind == parse.Name then {
+          let lhs = instance.outer t inferred[int n.a]
+          if tail_record t lhs then {
+            let slot = tree.refs[int place.token]
+            if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local record"
+            let local = int (slot - 0x80000000)
+            if phase == 0 then {
+              depth = instance.save stack depth Step { step.node, 1 }
+              depth = instance.save stack depth Step { n.b, 0 }
+            } else {
+              if !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
+              s.path.slots[local] = take s
+            }
+            continue
+          }
           if (instance.through t inferred[int n.a]).kind == types.Array then return "unsupported array assignment"
           if (instance.through t inferred[int n.a]).kind == types.Buffer && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
             if phase == 0 then {
@@ -2818,28 +2936,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if why.len != 0 then return why
           }
         } else if entry == 0 && storing && place.kind == parse.Field then {
-          if phase == 0 then {
-            depth = instance.save stack depth Step { step.node, 1 }
-            depth = instance.save stack depth Step { place.a, 0 }
-            depth = schedule_field tree t inferred stack depth n.b inferred[int n.a]
-          } else {
-            let item = instance.through t inferred[int place.a]
-            let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
-            if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
-            let addr = aggregate.address f s (take s) offset
-            let part = instance.outer t inferred[int n.a]
-            if instance.stack_sequence part.kind then return "unsupported tail assignment"
-            if inline_value part then {
-              let length = inline_size imports tree t part
-              if length == 0 || !aggregate.transfer_bytes f s addr (take s) length imports.clear imports.move then return "nested field capacity"
-            } else {
-              aggregate.store_value f s addr (take s)
-              if part.kind == types.View then {
-                if s.extra[s.count] == 0 then return "missing view length"
-                aggregate.store_value f s (aggregate.address f s addr 8) s.extra[s.count]
-              }
-            }
-          }
+          let why = store_field f s imports tree t inferred targets stack depth step place
+          if why.len != 0 then return why
         } else {
           let why = lower_index f s imports targets tree t inferred writes stack depth step place storing entry size
           if why.len != 0 then return why

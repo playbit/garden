@@ -157,5 +157,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
   if !prepare obj p pool then return false
   imports.desc = p.desc
   imports.place = p.place
+  imports.unpack = p.unpack
+  imports.range = p.range
   p.place != 0
 }
