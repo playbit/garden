@@ -3483,6 +3483,17 @@ def bad_bindings(peer):
                   live + b"@relay r\n  assert v.len == 0\n}")
     compare_order(pair, b"fn clear x ref buffer 8 int = { trim x }",
                   live + b"@clear r.a\n  assert v.len == 0\n}")
+    chunk = b"type Chunk = rec data buffer 8 int"
+    store = b"global chunks arr 2 @Chunk"
+    page = b"fn page i int -> ref @Chunk = ref @chunks[i]"
+    compare_order(chunk, store, page,
+                  b"fn main = {\n  let p = @page 0\n  let v = p.data[0..0]\n  trim p.data\n  assert v.len == 0\n}")
+    compare_order(chunk, store,
+                  b"fn main = {\n  let v = @chunks[0].data[0..0]\n  trim @chunks[0].data\n  assert v.len == 0\n}")
+    compare_order(chunk, b"type Outer = rec inner @Chunk",
+                  b"fn main = {\n  var a = @Outer { }\n  let v = a.inner.data[0..0]\n  trim a.inner.data\n  assert v.len == 0\n}")
+    compare_order(b"global bins arr 2 buffer 4 int",
+                  b"fn main = {\n  let p = ref @bins[0]\n  let v = p[0..0]\n  trim p\n  assert v.len == 0\n}")
     # Placement checks the selected loan after the callee's result
     # is known. A joined view can protect either earlier local.
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
@@ -5916,6 +5927,28 @@ fn pick -> str = if true then "abc" else g[0..2]
 fn relay x str, y str -> str = if true then x else pick ()
 fn take x str -> str = { var a = arr 2 byte; relay x a }
 fn main = { let _ = take "x" }"""),
+                ("trim_places", """type Chunk = rec data buffer 8 int
+type Outer = rec inner Chunk
+global chunks arr 2 Chunk
+global bins arr 2 buffer 4 int
+fn page i int -> ref Chunk = ref chunks[i]
+fn main = {
+  var other = buffer 4 int
+  let v = other[0..0]
+  var a = Outer { }
+  trim a.inner.data
+  trim chunks[0].data
+  let p = page 1
+  trim p.data
+  let bin = ref bins[1]
+  trim bin
+  push bin 1
+  var base = a.inner.data
+  trim base
+  var label = base
+  label = base
+  assert v.len == 0 && label.len == 0 && bin[0] == 1
+}"""),
                 ("borrow_other_field", """type Pair = rec a buffer 8 int, b buffer 8 int
 fn reset p ref Pair = { trim p.a }
 fn main = {

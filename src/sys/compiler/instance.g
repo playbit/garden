@@ -108,6 +108,7 @@ type Loan = rec
   invalidated bool,
   callback bool,
   shrink_root u32,
+  global_only bool,
   live u32,
   alternatives u32,
   held u32,
@@ -2614,7 +2615,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   let kind = (outer t target).kind
   let whole = (through t target).kind
   if whole == types.Buffer && !reference t value && destination.loan != 0 then {
-    global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot)
+    global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot) false
   }
   if slot != 0 && kind == types.Buffer then {
     let local = ref locals[slot - 1]
@@ -3974,7 +3975,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       let input = t.loans[int arg - 1]
       if input.shrink_root != 0 then {
         shrink t tree locals (int input.receiver) 0 0 frame.held input.held 0
-        if q.has_globals then global_shrink t tree locals input.shrink_root 0 0 frame.held input.held input.receiver
+        if q.has_globals then global_shrink t tree locals input.shrink_root 0 0 frame.held input.held input.receiver false
       }
       arg = input.prior
     }
@@ -3991,7 +3992,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
-    if !start && target != 0 && q.has_globals then global_shrink t tree locals 0 (u16 target) 0 frame.held 0 0
+    if !start && target != 0 && q.has_globals then global_shrink t tree locals 0 (u16 target) 0 frame.held 0 0 false
     var stored = false
     if t.recording_body then {
       let borrowed, aggregate = result_loans t tree sig
@@ -4012,7 +4013,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       let input = t.loans[int arg - 1]
       if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t tree locals (int input.receiver) (u16 target) input.argument frame.held input.held input.field
       if !start && target != 0 && q.has_globals && input.shrink_root != 0 then {
-        global_shrink t tree locals input.shrink_root (u16 target) input.argument frame.held input.held input.receiver
+        global_shrink t tree locals input.shrink_root (u16 target) input.argument frame.held input.held input.receiver false
       }
       arg = input.prior
     }
@@ -4456,9 +4457,9 @@ fn active_loans t ref types.Table, tree ref types.Source, locals view Local -> u
 -- A returned reference or a block can hide the global until
 -- placement resolves its loan. A zero root requests the callee's
 -- own effects instead of those through one parameter.
-fn global_shrink t ref types.Table, tree ref types.Source, locals view Local, root u32, callee u16, argument byte, held u32, own u32, receiver u16 = {
+fn global_shrink t ref types.Table, tree ref types.Source, locals view Local, root u32, callee u16, argument byte, held u32, own u32, receiver u16, global_only bool = {
   if !t.recording_body then return
-  let site = loan t { shrink = STATIC, shrink_root = root, callback = t.in_callback, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t tree locals, held = held, source = own }
+  let site = loan t { shrink = STATIC, shrink_root = root, global_only = global_only, callback = t.in_callback, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t tree locals, held = held, source = own }
   push t.uses Use { site, 0, LoanCheck, false }
 }
 
@@ -4569,10 +4570,10 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
   let seq = through t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
-  if seq.kind == types.Buffer && parent.b == id && !reference t local.ty then {
+  if parent.b == id && !reference t local.ty then {
     if parent.kind == parse.Let then return
     let frame = stack[stack.len - 1]
-    if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == types.Buffer then return
+    if parent.kind == parse.Assign && frame.mark != 0 && (outer t frame.param).kind == seq.kind then return
   }
   if parent.kind == parse.Field || parent.kind == parse.For && parent.a == id then return
   if parent.kind == parse.Index && parent.a == id && stack.len >= 2 then {
@@ -4612,6 +4613,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     if head.kind == parse.Name && tree.refs[int head.token] == 0 then {
       let name = types.spelling tree head
       if lex.same name "trim" then {
+        if seq.kind == types.Bound && local.binding == Let && reference t local.ty && local.loan != 0 && t.loans[int local.loan - 1].definition != 0 then return
         local.trimmed = true
         if local.lent then buffers.trims = true
         return
@@ -4779,6 +4781,33 @@ fn sequence_binding t ref types.Table, tree ref types.Source, stack slice Frame,
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
+-- An inline field or index keeps the owner's storage. A let
+-- reference returned by a call may name a global only after
+-- placement has resolved the callee. Exempt only that binding.
+fn trim_place t ref types.Table, tree ref types.Source, dst parse.Node, access Access, locals view Local, held u32 -> bool = {
+  var base = dst
+  while base.kind == parse.Field || base.kind == parse.Index {
+    if fold.declaration tree base >= 0 then break
+    base = tree.nodes[int base.a]
+  }
+  let slot = if base.kind == parse.Name then local_slot tree locals base else -1
+  if access.loan != 0 then {
+    let root = t.loans[int access.loan - 1]
+    if root.definition != 0 || dst.kind == parse.Field && root.complete then {
+      if slot >= 0 && (locals[slot].binding != Let || !reference t locals[slot].ty || locals[slot].loan != access.loan) then return false
+      if slot < 0 && (root.definition == 0 || fold.declaration tree base != int root.definition - 1) then return false
+      global_shrink t tree locals access.loan 0 0 held 0 (u16 (slot + 1)) true
+      return true
+    }
+  }
+  if dst.kind != parse.Field || slot < 0 || int (access.storage & PARTIAL - 1) != slot + 1 then return false
+  let item = locals[slot]
+  if reference t item.ty || contains t tree item.ty Roots then return false
+  let part = if access.loan == 0 then byte 0 else t.loans[int access.loan - 1].field
+  shrink t tree locals (slot + 1) 0 0 held 0 part
+  true
+}
+
 fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals view Local, inputs int, trims ref bool -> u32 = {
   if frame.param != 0 then {
     lend t frame.param value access
@@ -4798,10 +4827,11 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         return types.intern t types.Unit 0 0
       }
     }
+    if (through t value).kind == types.Bound && trim_place t tree dst access locals frame.held then return types.intern t types.Unit 0 0
     let slot = receiver tree dst access
     let direct_global = fold.declaration tree dst >= 0
     if access.loan != 0 && (direct_global || (through t value).kind == types.Buffer) then {
-      global_shrink t tree locals access.loan 0 0 frame.held 0 slot
+      global_shrink t tree locals access.loan 0 0 frame.held 0 slot false
       if t.loans[int access.loan - 1].definition != 0 && (slot != 0 || direct_global) then return types.intern t types.Unit 0 0
     }
     shrink t tree locals (int slot) 0 0 frame.held 0 0

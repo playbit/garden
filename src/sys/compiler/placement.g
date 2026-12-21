@@ -904,6 +904,10 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     var item = t.loans[i]
     if item.shrink == instance.STATIC then {
       let definition = if item.shrink_root == 0 then u32 0 else t.loans[int item.shrink_root - 1].definition
+      if item.global_only then {
+        let root = t.loans[int item.shrink_root - 1]
+        if root.wide || root.far then t.loans[i].invalidated = true else if definition == 0 then q.unchecked_trim = true
+      }
       var mask = global_bit t tree definition
       if item.when_called != 0 then {
         let callee = q.functions[int item.when_called - 1]
@@ -911,7 +915,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
       if mask != 0 || definition != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
-        t.loans[i].invalidated = item.callback && mask != 0 || global_overlap t tree mask definition item.live 0 item.receiver || global_overlap t tree mask definition item.held item.source 0
+        t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || global_overlap t tree mask definition item.live 0 item.receiver || global_overlap t tree mask definition item.held item.source 0
       }
       continue
     }
