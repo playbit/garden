@@ -50,12 +50,17 @@ fn assign_with f ref Func, s ref Builder, desc int, symbol int, ty int, addr int
   invoke f s symbol 4 input.UNIT
 }
 
+fn keep_slice f ref Func, s ref Builder, symbol int, addr int, first int, second int, stride int -> bool = {
+  if second == 0 || stride == 0 then return false
+  put s addr
+  putwide s first second
+  put s (aggregate.literal f s stride)
+  invoke f s symbol 3 input.UNIT
+}
+
 fn store_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int, first int, second int -> bool = {
   if layout.slice p.table ty then {
-    put s addr
-    putwide s first second
-    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
-    return invoke f s p.keep 3 input.UNIT
+    return keep_slice f s p.keep addr first second p.table.types[layout.element p.table ty].size
   }
   if layout.dynamic p.table ty then { return assign_with f s p.desc p.assign ty addr first }
   aggregate.assign f s p addr ty first second

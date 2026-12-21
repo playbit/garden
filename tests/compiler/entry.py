@@ -266,6 +266,18 @@ def qualify(model_dir):
                              "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
                              "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
                              "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("held_copy", 'type S = rec text str\nfn change x ref S = { x.text = "a" }\n'
+                      'fn get -> S = S { "abcdefghijklmnopq" }\n'
+                      'fn main = { var a = get (); let b = a; change a; assert a.text.len == 1; '
+                      'assert b.text[16] == 113; a = S { b.text[1..3] }; assert a.text[0] == 98; write a.text }'),
+        ("held_branch", 'type S = rec text str\nfn pick flag bool -> byte = { '
+                        'let a = if flag then S { "a" } else S { "b" }; a.text[0] }\n'
+                        'fn main = { assert pick true == 97; assert pick false == 98 }'),
+        ("held_fields", 'type R = rec n int, s str, t str\n'
+                        'fn main = { let a = R { 3, "abc", "def" }; assert a.s.len == a.n && a.t[0] == 100 }'),
+        ("held_typed", "type T = rec v slice int\n"
+                       "fn main = { var a = arr 3 int; a[0] = 42; let b = T { v = a[0..3] }; "
+                       "a[0] = 0; assert b.v[0] == 42 }"),
         ("record_tail_bytes", "type Pool = rec n int, bytes buffer byte\n"
                               "fn set p ref Pool = { store p.bytes 0 (byte 42); assert load byte p.bytes 0 == 42 }\n"
                               "fn main = { var p = Pool { }; push p.bytes 7; set p; assert p.bytes[0] == 42 }"),
@@ -999,7 +1011,7 @@ def qualify(model_dir):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "math", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "math", "memory", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
 
@@ -1327,6 +1339,7 @@ def qualify(model_dir):
                           "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
+                          "held_copy": b"bc", "memory": b"memory: ok\n",
                           "memory_releases": b"drops preserved\n", "memory_mapped": b"4096 7 7 42\n",
                           "compiler.inventory": b"inventory: pull and cancellation\n",
                           "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",

@@ -658,10 +658,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       let parameter = t.items[int param]
       let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
-      if instance.stack_sequence value.kind || source.tail_record t value then paths[index + 1].need = paths[index + 1].need + 1
+      if instance.stack_sequence value.kind || source.stack_record t value then paths[index + 1].need = paths[index + 1].need + 1
       param = parameter.b
     }
-    let error = source.discover catalog tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
+    let error = source.discover catalog fields tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1

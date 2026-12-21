@@ -148,7 +148,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       let ty = source.remember catalog t item.a
       if ty == 0 then return false
       let child = instance.outer t item.a
-      let width = if ty < layout.FIRST then p.table.types[ty].alignment else if instance.stack_sequence child.kind || source.tail_record t child then 8 else if int child.plain < t.layouts.len then int t.layouts[int child.plain].alignment else 0
+      let width = if ty < layout.FIRST then p.table.types[ty].alignment else if instance.stack_sequence child.kind || source.stack_record t child then 8 else if int child.plain < t.layouts.len then int t.layouts[int child.plain].alignment else 0
       var count = 0
       match item.kind {
         types.Ref => {
@@ -182,6 +182,8 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
   imports.desc = p.desc
   imports.place = p.place
   imports.assign = p.assign
+  imports.keep = p.keep
+  imports.borrow = p.borrow
   imports.unpack = p.unpack
   imports.range = p.range
   p.place != 0
