@@ -107,6 +107,10 @@ def main():
         ("store_return", "global x int\nfn stop = { x = if true then return else return; assert false }\n"
                          "fn main = { x = 7; stop (); assert x == 7 }"),
         ("local_return", "{ var x = 0; x = loop { return }; assert x == 1 }"),
+        ("skipped_index_writes", "{ var b = buffer int; push b 1; " + first + loops +
+                                 "b[{ " + writes + "0 }] = if true then return else return }"),
+        ("skipped_arg_writes", "fn f a int, b int = { let _ = a; let _ = b }\nfn main = { " + first + loops +
+                               "f (if true then return else return) (if true then { " + writes + "0 } else 0) }"),
         ("never_stored", "{ " + first + loops + interrupted + "}"),
         ("panic_return", "{ panic (if false then return else return); assert false }"),
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
@@ -303,6 +307,17 @@ def main():
                         "assert n == 3 && v[0] == 7 && a.len == 1 }"),
         ("grow_replace", "{ var a = buffer byte; push a 7; var b = buffer byte; for _ in 0..3 { b = a; push b 8 }; "
                          "b = b; assert a.len == 1 && b.len == 2 && b[1] == 8 }"),
+        ("grow_arms", "{ " + "".join(f"var p{i} = buffer int; push p{i} 2; " for i in range(63)) +
+                      "assert (if true then { var a = buffer int; push a 42; a[0] } "
+                      "else { var b = buffer int; push b 43; b[0] }) == 42 }"),
+        ("grow_later", "fn f v int, k int = { var y = buffer int; push y v; push y k }\n"
+                       "fn main = { f 1 2; f (if true then return else return) "
+                       "(if true then { var x = buffer int; push x 2; x[0] } else 0) }"),
+        ("grow_lhs", "fn f = { var y = buffer int; push y 1 }\n"
+                     "fn main = { f (); var a = arr 3 int; a[{ var x = buffer int; push x 2; x[0] }] "
+                     "= if true then return else return }"),
+        ("grow_scalar", "{ assert { var a = buffer int; push a 42; { let r = a[0..1]; r[0] } } + "
+                        "{ var x = buffer int; push x 2; x[0] } == 44 }"),
         ("grow_shared_interrupted", "fn f x int = { var a = buffer int; push a x }\n"
                              "fn mid = { var b = buffer int; push b 1; f (if true then return else return) }\n"
                              "fn main = { f 2; mid () }"),
@@ -712,6 +727,7 @@ def main():
     raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
     refusals.append((raw, "E026 f:0 "))
     for value, main, why in [
+        (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
         (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
                       b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "E026 main:127 "),
         (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),

@@ -2430,6 +2430,7 @@ fn temporary_value access Access -> Access = {
   Access { loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
 }
 
+-- A scalar copied out of a block or choice no longer aliases the place.
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
   var payload = outer t value
@@ -2441,6 +2442,7 @@ fn yielded t ref types.Table, tree ref types.Source, value u32, access Access ->
     result.temporary = true
   }
   if fixed then result.storage = 0
+  if numeric payload.kind || payload.kind == types.Bool then result.loan = 0
   if !access.part || !t.recording_body then return result
   if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple then {
     result.origin = Component
