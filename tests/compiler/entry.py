@@ -119,6 +119,9 @@ def qualify(model_dir, scanners):
                           "if let n = recv rx then assert n == 42 else assert false }"),
         ("channel_bytes", '{ let tx, rx = channel arr byte 1; try send tx (copy "abc"); '
                           'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("byte_loop", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                      'try send tx (copy "xy"); drop tx; var total = 0; '
+                      'for part in rx { total = total + part.len }; assert total == 5 }'),
         ("channel_loop", "{ for i in 0..4000 { let tx, rx = channel int 1; "
                          "try send tx i; assert (try recv rx) == i } }"),
         ("flat_channel", "type M = rec key byte, value u32\n"
@@ -141,6 +144,10 @@ def qualify(model_dir, scanners):
                          "fn main = { var xs = buffer int; push xs 7; let a = spawn coro work 18; "
                          "let b = spawn coro work 22; let x, y = await a, b; "
                          "assert (try x) + (try y) == 42 && xs[0] == 7 }"),
+        ("task_contexts", "fn work n int -> int = { var a = buffer int; push a n; yield (); a[0] }\n"
+                          "fn helper n int -> int = { var b = buffer int; push b n; let out = work 1; b[0] + out }\n"
+                          "fn main = { let a = spawn coro work 19; let b = spawn coro helper 22; let direct = work 1; "
+                          "let x, y = await a, b; assert (try x) + (try y) == 42 && direct == 1 }"),
         ("task_reuse", "fn work n int = { var xs = buffer int; for i in 0..2048 { push xs (n + i) }; "
                        "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
                        "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
@@ -1163,6 +1170,7 @@ def qualify(model_dir, scanners):
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
+    frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("guest", Path("src"), "tests.compiler.guest.main")
     frozen("worker", Path("src"), "tests.entry.worker")
@@ -1434,6 +1442,18 @@ def qualify(model_dir, scanners):
         assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
         del cases["record_entry"], cases["nested_entry"]
         print("record entry passed")
+        # Run the source-built driver and its per-request compiler cell.
+        driver = home / "driver.bin"
+        driver.write_bytes(images["driver", profiles[0][0]])
+
+        def rebuild(peer):
+            for target, sdk, page in profiles:
+                binary = linker.link(peer, target, cases["hello"][1], sdk, page)
+                assert binary == expected["hello", target]
+
+        test.session(rebuild, parent=driver, batch=True)
+        del cases["driver"]
+        print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = Path("_build/tests/compiler/job.g.bin")
         child = home / "job.bin"

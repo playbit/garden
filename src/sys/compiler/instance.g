@@ -4836,6 +4836,7 @@ fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value 
   }
 }
 
+-- A receive loop tests an implicit option before binding the payload.
 fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int = {
   let mutable = n.flags != 0
   let origin = owner t tree value access.origin
@@ -4843,6 +4844,9 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   if t.error.len != 0 then return
   frame.mark = count
   frame.param = value
+  if (outer t value).kind == types.Receive then {
+    let _ = reserve_value t (types.intern t types.Optional ty 0) t.uses.len
+  }
   let _ = reserve_value t ty t.uses.len
   let _ = open_binding t ty t.uses.len
   locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable

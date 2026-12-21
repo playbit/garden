@@ -1224,6 +1224,7 @@ fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 const ADDRESS u32 = 0x80000000
 
 type Write = rec node u32, value u32
+type Edge = rec node u32, target u16
 
 fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes ref buffer Write, id u32 -> str = {
   let value = instance.outer t inferred[int id]
@@ -1303,7 +1304,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
 -- Pop them in source order, including under a nested condition.
 -- These operations lend their handle. Other by-value uses
 -- transfer it, even when another argument is still pending.
-fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer u16, printers slice int, need ref int, first_body_call ref int -> str = {
+fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
   let branch_start = statement_end + 2
@@ -1378,7 +1379,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           push order target
           symbols[target] = u32 order.len
         }
-        push callees (u16 symbols[target])
+        push callees Edge { 0, u16 symbols[target] }
         if arg == 0 then break
         arg = tree.nodes[int arg].next
       }
@@ -1491,13 +1492,13 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             let value = instance.outer t inferred[int child]
             if (memory_handle value || endpoint value) && tree.nodes[int child].kind == parse.Name then push writes Write { child, BORROW_HANDLE }
           }
-          if held then {
+          if n.kind == parse.Construct && record.kind == types.Named && enum_tag tree record == 0 then {
             ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
             let plain = t.items[int record.plain]
             if ordinal == 0 || ordinal > plain.count then return "missing field position"
             let want = fields[int (plain.first + ordinal - 1)]
-            if tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
-            depth = instance.save stack depth (next_arm + int want)
+            if held && tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
+            if held || (instance.outer t want).kind == types.View then depth = instance.save stack depth (next_arm + int want)
           }
           depth = instance.save stack depth (int child)
           if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
@@ -1555,7 +1556,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           symbols[target] = u32 order.len
         }
         targets[id] = symbols[target]
-        push callees (u16 (int symbols[target] + (if !spawn_task then 0 else if form.flags == 2 then CHILD else SPAWNED)))
+        push callees Edge { u32 id, u16 (int symbols[target] + (if !spawn_task then 0 else if form.flags == 2 then CHILD else SPAWNED)) }
       }
       parse.Global => {
         initializer = n.b
@@ -1644,7 +1645,13 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Binary | parse.For | parse.While | parse.Range => {
         depth = instance.save stack depth (int n.b)
         if n.kind == parse.For then {
-          let kind = (instance.outer t inferred[int n.a]).kind
+          let port = instance.outer t inferred[int n.a]
+          let kind = port.kind
+          if kind == types.Receive && byte_message t port then {
+            let _ = remember catalog t (types.intern t types.Optional port.a 0)
+            targets[id] = take_stack scopes[0..open] TEMPORARY active need
+            if targets[id] == 0 then return "data stack capacity"
+          }
           if instance.stack_sequence kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence iterable"
           if kind == types.Bound && (types.operand tree n.a).kind == parse.Field then push writes Write { n.a, ADDRESS }
           if tree.nodes[int n.a].kind != parse.Range then {
@@ -2116,12 +2123,20 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
 
 -- A channel loop tests the receive tag at the header. The element
 -- belongs to one turn and must be released on each exit edge.
-fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, lastset ref arr input.BINDINGS int, start int -> str = {
+fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, home int, lastset ref arr input.BINDINGS int, start int -> str = {
   if slot < 1 || slot >= local then return "expected local reader"
   let item = instance.outer t port.a
   s.top = instance.save s.frames s.top Frame { }
   loophead f s s.frames[s.top - 1] 0 lastset start
   put s s.path.slots[slot]
+  if byte_message t port then {
+    if home == 0 || !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack (imports.base + home) 8 then return "receive capacity"
+    let base = take s
+    looptest f s s.frames[s.top - 1] (aggregate.read f s base BOOL)
+    s.path.slots[local] = aggregate.address f s base 8
+    lastset[local] = 0
+    return ""
+  }
   var size = 16
   var offset = 8
   if item.kind == types.Int then {
@@ -4130,7 +4145,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if phase == 0 && entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Receive then {
           if locals == limit then return "local capacity"
           let slot = int tree.refs[int range.token] - 0x80000000
-          let why = receive_loop f s pool imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) lastset (int writes[int step.node])
+          let why = receive_loop f s pool imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) (int targets[int step.node]) lastset (int writes[int step.node])
           if why.len != 0 then return why
           depth = instance.save stack depth Step { step.node, 5 }
           depth = instance.save stack depth (restore locals 0)
