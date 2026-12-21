@@ -623,6 +623,17 @@ def main():
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
         ("build_fixed", Path("lang/test/build_fixed.g").read_text()),
+        ("tuples", Path("tests/compiler/tuples.g").read_text()),
+        ("option_record", "type Row = rec k byte, x int\n"
+                          "fn set p ref opt Row = { p = Row { 1, 42 } }\n"
+                          "fn main = { var a = Some (Row { }); set a; if let r = a then { a = None; "
+                          "assert r.x == 42 } else assert false; if a then assert false }"),
+        ("option_payload", "type Row = rec k byte, x int\n"
+                           "fn unwrap v opt T -> T = { assert v; v }\n"
+                           "fn main = { assert (unwrap (Some (Row { 1, 42 }))).x == unwrap (Some 42) }"),
+        ("option_record_match", "type Row = rec k byte, x int\n"
+                                "fn get r opt Row -> int = match r { Some v => v.x; None => 0 }\n"
+                                "fn main = { assert get (Row { 1, 42 }) == 42 && get None == 0 }"),
         ("option_field", "type Pair = rec a byte, x opt i16, y opt int\n"
                          "fn main = { var p = Pair { 7, Some (i16 (-42)), None }; assert (try p.x) == -42; "
                          "p.y = 3; assert (try p.y) == 3; p.x = None; if p.x then assert false; assert p.a == 7 }"),
@@ -830,7 +841,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("tuples", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1169,6 +1180,7 @@ def main():
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",

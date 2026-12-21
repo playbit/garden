@@ -218,7 +218,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       types.Named => child = aggregate t tree ty fields[0..fields.len] values[0..values.len] stack[depth - 1]
       types.Tuple => {
         let part = ref stack[depth - 1]
-        part.value.alignment = 1
+        if part.cursor == 0 then part.value.alignment = 1
         while part.cursor < ty.count {
           let entry = fields[int (ty.first + part.cursor)]
           if values[int entry].state < COMPLETE then {
@@ -228,10 +228,15 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
           let item = values[int entry]
           let count = int part.value.parts + (if item.shape != FIXED then 1 else int item.parts)
           part.value.parts = byte (if count > input.STACKS then input.STACKS + 1 else count)
+          if count == 0 then {
+            part.size = aligned part.size item.alignment + int item.size
+            if item.alignment > part.value.alignment then part.value.alignment = item.alignment
+          }
           part.value.state = part.value.state | item.state & NESTED_LINKS
           part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
+        if child == 0 && part.value.parts == 0 then part.value.size = extent t (aligned part.size part.value.alignment)
       }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
         if values[int ty.a].state < COMPLETE then child = ty.a

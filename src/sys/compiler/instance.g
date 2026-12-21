@@ -1220,6 +1220,10 @@ fn selection q ref Queue, t ref types.Table, tree ref types.Source, calls ref bu
 -- Positions are one-based. Zero is an unchecked expression.
 const LENGTH u32 = 0xffffffff
 
+-- The binding still stores the option after a guard. Its narrowed
+-- uses read the payload, even when that payload is itself an address.
+const NARROWED u32 = 0x40000000
+
 -- A mapped view and the handle that owns its storage
 -- are initialized together. Neither may be retargeted.
 -- Length is read-only but its place still belongs to the sequence.
@@ -4680,8 +4684,8 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     record_slot t tree n (slot + 1)
     counted_use t tree stack frame.node locals[slot] buffers slot
   }
-  if calls.len != 0 then calls[int frame.node] = locals[slot].declaration
   let value = refined tree facts frame.node locals[slot].ty
+  if calls.len != 0 then calls[int frame.node] = if value == locals[slot].ty then locals[slot].declaration else NARROWED
   value, local_access t locals[slot] slot inputs value access
 }
 

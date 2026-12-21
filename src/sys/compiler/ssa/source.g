@@ -243,7 +243,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
 fn inline_value item types.Type -> bool = inline_array item.kind || item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional
 
 fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> int = {
-  if item.kind == types.Optional then return 2 * payload_offset t item
+  if item.kind == types.Optional then return option_size t item
   if !inline_array item.kind then {
     let bytes, _, _ = field_layout imports tree t item 0
     return bytes
@@ -280,13 +280,27 @@ fn sequence_ref t ref types.Table, value types.Type -> bool = {
 fn supported_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Ref then return false
   let target = instance.outer t item.a
-  input.scalar (scalar target.kind) || (target.kind == types.Named || target.kind == types.Fixed) && inline_size imports tree t target != 0
+  input.scalar (scalar target.kind) || (target.kind == types.Named || target.kind == types.Fixed || target.kind == types.Optional) && inline_size imports tree t target != 0
 }
 
--- Scalar options store a boolean tag followed by the aligned value.
+-- A fixed option stores the tag followed by its aligned payload.
+-- Reject owning fields and links, which need more than a byte copy.
 fn payload_offset t ref types.Table, option types.Type -> int = {
-  let ty = scalar (instance.outer t option.a).kind
-  if input.scalar ty then input.width ty / 8 else 0
+  let item = instance.outer t option.a
+  let ty = scalar item.kind
+  if input.scalar ty then return input.width ty / 8
+  if item.kind != types.Named && item.kind != types.Tuple then return 0
+  if int item.plain >= t.layouts.len then return 0
+  let row = t.layouts[int item.plain]
+  if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 || row.flags & placement.NONPLAIN - 1 != 0 then return 0
+  int row.alignment
+}
+
+fn option_size t ref types.Table, option types.Type -> int = {
+  let offset = payload_offset t option
+  if offset == 0 then return 0
+  let item = instance.outer t option.a
+  if input.scalar (scalar item.kind) then 2 * offset else offset + int t.layouts[int item.plain].size
 }
 
 -- A fixed array reference supplies its count at a view parameter
@@ -309,12 +323,16 @@ fn schedule_value t ref types.Table, inferred slice u32, stack ref buffer Step, 
 fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type -> bool = {
   let offset = payload_offset t item
   if offset == 0 then return false
-  let dst = aggregate.slot f s (2 * offset)
-  if !aggregate.transfer_bytes f s dst 0 (2 * offset) imports.clear imports.move then return false
+  let size = option_size t item
+  let dst = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s dst 0 size imports.clear imports.move then return false
   let value = take s
   let tag = take s
   aggregate.store_value f s dst tag
-  aggregate.store_value f s (aggregate.address f s dst offset) value
+  let addr = aggregate.address f s dst offset
+  if input.scalar (scalar (instance.outer t item.a).kind) then aggregate.store_value f s addr value else {
+    if !aggregate.transfer_bytes f s addr value (size - offset) imports.clear imports.move then return false
+  }
   put s dst
   s.failed == 0
 }
@@ -322,12 +340,12 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
 -- Save the tested option once for try and if let. A plain
 -- boolean condition and a non-binding test need no temporary.
 fn option_base f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, save bool -> int = {
-  let offset = payload_offset t item
-  if offset == 0 then return -1
+  let size = option_size t item
+  if size == 0 then return -1
   let base = take s
   if !save then return base
-  let dst = aggregate.slot f s (2 * offset)
-  if !aggregate.transfer_bytes f s dst base (2 * offset) imports.clear imports.move then return -1
+  let dst = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s dst base size imports.clear imports.move then return -1
   dst
 }
 
@@ -340,7 +358,23 @@ fn test_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table,
 }
 
 fn payload f ref Func, s ref Builder, t ref types.Table, item types.Type, base int -> int = {
-  aggregate.read f s (aggregate.address f s base (payload_offset t item)) (scalar (instance.outer t item.a).kind)
+  let addr = aggregate.address f s base (payload_offset t item)
+  let ty = scalar (instance.outer t item.a).kind
+  if input.scalar ty then aggregate.read f s addr ty else addr
+}
+
+-- Pattern bindings own their aggregate payload even when the
+-- original option is changed in the arm.
+fn bind_payload f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, base int, local int -> bool = {
+  let value = payload f s t item base
+  if input.scalar (scalar (instance.outer t item.a).kind) then {
+    s.path.slots[local] = value
+    return true
+  }
+  let size = option_size t item - payload_offset t item
+  let dst = aggregate.slot f s size
+  s.path.slots[local] = dst
+  aggregate.transfer_bytes f s dst value size imports.clear imports.move
 }
 
 -- Emit the tag before any payload expressions. Keep its value on
@@ -940,7 +974,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   if n.kind == parse.Name then {
     if tree.refs[int n.token] > 0x80000000 then {
       let binding = int targets[int id]
-      if binding == 0 then return "unsupported local address"
+      if binding == 0 || binding >= tree.nodes.len then return "unsupported local address"
       push writes Write { u32 binding, ADDRESS }
     }
   } else if n.kind != parse.Field && n.kind != parse.Index then return "unsupported scalar address"
@@ -1813,8 +1847,7 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
   ""
 }
 
--- A guard narrowed this immutable option. Its slot still
--- points at the original tag and aligned scalar payload.
+-- A guard narrows an immutable option without changing its storage.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -1832,6 +1865,13 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
       return ""
     }
+    if targets.len != 0 && targets[int id] == instance.NARROWED then {
+      if !input.scalar ty && (int item.plain >= t.layouts.len || !inline_value item) then return "unsupported narrowed value"
+      let offset = if input.scalar ty then input.width ty / 8 else int t.layouts[int item.plain].alignment
+      let addr = aggregate.address f s s.path.slots[local] offset
+      if input.scalar ty then put s (aggregate.read f s addr ty) else return inline_result f s imports targets tree stack t item addr false
+      return ""
+    }
     if (address || discarded && instance.stack_sequence (instance.through t value).kind) && counted (instance.through t value).kind then {
       put s s.path.slots[local]
     } else if instance.stack_sequence item.kind || sequence_ref t item then {
@@ -1842,9 +1882,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     } else if input.scalar ty && writes.len != 0 && writes[int targets[int id]] & ADDRESS != 0 then {
       let base = s.path.slots[local]
       put s (if address then base else aggregate.read f s base ty)
-    } else if input.scalar ty && f.values[s.path.slots[local]].ty == PTR then {
-      let base = s.path.slots[local]
-      put s (aggregate.read f s (aggregate.address f s base (input.width ty / 8)) ty)
     } else putwide s s.path.slots[local] s.path.slots[local + input.LOCALS]
   } else {
     if f.entry != 0 then return "runtime needs a local"
@@ -2103,7 +2140,9 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let slot = tree.refs[int place.token]
   let value = take s
   let target = instance.outer t inferred[int n.a]
-  let item = if target.kind == types.Optional then target else instance.outer t inferred[int n.b]
+  let source = instance.outer t inferred[int n.b]
+  let destination = instance.through t inferred[int n.a]
+  let item = if destination.kind == types.Optional && source.kind != types.Ref then destination else source
   var base = 0
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
@@ -2612,7 +2651,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           }
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
-            depth = schedule_value t inferred stack depth n.b inferred[int n.a]
+            let target = instance.outer t inferred[int n.a]
+            let through_ref = target.kind == types.Ref && (instance.outer t target.a).kind == types.Optional && (instance.outer t inferred[int n.b]).kind != types.Ref
+            depth = schedule_value t inferred stack depth n.b (if through_ref then target.a else inferred[int n.a])
           } else {
             let why = store_name f s imports tree t inferred writes n place locals
             if why.len != 0 then return why
@@ -2672,7 +2713,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if locals == limit then return "option binding capacity"
               locals = locals + 1
               lastset[locals] = 0
-              s.path.slots[locals] = payload f s t subject choice.subject
+              if !bind_payload f s imports t subject choice.subject locals then return "option binding capacity"
             } else {
               let _, start = variant tree arm
               let plain = t.items[int subject.plain]
@@ -2725,7 +2766,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
-            s.path.slots[locals] = payload f s t condition subject
+            if !bind_payload f s imports t condition subject locals then return "option binding capacity"
           }
           if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed || ty == input.STR then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
