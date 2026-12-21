@@ -1267,6 +1267,10 @@ static bool address(struct writer* w, uint32_t n, uint32_t ref) {
 
 static uint32_t temporary(struct writer* w, uint32_t n);
 
+static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, bool callback);
+static bool conditional(struct writer* w, uint32_t n, uint32_t result, uint32_t dest);
+static bool match(struct writer* w, const struct node* e, uint32_t result, uint32_t dest);
+
 /* Project fixed results once, then borrow each component the return
  * signature expects as a view or slice (e.g. ref arr byte -> str). */
 static bool convert_tuple(struct writer* w, uint32_t n, uint32_t want) {
@@ -1275,6 +1279,15 @@ static bool convert_tuple(struct writer* w, uint32_t n, uint32_t want) {
     uint32_t           t = ck->ntype[n];
     if (ck->types[t].kind != TY_TUPLE)
         return false;
+    /* Pass the signature down to each comma expression, as emit_stmts,
+     * emit_if and emit_match do. Projecting a copied array here would
+     * lend the temporary instead of the original place. */
+    if (e->kind == N_BLOCK)
+        return block(w, n, want, 0, false);
+    if (e->kind == N_IF || e->kind == N_IFLET)
+        return conditional(w, n, want, 0);
+    if (e->kind == N_MATCH)
+        return match(w, e, want, 0);
     uint32_t tmp = temporary(w, n);
     uint32_t from = ck->types[t].a;
     uint32_t to = ck->types[want].a;
@@ -2745,7 +2758,6 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
 
 static bool branch_value(struct writer* w, uint32_t n, uint32_t t);
 static bool condition(struct writer* w, uint32_t n);
-static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest);
 
 /* Like lang/ccall.c xinline and xblock_call, expand the concrete instance
  * where called. A callback's parameters follow its captured slots. An
@@ -2854,7 +2866,9 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     }
     if (!record(w, &nodes[n], INLINE_SCOPE, wire_type(w, result), 0, 0)
         || !(
-            nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
+            nodes[code].kind == N_BLOCK
+                ? block(w, code, result, 0, true)
+                : branch_value(w, code, result))
         || (ck->ntype[code] != TY_NEVER && !release(w, &nodes[n], w->inline_floor, result))
         || !record(w, &nodes[n], END_INLINE, UNIT, 0, 0))
         return false;
@@ -3178,7 +3192,7 @@ static bool body(struct writer* w, uint32_t n, bool discard) {
      * discarded final push need not produce its reference. */
     if (discard && e->kind == N_BLOCK
         && (ck->ntype[n] == TY_INT || (w->program && ck->types[ck->ntype[n]].kind == TY_REF)))
-        return block(w, n, TY_UNIT, 0);
+        return block(w, n, TY_UNIT, 0, false);
     if (!expression(w, n))
         return false;
     return !discard || wire_type(w, ck->ntype[n]) == UNIT || record(w, e, DROP, UNIT, 0, 0);
@@ -3250,7 +3264,7 @@ static enum intrinsic pushable(struct writer* w, uint32_t n, bool keep_last) {
     return 0;
 }
 
-static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) {
+static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, bool callback) {
     const struct node* nodes = w->ck->u->nodes;
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
@@ -3268,7 +3282,9 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
         /* An early local return in a one-armed if makes the remaining
          * statements its else arm. This gives both paths the callback's
          * result type, including any implicit conversions. */
-        if (!w->inline_depth && result && nodes[s].kind == N_IF && !nodes[s].c && nodes[s].next) {
+        if (callback && !w->inline_depth && result && nodes[s].kind == N_IF && !nodes[s].c
+            && nodes[s].next)
+        {
             uint32_t yes = nodes[s].b;
             bool     nested = nodes[yes].kind == N_BLOCK;
             uint32_t tail = nested ? nodes[yes].b : yes;
@@ -3278,7 +3294,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
                 if (!condition(w, nodes[s].a)
                     || !record(w, &nodes[s], IF, wire_type(w, result), 0, 0)
                     || !(
-                        nested ? block(w, yes, result, 0)
+                        nested ? block(w, yes, result, 0, true)
                                : (!nodes[yes].a || branch_value(w, nodes[yes].a, result)))
                     || !record(w, &nodes[s], ELSE, UNIT, 0, 0))
                     return false;
@@ -3304,7 +3320,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
             if (!place_value(w, s, dest) || !transfer(w, s))
                 return false;
         } else if (result && !nodes[s].next) {
-            if (!w->inline_depth && nodes[s].kind == N_RETURN && !nodes[s].b) {
+            if (callback && !w->inline_depth && nodes[s].kind == N_RETURN && !nodes[s].b) {
                 if (nodes[s].a && !branch_value(w, nodes[s].a, result))
                     return false;
             } else if (!branch_value(w, s, result))
@@ -3618,7 +3634,8 @@ static bool bind_part(
         && record_binding(w, e, LET, part);
 }
 
-static bool match(struct writer* w, const struct node* e, enum kind type, uint32_t dest) {
+static bool match(struct writer* w, const struct node* e, uint32_t result, uint32_t dest) {
+    enum kind          type = wire_type(w, result);
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           t = type_through(ck, ck->ntype[e->a]);
@@ -3630,7 +3647,7 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
      * first-match rule with a local flag rather than deep nesting. */
     uint32_t pending = 0;
     bool     group = false;
-    if (ck->ntype[e - nodes] == TY_UNIT && count_list(ck, e->b) > 16) {
+    if (result == TY_UNIT && count_list(ck, e->b) > 16) {
         if (w->ids == LOCALS)
             return false;
         pending = ++w->ids;
@@ -3677,9 +3694,8 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
                 f = nodes[f].next;
             }
         }
-        if (!arm_value(w, a->b, ck->ntype[e - nodes], dest)
-            || (ck->ntype[a->b] != TY_NEVER
-                && !release(w, e, mark, dest ? 0 : ck->ntype[e - nodes])))
+        if (!arm_value(w, a->b, result, dest)
+            || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result)))
             return false;
         w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
@@ -4164,10 +4180,10 @@ static bool store_holder(struct writer* w, uint32_t place, uint32_t value, uint3
 
 /* The if-let node owns the binding's placement. Carry the result
  * destination separately so both arms construct into the outer slot. */
-static bool conditional(struct writer* w, uint32_t n, uint32_t dest) {
+static bool conditional(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
-    enum kind          type = wire_type(w, ck->ntype[n]);
+    enum kind          type = wire_type(w, result);
     uint32_t           mark = w->depth;
     if (e->kind == N_IFLET) {
         if (!w->program)
@@ -4180,15 +4196,15 @@ static bool conditional(struct writer* w, uint32_t n, uint32_t dest) {
             return false;
     } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
         return false;
-    if (!(dest ? place_value(w, e->b, dest) : branch_value(w, e->b, ck->ntype[n]))
-        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : ck->ntype[n])))
+    if (!(dest ? place_value(w, e->b, dest) : branch_value(w, e->b, result))
+        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result)))
         return false;
     w->depth = mark;
     if (!record(w, e, ELSE, UNIT, 0, 0))
         return false;
     if (e->c
-        && (!(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, ck->ntype[n]))
-            || (ck->ntype[e->c] != TY_NEVER && !release(w, e, mark, dest ? 0 : ck->ntype[n]))))
+        && (!(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, result))
+            || (ck->ntype[e->c] != TY_NEVER && !release(w, e, mark, dest ? 0 : result))))
         return false;
     w->depth = mark;
     return record(w, e, END_IF, UNIT, 0, 0);
@@ -4204,7 +4220,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         && ck->types[ck->ntype[n]].kind == TY_OPT && has_handle(w->st, ck->ntype[n]))
         return take_part(w, n, type);
     switch (e->kind) {
-        case N_BLOCK: return block(w, n, 0, 0);
+        case N_BLOCK: return block(w, n, 0, 0, false);
         case N_FOR:
         case N_LOOP:
         case N_WHILE: return loop(w, e);
@@ -4222,9 +4238,9 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
         case N_SELECT: return w->program && choice(w, e, type, 0);
-        case N_MATCH:  return w->program && match(w, e, type, 0);
+        case N_MATCH:  return w->program && match(w, e, ck->ntype[n], 0);
         case N_IFLET:
-        case N_IF:     return conditional(w, n, 0);
+        case N_IF:     return conditional(w, n, ck->ntype[n], 0);
         case N_RETURN:
             if (w->inline_depth && !e->b) {
                 uint32_t t = w->inline_result;
@@ -4586,13 +4602,13 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
     if ((e->kind == N_IF || e->kind == N_IFLET) && e->c && ck->ntype[e->b] == ck->ntype[n]
         && ck->ntype[e->c] == ck->ntype[n])
-        return conditional(w, n, dest);
+        return conditional(w, n, ck->ntype[n], dest);
     if (e->kind == N_SELECT)
         return choice(w, e, t, dest);
     if (e->kind == N_MATCH)
-        return match(w, e, t, dest);
+        return match(w, e, ck->ntype[n], dest);
     if (e->kind == N_BLOCK)
-        return block(w, n, 0, dest);
+        return block(w, n, 0, dest, false);
     if (ck->types[ck->ntype[n]].kind == TY_OPT) {
         if (e->kind == N_NAME && tok_is(ck, e->tok, "None"))
             return record(w, e, ZERO, t, dest, 0);
