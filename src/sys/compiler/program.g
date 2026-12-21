@@ -850,7 +850,24 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let need = paths[id].peak + 16 * 1024
     if need > 1024 * 1024 then return "cell stack capacity"
     if paths[id].in_task && (paths[id].need != 0 || functions[order[id - 1]].stacks != 0) then return "unsupported coroutine data stacks"
-    if paths[id].task && task_bytes < need then task_bytes = layout.round need 4096
+    if paths[id].task then {
+      let signature = functions[order[id - 1]].signature
+      var total = need
+      var param = t.items[int signature].a
+      while param != 0 {
+        let part = t.items[int param]
+        let item = instance.outer t part.a
+        if source.inline_value t item then total = total + layout.round (source.inline_size imports tree t item) 16
+        param = part.b
+      }
+      let result = instance.outer t (instance.result t signature)
+      if source.inline_value t result then {
+        let width = source.inline_size imports tree t result
+        if width > 64 then total = total + layout.round width 16
+      }
+      if total > 1024 * 1024 then return "cell stack capacity"
+      if task_bytes < total then task_bytes = layout.round total 4096
+    }
   }
   if tasks then store pool.bytes imports.task_bytes task_bytes
   if !paths[1].done then return "missing entry frame"

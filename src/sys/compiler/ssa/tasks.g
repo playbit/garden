@@ -72,30 +72,33 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
       if f.values[value].op != DATA then return false
       let length = s.extra[s.count]
       slots = slots - 1
-      put s task
-      put s (aggregate.literal f s slots)
-      put s length
-      put s (aggregate.literal f s 0)
-      put s (aggregate.literal f s 0)
-      if !invoke f s p.taskarg 5 input.UNIT then return false
+      if !bind_word f s p.taskarg task slots length 0 0 then return false
     }
     slots = slots - 1
-    put s task
-    put s (aggregate.literal f s slots)
-    put s value
     if !array && layout.dynamic p.table ty then {
+      put s task
+      put s (aggregate.literal f s slots)
+      put s value
       put s (aggregate.literal f s (sig.destinations[j] - 1))
       holder.descriptor f s p ty
       if !invoke f s p.taskrecord 6 input.UNIT then return false
       continue
     }
-    put s (aggregate.literal f s (if array then sig.destinations[j] - 1 else 0))
+    let destination = if array then sig.destinations[j] - 1 else 0
     let width = if array then p.table.types[layout.element p.table ty].size else if layout.aggregate p.table ty then -p.table.types[ty].size else 0
-    put s (aggregate.literal f s width)
-    if !invoke f s p.taskarg 5 input.UNIT then return false
+    if !bind_word f s p.taskarg task slots value destination width then return false
   }
   put s task
   true
+}
+
+fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value int, destination int, width int -> bool = {
+  put s task
+  put s (aggregate.literal f s slot)
+  put s value
+  put s (aggregate.literal f s destination)
+  put s (aggregate.literal f s width)
+  invoke f s symbol 5 input.UNIT
 }
 
 fn launch f ref Func, s ref Builder, symbol int, sig ref input.Signature, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
@@ -546,18 +549,22 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let result = p.table.types[op.ty]
   if op.id == input.WAIT_TASK && layout.aggregate p.table p.table.fields[result.first + 1].ty then {
     let field = p.table.fields[result.first + 1]
-    let dst = aggregate.slot f s result.size
-    if !aggregate.transfer f s p op.ty dst 0 then return false
-    put s (aggregate.address f s dst field.offset)
-    let width = p.table.types[field.ty].size
-    put s (aggregate.literal f s (if width > 64 then -8192 - width else -width))
-    if !invoke f s symbol 3 BOOL then return false
-    aggregate.store_value f s dst (take s)
-    put s dst
-    return true
+    return wait_record f s symbol result.size field.offset p.clear p.move
   }
   let width = if op.id == input.FIXED_CHANNEL then p.table.types[op.imm % input.TYPE_RADIX].size else 0
   word_result f s symbol op.id op.imm width (result.size == 2)
+}
+
+fn wait_record f ref Func, s ref Builder, symbol int, size int, offset int, clear int, move int -> bool = {
+  let dst = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s dst 0 size clear move then return false
+  put s (aggregate.address f s dst offset)
+  let width = size - offset
+  put s (aggregate.literal f s (if width > 64 then -8192 - width else -width))
+  if !invoke f s symbol 3 BOOL then return false
+  aggregate.store_value f s dst (take s)
+  put s dst
+  true
 }
 
 fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, narrow bool -> bool = {

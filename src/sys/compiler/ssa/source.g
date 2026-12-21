@@ -198,7 +198,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let item = storage_type t value
   let ty = scalar item.kind
   if ty >= 0 then return ty
-  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive then return input.CAP
+  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
   if id == 0 || id >= c.ids.len then return 0
@@ -673,6 +673,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- A tuple element is captured before the next operand unless the
 -- declared result borrows its storage as a view or slice.
 -- A push evaluates its fixed element before the destination.
+-- Spawn copies its last argument immediately into the new
+-- context. Earlier operands must survive later side effects.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -702,7 +704,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   let bytes = inline_size imports tree t item
   if bytes == 0 then return "unsupported inline value"
   let step = if next == 0 then Step { } else stack[next - 1]
-  let parent = tree.nodes[int step.node]
+  let parent = resolve.invocation tree.nodes tree.nodes[int step.node]
   let discard = step.phase < 0
   if !discard && parent.kind == parse.Global && next == stack.len then {
     put s source
@@ -735,7 +737,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       if index < 0 then return "missing array parameter"
       for _ in 0..index { param = t.items[int param].b }
       let formal = instance.outer t t.items[int param].a
-      capture = formal.kind != types.Tuple && inline_value t formal
+      borrowed = !inline_value t formal
+      capture = formal.kind != types.Tuple && !borrowed && (later != 0 || tree.nodes[int step.node].kind == parse.Call)
     }
   }
   var base = source
@@ -3091,38 +3094,57 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let call = resolve.invocation tree.nodes n
   let signature = imports.signatures[target - 1]
   let result = instance.outer t (instance.result t signature)
-  if result.kind != types.Unit && !input.scalar (scalar result.kind) then return "unsupported coroutine result"
+  var width = 0
+  if result.kind != types.Unit && !input.scalar (scalar result.kind) then {
+    let bytes, _ = payload_layout t result
+    if bytes == 0 then return "unsupported coroutine result"
+    width = bytes
+  }
   let count = int (boot.count tree call.b)
   if count > 8 then return "coroutine argument capacity"
-  if step.phase == 0 then {
-    var args = arr 8 u32
-    var arg = call.b
-    var p = t.items[int signature].a
-    for i in 0..count {
-      let formal = t.items[int p]
-      let ty = representation t formal.a
-      if !input.scalar ty && ty != input.CAP then return "unsupported coroutine argument"
-      args[i] = arg
-      p = formal.b
-      arg = tree.nodes[int arg].next
+  var args = arr 8 u32
+  var widths = arr 8 int
+  var arg = call.b
+  var p = t.items[int signature].a
+  var slots = count
+  for i in 0..count {
+    let formal = t.items[int p]
+    let ty = representation t formal.a
+    if ty == input.STR && tree.nodes[int arg].kind == parse.String then {
+      widths[i] = 1
+      slots = slots + 1
+    } else if !input.wordvalue ty then {
+      let bytes, _ = payload_layout t (instance.outer t formal.a)
+      if bytes == 0 then return "unsupported coroutine argument"
+      widths[i] = 0 - bytes
     }
+    args[i] = arg
+    p = formal.b
+    arg = tree.nodes[int arg].next
+  }
+  if slots > 8 || width > 0 && slots == 8 then return "coroutine argument capacity"
+  if step.phase == 0 then {
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     for i in 0..count { depth = instance.save stack (copy depth) Step { args[count - 1 - i], 0 } }
     return ""
   }
+  let direct = count == 1 && widths[0] == 0
+  let stride = if width == 0 then 0 else -1 - slots
   let owners = aggregate.literal f s 0
-  let first = if count == 1 then take s else aggregate.literal f s 0
+  let first = if direct then take s else aggregate.literal f s 0
   var sig = input.Signature { }
-  let task = tasks.launch f s imports.newtask sig target first owners 0 0 imports.task_bytes
+  let task = tasks.launch f s imports.newtask sig target first owners stride width imports.task_bytes
   if task == 0 then return "coroutine capacity"
-  if count > 1 then for i in 0..count {
+  if !direct then for i in 0..count {
     let value = take s
-    put s task
-    put s (aggregate.literal f s (count - i - 1))
-    put s value
-    put s (aggregate.literal f s 0)
-    put s (aggregate.literal f s 0)
-    if !invoke f s imports.taskarg 5 input.UNIT then return "coroutine argument capacity"
+    var size = widths[count - 1 - i]
+    if size == 1 then {
+      slots = slots - 1
+      if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 0 then return "coroutine argument capacity"
+      size = 0
+    }
+    slots = slots - 1
+    if !tasks.bind_word f s imports.taskarg task slots value 0 size then return "coroutine argument capacity"
   }
   put s task
   ""
@@ -3141,8 +3163,11 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       put s (aggregate.literal f s 0)
       put s (aggregate.literal f s 0)
       if !invoke f s symbol 3 BOOL then return "await capacity"
+    } else if !input.scalar (scalar result.kind) then {
+      let width, offset = payload_layout t result
+      if width == 0 then return "unsupported await payload"
+      if !tasks.wait_record f s symbol (width + offset) offset imports.clear imports.move then return "await capacity"
     } else {
-      if !input.scalar (scalar result.kind) then return "unsupported await payload"
       if !tasks.word_result f s symbol input.WAIT_TASK 1 0 (placement.width result.kind == 1) then return "await capacity"
     }
     arg = tree.nodes[step.phase].next
