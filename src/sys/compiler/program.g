@@ -814,6 +814,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.ENCODE] = object.symbol obj "app_encode"
   imports.builtin[input.DECODE] = object.symbol obj "app_decode"
   imports.builtin[input.MEM_CREATE] = object.symbol obj "app_mem_create"
+  imports.builtin[input.LEND] = object.symbol obj "app_offer"
+  imports.builtin[input.WAIT_LOAN] = object.symbol obj "app_wait_loan"
   imports.builtin[input.MEM_SIZE] = object.symbol obj "app_mem_size"
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"

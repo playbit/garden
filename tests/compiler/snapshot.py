@@ -1383,6 +1383,91 @@ def bad_bindings(peer):
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
 
+    # A loan belongs to a send and stays outstanding on any path
+    # that can skip the wait. Check loop exits as well as back edges.
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  let _ = lend m
+}""")
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  await m
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  await m
+  await m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  let p = try map u32 m
+  try send tx (lend m)
+  p[0] = 0
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  let _ = clone m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  try send tx m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  if true then await m
+  let _ = map m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  let _ = true && {
+    await m
+    true
+  }
+  let _ = map m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  for _ in 0..2 { try send tx (lend m) }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  loop {
+    try send tx (lend m)
+    break
+    await m
+  }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  select {
+    send tx (lend m) _ => 1
+    default => 0
+  }
+  drop rx
+}""")
+
     # Moves join across alternatives. All select heads run before any
     # body, and the assignment value runs before the target index.
     compare_site(b"""fn main = {

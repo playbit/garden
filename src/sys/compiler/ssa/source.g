@@ -858,6 +858,7 @@ fn service word str -> int = {
   if lex.same word "yield" then return input.YIELD_TASK
   if lex.same word "memcreate" then return input.MEM_CREATE
   if lex.same word "map" then return input.MEM_MAP
+  if lex.same word "lend" then return input.LEND
   if lex.same word "memsize" then return input.MEM_SIZE
   if lex.same word "clone" then return input.CAP_CLONE
   if lex.same word "nop" then return input.NOP
@@ -3341,7 +3342,9 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   var arg = n.a
   if step.phase != 0 then {
     let task = instance.outer t inferred[step.phase]
-    if task.kind == types.Cell then {
+    if memory_handle task then {
+      if !invoke f s imports.builtin[input.WAIT_LOAN] 1 input.UNIT then return "loan wait capacity"
+    } else if task.kind == types.Cell then {
       if !tasks.word_result f s imports.builtin[input.WAIT_CELL] input.WAIT_CELL 1 0 false then return "cell wait capacity"
     } else {
       if task.kind != types.Task then return "expected task"
@@ -3693,7 +3696,10 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
       let capacity = tree.refs[tree.input.tokens.len + int tree.nodes[int init.a].token]
       let size = if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)
       if imports.channels.len == 0 then return "missing channel placement"
-      if imports.channels[int n.b] == 0 || handle_role (instance.outer t tx.a) == 3 then {
+      if size > 16 && memory_handle (instance.outer t tx.a) then {
+        if size > 8192 then return "channel capacity"
+        op = input.CHANNEL_PAIR
+      } else if imports.channels[int n.b] == 0 || handle_role (instance.outer t tx.a) == 3 then {
         if size > 16 then return "exported channel exceeds Bedrock capacity"
         op = input.WIRE_CHANNEL
       } else if byte_message t tx then op = input.ARRAY_CHANNEL else if (instance.outer t tx.a).kind == types.Int || handle_role (instance.outer t tx.a) != 0 then op = input.CHANNEL_PAIR else {
@@ -4696,7 +4702,7 @@ fn raw_operand tree ref types.Source, gift u32 -> u32 = {
 -- These calls borrow their channel or mapping. A named Memory
 -- gift moves only once its optional payload has been constructed.
 fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, op int, n parse.Node -> str = {
-  if op == input.SEND_RAW || op == input.SEND_WORD || op == input.RECV_WORD || op == input.CAP_CLONE || op == input.MEM_MAP || op == input.MEM_SIZE then {
+  if op == input.SEND_RAW || op == input.SEND_WORD || op == input.RECV_WORD || op == input.CAP_CLONE || op == input.MEM_MAP || op == input.MEM_SIZE || op == input.LEND then {
     var handle = n.b
     if op == input.MEM_MAP then {
       while tree.nodes[int handle].next != 0 { handle = tree.nodes[int handle].next }

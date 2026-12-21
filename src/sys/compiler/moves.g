@@ -3,7 +3,12 @@
 -- body, even though the checker visits one complete arm at a time.
 type Trace = rec paths int, owners buffer Path
 
-type Effect = rec moved bool, read bool, replaced bool
+type Effect = rec
+  moved bool,
+  read bool,
+  replaced bool,
+  lent bool
+
 type Path = rec slot int, before Effect, after Effect
 
 fn owner t ref types.Table, ty u32 -> bool = {
@@ -20,7 +25,7 @@ fn begin q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice 
   }
 }
 
-fn join a Effect, b Effect -> Effect = Effect { a.moved || b.moved, a.read || b.read, a.replaced && b.replaced }
+fn join a Effect, b Effect -> Effect = Effect { a.moved || b.moved, a.read || b.read, a.replaced && b.replaced, a.lent || b.lent }
 
 fn arm q ref Trace, frame ref instance.Frame, locals view instance.Local = {
   for i in frame.paths..q.paths {
@@ -37,7 +42,7 @@ fn body q ref Trace, frame ref instance.Frame, locals view instance.Local = {
   for i in frame.paths..q.paths {
     let path = ref q.owners[i]
     path.before = locals[path.slot].effect
-    locals[path.slot].effect = Effect { }
+    locals[path.slot].effect = Effect { lent = path.before.lent }
   }
 }
 
@@ -60,6 +65,16 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
   if !local.effect.replaced then local.effect.read = true
   let _, usage = instance.destination t tree stack id local.ty false (types.intern t types.Unit 0 0)
   let drop_call = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int parent.a]) "drop"
+  let item = instance.outer t local.ty
+  if item.kind == types.Cap && (item.a == types.capability "Memory" || item.a == types.capability "Display") then {
+    if parent.kind == parse.Await && tree.nodes[int parent.a].next == 0 then {
+      if !local.effect.lent || local.offered != 0 then types.reject t 27 "await needs a lent binding"
+      local.effect.lent = false
+      return
+    }
+    if drop_call && local.offered == 0 then local.effect.lent = false
+    if local.effect.lent then types.reject t 27 "handle is lent"
+  }
   if !drop_call && usage != instance.Move then return
   let enclosing = instance.loop_depth tree stack
   if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.reject t 27 "handle moved in a loop"
@@ -87,7 +102,10 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
 -- whether every path replaces it, then apply it after the RHS.
 fn target q ref Trace, t ref types.Table, frame ref instance.Frame, locals view instance.Local = {
   begin q t frame locals
-  for i in frame.paths..q.paths { locals[q.owners[i].slot].effect = Effect { } }
+  for i in frame.paths..q.paths {
+    let path = q.owners[i]
+    locals[path.slot].effect = Effect { lent = path.before.lent }
+  }
 }
 
 fn address q ref Trace, frame ref instance.Frame, locals view instance.Local = {
@@ -104,7 +122,9 @@ fn apply q ref Trace, t ref types.Table, frame ref instance.Frame, locals view i
     let left = path.after
     let right = locals[path.slot].effect
     if left.read && right.moved then types.reject t 27 "use of moved handle after evaluation"
-    locals[path.slot].effect = Effect { left.moved || !left.replaced && right.moved, right.read || !right.replaced && left.read, right.replaced || left.replaced }
+    if left.read && right.lent && !path.before.lent then types.reject t 27 "handle is lent"
+    let lent = if left.read || left.replaced then left.lent else right.lent
+    locals[path.slot].effect = Effect { left.moved || !left.replaced && right.moved, right.read || !right.replaced && left.read, right.replaced || left.replaced, lent }
   }
   q.paths = frame.paths
 }
@@ -118,4 +138,39 @@ fn constructed id u32, locals view instance.Local = {
       locals[i].effect.moved = true
     }
   }
+}
+
+-- Reserve an offer while the remaining fields are evaluated. Only
+-- its enclosing send can make the reservation available to await.
+fn offer t ref types.Table, tree ref types.Source, stack slice instance.Frame, locals view instance.Local, arg u32, held u32 = {
+  if t.error.len != 0 then return
+  let slot = instance.local_slot tree locals tree.nodes[int arg]
+  if slot < 0 then return
+  for i in 0..stack.len {
+    let frame = stack[stack.len - i - 1]
+    let n = tree.nodes[int frame.node]
+    if n.kind == parse.Construct then continue
+    if n.kind != parse.Call then break
+    if frame.send && !frame.device then {
+      instance.shrink t tree locals (slot + 1) 0 0 held 0 0
+      locals[slot].effect.lent = true
+      locals[slot].offered = frame.node
+      if t.parents.len != 0 then { let _ = routes.join t n.b 0 }
+      return
+    }
+    if !lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then break
+  }
+  types.reject t 27 "lend belongs in the value of send"
+}
+
+fn sent node u32, locals view instance.Local = {
+  for i in 0..locals.len { if locals[i].offered == node then locals[i].offered = 0 }
+}
+
+fn loop_exit q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice instance.Local, done bool = {
+  for i in frame.paths..frame.end_paths {
+    let path = q.owners[i]
+    if locals[path.slot].effect.lent != path.before.lent then types.reject t 27 "handle changes loan state in a loop"
+  }
+  if done then q.paths = frame.paths
 }

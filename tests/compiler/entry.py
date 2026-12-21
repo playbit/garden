@@ -160,6 +160,16 @@ def qualify(model_dir, scanners):
                         'assert try recv input == 42 }'),
         ("move_mem", 'fn main = { let tx, rx = channel cap Memory 1; let m = try memcreate 4096; '
                      'try send tx m; let other = try recv rx; assert memsize other == 4096 }'),
+        ("loan_again", "fn main = { let tx, rx = channel cap Memory 1; let m = try memcreate 4096; "
+                       "for _ in 0..5 { try send tx (lend m); let grant = try recv rx; drop grant; await m }; "
+                       "assert memsize m == 4096 }"),
+        ("loan_deep", "fn main = { let tx, rx = channel cap Memory 17; let m = try memcreate 4096; "
+                      "assert !send tx (lend m); await m; try send tx m; "
+                      "let grant = try recv rx; assert memsize grant == 4096 }"),
+        ("loan_pair", "type Pair = rec x cap Memory, y cap Memory\n"
+                      "fn main = { let tx, rx = channel Pair 1; let a = try memcreate 4096; let b = try memcreate 4096; "
+                      "try send tx Pair { lend a, lend b }; { let _ = try recv rx }; "
+                      "await b; await a; assert memsize a == memsize b }"),
         ("move_cell", 'fn run = exit 37\nfn main = { let tx, rx = channel cell 1; let job = try spawn cell run; '
                       'try send tx job; let result = try recv rx; assert try await result == 37 }'),
         ("move_handoff", 'fn give q wchan wchan int, port wchan int = { try send q port }\nfn main = { let tx, rx = channel wchan int; '
