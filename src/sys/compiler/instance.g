@@ -4428,13 +4428,32 @@ fn discarded_scope tree ref types.Source, stack slice Frame -> bool = {
 -- Direct iteration reloads its count. A standalone push drops
 -- the reference. Treat any other possible loan as lasting for
 -- the binding, including across a loop back edge.
+-- Argument types can bind a generic result. Decide which buffers
+-- may still be borrowed once all the call's arguments are known.
+type PendingBorrow = rec call u32, slot u16
+
+type BufferUses = rec trims bool, count int, items buffer PendingBorrow
+
+fn finish_borrows t ref types.Table, tree ref types.Source, frame ref Frame, buffers ref BufferUses, locals view Local = {
+  if buffers.count == 0 || buffers.items[buffers.count - 1].call != frame.node || t.error.len != 0 then return
+  let escapes, _ = result_loans t tree frame.call.signature
+  while buffers.count != 0 && buffers.items[buffers.count - 1].call == frame.node {
+    buffers.count = buffers.count - 1
+    let slot = int buffers.items[buffers.count].slot
+    if escapes && slot < locals.len then {
+      locals[slot].lent = true
+      if locals[slot].trimmed then buffers.trims = true
+    }
+  }
+}
+
 -- Placement checks ranges in discarded blocks through
 -- scope exit. An explicit copy of a range owns its elements.
 -- printable holds this range only through the last argument.
 -- Unit and scalar results cannot carry a borrow. accept_argument
 -- holds it through later operands, and placement checks the
 -- callee's shrink effects before the call returns.
-fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, trims ref bool = {
+fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, buffers ref BufferUses, slot int = {
   let seq = through t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
@@ -4463,21 +4482,15 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let n = tree.nodes[int frame.node]
     if n.kind == parse.Call then {
       if frame.call.first_use != 0 then {
-        var results = t.items[int frame.call.signature].b
-        while results != 0 {
-          let part = t.items[int results]
-          let kind = (outer t part.a).kind
-          if kind != types.Bool && !numeric kind then break
-          results = part.b
-        }
-        if results == 0 then return
+        buffers.count = save buffers.items buffers.count PendingBorrow { frame.node, u16 slot }
+        return
       }
       let head = tree.nodes[int n.a]
       if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
       break
     }
     if n.a != operand then break
-    if n.kind == parse.Index && tree.nodes[int n.b].kind == parse.Range || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
+    if n.kind == parse.Index || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
       operand = frame.node
     } else break
   }
@@ -4487,7 +4500,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
       let name = types.spelling tree head
       if lex.same name "trim" then {
         local.trimmed = true
-        if local.lent then trims = true
+        if local.lent then buffers.trims = true
         return
       }
       if lex.same name "push" && stack.len >= 2 then {
@@ -4500,7 +4513,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     }
   }
   local.lent = true
-  if local.trimmed then trims = true
+  if local.trimmed then buffers.trims = true
 }
 
 -- Keep the body-wide guard for indirect trims or when the
@@ -4535,7 +4548,7 @@ fn peer_direction t ref types.Table, signature u32 -> int = {
   }
 }
 
-fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped bool, reads ref int, inferred opt view u32, stack slice Frame, trims ref bool -> u32, Place = {
+fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped bool, reads ref int, inferred opt view u32, stack slice Frame, buffers ref BufferUses -> u32, Place = {
   let n = types.operand tree frame.node
   if tree.refs[int n.token] < 0x80000000 then {
     let value = named_value q t tree frame n context calls access
@@ -4555,7 +4568,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   }
   if let _ = inferred then {
     record_slot t tree n (slot + 1)
-    counted_use t tree stack frame.node locals[slot] trims
+    counted_use t tree stack frame.node locals[slot] buffers slot
   }
   if calls.len != 0 then calls[int frame.node] = locals[slot].declaration
   let value = refined tree facts frame.node locals[slot].ty
@@ -4741,7 +4754,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
-  var trims = false
+  var buffers = BufferUses { }
   var borrowed = false
   let inputs = parameters t tree fnc decl locals ordinals
   var count = inputs
@@ -4794,7 +4807,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       id = 0
       match n.kind {
         parse.Name => {
-          let ty, location = read_name q t tree frame context calls access locals[0..count] facts[0..narrowed] inputs peer dropped reads inferred stack[0..depth] trims
+          let ty, location = read_name q t tree frame context calls access locals[0..count] facts[0..narrowed] inputs peer dropped reads inferred stack[0..depth] buffers
           value = ty
           place = location
           if access.place && tree.refs[int n.token] < 0x80000000 then global_use t tree stack[0..depth] frame.node value global_init body_result
@@ -5061,7 +5074,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     }
     if let result_types = inferred then infer t tree result_types fnc.arity stack[0..depth] completed value borrowed
     if depth == 0 then {
-      if trims && borrowed then q.unchecked_trim = true
+      if buffers.trims && borrowed then q.unchecked_trim = true
       check_result t tree decl completed body_result value access
       return
     }
@@ -5368,7 +5381,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         } else {
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
-          assign t tree locals[0..count] frame.mark frame.param value access frame.access trims frame.held
+          assign t tree locals[0..count] frame.mark frame.param value access frame.access buffers.trims frame.held
           access = Access { }
           value = types.intern t types.Unit 0 0
         }
@@ -5461,7 +5474,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 then {
           let word = types.spelling tree tree.nodes[int n.a]
           if lex.same word "push" || lex.same word "trim" then {
-            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] locals[0..count] inputs trims
+            value = buffer_argument t tree frame value access (lex.same word "push") tree.nodes[int n.b] locals[0..count] inputs buffers.trims
             if value == 0 then {
               id = tree.nodes[int n.b].next
               context = frame.param
@@ -5543,6 +5556,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             used = frame.mark
           }
           value = finish_call q t tree frame n start edges locals[0..count]
+          finish_borrows t tree frame buffers locals[0..count]
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
           if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
             let d = tree.definitions[int frame.call.member]
