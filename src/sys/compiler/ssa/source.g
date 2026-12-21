@@ -175,6 +175,8 @@ fn variant tree ref types.Source, n parse.Node -> int, u32 = {
 -- Fields are erased and ordered by declaration. The field positions
 -- of an enum span all variants, but each payload starts at offset zero
 -- within the union. Position zero requests only the extent.
+-- NONPLAIN alone only rules out a raw mapping. An embedded
+-- scalar option can still travel with its enclosing record.
 fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
   let plain = t.items[int item.plain]
   if plain.first == 0 || position > plain.count then return 0, 0, 0
@@ -196,12 +198,14 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
         if tag != 0 || plain.kind != types.Named then return 0, 0, 0
         if kind == types.Fixed then {
           if !input.scalar (scalar (instance.outer t t.items[id].a).kind) then return 0, 0, 0
+        } else if kind == types.Optional then {
+          if payload_offset t t.items[id] == 0 then return 0, 0, 0
         } else if kind != types.Named then return 0, 0, 0
       }
       if id >= t.layouts.len then return 0, 0, 0
       let field = t.layouts[id]
       if field.state < placement.COMPLETE || field.shape != placement.FIXED then return 0, 0, 0
-      if kind == types.Named && field.flags != 0 then return 0, 0, 0
+      if kind == types.Named && field.flags != 0 && field.flags != placement.NONPLAIN then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -336,6 +340,29 @@ fn begin_variant f ref Func, s ref Builder, tree ref types.Source, item types.Ty
   skip
 }
 
+-- Schedule operands in reverse so implicit Some tags stay with
+-- their payloads, including reordered named fields.
+fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32 -> str = {
+  var count = 0
+  var arg = n.a
+  while arg != 0 {
+    count = instance.save fields count arg
+    arg = tree.nodes[int arg].next
+  }
+  let plain = t.items[int item.plain]
+  while count > 0 {
+    count = count - 1
+    let node = fields[count]
+    let field = tree.nodes[int node]
+    let named = field.kind == parse.Named
+    let ordinal = if named then targets[int node] else u32 (count + 1)
+    if plain.first == 0 || ordinal == 0 || start + ordinal > plain.count then return "missing field position"
+    let want = imports.fields[int (plain.first + start + ordinal - 1)]
+    depth = schedule_value t inferred stack (copy depth) (if named then field.a else node) want
+  }
+  ""
+}
+
 -- Evaluate the written operands before clearing the destination.
 -- Named initializers carry the checked field position in targets.
 fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, n parse.Node, start u32 -> str = {
@@ -356,7 +383,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     if ordinal == 0 || size == 0 then return "missing field position"
     let addr = aggregate.address f s dst offset
     let part = int imports.fields[int (t.items[int item.plain].first + start + ordinal - 1)]
-    if t.items[part].kind == types.Named || t.items[part].kind == types.Fixed then {
+    if inline_value t.items[part] then {
       if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
     } else aggregate.store_value f s addr s.stack[i]
     arg = field.next
@@ -1946,6 +1973,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var lastset = arr input.BINDINGS int
   var stack = buffer Step
   var choices = buffer Choice
+  var fields = buffer u32
   var open = 0
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
@@ -2152,21 +2180,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if entry != 0 then return "unsupported runtime expression"
         let item = instance.outer t inferred[int step.node]
         if phase == 0 then {
-          let first_arg = depth
-          var arg = n.a
           let start = begin_variant f s tree item n
           depth = instance.save stack depth Step { step.node, int start + 1 }
-          while arg != 0 {
-            let field = tree.nodes[int arg]
-            let child = if field.kind == parse.Named then field.a else arg
-            depth = instance.save stack depth Step { child, 0 }
-            arg = field.next
-          }
-          for i in 0..(depth - first_arg - 1) / 2 {
-            let tmp = stack[first_arg + 1 + i]
-            stack[first_arg + 1 + i] = stack[depth - 1 - i]
-            stack[depth - 1 - i] = tmp
-          }
+          let why = schedule_fields imports tree t inferred targets stack depth fields item n start
+          if why.len != 0 then return why
         } else {
           let why = construct f s imports tree t item targets n (u32 (phase - 1))
           if why.len != 0 then return why
@@ -2182,7 +2199,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if bytes == 0 || targets[int step.node] == 0 then return "unsupported field"
           let addr = aggregate.address f s (take s) offset
           let part = instance.outer t inferred[int step.node]
-          if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s addr else if part.kind == types.Named || part.kind == types.Fixed then {
+          let field = t.items[int imports.fields[int (t.items[int item.plain].first + targets[int step.node] - 1)]]
+          if field.kind == types.Optional && part.kind != types.Optional then {
+            put s (payload f s t field addr)
+          } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s addr else if inline_value part then {
             let why = inline_result f s imports targets tree stack[0..depth] t part addr false
             if why.len != 0 then return why
           } else put s (if writes[int step.node] & ADDRESS != 0 then addr else aggregate.read f s addr ty)
@@ -2250,14 +2270,14 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if phase == 0 then {
             depth = instance.save stack depth Step { step.node, 1 }
             depth = instance.save stack depth Step { place.a, 0 }
-            depth = instance.save stack depth Step { n.b, 0 }
+            depth = schedule_value t inferred stack depth n.b inferred[int n.a]
           } else {
             let item = instance.through t inferred[int place.a]
             let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
             if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
             let addr = aggregate.address f s (take s) offset
             let part = instance.outer t inferred[int n.a]
-            if part.kind == types.Named || part.kind == types.Fixed then {
+            if inline_value part then {
               let length = inline_size imports tree t part
               if length == 0 || !aggregate.transfer_bytes f s addr (take s) length imports.clear imports.move then return "nested field capacity"
             } else aggregate.store_value f s addr (take s)
