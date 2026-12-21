@@ -661,6 +661,8 @@ def main():
                          + "".join(f"{i} => y = {i + 1}; " for i in range(18))
                          + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("nested_entry", "type Row = rec x byte, n int\ntype R = rec grid arr 2 arr 2 byte, rows arr 2 Row, y int\n"
+                         "fn main a R = { assert a.y == 42 && a.grid[1][0] == 7 && a.rows[0].n == 3 }"),
         ("record_entry", "type Input = rec tag byte, n int, data arr 2 byte\nglobal answer int = 42\n"
                          "fn main arg Input = { var q = buffer int; push q arg.n; "
                          "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
@@ -896,7 +898,7 @@ def main():
         log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
-        del cases["record_entry"]
+        del cases["record_entry"], cases["nested_entry"]
         print("record entry passed")
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.

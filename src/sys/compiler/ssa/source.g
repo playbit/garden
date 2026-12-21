@@ -198,7 +198,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       if !input.scalar (scalar kind) then {
         if tag != 0 || plain.kind != types.Named then return 0, 0, 0
         if kind == types.Fixed then {
-          if !input.scalar (scalar (instance.outer t t.items[id].a).kind) then return 0, 0, 0
+          if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind != types.Named then return 0, 0, 0
       }
       if id >= t.layouts.len then return 0, 0, 0
@@ -236,9 +236,9 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
     let bytes, _, _ = field_layout imports tree t item 0
     return bytes
   }
-  let ty = scalar (instance.outer t item.a).kind
-  if !input.scalar ty then return 0
-  placement.array_bytes item (u32 (input.width ty / 8))
+  let stride = stride_of t item
+  if stride == 0 then return 0
+  placement.array_bytes item (u32 stride)
 }
 
 -- The stack copy, push, index and iterator must agree on
@@ -248,7 +248,9 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
-  if item.kind != types.Named || seq.kind != types.Buffer then return 0
+  if seq.kind == types.Fixed then {
+    if item.kind != types.Named && item.kind != types.Fixed then return 0
+  } else if item.kind != types.Named || seq.kind != types.Buffer then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
@@ -1866,7 +1868,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       if stride == 0 then return "unsupported indexed element"
       if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
         let ptr = aggregate.element f s base length stride
-        if part.kind == types.Named then {
+        if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
           } else {
