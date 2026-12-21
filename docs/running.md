@@ -1561,6 +1561,9 @@ a reference and byte access through the tail. In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built
 SSA evaluator and check 30,000 comparisons across 10,000 generated programs.
+For the GGUF and tokenizer programs, compare the stock and fixture builds
+on both profiles. On Mac, check that an absent model prevents startup and
+run the same programs against the offline model in a private image.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.

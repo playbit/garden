@@ -7,6 +7,7 @@ import tempfile
 import hello
 import lex
 import linker
+import models
 import runtime
 import snapshot
 import source
@@ -23,6 +24,11 @@ def inputs(directory):
 def main():
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
+    with tempfile.TemporaryDirectory(dir=test.BUILD) as tmp:
+        qualify(Path(tmp).resolve().relative_to(Path.cwd()))
+
+
+def qualify(model_dir):
     profiles = [inputs(d) for d in (test.BUILD, linker.WEB)]
     # A later scope reuses the same slots. Carrying all 100 bindings
     # through 90 unrelated loops would exceed the SSA value limit.
@@ -974,14 +980,21 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
+    def frozen(name, tree, program):
+        root, pack, _, _ = snapshot.freeze(tree, program)
+        checked = model_dir / "control.in"
+        subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
+        cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
+
     for name in ("hello", "entropy", "math", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.printers", "compiler.ssa"):
-        with tempfile.TemporaryDirectory() as tmp:
-            program = f"tests.{name}.main"
-            root, pack, _, _ = snapshot.freeze(Path("src"), program)
-            checked = Path(tmp) / "control.in"
-            subprocess.run([test.BUILD / "export", "--program", "src", program, checked], check=True)
-            cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
+        frozen(name, Path("src"), f"tests.{name}.main")
+
+    # Compare both the real pin and a complete, offline byte vocabulary.
+    fixture = models.prepare(model_dir, model_dir)
+    for program in models.MAINS:
+        frozen("src." + program, Path("src"), program)
+        frozen("model." + program, fixture, program)
 
     # These outstanding arguments make a long chain exceed the cell
     # stack. Splitting it at an unconditional return drops a relocation
@@ -1224,6 +1237,16 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # The model tests supply their own Mac image and disposable store.
+    for program in models.MAINS:
+        for prefix in ("src.", "model."):
+            name = prefix + program
+            binary = model_dir / (name + ".bin")
+            binary.write_bytes(images[name, profiles[0][0]])
+            models.run(name, binary, model_dir)
+            del cases[name]
+        print(program, "missing model refusal and fixture run passed")
+
     # Supply a real first message to the source-built record receiver.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         home = Path(tmp).relative_to(Path.cwd())
