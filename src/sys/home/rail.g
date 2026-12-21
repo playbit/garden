@@ -120,7 +120,13 @@ fn activate id int = {
   std.ui.again ()
 }
 
+-- A client arriving in the map can populate the empty rail, but the
+-- window Escape returns to stays put for as long as it exists.
 fn choose id int = {
+  if mapping && frame.index active >= 0 then {
+    if railactive == frame.NONE && spaceof id == 0 then railactive = id
+    return
+  }
   activate id
   if !fullscreen then reveal = id
   if !dialog () then frame.focus id
@@ -130,6 +136,8 @@ fn removed id int, i int = {
   forget id
   if railactive == id then railactive = nearest i
   if active == id then choose railactive
+  if maprail == id then maprail = railactive
+  if mapchoice == id then mapchoice = active
 }
 
 fn switchspace step int = {
@@ -299,17 +307,23 @@ fn outside x f32, y f32 -> bool = {
 
 -- Match the same logical keys at the display and in the rail, including
 -- when an embedded client or a text field owns the rest of the keyboard.
-type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | Space#4 | Map#5
+type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | Space#4 | Map#5 | Browse#6 | Dive#7
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
+  if logical == 32 && mods == scene.MOD_ALT || logical == ui.KEY_ESC && mapping then return Map
+  if overview () then {
+    if !mapping || mods != 0 && mods != scene.MOD_ALT then return Unbound
+    if logical == ui.KEY_ENTER then return Dive
+    if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT || logical == ui.KEY_UP || logical == ui.KEY_DOWN then return Browse
+    return Unbound
+  }
   if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT then {
     if mods == scene.MOD_META | scene.MOD_ALT then return Step
   }
   if logical == ui.KEY_UP || logical == ui.KEY_DOWN then {
     if mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return Space
   }
-  if logical == 32 && mods == scene.MOD_ALT || logical == ui.KEY_ESC && mapping then return Map
   if logical == ui.edit.KEY_TAB && mods & (0xFFFFFFFF ^ scene.MOD_SHIFT) == scene.MOD_META then return Step
   if mods == scene.MOD_META && logical == u32 "w"[0] then return Close
   if mods == scene.MOD_META | scene.MOD_SHIFT && logical == u32 "f"[0] then return Fullscreen
@@ -395,16 +409,23 @@ fn toggle = {
   std.ui.again ()
 }
 
+-- The empty rail may have gained a window since the last frame.
 fn navigation = {
   use std.ui
+  if mapping && maprail == frame.NONE then {
+    maprail = railactive
+    if mapchoice == frame.NONE then mapchoice = maprail
+  }
   var n = 0
   for i in 0..ui.keyn {
     let k = ui.keyevents[i]
     let step = if k.logical == ui.KEY_UP || k.logical == ui.KEY_LEFT || k.logical == ui.edit.KEY_TAB && k.modifiers & std.scene.MOD_SHIFT != 0 then -1 else 1
     let action = shortcut k.logical k.modifiers
-    if overview () && action != Map then continue
+    if overview () && action == Unbound then continue
     match action {
-      Map => if mapping then dive active else climb ()
+      Map => if mapping then dive active false else climb ()
+      Browse => browse (k.logical == ui.KEY_LEFT || k.logical == ui.KEY_RIGHT) step
+      Dive => dive mapchoice true
       Space => switchspace step
       Step => {
         if fullscreen || transition then continue
@@ -675,6 +696,8 @@ global mapping bool
 global altitude f32
 global zoom f32 = 1
 global mapoff f32
+global mapchoice int = frame.NONE
+global maprail int = frame.NONE
 
 fn overview -> bool = mapping || altitude > 0
 fn flying -> bool = if mapping then altitude < 1 else altitude > 0
@@ -684,20 +707,40 @@ fn climb = {
   if altitude == 0 then mapoff = if let off = parked then off else viewport ()
   stopslide ()
   mapping = true
+  mapchoice = active
+  maprail = railactive
   sampled = monotime ()
   std.ui.letgo ()
   std.ui.again ()
 }
 
-fn dive id int = {
+-- Browse without changing focus or the viewport. Remember the last
+-- rail tile while visiting fullscreen spaces, even if it isn't active.
+fn browse horizontal bool, step int = {
+  let n = spaceof mapchoice
+  if horizontal then {
+    if n != 0 then return
+    let i = neighbor (frame.index mapchoice) step
+    if i < 0 then return
+    mapchoice = frame.stack[i].id
+    maprail = mapchoice
+  } else {
+    let next = n + step
+    if next < 0 || next > nspaces then return
+    mapchoice = if next == 0 then maprail else spaces[next - 1]
+  }
+}
+
+fn dive id int, confirm bool = {
   use std.ui
   if !mapping then return
   let i = frame.index id
   if i < 0 && id != frame.NONE then return
   mapping = false
+  mapchoice = id
   activate id
   stopslide ()
-  if !fullscreen && i >= 0 then mapoff = -ui.shown (f32 (left i)) (f32 (width i + 2 * GAP)) (-mapoff) (f32 ui.winw)
+  if confirm && !fullscreen && i >= 0 then mapoff = -ui.shown (f32 (left i)) (f32 (width i + 2 * GAP)) (-mapoff) (f32 ui.winw)
   mapoff = ui.clampf mapoff 0 (limit ())
   parked = if fullscreen then Some mapoff else None
   sampled = monotime ()
@@ -707,12 +750,12 @@ fn dive id int = {
 
 -- A single hit layer over the live clients keeps a map click out of
 -- their content. Keyboard input is reserved until the dive ends.
-fn destination id int, x f32, y f32, w int, h int = {
+fn destination id int, x f32, y f32, w int, h int, radius int = {
   std.ui.key (6000 + id)
   std.ui.box { overlay = true, offsetx = x, offsety = y } {
-    let edge = if active == id then u64 0x3C00371B33CC2E66 else 0
-    let hit = std.ui.press 1 { w = w, h = h, radius = 5, border = 3 / zoom, bordercolor = edge, pressed = 0x30003C003C003C00 } { }
-    if hit.clicked then dive id
+    let edge = if mapchoice == id then u64 0x3C00371B33CC2E66 else 0
+    let hit = std.ui.press 1 { w = w, h = h, radius = radius, border = 3 / zoom, bordercolor = edge, pressed = 0x30003C003C003C00 } { }
+    if hit.clicked then dive id true
   }
 }
 
@@ -727,6 +770,7 @@ fn atlas = {
   let fit = std.paint.low (w / f32 (railw + 2 * GAP)) (h / f32 (height + 2 * GAP))
   let target = std.paint.low 0.82 fit
   zoom = 1 - (1 - target) * t
+  let radius = int (6 / zoom + 0.5)
   let current = spaceof active
   let top = (h - f32 height * target) / 2
   let x = ((w - f32 railw * target) / 2 * t - mapoff * (1 - t)) / zoom
@@ -739,7 +783,7 @@ fn atlas = {
   ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
   ui.key 5001
   ui.box { overlay = true, offsetx = x, offsety = y } {
-    ui.box { w = railw, h = ui.winh, padx = GAP, gap = -ui.winh, clip = true, color = BACKGROUND, radius = 8 } {
+    ui.box { w = railw, h = ui.winh, padx = GAP, gap = -ui.winh, clip = true, color = BACKGROUND, radius = radius } {
       if frame.count == nspaces then plus frame.NONE
       var pos = 0
       for i in 0..frame.count {
@@ -753,7 +797,7 @@ fn atlas = {
     let id = spaces[i]
     ui.key (5100 + i)
     ui.box { overlay = true, offsetx = column, offsety = y + f32 (i + 1) * step } {
-      ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = 8, color = BACKGROUND } {
+      ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = radius, color = BACKGROUND } {
         tile (frame.index id) 0 1
       }
     }
@@ -761,20 +805,22 @@ fn atlas = {
   ui.key 5002
   ui.box { overlay = true } {
     let back = ui.press 1 { w = wide, h = tall } { }
-    if back.clicked then dive active
+    if back.clicked then dive active false
   }
-  ui.key 5003
-  ui.box { overlay = true, offsetx = x, offsety = y } {
-    let rail = ui.press 1 { w = railw, h = ui.winh } { }
-    if rail.clicked then dive railactive
+  if frame.count == nspaces then destination frame.NONE x y railw ui.winh radius else {
+    ui.key 5003
+    ui.box { overlay = true, offsetx = x, offsety = y } {
+      let rail = ui.press 1 { w = railw, h = ui.winh, radius = radius } { }
+      if rail.clicked then dive railactive true
+    }
   }
   var pos = x + f32 GAP
   for i in 0..frame.count {
     let id = frame.stack[i].id
     let n = spaceof id
     if n == 0 then {
-      destination id pos (y + f32 GAP) (width i) (ui.winh - 2 * GAP)
+      destination id pos (y + f32 GAP) (width i) (ui.winh - 2 * GAP) 4
       pos = pos + f32 (width i + GAP)
-    } else destination id column (y + f32 n * step) ui.winw ui.winh
+    } else destination id column (y + f32 n * step) ui.winw ui.winh radius
   }
 }

@@ -1199,7 +1199,7 @@ fn scalekey c ref Caps, r InputRecord -> bool = {
 
 -- Shortcuts and the map own presses through release. A key already
 -- down when the map opened still owes its client a release.
-type RailPress = rec held bool, repeatable bool
+type RailPress = rec held bool, action home.rail.Shortcut
 
 global railheld arr 768 RailPress
 
@@ -1215,9 +1215,9 @@ fn railkey c ref Caps, r InputRecord -> bool = {
   }
   if r.value == 1 then {
     press.held = action != rail.Unbound || rail.overview ()
-    press.repeatable = action == rail.Step && !rail.overview ()
-    if action == rail.Unbound || rail.overview () && action != rail.Map then return press.held
-  } else if !press.held || !press.repeatable || action != rail.Step || rail.overview () then {
+    press.action = action
+    if action == rail.Unbound then return press.held
+  } else if !press.held || press.action != action || action != rail.Step && action != rail.Browse then {
     return press.held || action != rail.Unbound || rail.overview ()
   }
   tellinput c scene.host.own (encode scene.Key { kind = scene.MsgKey, code = r.code, value = scene.KeyDown, modifiers = modifiers, logical = r.logical })

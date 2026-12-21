@@ -569,9 +569,11 @@ windows below it in creation order. A pull
 past either end stretches the space and springs back on release.
 
 Press Option-Space to zoom out to a live map of the rail and every
-fullscreen space. Click a window to zoom into it, including one beyond
-the edge of the display. Escape or Option-Space returns to the current
-window.
+fullscreen space. Left and Right select windows on the rail. Up and
+Down move between spaces and remember the last rail selection. Press
+Return or click a window to zoom into it, including one beyond the
+edge of the display. Escape or Option-Space restores the original
+window and scroll position.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press
