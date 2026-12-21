@@ -10,7 +10,7 @@
 -- A single wrapped literal must leave room for the browsers in front.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
-  use sys.home.sign_in std.scene sys.home.source sys.home.art
+  use sys.home.sign_in sys.home.source std.scene sys.home.art
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
@@ -266,6 +266,13 @@ fn main = {
     assert ui.count >= 64 && ui.count <= 68
   }
   ui.changes { _ _ _ _ => }
+  trim literal
+  push literal 34
+  for _ in 0..2300 { for c in "A😀" { push literal c } }
+  push literal 34
+  ui.describe { source.code literal 268 "" 512 }
+  ui.changes { _ _ _ _ => }
+  assert ui.nout > 100 && ui.nout <= 520 && ui.dropped == 0 && ui.lost == 0
   waits ()
   separators ()
   art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }

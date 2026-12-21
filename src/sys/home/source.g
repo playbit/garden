@@ -852,6 +852,7 @@ fn columnsof width int -> int = {
 -- of the node's Refers to names a link to it; at most LINES of them and
 -- while the page has room (PAGESTOP), then how many more there are.
 fn code text str, width int, home str, stop int = {
+  var limit = stop
   var uses = arr LINES str
   var count = 0
   var s = 0
@@ -860,11 +861,13 @@ fn code text str, width int, home str, stop int = {
   while s < text.len {
     var e = s
     while e < text.len && text[e] != 10 { e = e + 1 }
-    if line < LINES && std.ui.count < stop then {
+    if line < LINES && std.ui.count < limit then {
       let row = text[s..e]
       let lead = indent row
       count = usescope uses count row lead
-      if codeline row (line * 1000) width lead uses[0..count] home stop then shown = shown + 1
+      let complete, next = codeline row (line * 1000) width lead uses[0..count] home limit
+      limit = next
+      if complete then shown = shown + 1
     }
     line = line + 1
     s = e + 1
@@ -884,17 +887,22 @@ const HANG int = 24
 -- dropped. lang laid the text out for this width already (real.fitto),
 -- so a line that fits is one row, and only what lang cannot break, a
 -- long string or name, a call's arguments, comes here longer.
-fn codeline s str, base int, width int, lead int, uses view str, home str, limit int -> bool = {
+-- The element already accounts for one packet. Font switches and
+-- long runs spend additional scene nodes across the entire page.
+fn codeline s str, base int, width int, lead int, uses view str, home str, budget int -> bool, int = {
   use std.ui std.ui.latin
   var run = latin.shaperun s (latin.medium ())
   let marks = latin.breakmap run.source
   let n = run.glyphs.len
   let hang = look.min (latin.across (std.text.caretx (ref run) lead) + HANG) (width / 2)
+  var limit = budget
   var g = 0
   loop {
-    if ui.count >= limit then return false
+    if ui.count >= limit then return false, limit
     let room = if g == 0 then width else width - hang
     let stop, next = latin.wrap (ref run) marks g room
+    limit = limit - look.max 0 (panel.packets (ref run) g stop - 1)
+    if ui.count >= limit then return false, limit
     let a = if g < n then run.glyphs[g].cluster else s.len
     let b = if stop < n then run.glyphs[stop].cluster else s.len
     var complete = false
@@ -902,10 +910,10 @@ fn codeline s str, base int, width int, lead int, uses view str, home str, limit
       if g > 0 then ui.rect { w = hang }
       complete = codepiece s a b base uses home limit
     }
-    if !complete then return false
+    if !complete then return false, limit
     g = next
     while g < n && s[run.glyphs[g].cluster] == 32 { g = g + 1 }
-    if g >= n then return true
+    if g >= n then return true, limit
   }
 }
 
