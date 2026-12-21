@@ -2729,7 +2729,14 @@ fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref
   if frame.subject != 0 && frame.subject == arm.a && arm.d != 0 then {
     var channel_type = outer t value
     if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
-    if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values (copy used) channel_type.a
+    if channel_type.kind == types.Send || channel_type.kind == types.Receive then {
+      used = save values (copy used) channel_type.a
+      let payload = (outer t channel_type.a).kind
+      if t.parents.len != 0 && (payload == types.Send || payload == types.Receive) then {
+        let other = if arm.b != 0 then arm.b else u32 tree.nodes.len + tree.nodes[int arm.d].token
+        let _ = routes.join t arm.a other
+      }
+    }
   }
   if frame.subject != 0 && frame.subject == arm.c then {
     for i in 0..reads.len {

@@ -4041,6 +4041,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Case => {
+        if n.b != 0 && handle_role (instance.outer t inferred[int n.b]) != 0 then {
+          writes[int step.node] = u32 s.stack[s.count - 1]
+          continue
+        }
         let why = capture_offer f s imports tree t inferred n
         if why.len != 0 then return why
       }
@@ -4169,6 +4173,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if frame.header == 0 then continue
           var keep = locals
           while keep > 0 && frame.saved.slots[keep] == 0 { keep = keep - 1 }
+          if !retire_offers f s imports tree stack[0..depth] writes true then return "offer cleanup capacity"
           if !release f s imports tree t locals keep 0 captures then return "drop capacity"
           break
         }
@@ -4280,6 +4285,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = schedule_value t inferred stack depth n.a output_type
         } else if s.path.current != 0 then {
+          if !retire_offers f s imports tree stack[0..depth] writes false then return "offer cleanup capacity"
           if !return_value f s imports tree t result_addr result_size locals (return_capture tree t n.a output_type) captures then return "return capacity"
           s.path.current = 0
         }
@@ -4379,7 +4385,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
               let operand = tree.nodes[int arm.b]
               if operand.kind != parse.Prefix && operand.kind != parse.Call || !sequence_source tree t inferred targets writes arm.b then return "expected select byte copy"
             }
-          } else if arm.b != 0 || handle_role payload == 0 then {
+          } else if handle_role payload == 0 then {
             let width, _ = payload_layout t payload
             if width == 0 || width > 4000 then return "unsupported select payload"
           }
@@ -4412,6 +4418,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
   while id != 0 {
     let arm = tree.nodes[int id]
     if arm.a == 0 then fallback = true else {
+      if count == input.PARAMETERS then return 0, "select capacity"
       count = count + 1
       start = start - (if arm.b == 0 then 1 else 2)
     }
@@ -4455,6 +4462,13 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
       } else if head.kind == types.Cell then op = input.SELECT_CELL
       if head.kind != types.Cell && (instance.outer t head.a).kind != types.Int then {
         if arm.b != 0 then {
+          let role = handle_role (instance.outer t head.a)
+          if role != 0 then {
+            readers[int node] = 0
+            put s (aggregate.literal f s role)
+            if !invoke f s imports.builtin[input.SELECT_END] 3 input.UNIT then return 0, "select capacity"
+            continue
+          }
           let why = if byte_message t head then offer_bytes f s pool imports tree t head else record_message f s pool imports tree t (instance.outer t head.a) input.SELECT_RECORD
           if why.len != 0 then return 0, why
           continue
@@ -4774,5 +4788,34 @@ fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Ta
   other f s s.frames[s.top - 1]
   join f s s.frames[s.top - 1]
   s.top = s.top - 1
+  true
+}
+
+-- Registration takes ownership of the offers. Until then a return
+-- or loop escape from a later operand must retire the earlier ones.
+-- An escape inside a nested loop keeps the outer select alive.
+fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, prepared slice u32, loop_exit bool -> bool = {
+  for i in 0..stack.len {
+    let step = stack[stack.len - i - 1]
+    if step.node == 0 || step.phase <= 0 then continue
+    let n = tree.nodes[int step.node]
+    if loop_exit && (n.kind == parse.Loop || n.kind == parse.While || n.kind == parse.For) then break
+    if n.kind != parse.Select || step.phase != 1 then continue
+    var id = n.a
+    var pending = arr input.PARAMETERS int
+    var count = 0
+    while id != 0 {
+      if prepared[int id] != 0 then {
+        if count == pending.len then return false
+        pending[count] = int prepared[int id]
+        count = count + 1
+      }
+      id = tree.nodes[int id].next
+    }
+    for j in 0..count {
+      put s pending[count - j - 1]
+      if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+    }
+  }
   true
 }

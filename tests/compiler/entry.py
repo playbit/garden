@@ -128,6 +128,15 @@ def qualify(model_dir, scanners):
                        'var tx = out; var rx = input; let row = Row { "abc" }; '
                        'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
                        'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("offer_return", 'fn offer tx wchan wchan int, out wchan int, stop bool = { select { send tx out _ => panic "sent"; '
+                         'until { if stop then return; monotime () } => {} } }\n'
+                         'fn main = { let tx, rx = channel wchan int; let out, input = channel int; '
+                         'offer tx out true; drop rx; if let _ = recv input then panic "leaked" }'),
+        ("offer_escape", 'fn main = { let tx, rx = channel wchan int; let out, input = channel int; '
+                         'loop { select { send tx (clone out) _ => panic "sent"; until { if true then break; monotime () } => {} }; '
+                         'break }; drop out; drop rx; if let _ = recv input then panic "leaked" }'),
+        ("offer_endpoint", 'fn main = { let tx, rx = channel wchan int 1; let out, input = channel int 1; '
+                           'select { send tx out ok => try ok }; let other = try recv rx; try send other 42; assert try recv input == 42 }'),
         ("pick_ignored", 'fn main = { let tx, rx = channel wchan int 1; let sender, answer = channel int 1; '
                          'try send tx sender; select { recv rx _ => {} }; if let _ = recv answer then panic "unexpected" }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
