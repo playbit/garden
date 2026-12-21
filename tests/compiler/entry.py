@@ -83,6 +83,18 @@ def main():
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
         ("tuple_strings", 'fn split text str -> str, str = text[0..1], text[1..text.len]\n'
                           'fn main = { let a, b = split "ABC"; assert a[0] == 65 && b.len == 2 && b[1] == 67 }'),
+        ("tuple_record", "type Pair = rec x i8, y i32\n"
+                         "fn pack a i8, b i32, c byte -> Pair, byte = Pair { a, b }, c\n"
+                         "fn main = { let p, n = pack 9 (-300) 255; assert p.x == 9 && p.y == -300 && n == 255 }"),
+        ("tuple_snapshot", "type Row = rec k byte, x int\n"
+                           "fn main = { var r = Row { 1, 42 }; let v, n = { r, { r.x = 3; r.x } }; "
+                           "assert v.x == 42 && n == 3 }"),
+        ("tuple_bound", "fn work -> buffer 2 byte, byte = { var a = buffer 2 byte; push a 42; a, 2 }\n"
+                        "fn main = { let a, n = work (); assert a[0] == 42 && n == 2 }"),
+        ("tuple_record_relay", "type Row = rec k byte, x int\n"
+                               "fn pair a view int -> Row, view int = Row { 1, 42 }, a\n"
+                               "fn relay a view int -> Row, slice int = pair a\n"
+                               "fn main = { var a = arr 2 int; a[0] = 42; let r, v = relay a; assert r.x == v[0] }"),
         ("tuple_view", "fn part a view int -> byte, view int, int = 7, a[1..a.len], a.len\n"
                        "fn main = { var a = arr 3 int; let n, v, length = part a; v[1] = 42; "
                        "assert n == 7 && length == 3 && v.len == 2 && a[2] == 42 }"),

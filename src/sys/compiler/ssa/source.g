@@ -205,9 +205,9 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       let id = int imports.fields[int (plain.first + cursor)]
       let kind = t.items[id].kind
       if !input.scalar (scalar kind) then {
-        if plain.kind == types.Tuple || tag == 0 && kind == types.View then {
+        if tag == 0 && (kind == types.View || plain.kind == types.Tuple && kind == types.Slice) then {
           if representation t (u32 id) != input.STR then return 0, 0, 0
-        } else if tag != 0 || plain.kind != types.Named then return 0, 0, 0 else if inline_array kind then {
+        } else if tag != 0 then return 0, 0, 0 else if inline_array kind then {
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
           if payload_offset t t.items[id] == 0 then return 0, 0, 0
@@ -465,6 +465,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- An if arm has its own restore, even without a block.
 -- The tag, payload and constructor scheduled by schedule_value
 -- belong to one later argument.
+-- A tuple element is captured before the next operand unless the
+-- declared result borrows its storage as a view or slice.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -502,6 +504,14 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   }
   var capture = !discard && parent.kind == parse.For && (choice || scopes != 0 || item.kind == types.Bound && (types.operand tree parent.a).kind != parse.Name)
   if !discard && later != 0 && (parent.kind == parse.Construct || parent.kind == parse.Assign) then capture = true
+  var borrowed = false
+  if !discard && parent.kind == parse.Multi then {
+    let result = t.items[step.phase - 1]
+    if result.first == 0 || later >= int result.count then return "missing tuple field"
+    let kind = t.items[int imports.fields[int result.first + int result.count - later - 1]].kind
+    borrowed = kind == types.Slice || kind == types.View
+    capture = !borrowed && later != 0
+  }
   if !discard && parent.kind == parse.Call then {
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
@@ -535,7 +545,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       parse.Let | parse.For | parse.Construct => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
-      parse.Call | parse.Panic | parse.Field | parse.Index | parse.Multi => true
+      parse.Multi => borrowed
+      parse.Call | parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
     }
     let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
@@ -1260,6 +1271,11 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if part.kind == types.Slice || part.kind == types.View then {
         s.path.slots[locals] = aggregate.read f s addr PTR
         s.path.slots[locals + input.LOCALS] = aggregate.read f s (aggregate.address f s addr 8) INT
+      } else if inline_value part then {
+        let size = int t.layouts[int part.plain].size
+        let dst = aggregate.slot f s size
+        if !aggregate.transfer_bytes f s dst addr size imports.clear imports.move then return "tuple field capacity"
+        s.path.slots[locals] = dst
       } else {
         let scalar_value = aggregate.read f s addr (scalar part.kind)
         s.path.slots[locals] = bind_scalar f s scalar_value writes[int binding]
@@ -1897,9 +1913,14 @@ fn forward_tuple f ref Func, s ref Builder, imports ref Imports, tree ref types.
   for i in 0..int src.count {
     let _, offset, _ = field_layout imports tree t item (u32 (i + 1))
     let addr = aggregate.address f s tmp offset
-    let ty = representation t imports.fields[int src.first + i]
-    if ty != representation t imports.fields[int dst.first + i] then return "unsupported tuple field conversion"
-    if ty == input.STR then {
+    let source_type = imports.fields[int src.first + i]
+    let target_type = imports.fields[int dst.first + i]
+    let ty = representation t source_type
+    if ty != representation t target_type then return "unsupported tuple field conversion"
+    if inline_value t.items[int source_type] then {
+      if source_type != target_type then return "unsupported tuple field conversion"
+      put s addr
+    } else if ty == input.STR then {
       let ptr = aggregate.read f s addr PTR
       putwide s ptr (aggregate.read f s (aggregate.address f s addr 8) INT)
     } else put s (aggregate.read f s addr ty)
@@ -2281,6 +2302,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- The pending tuple supplies the declared field types to inline_result.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -2503,11 +2525,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let item = result_type tree t stack[0..depth] inferred step.node output_type
         if phase == 0 then {
           let start = begin_variant f s tree item n
-          depth = instance.save stack depth Step { step.node, int start + 1 }
+          let resume = if n.kind == parse.Multi then item.plain else start
+          depth = instance.save stack depth Step { step.node, int resume + 1 }
           let why = schedule_fields imports tree t inferred targets stack depth fields item n start
           if why.len != 0 then return why
         } else {
-          let why = construct f s imports tree t item targets n (u32 (phase - 1))
+          let why = construct f s imports tree t item targets n (if n.kind == parse.Multi then 0 else u32 (phase - 1))
           if why.len != 0 then return why
         }
       }
