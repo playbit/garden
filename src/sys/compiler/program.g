@@ -239,10 +239,34 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
   }
 }
 
+-- Store a key and its full schema consecutively in the literal pool.
+-- The schema digest alone cannot describe an earlier stored layout.
+fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, member u32, prefix str, ty u32, g ref ssa.source.Global -> str = {
+  let space, key = placement.key tree prefix member
+  if space.len != 0 then return "unsupported bound storage"
+  let row = t.layouts[int ty]
+  if row.shape != placement.FIXED || row.flags & (placement.SLICE | placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
+  var schema = shape.Writer { }
+  shape.write schema t tree ty true
+  if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
+  let size = key.len + 1 + schema.bytes.len
+  if size > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  g.name = u32 pool.n
+  g.length = u16 key.len
+  g.schema_len = u16 schema.bytes.len
+  g.size = row.size
+  ssa.extend pool size
+  std.blit pool.bytes[pool.n..pool.n + key.len] key
+  pool.bytes[pool.n + key.len] = 0
+  std.blit pool.bytes[pool.n + key.len + 1..pool.n + size] schema.bytes[0..schema.bytes.len]
+  pool.n = pool.n + size
+  ""
+}
+
 -- Bind SDK printers only when their prelude closures match.
 -- The initializer can have the payload type of an option.
 -- Keep its declared destination alongside the expression types.
-fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
+fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32, prefix str -> str = {
   var signed = 0
   var unsigned = 0
   var stacks = u32 0
@@ -250,7 +274,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
     let d = tree.definitions[int member]
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
-    if decl.kind == parse.Global then {
+    if decl.kind == parse.Global || decl.kind == parse.Persist then {
       use ssa.source
       if !imports.source_print && d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
         if decl.b != 0 then return "unsupported application global"
@@ -290,7 +314,11 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       }
       if size == 0 then return "unsupported application global"
       let global_slot = ref offsets[int member]
-      if decl.b != 0 then {
+      if decl.kind == parse.Persist then {
+        let why = persistent pool tree t member prefix item.plain global_slot
+        if why.len != 0 then return why
+        imports.roots = imports.roots + 1
+      } else if decl.b != 0 then {
         global_slot.name = u32 pool.n
         let word = source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
@@ -844,8 +872,18 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if printers[i] != 0 then imports.local_printers[i] = templates[int symbols[printers[i]]].next
     }
   }
-  let issue = globals obj pool tree t imports offsets inferred
+  let entry_name = tree.input.source[d.name..d.end]
+  var end = entry_name.len
+  while end > 0 && entry_name[end - 1] != 46 { end = end - 1 }
+  let issue = globals obj pool tree t imports offsets inferred entry_name[0..end]
   if issue.len != 0 then return issue
+  if imports.roots != 0 then {
+    if children then return "unsupported persistent child"
+    obj.writer = true
+    imports.is_root = object.symbol obj "app_is_root"
+    imports.rootread = object.symbol obj "app_root_read"
+    imports.commit = object.symbol obj "app_commit"
+  }
   if record != 0 then {
     let row = t.layouts[int record]
     if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.size == 0 || row.size > 4000 then return "unsupported application entry"
@@ -991,15 +1029,13 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
+  if imports.roots != 0 then store obj.catalog 72 (u16 1)
   store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
-  let name = tree.input.source[d.name..d.end]
-  var end = name.len
-  while end > 0 && name[end - 1] != 46 { end = end - 1 }
   if end > 0 then {
     end = end - 1
     var start = end
-    while start > 0 && name[start - 1] != 46 { start = start - 1 }
-    if end - start < 64 then std.blit obj.catalog[76..76 + end - start] name[start..end]
+    while start > 0 && entry_name[start - 1] != 46 { start = start - 1 }
+    if end - start < 64 then std.blit obj.catalog[76..76 + end - start] entry_name[start..end]
   }
   ""
 }

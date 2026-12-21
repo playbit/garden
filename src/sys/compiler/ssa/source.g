@@ -116,6 +116,9 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 -- immediately after their storage. Even taking the address
 -- before initialization faults at the access site.
 type Global = rec
+  size u32,
+  length u16,
+  schema_len u16,
   offset u32,
   ready u32,
   name u32,
@@ -137,6 +140,10 @@ const CHILD int = 0x8000
 type TaskPlan = rec stacks int, name int, child int
 
 type Imports = rec
+  roots int,
+  rootread int,
+  is_root int,
+  commit int,
   plans slice TaskPlan,
   start int,
   forkcell int,
@@ -2612,7 +2619,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       let start = begin_variant f s tree item n
       return construct f s imports tree t item targets n start 0
     }
-    if constant.kind == parse.Global then {
+    if constant.kind == parse.Global || constant.kind == parse.Persist then {
       let offset = int imports.offsets[member].offset
       if offset == 0 then return "unsupported application global"
       if ty == input.STR then {
@@ -2831,6 +2838,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if head.kind != parse.Name then return "unsupported application call"
     let word = types.spelling tree head
     let op = service word
+    if lex.same word "commit" then return commit_roots f s imports tree n.b
     if lex.same word "sourceof" then {
       let member = compiler.fold.declaration tree (types.operand tree n.b)
       if member < 0 || pool.n > linker.PROGRAM_MAX - 32 then return "source digest capacity"
@@ -3774,16 +3782,15 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
-  var name = 0
   if ready != 0 then {
     if imports.assets != 0 then {
       put s boot_arg
       put s (emit f s { op = DATA, ty = PTR, imm = 0 })
       put s (aggregate.literal f s imports.assets)
       if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
-      name = imports.assets * 32 + 16
     }
     if imports.start != 0 && !children f s imports boot_arg then return "child dispatch capacity"
+    if imports.roots != 0 && !read_roots f s imports tree boot_arg then return "root read capacity"
     if imports.grants != 0 then {
       message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
@@ -3903,12 +3910,12 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           } else aggregate.store_value f s base value
           if flag != 0 then aggregate.store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
         }
+        let name = int imports.offsets[phase - 1].name
         let length = (fault_name tree n).len
         for block in first_initializer..f.nb + 1 {
           if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
         }
         first_initializer = f.nb + 1
-        name = name + length + 1
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"
@@ -4564,5 +4571,49 @@ fn offer_bytes f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   let why = schema_literal f s pool tree t (instance.outer t head.a).plain
   if why.len != 0 then return why
   if !tasks.offer_array f s imports.builtin[input.SELECT_ARRAY] 1 true then return "select capacity"
+  ""
+}
+
+fn fixed_root f ref Func, s ref Builder, g Global, left int, symbol int -> bool = {
+  let place, _ = global_place f s g false
+  let info = input.Global { name = int g.name, length = int g.length, schema = int g.name + int g.length + 1, schema_len = int g.schema_len }
+  aggregate.root_call f s info place (int g.size) left symbol
+}
+
+-- A zero countdown ends the transaction. Load in declaration order
+-- before initializers run, commit in the order written by the caller.
+fn read_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, boot int -> bool = {
+  put s boot
+  if !invoke f s imports.is_root 1 BOOL then return false
+  var frame = Frame { }
+  branch f s (ref frame) input.UNIT
+  var left = imports.roots
+  for member in tree.program {
+    let g = imports.offsets[int member]
+    if g.schema_len == 0 then continue
+    left = left - 1
+    if !fixed_root f s g left imports.rootread then return false
+  }
+  other f s (ref frame)
+  join f s (ref frame)
+  left == 0
+}
+
+fn commit_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, first u32 -> str = {
+  var id = first
+  var left = 0
+  while id != 0 {
+    left = left + 1
+    id = tree.nodes[int id].next
+  }
+  id = first
+  while id != 0 {
+    let arg = tree.nodes[int id]
+    let member = compiler.fold.declaration tree arg
+    if member < 0 || imports.offsets[member].schema_len == 0 then return "missing persistent root"
+    left = left - 1
+    if !fixed_root f s imports.offsets[member] left imports.commit then return "root commit capacity"
+    id = arg.next
+  }
   ""
 }

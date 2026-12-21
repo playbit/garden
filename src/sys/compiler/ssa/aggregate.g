@@ -280,14 +280,19 @@ fn root f ref Func, s ref Builder, p ref input.Program, id int, loading bool, le
       store_value f s base place
     } else place = read f s base PTR
   }
+  let size = if g.slot < 0 then p.objects else p.table.types[g.ty].size
+  let remaining = if !loading && p.children then id * input.TYPE_RADIX + left else left
+  root_call f s g place size remaining (if loading then p.rootread else p.commit)
+}
+
+fn root_call f ref Func, s ref Builder, g input.Global, place int, size int, left int, symbol int -> bool = {
   put s place
   putwide s (emit f s { op = DATA, ty = PTR, imm = g.name }) (literal f s g.length)
   putwide s (emit f s { op = DATA, ty = PTR, imm = g.schema }) (literal f s g.schema_len)
-  let size = if g.slot < 0 then p.objects else p.table.types[g.ty].size
   put s (literal f s size)
   put s (literal f s g.slot)
-  put s (literal f s (if !loading && p.children then id * input.TYPE_RADIX + left else left))
-  invoke f s (if loading then p.rootread else p.commit) 6 input.UNIT
+  put s (literal f s left)
+  invoke f s symbol 6 input.UNIT
 }
 
 fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {

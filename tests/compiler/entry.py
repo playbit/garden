@@ -12,6 +12,7 @@ import models
 import runtime
 import snapshot
 import source
+import suite
 import test
 
 
@@ -1187,6 +1188,9 @@ def qualify(model_dir, scanners):
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
+    stored = ("counter", "settings", "user_old", "user_bad", "user")
+    for name in stored:
+        frozen(name, Path("src"), f"tests.{name}.main")
     frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("guest", Path("src"), "tests.compiler.guest.main")
@@ -1407,7 +1411,7 @@ def qualify(model_dir, scanners):
                 linker.link(peer, target, checked, sdk, page, error=why)
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
-                expected[name, target] = linker.link(peer, target, checked, sdk, page)
+                expected[name, target] = linker.link(peer, target, checked, sdk, page, writer=name in stored)
 
     test.session(control)
     images = {}
@@ -1436,6 +1440,22 @@ def qualify(model_dir, scanners):
         print(len(images), "complete application images matched")
 
     scanners(check)
+    # Each sequence keeps the same program path on its own disk.
+    # Cross the compiler boundary in both directions during migration.
+    suite.OUT.mkdir(exist_ok=True)
+    target = profiles[0][0]
+    for name in stored:
+        (model_dir / name).write_bytes(images[name, target])
+        (model_dir / (name + ".checked")).write_bytes(expected[name, target])
+        del cases[name]
+    for name, lines in (("counter", ["counter: 1", "counter: 2"]),
+                        ("settings", ["settings: start 1, brush.size 0.5", "settings: start 2, brush.size 1.0"])):
+        suite.sequence([model_dir / name] * 2, [(line,) for line in lines])
+    for old, new in (("", ".checked"), (".checked", "")):
+        series = suite.SCENARIOS["user"]
+        suite.sequence([model_dir / (name + (old if name == "user_old" else new)) for name, _ in series],
+                       [lines for _, lines in series])
+    print("persistent restart and both migration orders passed")
     # The model tests supply their own Mac image and disposable store.
     for program in models.MAINS:
         for prefix in ("src.", "model."):

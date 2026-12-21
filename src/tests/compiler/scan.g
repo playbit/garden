@@ -78,7 +78,7 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
     for c in digest { push out c }
     if op == 0xfffffff8 then {
       if t.error.len != 0 then return
-      if deps.len != 0 || schemas.len != 0 || executable.len != 0 then {
+      if deps.len != 0 || executable.len != 0 then {
         compiler.types.fail t "unsupported application dependencies"
         return
       }
@@ -301,7 +301,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       let dst = try map output
       var link = compiler.linker.Link { }
       let split = 38 + int (load u32 support 34)
-      let err = compiler.linker.flat link dst support[split..support.len] obj pool.bytes[0..pool.n] (guest.descriptor support) support[38..split] { }
+      let err = compiler.linker.flat link dst support[split..support.len] obj pool.bytes[0..pool.n] (guest.descriptor support) support[38..split] { writer = obj.writer }
       if err.len != 0 then {
         sendbytes (clone tx) err
         return
