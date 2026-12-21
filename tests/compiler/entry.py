@@ -66,6 +66,23 @@ def main():
                       "fn main = { var a = arr 2 byte; a[1] = 42; let s, n = pair a; assert s.len == n && s[1] == 42 }"),
         ("tuple_inner", 'fn pair -> int, str = { let a, b = { 40, 2 }; a + b, "ok" }\n'
                         'fn main = { let n, s = pair (); assert n == 42 && s.len == 2 }'),
+        ("tuple_join", 'fn pair a view byte -> view byte, int = a, 2\n'
+                       'fn main = { var a = arr 2 byte; a[1] = 42; '
+                       'let s, n = if true then { ref a, 2 } else { "abc", 3 }; '
+                       'let t, m = match n { 2 => pair a; _ => { "abc", 3 } }; '
+                       'assert s.len == n && t.len == m && s[1] == 42 && t[1] == 42 }'),
+        ("tuple_if", "fn pair a ref arr 2 byte, ok bool -> str, int = if ok then { a, 2 } else { a, 3 }\n"
+                     "fn main = { var a = arr 2 byte; let s, n = pair a true; assert s.len == n }"),
+        ("tuple_match", "global a arr 2 byte\nfn pair x int -> view byte, int = "
+                        "match x { 1 => { a, 0 }; _ => { a, 1 } }\n"
+                        "fn main = { let s, n = pair 2; s[n] = 42; assert a[1] == 42 }"),
+        ("tuple_buffer", "fn pair b ref buffer byte -> str, int = b, b.len\n"
+                         "fn main = { var b = buffer byte; push b 42; let s, n = pair b; "
+                         "assert s.len == n && s[0] == 42 }"),
+        ("tuple_slice", "fn pair a view int -> view int, int = a, 2\n"
+                        "fn relay a view int -> slice int, int = pair a\n"
+                        "fn main = { var a = arr 2 int; a[1] = 42; let v, n = relay a; "
+                        "assert v.len == n && v[1] == 42 }"),
         ("tuple_lend", "global a arr 2 byte\nfn pair -> view byte, int = { a, 2 }\n"
                        "fn main = { let v, n = pair (); v[0] = 42; assert n == 2 && a[0] == 42 }"),
         ("tuple_array", "global a arr 2 byte\nfn pair -> str, int = a, 2\n"
