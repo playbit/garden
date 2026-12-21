@@ -12,12 +12,13 @@ type Tip = rec id int, state data.LoadState
 
 global tips arr REFS Tip
 
-type Kind = enum#u32 Branch#0 | Namespace#1 | Definition#2 | Draft#3 | Binary#4
+type Kind = enum#u32 Branch#0 | Namespace#1 | Definition#2 | Draft#3 | Binary#4 | Work#5 | Chat#6 | Changes#7 | History#8 | Code#9
 
 type Node = rec
   parent int,
   root int,
   kind Kind,
+  thread int,
   name buffer 128 byte,
   tag buffer 64 byte,
   state data.LoadState,
@@ -79,6 +80,10 @@ fn path id int -> buffer 592 byte = {
 fn read id int = {
   let n = node id
   if n.state != data.Unasked || n.kind == Definition || n.kind == Binary then return
+  if n.kind == Code && n.tag.len == 0 then {
+    if real.offer real.AskSnapshot id "" (data.refname n.thread) "" then n.state = data.Asked
+    return
+  }
   if n.kind == Namespace && (path id).len == 0 then {
     n.state = data.Refused
     return
@@ -99,6 +104,11 @@ fn listed id int, result int, text str = {
   n.state = data.Refused
   if result != 0 || real.cut then return
   let first = nodes.len
+  if n.kind == Branch && first < LIMIT then {
+    var history = Node { parent = id, root = id, kind = History, state = data.Filled }
+    data.add128 (ref history.name) "History"
+    push nodes history
+  }
   for pass in 0..2 {
     var s = 0
     while s < text.len {
@@ -203,11 +213,11 @@ fn outline pane ref files.Browser, selected int -> int = {
     if tip.id == old then old = 0
     sel = tree pane tip.id sel
   }
-  if old != 0 then sel = tree pane old sel
+  if old != 0 && (node old).parent == files.REFS then sel = tree pane old sel
   sel
 }
 
-fn here id int -> bool = id <= files.SOURCES && id >= files.DRAFTS || dynamic id
+fn here id int -> bool = id <= files.SOURCES && id >= files.NEW_CHAT || dynamic id
 
 type Preview = rec
   id int,
@@ -232,6 +242,7 @@ fn received id int, result int, text str = {
 }
 
 fn refresh pane ref files.Browser = {
+  work.invalidate pane
   programs.refresh ()
   for i in 0..REFS { if tips[i].state != data.Asked then tips[i].state = data.Unasked }
   let id = pane.place.id
@@ -254,6 +265,7 @@ fn overview pane ref files.Browser = {
       files.link pane files.PROJECT "Original project" "Local"
       files.rule ()
       files.link pane files.DRAFTS "Local edits and trials" ""
+      files.link pane files.AGENT "Conversations, changes and history" ""
       programs.copies false
       if finder.pins.len > 0 then {
         files.rule ()
@@ -288,6 +300,7 @@ fn overview pane ref files.Browser = {
 fn view pane ref files.Browser, w int = {
   use std.ui
   let id = pane.place.id
+  if work.here id then return work.view pane w
   if !dynamic id then return overview pane
   let n = node id
   if n.kind == Draft then {
@@ -308,6 +321,13 @@ fn view pane ref files.Browser, w int = {
     return
   }
   let root = node n.root
+  if root.kind == Code && root.tag.len == 0 then {
+    read id
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
+      ui.para (if root.state == data.Refused then "No committed code available. Refresh after the branch is ready." else "Resolving branch...") look.GREY
+    }
+    return
+  }
   let hash = std.base58.encode (look.unhex root.tag)
   let name = path id
   ui.box { row = true, w = ui.FILL, padx = 16, h = 42, gap = 8, across = ui.Center } {
@@ -318,7 +338,10 @@ fn view pane ref files.Browser, w int = {
     for tip in tips {
       if tip.id != 0 && data.same (node tip.id).name root.name then current = tip.id
     }
-    if current != 0 && current != n.root then {
+    if root.kind == Code then {
+      ui.label "Snapshot" look.GREY 11 false
+      if look.button 80 "History" false then files.reveal pane (work.roots[root.thread] - 4)
+    } else if current != 0 && current != n.root then {
       if look.button 80 "Show Latest" false then files.reveal pane current
     } else ui.label "Read only" look.GREY 11 false
   }
@@ -370,9 +393,10 @@ fn view pane ref files.Browser, w int = {
 
 fn footer pane ref files.Browser = {
   use std.ui
+  if work.here pane.place.id then return work.footer pane
   let id = pane.place.id
   ui.box { w = ui.FILL, row = true, h = 48, padx = 12, gap = 8, across = ui.Center } {
-    if look.button 50 "Source and Agent..." false then {
+    if look.button 50 "Project Tools..." false then {
       choose PageSource
       frame.open frame.HOME
     }

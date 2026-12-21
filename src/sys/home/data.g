@@ -526,6 +526,7 @@ fn wantchanges t int = if live && t != MAIN && t >= 0 && t < threads.len && diff
 }
 
 fn rediff t int = if t >= 0 && t < THREADS_MAX then {
+  work.changed t
   diffs[t] = Unasked
   compared[t] = Unasked
 }
