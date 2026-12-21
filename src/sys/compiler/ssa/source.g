@@ -110,6 +110,9 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 
 type Imports = rec
   grants int,
+  message_size int,
+  schema int,
+  schema_len int,
   direction int,
   argument int,
   assets int,
@@ -195,7 +198,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       if !input.scalar (scalar kind) then {
         if tag != 0 || plain.kind != types.Named then return 0, 0, 0
         if kind == types.Fixed then {
-          if !input.scalar (scalar (instance.outer t t.items[id].a).kind) then return 0, 0, 0
+          if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind != types.Named then return 0, 0, 0
       }
       if id >= t.layouts.len then return 0, 0, 0
@@ -233,9 +236,9 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
     let bytes, _, _ = field_layout imports tree t item 0
     return bytes
   }
-  let ty = scalar (instance.outer t item.a).kind
-  if !input.scalar ty then return 0
-  placement.array_bytes item (u32 (input.width ty / 8))
+  let stride = stride_of t item
+  if stride == 0 then return 0
+  placement.array_bytes item (u32 stride)
 }
 
 -- The stack copy, push, index and iterator must agree on
@@ -245,7 +248,9 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
-  if item.kind != types.Named || seq.kind != types.Buffer then return 0
+  if seq.kind == types.Fixed then {
+    if item.kind != types.Named && item.kind != types.Fixed then return 0
+  } else if item.kind != types.Named || seq.kind != types.Buffer then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
@@ -1330,20 +1335,26 @@ fn decode_scalar f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   ""
 }
 
--- A byte message has no schema, attachments or held fields.
--- The first stack holds the byte count and the message body.
-fn byte_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
-  put s (aggregate.literal f s 0)
-  put s (aggregate.literal f s 0)
-  if !invoke f s imports.stack 2 layout.FIRST then return 0
-  let header = take s
-  aggregate.store_value f s header (aggregate.literal f s 0)
+-- A fixed record uses an inline destination and the checked schema.
+-- A byte message uses a stack header and no schema. Neither carries
+-- attachments, held fields or programs.
+fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
+  var dst = 0
+  if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+    if !invoke f s imports.stack 2 layout.FIRST then return 0
+    dst = take s
+    aggregate.store_value f s dst (aggregate.literal f s 0)
+  }
   put s boot
-  put s header
-  put s (emit f s { op = DATA, ty = PTR, imm = 0 })
-  for _ in 0..7 { put s (aggregate.literal f s 0) }
+  put s dst
+  put s (emit f s { op = DATA, ty = PTR, imm = imports.schema })
+  put s (aggregate.literal f s imports.schema_len)
+  put s (aggregate.literal f s imports.message_size)
+  for _ in 0..5 { put s (aggregate.literal f s 0) }
   if !invoke f s imports.grants 10 input.UNIT then return 0
-  header
+  dst
 }
 
 fn return_value f ref Func, s ref Builder, imports ref Imports, dst int, bytes int, peer bool -> bool = {
@@ -1857,10 +1868,10 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       if stride == 0 then return "unsupported indexed element"
       if tree.nodes[int place.b].kind == parse.Range then aggregate.subrange f s base length stride else {
         let ptr = aggregate.element f s base length stride
-        if part.kind == types.Named then {
+        if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
-          } else {
+          } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s ptr else {
             let why = inline_result f s imports targets tree stack[0..copy depth] t part ptr false
             if why.len != 0 then return why
           }
@@ -1960,7 +1971,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       name = imports.assets * 32 + 16
     }
     if imports.grants != 0 then {
-      message = byte_argument f s imports boot_arg
+      message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
     }
     if imports.direction != 0 then {
@@ -2000,7 +2011,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if message != 0 then {
           locals = 1
           s.path.slots[1] = message
-          homes[1] = 1
+          if imports.message_size == 0 then homes[1] = 1
         }
         put s (aggregate.literal f s (if message != 0 then 4 else imports.direction))
         if !invoke f s ready 2 input.UNIT then return "entry call capacity"

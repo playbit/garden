@@ -676,6 +676,14 @@ def main():
                          + "".join(f"{i} => y = {i + 1}; " for i in range(18))
                          + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("nested_entry", "type Row = rec x byte, n int\ntype R = rec grid arr 2 arr 2 byte, rows arr 2 Row, y int\n"
+                         "fn set x ref arr 2 byte, n byte = { x[0] = n }\n"
+                         "fn main a R = { var b = a; set b.grid[0] 42; set (ref b.grid[1]) 8; "
+                         "assert b.grid[0][0] == 42 && b.grid[1][0] == 8 && "
+                         "a.y == 42 && a.grid[1][0] == 7 && a.rows[0].n == 3 }"),
+        ("record_entry", "type Input = rec tag byte, n int, data arr 2 byte\nglobal answer int = 42\n"
+                         "fn main arg Input = { var q = buffer int; push q arg.n; "
+                         "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
         ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
         ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
                          'if decode bool "x" then assert false; assert decode byte "*" }'),
@@ -700,6 +708,13 @@ def main():
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
             subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
+            if name == "record_entry":
+                (tree / "caller.g").write_text(
+                    "fn main = { var b = arr 2 byte; b[1] = 7; "
+                    "let child = try spawn prog probe.main probe.Input { 3, 42, b }; assert try await child == 0 }\n")
+                caller_path = tree / "caller.in"
+                subprocess.run([test.BUILD / "export", "--program", tree, "caller.main", caller_path], check=True)
+                caller_input = caller_path.read_bytes()
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
@@ -867,6 +882,7 @@ def main():
 
     def control(peer):
         target, sdk, page = profiles[0]
+        expected["caller", target] = linker.link(peer, target, caller_input, sdk, page)
         expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
             for checked, why in rejected:
@@ -900,6 +916,19 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # Supply a real first message to the source-built record receiver.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        home = Path(tmp).relative_to(Path.cwd())
+        caller = home / "caller.bin"
+        caller.write_bytes(expected["caller", profiles[0][0]])
+        child = home / "record.bin"
+        child.write_bytes(images["record_entry", profiles[0][0]])
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller, "--fixture", child], text=True)
+        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
+        del cases["record_entry"], cases["nested_entry"]
+        print("record entry passed")
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
