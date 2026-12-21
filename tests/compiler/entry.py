@@ -1243,7 +1243,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "lend", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1632,6 +1632,7 @@ def qualify(model_dir, scanners):
                           "task_frames": b"task frames: 42\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
+                          "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
                           "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
@@ -1694,6 +1695,8 @@ def qualify(model_dir, scanners):
                         expect(start, name, site)
                     else:
                         assert "exited with 0" in result, (name, result)
+                        if name == "lend":
+                            expect(start, name, b"duplicate:4 clone failed")
                         if name in output:
                             expect(start, name, output[name])
                         if name == "hello":
