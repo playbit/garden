@@ -269,6 +269,21 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("build_fixed", Path("lang/test/build_fixed.g").read_text()),
+        ("option_field", "type Pair = rec a byte, x opt i16, y opt int\n"
+                         "fn main = { var p = Pair { 7, Some (i16 (-42)), None }; assert (try p.x) == -42; "
+                         "p.y = 3; assert (try p.y) == 3; p.x = None; if p.x then assert false; assert p.a == 7 }"),
+        ("option_nested", "type Row = rec tag byte, x opt int\ntype Box = rec row Row, y opt i32\n"
+                          "fn main = { var p = Box { Row { 1, 3 }, 4 }; p.row.x = 5; "
+                          "assert (try p.row.x) == 5 && (try p.y) == 4 }"),
+        ("option_named", "type Pair = rec x opt int, n int, y opt byte\n"
+                         "global p Pair\nfn set -> int = { p.x = Some 7; 42 }\n"
+                         "fn main = { p.x = 3; let q = Pair { y = 5, x = p.x, n = set () }; "
+                         "assert (try q.x) == 3 && (try p.x) == 7 && (try q.y) == 5 && q.n == 42 }"),
+        ("option_implicit", "type Pair = rec x opt int, y opt byte\n"
+                            "fn make x int -> Pair = Pair { x, 7 }\n"
+                            "fn main = { var p = Pair { }; if p.x then assert false; p = make 42; "
+                            "if let x = p.x then assert x == 42 else assert false }"),
         ("option_value", "fn choose yes bool -> opt i16 = if yes then i16 (-12) else None\n"
                          "fn main = { if let n = choose true then assert n == -12 else assert false; "
                          "if let _ = choose false then assert false; try true }"),
@@ -436,7 +451,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_ref_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("build_fixed", "dead_print", "array_ref_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -447,7 +462,7 @@ def main():
             if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
-            text = body if body.startswith(("type ", "fn ", "const ", "global ")) else f"fn main = {body}"
+            text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -594,6 +609,7 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                          "build_fixed": b"3\n3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true\n30 4 2 -3 255 0\n",
                           "array_ref_print": b"ABAB", "array_print": b"1AB2", "dead_print": b"true",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
