@@ -385,7 +385,7 @@ fn controls i int, w int, panel int, x f32, y f32 = {
   let gap = if large then 24 else 12
   let version = std.base58.encode files.sheets[i].entry
   ui.key (5100 + i)
-  ui.box { overlay = true, w = w, offsetx = x, offsety = y + f32 gap } {
+  ui.box { overlay = !rail.enabled, w = w, h = panel, offsetx = x, offsety = y + f32 gap } {
     ui.press 29 { w = w, h = panel - gap, clip = true, color = look.PAPER, radius = 4, border = 0.5, bordercolor = look.OUTLINE, shadow = 16, shadowy = 7, shadowcolor = look.PRESS } {
       if large then ui.box { w = ui.FILL, h = 24, color = look.TITLE, across = ui.Center, along = ui.Center } {
         ui.title (if private then "Sketch   ·   Trial controls" else if adopted then "Sketch   ·   Updated drawing" else "Original drawing") look.MUTED

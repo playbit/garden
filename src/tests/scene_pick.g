@@ -80,6 +80,7 @@ fn main = {
   assert (host.pickframe shown 50 50 (-1)).node == 4
   let hit = host.pickframe shown 50 50 0
   assert hit.slot == 0 && hit.node == 2 && host.scrollnode hit >= 0
+  pull hit
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason
   assert host.scrollnode hit >= 0
   deep.scrolly = -45
@@ -174,6 +175,36 @@ fn main = {
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
   assert store.put 0 { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
   print "scene_pick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
+}
+
+-- Stretch only the presentation, unwind before moving into the range,
+-- then pull past the other edge. The return sample is from AppKit.
+fn pull hit std.scene.host.Hit = {
+  use std.scene.store std.scene sys.desktop
+  let i = scene.host.scrollnode hit
+  desktop.wheel hit 0 640 { kind = sys.Wheel, gesture = sys.WHEEL_BEGIN }
+  assert store.nodes[i].cur[store.SY] == 0 && store.stretch[0].band.shift == 32
+  desktop.wheel hit 0 (-660) { kind = sys.Wheel, gesture = sys.WHEEL_CHANGE }
+  assert store.nodes[i].cur[store.SY] == -20 && store.stretch[0].band.shift == 0
+  desktop.wheel hit 0 (-820) { kind = sys.Wheel, gesture = sys.WHEEL_CHANGE }
+  assert store.nodes[i].cur[store.SY] == -200 && store.stretch[0].band.shift == -32
+  desktop.releasepulls { kind = sys.Wheel, gesture = sys.WHEEL_CANCEL }
+  let b = ref store.stretch[0].band
+  if let t = b.released then {
+    scene.elastic.advance b (t + 100ms)
+    assert b.shift > -9.169 && b.shift < -9.168
+    b.speed = -1200
+    scene.elastic.advance b (t + 100ms)
+    assert b.shift > -19.827 && b.shift < -19.826
+    scene.elastic.advance b (t + 1sec)
+    assert b.shift == 0
+  } else panic "scene_pick: cancellation left the view stretched\n"
+  desktop.wheel hit 0 (-100) { kind = sys.Wheel }
+  assert b.shift == -5
+  var replacement = store.nodes[i].n
+  replacement.scrolly = -75
+  assert store.put 0 replacement "" 0 scene.NoReason == scene.NoReason
+  assert b.shift == 0 && store.nodes[i].cur[store.SY] == -75
 }
 
 -- The f32 whose binary32 bits are v: a NaN or an infinity, which no

@@ -1,7 +1,11 @@
 # Sourced by run.sh. Only the instance link belongs to this checkout.
 instance=dev
 mode=checkout
-if [ "${1-}" = installed ]; then
+if [ "${1-}" = home2 ]; then
+    shift
+    instance=home2
+    home=_build/programs/sys/home2.g.bin
+elif [ "${1-}" = installed ]; then
   shift
   instance=dev-installed
   mode=installed
@@ -11,7 +15,7 @@ if [ "${1-}" = installed ]; then
   fi
 fi
 case "$instance:$#:$*" in
-  dev:0:|dev:1:background=1|dev-installed:0:|dev-installed:1:background=1|dev-installed:1:offscreen=1) ;;
+  home2:0:|home2:1:background=1|home2:1:offscreen=1|dev:0:|dev:1:background=1|dev-installed:0:|dev-installed:1:background=1|dev-installed:1:offscreen=1) ;;
   *) _err "see $0 --help for dev options" ;;
 esac
 umask 077

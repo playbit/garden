@@ -55,7 +55,8 @@ global anchorx f32
 global anchory f32
 global dragstart Rect
 
-fn front -> int = if count == 0 then NONE else stack[count - 1].id
+-- Activation never reorders the rail.
+fn front -> int = if rail.enabled then rail.active else if count == 0 then NONE else stack[count - 1].id
 
 fn index id int -> int = {
   for i in 0..count { if stack[i].id == id then return i }
@@ -64,11 +65,14 @@ fn index id int -> int = {
 
 fn remove i int = {
   if i < 0 then return
+  let id = stack[i].id
   count = count - 1
   for j in i..count { stack[j] = stack[j + 1] }
+  if rail.enabled then rail.removed id i
 }
 
 fn open id int = {
+  if rail.enabled then rail.after = rail.origin
   opening = id
   raising = false
   clientpress = false
@@ -207,16 +211,18 @@ fn bring id int = {
   if id <= SHEET && files.sheets[SHEET - id].scene == 0 then return
   var next = Window { id = id }
   let i = index id
+  if rail.enabled && i >= 0 then return rail.choose id
   if i >= 0 then {
     next = stack[i]
     remove i
-  } else next.area = fit (bounds id) true
+  } else if !rail.enabled then next.area = fit (bounds id) true
   if id >= 0 then {
     let c = data.cellindex id
     if c < 0 || !data.cells[c].client || data.cells[c].home then return
     next.inc = data.cells[c].incarnation
   }
   if count == stack.len then return
+  if rail.enabled then return rail.insert next
   if !raising || id != opening then next.collapsed = false
   if zooming == id then next.zoom = !next.zoom
   stack[count] = next
@@ -225,11 +231,31 @@ fn bring id int = {
 
 -- The display owner already focused the exact node under the pointer.
 -- Several presses can arrive while the last frame is in flight.
-fn activate scene u32 = {
+fn activate event sys.desktop.Pick = {
+  use sys.desktop
+  if event.kind == desktop.Swipe || event.kind == desktop.Lift || event.kind == desktop.AbortSwipe then return rail.swipe event
+  if event.kind == desktop.PreviousSpace then return rail.switchspace (-1)
+  if event.kind == desktop.NextSpace then return rail.switchspace 1
+  if event.kind == desktop.Restore && event.scene == 0 then {
+    if rail.fullscreen then rail.leave ()
+    return
+  }
+  let scene = event.scene
   var id = int scene
   if scene != 0 then for i in 0..files.VIEWS {
     if files.sheets[i].scene == scene then id = SHEET - i
     if launch.windows[i].scene == scene then id = APP - i
+  }
+  if rail.enabled then {
+    if index id >= 0 then {
+      if event.kind == desktop.Restore then {
+        rail.restore id
+      } else if event.kind == desktop.Typing then {
+        rail.reveal = id
+        std.ui.again ()
+      } else rail.activate id
+    }
+    return
   }
   if index id >= 0 && (front () != id || opening != NONE) then {
     raise id
@@ -243,6 +269,10 @@ fn sync = {
   if !started then {
     started = true
     bring (if files.available () then FILES else HOME)
+    if rail.enabled && files.available () then {
+      bring HOME
+      rail.choose FILES
+    }
   }
   let before = front ()
   let previous = if count > 0 then stack[count - 1].inc else 0
@@ -266,6 +296,13 @@ fn sync = {
   }
   if closing != NONE then remove (index closing)
   if opening != NONE then bring opening
+  if rail.enabled then {
+    launch.arrange = 0
+    rail.sync ()
+    closing = NONE
+    opening = NONE
+    return
+  }
   if launch.arrange != 0 then launch.compare ()
   if trial.arrange then trial.compare ()
   if trial.placing then trial.place ()
@@ -600,7 +637,7 @@ fn commands which int, id int = {
       if sidefits && command 1 (if sideopen then "Hide Sidebar" else "Show Sidebar") then flipside ()
       if panelfits && command 2 (if panelopen then "Hide Conversation" else "Show Conversation") then panelopen = !panelopen
     }
-    if id != NONE && command 3 (if stack[count - 1].zoom then "Restore Size" else "Zoom") then zoom id
+    if !rail.enabled && id != NONE && command 3 (if stack[count - 1].zoom then "Restore Size" else "Zoom") then zoom id
   } else {
     if command 1 "Home" then open HOME
     if files.available () then for i in 0..files.BROWSERS {
@@ -641,6 +678,7 @@ fn heading which int, name str, id int = {
 fn desktop = {
   use std.ui
   sync ()
+  if rail.enabled then return rail.desktop ()
   ui.box { w = ui.FILL, h = ui.FILL, color = look.BLACK } {
     ui.rect { h = BAR }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true, radius = 6 } {

@@ -121,6 +121,7 @@ fn open answer opt starter.Started = {
       arrange = frame.APP - slot
     }
     frame.open (frame.APP - slot)
+    if rail.enabled then rail.after = window
     return
   }
   note window "The program could not start. Check its source and try again."

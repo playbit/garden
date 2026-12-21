@@ -486,6 +486,14 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     nodes[i].lifetime = lastlifetime
   }
   let scrolled = nodes[i].used && nodes[i].n.flags & NODE_SCROLL != 0
+  if scrolled && same then {
+    for axis in 0..2 {
+      if stretch[axis].lifetime != nodes[i].lifetime then continue
+      let distance = if axis == 0 then r.scrolly else r.scrollx
+      let limit = if axis == 0 then r.h - r.contenth else r.w - r.contentw
+      if r.flags & NODE_SCROLL == 0 || limit >= 0 || distance != (if stretch[axis].band.shift < 0 then limit else 0) then stretch[axis] = Stretch { }
+    }
+  }
   nodes[i].n = r
   nodes[i].resource = u16 resource
   if r.textsize != 0 then nodes[i].text = payload
@@ -1650,6 +1658,12 @@ fn scrollto i int, axis int, v f32 = {
   nodes[i].tracks[SCROLL] = Track { }
 }
 
+-- Elastic displacement is presentation only. Keep the client's scroll
+-- and the thumb in bounds. A reused node ID never inherits a stretch.
+type Stretch = rec lifetime u64, band elastic.Band
+
+global stretch arr 2 Stretch
+
 -- ---- Scrollbars ----
 
 -- A scroll group's bars are the scene's own (docs/scene.md 3.9): a thumb
@@ -2139,6 +2153,13 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   trim f.rows
   stillmoving = 0
   effects = 0
+  for axis in 0..2 {
+    let b = ref stretch[axis].band
+    if let _ = b.released then {
+      elastic.advance b (monotime ())
+      if b.shift != 0 then stillmoving = stillmoving + 1
+    }
+  }
 }
 
 -- Which CELL node shows each scene, by the scene shown: the scene the
@@ -2301,6 +2322,10 @@ fn walk f ref Frame, region u32 = {
     let w = nodes[i].cur[2]
     let h = nodes[i].cur[3]
     var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
+    if nodes[i].n.flags & NODE_SCROLL != 0 then {
+      if stretch[0].lifetime == nodes[i].lifetime then tr.scrolly = tr.scrolly + stretch[0].band.shift
+      if stretch[1].lifetime == nodes[i].lifetime then tr.scrollx = tr.scrollx + stretch[1].band.shift
+    }
     if nodes[i].moving || nodes[i].styled then tr.node = shown i
     let vis = clipwide e.k px py w h
     if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
@@ -2369,7 +2394,7 @@ fn walk f ref Frame, region u32 = {
         walks[sp] = Walk { bar = i + 1, ox = px, oy = py, k = cl, drawclip = dc, scrollx = sx, scrolly = sy, depth = e.depth + 1, slot = e.slot, dim = e.dim, region = region }
         sp = sp + 1
       }
-      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cur[SX], oy = py + float nodes[i].cur[SY], k = cl, drawclip = dc, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
+      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float tr.scrollx, oy = py + float tr.scrolly, k = cl, drawclip = dc, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
       sp = sp + 1
     }
     if nodes[i].n.kind == Cell then {

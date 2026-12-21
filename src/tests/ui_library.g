@@ -1213,7 +1213,7 @@ fn more = {
     4 => {
       ui.box { w = 100, h = room } {
         ui.rect { w = 10, h = 10 }
-        ui.box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = scene.Linear, duration = 200 } {
+        ui.box { w = 100, h = ui.FILL, scroll = true, scrollto = Some 500, color = 5, curve = scene.Linear, duration = 200 } {
           ui.rect { w = 10, h = 300, color = 6 }
         }
       }
@@ -1469,6 +1469,7 @@ fn scrolls = {
     }
   }
   assert scrolling != 0 && moving != 0 && box.parent == moving && (scroller ()).parent == moving && (colored 6).parent == scrolling
+  assert (scroller ()).scrolly == -270
   room = 10
   frame ()
   print "ui_library: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses\n"

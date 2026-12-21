@@ -604,6 +604,9 @@ the kit's to know (3.10), and a field's box in its focused look is a
 box the program describes so.
 
 **Scrolling.** A scroll group moves by the wheel with no round trip.
+At a limit its contents stretch under the pointer and spring back.
+The compositor keeps that motion separate from the scroll position
+reported to the client.
 The scene also draws its scrollbars and takes their drags
 ([the protocol](m5.md), "Scrollbars"). They show from a scroll until
 the pointer leaves the group, since the scene has no clock but its

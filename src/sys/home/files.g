@@ -495,6 +495,7 @@ fn browser pane ref Browser, w int, h int = {
       ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
     }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
+      if rail.enabled then ui.paint look.WHITE
       if !show then navigation pane
       detail pane (if show then w - width - 1 else w)
       if pane.editing != Browse && !busy then editor pane
@@ -959,7 +960,7 @@ fn sidebar pane ref Browser, width int = {
       let marked = id == pane.place.id
       let active = marked && frame.front () == pane.window
       let ink = look.ink active
-      let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else look.PAPER
+      let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else if rail.enabled then 0 else look.PAPER
       let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.BUTTON) } { _ =>
         if ui.pressin.owner == ui.els[ui.current].key && ui.pressin.clicks == 2 && marked then activate pane
         ui.rect { w = 2 + 14 * look.max 0 (depth id pane.place.root) }

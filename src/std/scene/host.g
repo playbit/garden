@@ -604,6 +604,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !hidden k then dirty = true
     return
   }
+  if kind == u32 MsgExitFullscreen then return
   if kind == u32 MsgGpu then {
     gpu c k w
     return

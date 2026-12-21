@@ -32,6 +32,20 @@ struct GuestKeys {
     // Mac codes distinguish physical presses even when two unknown keys share KEY_UNKNOWN.
     private var held = [UInt16: (code: UInt16, logical: UInt32)]()
     private(set) var unmapped = 0
+    private var controlEscape = false
+
+    // Route the whole press to the guest, even if Control goes up first.
+    mutating func takesControlEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown || event.type == .keyUp, event.keyCode == kVK_Escape else { return false }
+        if event.type == .keyUp {
+            defer { controlEscape = false }
+            return controlEscape
+        }
+        if !event.isARepeat {
+            controlEscape = event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control
+        }
+        return controlEscape
+    }
 
     static func isPaste(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad])
@@ -114,6 +128,7 @@ struct GuestKeys {
     }
 
     mutating func releaseAll() -> [GuestKey] {
+        controlEscape = false
         var byCode = [UInt16: UInt32]()
         for key in held.values { byCode[key.code] = key.logical }
         let releases = byCode.sorted { $0.key < $1.key }.map {

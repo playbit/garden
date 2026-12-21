@@ -5,12 +5,20 @@ fn run startup cap Mailbox = {
   drive boot out None None
 }
 
+type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7
+
+type Pick = rec
+  scene u32,
+  kind PickKind,
+  delta f32,
+  speed f32
+
 type Local = rec
   replies wchan std.scene.Msg,
   image std.ui.Asset,
   images rchan std.ui.Asset,
   copies wchan bool,
-  picked wchan u32,
+  picked wchan Pick,
   issue opt wchan std.wgpu.Grant
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
@@ -448,7 +456,7 @@ type Caps = rec
   images opt rchan std.ui.Asset,
   image opt arr 32 byte,
   copies opt wchan bool,
-  picked opt wchan u32,
+  picked opt wchan Pick,
   issue opt wchan std.wgpu.Grant,
   clipworker opt task int,
   fwd rchan std.scene.host.Fwd
@@ -706,6 +714,12 @@ fn forget k int, hiddenframe int = {
 -- counts before it is a value (docs/lang.md 3).
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   use std.scene.host
+  if home.rail.enabled && !w.end && w.m.kind == u32 std.scene.MsgExitFullscreen && w.gen == host.clients[w.slot].gen && !host.clients[w.slot].gone && !host.clients[w.slot].dropped then {
+    select {
+      send c.picked Pick { scene = host.clients[w.slot].cell, kind = Restore } _ => { }
+      default => { }
+    }
+  }
   host.receive c.peers w
   if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = Some boot }
   routes ()
@@ -727,24 +741,171 @@ fn routes = {
   if keyswanted && host.clientof keysto >= 0 then givekeys keysto
 }
 
--- The wheel over a scroll group that scrolls along its axis: moved by
--- delta units, clamped so that the content's far edge never passes the
--- clip's, and its client told when it moved. What it cannot take goes
--- nowhere: a group at its end moves no other. Its bars show in place of
--- any other group's, but not while the pointer is on a bar of that one or
--- a button holds one: the band is over what the wheel scrolls there, and
--- a drag goes on wherever the pointer is. A group with no bar, a thin
--- row, takes no other's place: the bars that show stay.
-fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
+-- Capture one Option swipe through lift and its entire momentum tail.
+-- A stationary contact can last indefinitely. Only unphased wheels use
+-- the gap between records to delimit a gesture.
+global swipetime u64
+
+global swiped f32
+global switched bool
+global swiping bool
+global swipetail bool
+global speed f32
+
+fn velocity previous f32, distance f32, last u64, now u64 -> f32 = {
+  let dt = if now > last then f32 (now - last) / 1000000000 else 0
+  if dt >= 0.1 then return 0
+  if distance == 0 then previous * (1 - dt / 0.1) else (previous * 0.035 + distance) / (0.035 + dt)
+}
+
+fn finishswipe c ref Caps, cancel bool = {
+  if swiping then {
+    if let pick = c.picked then {
+      try send pick Pick { kind = (if cancel then AbortSwipe else Lift), delta = swiped, speed = speed }
+      c.picked = Some pick
+    }
+  }
+  swiping = false
+  swipetime = 0
+}
+
+-- Filter velocity in display units per second at the source timestamps.
+-- A pause before lift bleeds off the last flick, even with no events.
+-- Preserve unsent distance under backpressure. Lift always delivers it.
+fn swipe c ref Caps, r InputRecord, moved f32 -> bool = {
+  let phase = r.gesture
+  if phase == WHEEL_MOMENTUM then return swipetail
+  if phase == WHEEL_BEGIN || phase == 0 && swiping then {
+    finishswipe c true
+    swipetail = false
+  }
+  if phase == 0 && swipetime != 0 && (r.time < swipetime || r.time - swipetime > 180000000) then swipetime = 0
+  if !swiping && (phase != 0 || swipetime == 0) then {
+    if phase == WHEEL_END || phase == WHEEL_CANCEL then return false
+    if r.code != 1 || moved == 0 || modifiers != std.scene.MOD_ALT || phase == 0 && home.rail.nspaces == 0 || buttonsheld != 0 || home.dialog () || std.scene.host.chain () then return false
+    swiped = 0
+    switched = false
+    swiping = phase != 0
+    swipetail = swiping
+    speed = 0
+    swipetime = r.time
+    panned = arr 2 u64
+  }
+  let dx = if r.code == 1 then moved else 0
+  swiped = swiped + dx
+  if !swiping then {
+    swipetime = r.time
+    if !switched && (swiped <= -64 || swiped >= 64) then {
+      let step = if swiped < 0 then NextSpace else PreviousSpace
+      select {
+        send c.picked Pick { kind = step } _ => switched = true
+        default => { }
+      }
+    }
+    return true
+  }
+  if dx != 0 || phase == WHEEL_END then speed = velocity speed dx swipetime r.time
+  if phase == WHEEL_END || phase == WHEEL_CANCEL then finishswipe c (phase == WHEEL_CANCEL) else if dx != 0 then {
+    swipetime = r.time
+    select {
+      send c.picked Pick { kind = Swipe, delta = swiped } _ => swiped = 0
+      default => { }
+    }
+  }
+  true
+}
+
+-- Once the desktop takes an axis, keep it through the tail even across
+-- a client boundary. A pause, press or replacement scroll group ends it.
+global panned arr 2 u64
+
+global panlife u64
+
+fn pan r InputRecord, picked std.scene.host.Hit, moved f32 -> bool = {
+  use std.scene.host std.scene std.scene.store home.rail std.ui
+  if home.dialog () || host.chain () || barheld then return false
+  let id = ui.find (ui.mix rail.scrollkey 2)
+  if rail.fullscreen || rail.transition then return picked.slot == host.own && picked.node == id
+  let i = store.nodeof host.own id
+  if i < 0 then return false
+  let n = ref store.nodes[i]
+  if n.n.flags & scene.NODE_SCROLL == 0 || n.n.contentw <= n.n.w then return false
+  if panlife != n.lifetime then {
+    panned = arr 2 u64
+    panlife = n.lifetime
+  }
+  let last = panned[int r.code]
+  if last == 0 || r.time < last || r.time - last > 160000000 then {
+    if r.code == 0 then {
+      if picked.slot >= 0 || !rail.outside (pointerx - n.cur[store.SX]) pointery then return false
+    } else if picked.slot >= 0 && (picked.slot != host.own || picked.node != id) then return false
+  }
+  panned[int r.code] = r.time
+  wheel { slot = host.own, node = id, lifetime = n.lifetime } 1 moved r
+  true
+}
+
+-- Capture each physical axis independently. The rail can map a vertical
+-- gesture to a horizontal scroll. Keep the target through momentum, but
+-- stop applying momentum once it meets an edge.
+type Scroll = rec
+  hit std.scene.host.Hit,
+  axis int,
+  time u64,
+  speed f32,
+  stopped bool
+
+global scrolls arr 2 Scroll
+
+fn releasepulls r InputRecord = {
+  for a in 0..2 {
+    use std.scene.store std.scene
+    let s = ref scrolls[a]
+    if s.hit.node == 0 then continue
+    let i = scene.host.scrollnode s.hit
+    let edge = ref store.stretch[s.axis]
+    if edge.lifetime != s.hit.lifetime || edge.band.shift == 0 || s.stopped then continue
+    if i < 0 then store.stretch[s.axis] = store.Stretch { } else {
+      let v = if r.kind == Wheel && r.gesture == WHEEL_END then velocity s.speed 0 s.time r.time else 0
+      scene.elastic.release (ref edge.band) v (if s.axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w)
+      s.stopped = true
+      scene.host.dirty = true
+    }
+  }
+}
+
+-- Only the in-bounds distance goes to the client. Move the content
+-- elastically by the excess and unwind that pull before scrolling back.
+fn wheel h std.scene.host.Hit, axis int, delta f32, r InputRecord = {
   use std.scene.store std.scene std.scene.host
   let i = host.scrollnode h
   if i < 0 then return
   let cur = store.nodes[i].cur[if axis == 0 then store.SY else store.SX]
   let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
   let content = if axis == 0 then store.nodes[i].n.contenth else store.nodes[i].n.contentw
-  let got = std.paint.low (std.paint.high (cur + delta) (clip - content)) 0
-  if got == cur then return
-  scrolled h i (int axis) got
+  if content <= clip then return
+  let s = ref scrolls[int r.code]
+  if r.gesture != 0 then {
+    if s.stopped then return
+    s.hit = h
+    s.axis = axis
+    s.speed = velocity s.speed delta (if s.time == 0 then r.time else s.time) r.time
+    s.time = r.time
+  }
+  let edge = ref store.stretch[axis]
+  let shift = if edge.lifetime == h.lifetime then edge.band.shift else 0
+  let wanted = cur + delta + shift * scene.elastic.RESISTANCE
+  let got = std.paint.low (std.paint.high wanted (clip - content)) 0
+  if wanted != got || shift != 0 then {
+    edge.lifetime = h.lifetime
+    edge.band = scene.elastic.pull (wanted - got) clip
+    if r.gesture == WHEEL_MOMENTUM || r.gesture == 0 then {
+      scene.elastic.release (ref edge.band) (if r.gesture == 0 then 0 else s.speed) clip
+      s.stopped = true
+    }
+    host.dirty = true
+  }
+  if got != cur then scrolled h i axis got
   let scale = host.snapshots[host.visible].frame.scale
   if !((store.rail i 0 false scale).span > 0) && !((store.rail i 1 false scale).span > 0) then return
   if !samegroup h barsat then {
@@ -847,11 +1008,15 @@ fn rebar = {
 -- pointer is on it, which scrolls nothing, or by its middle when the
 -- press is on the rail beside it, which brings the thumb there.
 fn barpress = {
-  use std.scene.host
+  use std.scene.host std.scene.store
   let i = host.scrollnode grab
   if i < 0 then return
   let axis = grab.bar - 1
-  let r = std.scene.store.rail i axis true host.snapshots[host.visible].frame.scale
+  if store.stretch[axis].lifetime == grab.lifetime then {
+    store.stretch[axis] = store.Stretch { }
+    host.dirty = true
+  }
+  let r = store.rail i axis true host.snapshots[host.visible].frame.scale
   let p = if axis == 0 then localy grab else localx grab
   if p >= r.place && p < r.place + r.thumb then {
     bargrab = p - r.place
@@ -1020,6 +1185,23 @@ fn scalekey c ref Caps, r InputRecord -> bool = {
   if modifiers & std.scene.MOD_META == 0 then return true
   let to = if step > 0 then std.scene.host.min (halves + 1) HALVES_MAX else std.scene.host.max (halves - 1) HALVES_MIN
   if to != halves then rescale c to
+  true
+}
+
+-- A shortcut owns the physical key through release even when focus or
+-- modifiers change. Only stepping between tiles repeats.
+global railheld arr 768 bool
+
+-- A modifier pressed mid-repeat must not turn typing into a command.
+fn railkey c ref Caps, r InputRecord -> bool = {
+  use home.rail
+  let code = int r.code
+  let action = rail.shortcut r.logical modifiers
+  if r.value == 1 then railheld[code] = action != rail.Unbound
+  if !railheld[code] then return r.value == 2 && action != rail.Unbound
+  if r.value == 0 then railheld[code] = false else if r.value == 1 || action == rail.Step then {
+    tellinput c std.scene.host.own (encode std.scene.Key { kind = std.scene.MsgKey, code = r.code, value = std.scene.KeyDown, modifiers = modifiers, logical = r.logical })
+  }
   true
 }
 
@@ -1199,7 +1381,13 @@ fn sendcomposition c ref Caps, generation u32, m std.scene.Composition = {
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r InputRecord = {
+  if r.kind == Button || r.kind == Wheel && (r.gesture == WHEEL_BEGIN || r.gesture == 0) then {
+    releasepulls r
+    scrolls = arr 2 Scroll
+    if r.kind == Wheel && r.gesture == WHEEL_BEGIN then panned = arr 2 u64
+  }
   input c r
+  if r.kind == Wheel && (r.gesture == WHEEL_END || r.gesture == WHEEL_CANCEL) then releasepulls r
   if r.kind == Button then updatecaret c
   scrolltell c
 }
@@ -1209,8 +1397,9 @@ fn oninput c ref Caps, r InputRecord = {
 -- release. Other chords still carry the physical modifier state on the key.
 -- Let the local shell follow presses inside embedded scenes.
 -- The local title bars follow Alt even while a client has the keys.
+-- Control-Escape always belongs to Home, even over a menu or dialog.
 fn input c ref Caps, r InputRecord = {
-  use std.scene.host std.scene std.scene.selection
+  use std.scene.host std.scene std.scene.selection home.rail
   lastinput = r.time
   inputrecords = inputrecords + 1
   if r.kind == Composition then {
@@ -1241,6 +1430,8 @@ fn input c ref Caps, r InputRecord = {
     return
   }
   if r.kind == Button then {
+    finishswipe c true
+    panned = arr 2 u64
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
       let frame = ref host.snapshots[host.visible]
@@ -1268,7 +1459,7 @@ fn input c ref Caps, r InputRecord = {
       if grab.slot >= 0 && grab.bar == 0 then {
         focus = grab
         if grab.slot != host.home then select {
-          send c.picked (host.cellof grab) _ => { }
+          send c.picked Pick { scene = host.cellof grab, kind = Press } _ => { }
           default => { }
         }
         grantafter = -1
@@ -1304,10 +1495,18 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Wheel then {
     if r.code > 1 then host.fail "a wheel of no axis"
     let moved = wheelunits r.value
+    if rail.enabled && swipe c r moved then return
     if moved == 0 then return
+    let held = scrolls[int r.code]
+    if held.hit.node != 0 then {
+      if (chained held.hit).slot >= 0 then wheel held.hit held.axis moved r
+      if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
+      return
+    }
     let sc = chained (host.pick pointerx pointery (int r.code))
-    if sc.slot >= 0 then {
-      wheel sc r.code moved
+    let panning = rail.enabled && pan r sc moved
+    if panning || sc.slot >= 0 then {
+      if !panning then wheel sc (int r.code) moved r
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
@@ -1350,11 +1549,25 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     if scalekey c r then return
+    if rail.fullscreen && modifiers == scene.MOD_CTRL && r.logical == KEY_ESC && r.value == 1 then {
+      if host.chain () then endchain ()
+      railheld[int r.code] = true
+      if let pick = c.picked then {
+        try send pick Pick { kind = Restore }
+        c.picked = Some pick
+      }
+      return
+    }
     if chainkey r then {
       if r.value == 1 && r.logical == KEY_ESC then endchain ()
       return
     }
+    if rail.enabled && railkey c r then return
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
+    if rail.enabled && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
+      send c.picked Pick { scene = host.cellof focus, kind = Typing } _ => { }
+      default => { }
+    }
     if selection.owner >= 0 && host.clients[focus.slot].caret.field != scene.NoInput then {
       if selection.anchor != selection.head then host.dirty = true
       selection.clear ()
@@ -1609,11 +1822,13 @@ fn install peers ref std.scene.host.PeerCaps, a std.scene.Resource, object cap M
 -- name once the nodes no longer refer to it.
 -- Home also describes its windows to handle input. An empty diff
 -- is already on screen. Release the description without a GPU frame.
+-- A drop can reveal a slot beyond the edge of the viewport.
+-- Settle the scroll and the tile together, with the same curve.
 fn localcommand c ref Caps, m std.scene.Msg = {
   use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
-    use std.scene.store std.ui
+    use std.scene.store std.ui home.rail
     for i in 0..ui.assets.len { try install c.peers ui.assets[i].desc (clone ui.assets[i].object) }
     let previous = c.image
     select {
@@ -1627,7 +1842,13 @@ fn localcommand c ref Caps, m std.scene.Msg = {
       }
       default => { }
     }
-    ui.changes { remove id n bytes =>
+    let settling = if rail.dropping then ui.find (ui.mix rail.scrollkey 2) else u32 0
+    ui.changes { remove id node bytes =>
+      var n = node
+      if id == settling then {
+        n.curve = scene.EaseOut
+        n.duration = u32 rail.SLIDE
+      }
       if remove then assert store.delete 0 id else assert store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
     for i in 0..ui.nstates { assert store.state 0 ui.stateouts[i] == scene.NoReason }

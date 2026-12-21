@@ -143,7 +143,9 @@
 -- box's edge and its round corners, which cut everything in it but an
 -- emoji, cut at the edge alone; scroll, along the box's axis by
 -- the wheel, which the compositor does and the kit keeps, clipped so
--- too; fade, how much of the box and of what is in it is taken away,
+-- too. scrollto sets the distance from the start on that axis for this
+-- description, clamped to the content. Leave it out to keep the offset.
+-- fade, how much of the box and of what is in it is taken away,
 -- 0 to 1, as of one thing (docs/scene.md 3.5), by the box's curve
 -- where it has one: such a box is a group of its own too, and a menu
 -- described in it, which the scene shows above every group, is not
@@ -347,6 +349,7 @@ type Box = rec
   watch bool,
   clip bool,
   scroll bool,
+  scrollto opt f32,
   tail bool,
   overlay bool,
   shadow f32,
@@ -1399,6 +1402,11 @@ fn show c u32, dim bool, b Box = {
 -- it starts an app, whose client may not be the compositor's yet.
 fn givekeys w ref Window, c u32 = {
   try send w.out (encode scene.Up { kind = scene.MsgKeys, cell = c })
+}
+
+-- Ask Home to return this window to the rail.
+fn exitfullscreen w ref Window = {
+  try send w.out (encode scene.Up { kind = scene.MsgExitFullscreen })
 }
 
 -- The keys back to the home.
@@ -2541,6 +2549,9 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   let l = if els[i].b.scroll then listof i else -1
   if l >= 0 && lists[l].shift != 0 then n.scrolly = clampf (sent[int g].n.scrolly - f32 lists[l].shift) (f32 (min 0 (hh - extent i))) 0
   if l >= 0 && lists[l].wish > 0 then n.scrolly = clampf (-f32 (toshow (lists[l].wish - 1) lists[l].rowh lists[l].pad (int (-n.scrolly)) hh)) (f32 (min 0 (hh - extent i))) 0
+  if els[i].b.scroll then if let distance = els[i].b.scrollto then {
+    if els[i].b.row then n.scrollx = clampf (-distance) (n.w - n.contentw) 0 else n.scrolly = clampf (-distance) (n.h - n.contenth) 0
+  }
   let first = !sent[int g].shown
   if !els[i].b.scroll && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0 then motion i (ref n)
   let _ = queue g n 0 0

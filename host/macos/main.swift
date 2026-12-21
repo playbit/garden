@@ -317,6 +317,13 @@ final class Application: NSApplication {
         let previous = sendingEvent
         sendingEvent = true
         defer { sendingEvent = previous }
+        // AppKit can also take Escape to leave the Mac window's fullscreen
+        // after delivering the key to the view. Give Control-Escape one owner.
+        if let view = eventView, let window = view.window, window.isKeyWindow,
+           window.firstResponder === view, view.keys.takesControlEscape(event) {
+            view.key(event)
+            return
+        }
         switch event.type {
         case .mouseMoved, .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             eventView?.pointer.dispatch(event, button: false)

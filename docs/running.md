@@ -531,6 +531,50 @@ link. Use `./run.sh dev background=1` for tests. Plain `./run.sh` still
 uses `_build/store.img`. The [packaged app](vzrun.md#9-gardenapp-by-itself)
 keeps its own profile and disk version.
 
+### Try the Home rail
+
+After `gmake`, run `./run.sh dev home2`. This starts
+[`sys.home2.main`](../src/sys/home2.g) with Drawings Home's services.
+It seeds the source graph on first use like `dev`. Its instance is
+`home2` and its default profile is `~/.garden-home2`. Allow time for
+the first build of the files service. Use `background=1` or `offscreen=1`
+for tests and `_build/garden halt -n home2` to quit.
+
+Press a tile to activate it. Option-Command-Left/Right activates and
+reveals the neighboring tile. Command-Tab cycles forward through the
+rail and Shift-Command-Tab cycles back when the host passes those keys
+through. macOS usually keeps Command-Tab for its own app switcher.
+Pan horizontally, or scroll vertically over a
+caption, a gap or the space below the windows. Once the rail starts
+moving it keeps that axis through momentum, even over a scrolling view.
+
+Drag a caption to reorder. Hold the pointer near either edge to scroll
+the rail, faster as you get closer. Release to settle the tile into place.
+The rail has a quarter screen of extra room after the last tile. Drag the
+grip to resize or tap the caption for commands. Use **+** to insert a
+browser or show an existing window, even when the rail is empty.
+
+Only the active tile shows controls. The cross or Command-W closes it.
+The square or Shift-Command-F expands it into its own fullscreen space.
+Control-Escape or Shift-Command-F returns it to the rail. Use
+Control-Command-F for the Mac window's own fullscreen mode.
+
+Hold Option and swipe horizontally with two fingers to switch spaces.
+Pause to hold both spaces in view. Lift past halfway or flick toward
+the next space to finish. Drag back before lifting to stay put.
+Control-Left/Right switches spaces from anywhere, with or without Shift.
+If macOS takes the shortcut, use Option-Control-Left/Right. The rail
+comes first, followed by fullscreen windows in creation order. A pull
+past either end stretches the space and springs back on release.
+
+To try an app that can exit fullscreen, run this in another terminal
+from the checkout. Its row scrolls horizontally. In fullscreen, press
+**Exit fullscreen** to return to the rail.
+
+```sh
+_build/garden load -n home2 _build/tests/fullscreen.g.bin client
+```
+
 ### Update development source
 
 After pulling, rebuild and reopen with `gmake && ./run.sh dev`. To bring

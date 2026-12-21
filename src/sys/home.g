@@ -77,7 +77,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let selected, copies = channel bool 1
   let assets, images = channel ui.Asset 1
   files.images = Some assets
-  let picked, picks = channel u32 16
+  let picked, picks = channel sys.desktop.Pick 16
   activations = Some picks
   let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, art.asset (), images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
@@ -93,7 +93,7 @@ fn run h std.gateway.Home, w std.ui.Window, copies opt rchan bool = {
   assert await app
 }
 
-global activations opt rchan u32
+global activations opt rchan sys.desktop.Pick
 
 type Services = rec
   copies opt rchan bool,
@@ -139,7 +139,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
       if frames == 1 then print "home: on screen\n"
     } else select {
       recv w.inbox m => std.ui.handle (try m)
-      recv activations picked => if let id = picked then frame.activate id else activations = None
+      recv activations picked => if let event = picked then frame.activate event else activations = None
       recv services.copies event => selection h services event
       recv services.clipboard packet => received h services packet
     }
@@ -253,7 +253,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         await launch.windows[4].child _ => launch.close 4
         await launch.windows[5].child _ => launch.close 5
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
-        recv activations picked => if let id = picked then frame.activate id else activations = None
+        recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
@@ -287,7 +287,9 @@ fn draw w ref std.ui.Window = {
   } else {
     let uploading = files.replaceimage
     if uploading then files.publish ()
+    rail.advance ()
     ui.describe { screen () }
+    if rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
     if uploading then {
       files.replaceimage = false
       ui.again ()
