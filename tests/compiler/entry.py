@@ -66,6 +66,8 @@ def main():
                       "fn main = { var a = arr 2 byte; a[1] = 42; let s, n = pair a; assert s.len == n && s[1] == 42 }"),
         ("tuple_inner", 'fn pair -> int, str = { let a, b = { 40, 2 }; a + b, "ok" }\n'
                         'fn main = { let n, s = pair (); assert n == 42 && s.len == 2 }'),
+        ("tuple_lend", "global a arr 2 byte\nfn pair -> view byte, int = { a, 2 }\n"
+                       "fn main = { let v, n = pair (); v[0] = 42; assert n == 2 && a[0] == 42 }"),
         ("tuple_array", "global a arr 2 byte\nfn pair -> str, int = a, 2\n"
                         "fn main = { let s, n = pair (); assert s.len == n }"),
         ("tuple_loop", "{ let n = 1; var a, b = { n, n }; while a < 4 { a = a + 1; b = b + a }; assert b == 10 }"),
