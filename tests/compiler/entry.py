@@ -125,6 +125,14 @@ def qualify(model_dir, scanners):
                          "fn main = { let tx, rx = channel M 2; try send tx M { 1, 23 }; "
                          "try send tx M { 2, 19 }; drop tx; var total = 0; "
                          "for m in rx { total = total + int m.value }; assert total == 42 }"),
+        ("task_buffers", "fn delay x int -> int = { var xs = buffer int; push xs x; yield (); xs[0] }\n"
+                         "fn work x int -> int = { var xs = buffer int; push xs x; let y = delay 1; xs[0] + y }\n"
+                         "fn main = { var xs = buffer int; push xs 7; let a = spawn coro work 18; "
+                         "let b = spawn coro work 22; let x, y = await a, b; "
+                         "assert (try x) + (try y) == 42 && xs[0] == 7 }"),
+        ("task_reuse", "fn work n int = { var xs = buffer int; for i in 0..2048 { push xs (n + i) }; "
+                       "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
+                       "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
         ("task_frames", Path("tests/compiler/task_frames.g").read_text()),
         ("task_wide", "type Wide = rec data arr 17 int\n"
                       "fn run a arr 2 int -> Wide = { var r = Wide { }; r.data[16] = a[1]; r }\n"

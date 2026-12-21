@@ -132,7 +132,12 @@ fn global_place f ref Func, s ref Builder, g Global, initializing bool -> int, i
 -- Callees marked with this bit start on a separate native stack.
 const SPAWNED int = 0x8000
 
+type TaskPlan = rec stacks int, name int
+
 type Imports = rec
+  plans slice TaskPlan,
+  idle int,
+  offers arr input.BINDINGS byte,
   claim int,
   newtask int,
   taskarg int,
@@ -558,7 +563,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
 }
 
 fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type, home int, src int -> bool = {
-  if home <= 0 || imports.base + home > input.STACKS || int item.plain >= imports.descriptors.len then return false
+  if home <= 0 || imports.base % input.STACKS + home > input.STACKS || int item.plain >= imports.descriptors.len then return false
   let descriptor = int imports.descriptors[int item.plain]
   descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (imports.base + home - 1) src
 }
@@ -3132,7 +3137,8 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let stride = if width == 0 then 0 else -1 - slots
   let owners = aggregate.literal f s 0
   let first = if direct then take s else aggregate.literal f s 0
-  var sig = input.Signature { }
+  let plan = imports.plans[target]
+  var sig = input.Signature { stacks = plan.stacks, task_name = plan.name }
   let task = tasks.launch f s imports.newtask sig target first owners stride width imports.task_bytes
   if task == 0 then return "coroutine capacity"
   if !direct then for i in 0..count {
@@ -3552,6 +3558,7 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
     if why.len != 0 then return why
     locals = locals + 1
     homes[locals] = byte targets[int step.node]
+    if imports.base >= input.STACKS && item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = byte (imports.base - input.STACKS + int homes[locals])
     lastset[locals] = int (writes[int n.a] & ADDRESS - 1)
     s.path.slots[locals] = take s
   } else if phase == 0 then {
@@ -3565,6 +3572,21 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
   }
   count = locals
   ""
+}
+
+-- At a statement boundary the block cannot lend its result.
+-- Offer only private growable buffers created by the block itself.
+fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table, locals int, keep int, result u32 -> bool = {
+  if imports.base < input.STACKS then return true
+  let idle = s.path.current != 0 && result != 0 && (instance.outer t result).kind == types.Unit
+  for local in keep + 1..locals + 1 {
+    let offer = imports.offers[local]
+    imports.offers[local] = 0
+    if offer == 0 || !idle then continue
+    put s (aggregate.literal f s (int offer - 1))
+    if !invoke f s imports.idle 1 input.UNIT then return false
+  }
+  true
 }
 
 -- The pending tuple supplies the declared field types to inline_result.
@@ -3679,6 +3701,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       let keep = step.phase % input.BINDINGS
       let save = capture_size t (u32 (step.phase / input.BINDINGS))
       if !release f s imports tree t locals keep save captures then return "drop capacity"
+      if !leave_scope f s imports t locals keep (u32 (step.phase / input.BINDINGS)) then return "stack offer"
       while locals > keep {
         s.path.slots[locals] = 0
         s.path.slots[locals + input.LOCALS] = 0

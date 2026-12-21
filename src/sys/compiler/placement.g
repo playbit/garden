@@ -1094,6 +1094,7 @@ fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, g
     let index = int order[order.len - 1 - i]
     let f = q.functions[index]
     let v = graph[int f.vertex - 1]
+    q.functions[index].suspends = v.effects & instance.SUSPENDS != 0
     if f.started || v.effects & instance.SUSPENDS != 0 then continue
     let base = if v.initializer != 0 && f.base < initial then initial else f.base
     let top = base + f.stacks

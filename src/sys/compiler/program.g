@@ -365,7 +365,10 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
-  in_task bool,
+  fixed bool,
+  root int,
+  relative int,
+  height int,
   done bool
 
 -- The checked call graph is acyclic. Walk it in postorder, recording
@@ -592,6 +595,57 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
   }
 }
 
+-- Only a synchronous call that can suspend needs to keep its
+-- caller's data stacks alive across a task switch. Slots 0..63
+-- are static. A spawned root starts its own range at slot 64.
+fn stack_ranges globals int, message bool, functions slice instance.Function, order slice int, postorder slice u16, paths view Usage, symbols slice u32, callees slice u16, first_body_call int -> int, str = {
+  var count = globals
+  for target in callees[0..first_body_call] {
+    if int target >= ssa.source.SPAWNED then return 0, "spawn in initializer"
+    paths[int target].fixed = true
+    if message then paths[int target].base = 1
+  }
+  for i in 0..postorder.len + 1 {
+    let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
+    if id == 0 || id == 1 && i != 0 then continue
+    let f = functions[order[id - 1]]
+    let base = if paths[id].base < f.base then f.base else paths[id].base
+    paths[id].base = base
+    let owner = paths[id].root
+    let held = if owner == 0 || paths[id].need > f.stacks then paths[id].need else f.stacks
+    let top = paths[id].relative + held
+    if owner != 0 then {
+      if paths[id].fixed && held != 0 then return 0, "mixed coroutine stack contexts"
+      if top > input.STACKS then return 0, "coroutine stack capacity"
+      if top > paths[owner].height then paths[owner].height = top
+    }
+    let end = if owner == 0 then base + held else base
+    if globals + end > input.STACKS then return 0, "data stack capacity"
+    if count < globals + end then count = globals + end
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for edge in callees[start..paths[id + 1].cursor] {
+      let child = int edge % ssa.source.SPAWNED
+      let spawned = int edge >= ssa.source.SPAWNED
+      if spawned then paths[child].task = true
+      if paths[child].base < end then paths[child].base = end
+      if !spawned && (owner == 0 || !functions[order[child - 1]].suspends) then {
+        paths[child].fixed = true
+        continue
+      }
+      let root = if spawned then child else owner
+      let relative = if spawned then 0 else top
+      if paths[id].fixed && owner != 0 && !spawned then paths[child].fixed = true
+      if paths[child].root != 0 && (paths[child].root != root || paths[child].relative != relative) then {
+        paths[child].fixed = true
+        continue
+      }
+      paths[child].root = root
+      paths[child].relative = relative
+    }
+  }
+  count, ""
+}
+
 -- Use placement's callee-first order to bound the stack. The
 -- checked stack budget includes calls in dead suffixes, even when
 -- SSA emits no instructions for them. An argument that always
@@ -669,29 +723,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     index = index + 1
   }
   push paths Usage { cursor = callees.len, first_write = changes.len }
-  for target in callees[0..first_body_call] {
-    if int target >= source.SPAWNED then return "spawn in initializer"
-    if message && record == 0 then paths[int target].base = 1
-  }
-  for i in 0..postorder.len + 1 {
-    let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
-    if id == 0 || id == 1 && i != 0 then continue
-    let checked = functions[order[id - 1]].base
-    if paths[id].base < checked then paths[id].base = checked
-    let end = paths[id].base + paths[id].need
-    if q.globals + end > input.STACKS then return "data stack capacity"
-    let start = if id == 1 then first_body_call else paths[id].cursor
-    for target in callees[start..paths[id + 1].cursor] {
-      if int target >= source.SPAWNED then {
-        paths[int target - source.SPAWNED].task = true
-        paths[int target - source.SPAWNED].in_task = true
-        tasks = true
-        continue
-      }
-      if paths[id].in_task then paths[int target].in_task = true
-      if paths[int target].base < end then paths[int target].base = end
-    }
-  }
+  let count, issue_stacks = stack_ranges q.globals (message && record == 0) functions order[0..order.len] postorder paths[0..paths.len] symbols[0..functions.len] callees[0..callees.len] first_body_call
+  if issue_stacks.len != 0 then return issue_stacks
+  for path in paths { if path.task then tasks = true }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
@@ -788,7 +822,27 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
     pool.n = pool.n + schema.bytes.len
   }
+  var plans = buffer source.TaskPlan
   if tasks then {
+    push plans source.TaskPlan { }
+    for i in 0..order.len {
+      let root_id = paths[i + 1].root
+      var plan = source.TaskPlan { }
+      if root_id != 0 && paths[root_id].height != 0 then {
+        let def = tree.definitions[int functions[order[i]].member]
+        let name = source.fault_name tree tree.nodes[int def.node]
+        if pool.n >= linker.PROGRAM_MAX - name.len then return "literal pool capacity"
+        ssa.extend pool (name.len + 1)
+        std.blit pool.bytes[pool.n..pool.n + name.len] name
+        pool.bytes[pool.n + name.len] = 0
+        plan.name = pool.n
+        pool.n = pool.n + name.len + 1
+        plan.stacks = paths[root_id].height * 256 + count
+      }
+      push plans plan
+    }
+    imports.plans = plans[0..plans.len]
+    imports.idle = object.symbol obj "app_stack_idle"
     imports.claim = object.symbol obj "app_claim_push"
     imports.newtask = object.symbol obj "app_coro_spawn"
     imports.taskarg = object.symbol obj "app_coro_arg"
@@ -826,6 +880,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       imports.trim = object.symbol obj "app_stack_trim"
     }
     imports.base = q.globals + paths[i + 1].base
+    if paths[i + 1].root != 0 then imports.base = input.STACKS + paths[i + 1].relative
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
     for note in notes { writes[int note.node] = 0 }
@@ -849,7 +904,6 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     paths[id].done = true
     let need = paths[id].peak + 16 * 1024
     if need > 1024 * 1024 then return "cell stack capacity"
-    if paths[id].in_task && (paths[id].need != 0 || functions[order[id - 1]].stacks != 0) then return "unsupported coroutine data stacks"
     if paths[id].task then {
       let signature = functions[order[id - 1]].signature
       var total = need

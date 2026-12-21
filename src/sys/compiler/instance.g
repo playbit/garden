@@ -29,6 +29,7 @@ type Function = rec
   wide bool,
   far bool,
   started bool,
+  suspends bool,
   next u32
 
 const BUCKETS int = 4096
