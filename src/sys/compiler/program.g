@@ -681,6 +681,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     imports.direction = direction
     imports.argument = object.symbol obj "app_argument"
     imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+    if direction == 3 then imports.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
