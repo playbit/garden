@@ -1568,6 +1568,9 @@ through a cloned endpoint, transfer a reader to a helper and echo bytes
 over a split mailbox. Keep two optional messages alive at once, replace
 one and check for closure. Exchange encoded records with
 `tests.compiler.messages.main`, including a receive inside a decoder.
+Receive into the counted tail of a record through a reference. Check
+mapping through a Memory field and alternate transferring an endpoint
+pair to a callee with retiring it at the end of a branch.
 In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built

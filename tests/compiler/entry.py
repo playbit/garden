@@ -72,6 +72,19 @@ def qualify(model_dir):
         ("channel_replace", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
                             'try send tx (copy "xy"); var a = recv rx; if let first = a then assert first.len == 3; '
                             'a = recv rx; if let b = a then assert b.len == 2 else assert false }'),
+        ("channel_record", "type Input = rec rx rchan arr byte, pos int, pending arr byte\n"
+                           "fn read p ref Input = { p.pending = try recv p.rx; p.pos = p.pending.len }\n"
+                           "fn main = { let tx, rx = channel arr byte 1; var p = Input { rx = rx }; "
+                           'try send tx (copy "abc"); read p; assert p.pos == 3 && p.pending[0] == 97; '
+                           'try send tx (copy "xy"); read p; assert p.pos == 2 && p.pending[1] == 121 }'),
+        ("channel_retire", "type Ports = rec a wchan int, b rchan int, payload arr byte\n"
+                           "fn consume p Ports = { try send p.a 8; assert try recv p.b == 8 }\n"
+                           "fn main = { for i in 0..4000 { let tx, rx = channel int 1; "
+                           "let p = Ports { a = tx, b = rx }; if i % 2 == 0 then consume p "
+                           "else { let q = p; assert q.payload.len == 0 } } }"),
+        ("memory_record", "type R = rec mem cap Memory, tail arr byte\n"
+                          "fn main = { let m = try memcreate 4096; let r = R { mem = m }; "
+                          "let a = try map r.mem; assert a.len == 4096 }"),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
                           "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
                           "if let n = recv rx then assert n == 42 else assert false }"),
