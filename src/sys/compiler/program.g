@@ -206,12 +206,52 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   }
 }
 
--- Bind only SDK printers whose prelude closure matches. Literal writes
--- and ordinary calls to G functions do not use these substitutions.
--- An explicit printer reference shares the G buffer with print.
--- Do not elide that storage, even for a reference in a dead tail.
-fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer u32 -> str = {
-  var buffer_used = false
+-- An explicit reference to a prelude printer shares its G buffer
+-- with print. Even a dead tail counts. A custom prelude without a
+-- buffer supplies its own printers too.
+fn source_print tree ref types.Source -> bool = {
+  var flush = false
+  var storage = false
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if d.ns != 1 then continue
+    let name = tree.input.source[d.name..d.end]
+    if lex.same name "printbuf" then storage = true
+    if lex.same name "printflush" then flush = true
+  }
+  if flush && !storage then return true
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if d.ns == 1 then continue
+    let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
+    for i in d.token..end {
+      let target = tree.refs[i]
+      if target == 0 || target >= 0x80000000 then continue
+      let refd = tree.definitions[types.member tree.definitions (target - 1)]
+      if refd.ns != 1 then continue
+      let word = tree.input.source[refd.name..refd.end]
+      if word.len > 5 && lex.same word[0..5] "print" then return true
+    }
+  }
+  false
+}
+
+-- Keep function indices until discovery has numbered every call.
+-- Implicit calls cannot select a specialization by name.
+fn printer_functions tree ref types.Source, functions slice instance.Function, printers view int = {
+  for i in 1..functions.len {
+    if functions[i].arity != 0 then continue
+    let d = tree.definitions[int functions[i].member]
+    if d.ns != 1 then continue
+    let name = tree.input.source[d.name..d.end]
+    for j in 0..printers.len { if lex.same name (resolve.printer_name j) then printers[j] = i }
+  }
+}
+
+-- Bind SDK printers only when their prelude closures match.
+-- The initializer can have the payload type of an option.
+-- Keep its declared destination alongside the expression types.
+fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32 -> str = {
   var signed = 0
   var unsigned = 0
   for member in tree.program {
@@ -219,18 +259,36 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
     let decl = tree.nodes[int d.node]
     let name = tree.input.source[d.name..d.end]
     if decl.kind == parse.Global then {
-      if d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
+      if !imports.source_print && d.ns == 1 && (lex.same name "printlen" || lex.same name "printbuf") then {
         if decl.b != 0 then return "unsupported application global"
-        buffer_used = true
         continue
       }
-      let item = instance.outer t (instance.field_type t tree decl 0)
-      let fixed = item.kind == types.Fixed
-      let string = item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte
-      let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
-      if t.error.len != 0 || !string && ty != input.BOOL && !input.numeric ty then return "unsupported application global"
-      if fixed && item.b == 0 then return "unsupported application global"
+      inferred[int d.node] = instance.field_type t tree decl 0
+      let item = instance.outer t inferred[int d.node]
+      if t.error.len != 0 then return "unsupported application global"
+      var alignment = 0
+      var size = 0
+      if item.kind == types.Optional then {
+        alignment = ssa.source.payload_offset t item
+        size = 2 * alignment
+      } else if item.kind == types.Named then {
+        let bytes, _, width = ssa.source.field_layout imports tree t item 0
+        alignment = width
+        size = bytes
+      } else if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then {
+        alignment = 8
+        size = 16
+      } else {
+        let fixed = item.kind == types.Fixed
+        let ty = ssa.source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
+        if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+        alignment = input.width ty / 8
+        size = if fixed then int item.b * alignment else alignment
+      }
+      if size == 0 then return "unsupported application global"
+      let global_slot = ref offsets[int member]
       if decl.b != 0 then {
+        global_slot.name = u32 pool.n
         let word = ssa.source.fault_name tree decl
         if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
         ssa.extend pool word.len
@@ -238,24 +296,28 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         pool.bytes[pool.n + word.len] = 0
         pool.n = pool.n + word.len + 1
       }
-      let width = if string then 8 else input.width ty / 8
-      obj.bss = layout.round obj.bss width
-      let count = if fixed then int item.b else if string then 2 else 1
-      if count > (linker.MAX - obj.bss) / width then return "global storage capacity"
-      offsets[int member] = u32 (obj.bss + 1)
-      obj.bss = obj.bss + count * width
+      obj.bss = layout.round obj.bss alignment
+      if size > linker.MAX - obj.bss then return "global storage capacity"
+      global_slot.offset = u32 (obj.bss + 1)
+      obj.bss = obj.bss + size
+      if !instance.has_zero t tree inferred[int d.node] true then {
+        if decl.b == 0 || t.error.len != 0 then return "missing global initializer"
+        if obj.bss == linker.MAX then return "global storage capacity"
+        global_slot.ready = u32 obj.bss
+        obj.bss = obj.bss + 1
+      }
     } else if decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.Blob then {
       let word = types.spelling tree tree.nodes[int decl.b]
       if let digest = std.base58.decode32 word[1..word.len - 1] then {
         for slot in 0..imports.assets {
           if lex.same digest pool.bytes[slot * 32..(slot + 1) * 32] then {
-            offsets[int member] = u32 (slot + 1)
+            offsets[int member].offset = u32 (slot + 1)
             break
           }
         }
       }
-      if offsets[int member] == 0 then return "missing asset ID"
-    } else if d.ns == 1 && decl.kind == parse.Function then {
+      if offsets[int member].offset == 0 then return "missing asset ID"
+    } else if !imports.source_print && d.ns == 1 && decl.kind == parse.Function then {
       use arm64.object
       if lex.same name "printflush" && lex.same d.hash (sourceof printflush) then imports.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
       if lex.same name "printbytes" && lex.same d.hash (sourceof printbytes) then imports.printers[input.STR] = object.symbol obj "app_print_bytes"
@@ -263,19 +325,6 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if lex.same name "printfloat" && lex.same d.hash (sourceof printfloat) then imports.printers[input.F64] = object.symbol obj "app_print_float"
       if lex.same name "printint" && lex.same d.hash (sourceof printint) then signed = object.symbol obj "app_print_int"
       if lex.same name "printuint" && lex.same d.hash (sourceof printuint) then unsigned = object.symbol obj "app_print_uint"
-    }
-  }
-  if buffer_used then {
-    for member in tree.program {
-      let d = tree.definitions[int member]
-      if d.ns == 1 then continue
-      let end = if int member + 1 < tree.definitions.len then tree.definitions[int member + 1].token else tree.input.tokens.len
-      for i in d.token..end {
-        let target = tree.refs[i]
-        if target == 0 || target >= 0x80000000 then continue
-        let word = parse.spelling tree.input i
-        if word.len > 5 && lex.same word[0..5] "print" && tree.definitions[types.member tree.definitions (target - 1)].ns == 1 then return "unsupported application global"
-      }
     }
   }
   imports.printers[input.F32] = imports.printers[input.F64]
@@ -291,6 +340,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
+  first_write int,
+  base int,
+  need int,
   frame int,
   caller int,
   cursor int,
@@ -497,6 +549,31 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   stacks data p paths pool
 }
 
+-- Install just the differing operand types for one walk.
+-- A second swap restores the shared types for the next instance.
+fn swap_operands t ref types.Table, f instance.Function, inferred view u32 = {
+  for i in int f.first_operand..int f.end_operand {
+    let operand = ref t.operands[i]
+    let saved = inferred[int operand.node]
+    inferred[int operand.node] = operand.ty
+    operand.ty = saved
+  }
+}
+
+-- Refill the same scratch slots before discovery and lowering.
+-- A generic body can call a different instance at the same node.
+-- As in code.digest, look up the target after nominal erasure.
+fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, sites slice instance.Call, inferred view u32, targets view u32, symbols slice u32 = {
+  if f.arity == 0 then return
+  swap_operands t f inferred
+  for edge in sites[f.first..f.end] {
+    if edge.node == 0 then continue
+    let id = instance.structural_target q t f edge.target
+    if id == 0 then return
+    targets[int edge.node] = if symbols.len == 0 then id else symbols[int id - 1]
+  }
+}
+
 -- Use placement's callee-first order to bound the stack. The
 -- checked stack budget includes calls in dead suffixes, even when
 -- SSA emits no instructions for them. An argument that always
@@ -505,18 +582,36 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, functions slice instance.Function, postorder slice u16, targets view u32, inferred slice u32, identity str, assets slice arr 32 byte -> str = {
+-- Callers precede callees in reverse postorder. Every callee
+-- needs disjoint data stacks above its deepest caller.
+-- Initializers finish before main takes its local stacks.
+-- A generic assignment can retarget a local in one instance
+-- and write through a reference in another. Replay just this
+-- instance's positions and address uses in the shared scratch.
+-- An argument may return before its checked call emits a relocation.
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
-  if decl.a != 0 || decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  let functions = q.functions[0..q.functions.len]
+  if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
+  let direction = instance.peer_direction t functions[0].signature
+  let bytes = decl.a != 0 && direction == 0
+  if bytes then {
+    let signature = t.items[int t.items[int functions[0].signature].plain]
+    let param = t.items[int signature.a]
+    let arg = t.items[int param.a]
+    if param.b != 0 || arg.kind != types.Array || t.items[int arg.a].kind != types.Byte then return "unsupported application entry"
+  }
   if functions.len > input.FUNCTIONS then return "function capacity"
   for item in functions {
-    if !item.live || item.started || item.arity != 0 || item.blocks[0] != 0 then return "expected ordinary scalar functions"
+    if !item.live || item.started || item.blocks[0] != 0 then return "expected ordinary scalar functions"
   }
+  var printers = arr resolve.PRINTERS int
+  let local_print = source_print tree
+  if local_print then printer_functions tree functions printers[0..printers.len]
   var order = buffer int
-  var writes = buffer u32
-  for _ in tree.nodes { push writes 0 }
+  var changes = buffer source.Write
   var symbols = arr input.FUNCTIONS u32
   var paths = buffer Usage
   var callees = buffer u16
@@ -524,32 +619,65 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   push order 0
   symbols[0] = 1
   var index = 0
+  var first_body_call = 0
   while index < order.len {
-    let member = functions[order[index]].member
+    let item = functions[order[index]]
+    specialize q t item sites inferred targets symbols[0..0]
+    if t.error.len != 0 then return "missing specialized call"
+    let member = item.member
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
-    push paths Usage { cursor = callees.len }
-    let error = source.discover tree t body.c (index == 0) inferred targets order writes[0..writes.len] symbols[0..functions.len] callees
+    push paths Usage { cursor = callees.len, first_write = changes.len }
+    var param = t.items[int item.signature].a
+    while param != 0 {
+      let parameter = t.items[int param]
+      if instance.stack_sequence (instance.outer t parameter.a).kind then paths[index + 1].need = paths[index + 1].need + 1
+      param = parameter.b
+    }
+    let error = source.discover tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
+    swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
   }
-  push paths Usage { cursor = callees.len }
+  push paths Usage { cursor = callees.len, first_write = changes.len }
+  if bytes then for target in callees[0..first_body_call] { paths[int target].base = 1 }
+  for i in 0..postorder.len + 1 {
+    let id = if i == 0 then 1 else int symbols[int postorder[postorder.len - i]]
+    if id == 0 || id == 1 && i != 0 then continue
+    let checked = functions[order[id - 1]].base
+    if paths[id].base < checked then paths[id].base = checked
+    let end = paths[id].base + paths[id].need
+    if end > input.STACKS then return "data stack capacity"
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for target in callees[start..paths[id + 1].cursor] {
+      if paths[int target].base < end then paths[int target].base = end
+    }
+  }
   for i in 1..order.len + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.trap = object.symbol obj "app_failure"
   let ready = object.symbol obj "app_root_ready"
-  var offsets = buffer u32
-  for _ in tree.definitions { push offsets 0 }
+  var offsets = buffer source.Global
+  for _ in tree.definitions { push offsets source.Global { } }
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
+  imports.builtin[input.DECODE] = object.symbol obj "app_decode"
+  if bytes then imports.grants = object.symbol obj "app_grants"
+  if direction != 0 then {
+    imports.direction = direction
+    imports.argument = object.symbol obj "app_argument"
+    imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"
   imports.builtin[input.ERASE] = object.symbol obj "cell_erase"
   imports.builtin[input.HZ] = object.symbol obj "app_hz"
   imports.builtin[input.TICKS] = object.symbol obj "app_ticks"
   imports.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  imports.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   imports.builtin[input.NOP] = object.symbol obj "app_nop"
   imports.builtin[input.PUSH] = object.symbol obj "app_push_nop"
   imports.builtin[input.FLUSH] = object.symbol obj "app_flush"
   imports.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  imports.fields = fields
   if assets.len != 0 then {
     ssa.extend pool (assets.len * 32 + 16)
     for i in 0..assets.len { std.blit pool.bytes[i * 32..(i + 1) * 32] assets[i] }
@@ -558,14 +686,42 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     imports.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
     imports.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
   }
-  let issue = globals obj pool tree t imports offsets
+  if local_print then {
+    imports.source_print = true
+    for i in 0..printers.len {
+      if printers[i] != 0 then imports.local_printers[i] = int symbols[printers[i]]
+    }
+  }
+  let issue = globals obj pool tree t imports offsets inferred
   if issue.len != 0 then return issue
   imports.offsets = offsets[0..offsets.len]
+  var signatures = buffer u32
+  for id in order { push signatures functions[id].signature }
+  imports.signatures = signatures[0..signatures.len]
+  var writes = buffer u32
+  for _ in tree.nodes { push writes 0 }
   var f = ssa.Func { }
   for i in 0..order.len {
     let item = functions[order[i]]
+    specialize q t item sites inferred targets symbols[0..functions.len]
+    if t.error.len != 0 then return "missing specialized call"
     let body = tree.nodes[int tree.definitions[int item.member].node]
+    let notes = changes[paths[i + 1].first_write..paths[i + 2].first_write]
+    for note in notes {
+      let slot = int note.node
+      if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
+    }
+    code.swap_slots item targets
+    if paths[i + 1].need != 0 && imports.stack == 0 then {
+      imports.stack = object.symbol obj "app_stack"
+      imports.stackcopy = object.symbol obj "app_stack_copy"
+      imports.trim = object.symbol obj "app_stack_trim"
+    }
+    imports.base = paths[i + 1].base
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
+    code.swap_slots item targets
+    for note in notes { writes[int note.node] = 0 }
+    swap_operands t item inferred
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame
@@ -586,6 +742,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
+  store obj.catalog 74 (u16 (if bytes then 1 else 4 * direction))
   let name = tree.input.source[d.name..d.end]
   var end = name.len
   while end > 0 && name[end - 1] != 46 { end = end - 1 }

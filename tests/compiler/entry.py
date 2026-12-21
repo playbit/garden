@@ -40,13 +40,61 @@ def main():
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
+    peers = [("sender", "receiver"), ("mailbox", "mailbox")]
     for name, body in [
+        ("sender", "fn main p wchan int = { drop p }"),
+        ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
+        ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
         # The index runs first. The base loops need no phis for these writes.
         ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
         ("lowloop", f"{{ var n = 0; let _ = {base}[{index}..1] }}"),
         ("highloop", f"{{ var n = 0; let _ = {base}[0..{index}] }}"),
         ("output", r'{ write "direct\n"; let s = "again\n"; write s }'),
+        ("tuple", "fn pair x int -> byte, int, bool, f32 = { if x == 0 then return 1, 2, false, 0.5; 3, x, true, 1.5 }\n"
+                  "fn main = { let a, b, c, d = pair 42; assert a == 3 && b == 42 && c && d == 1.5; "
+                  "let _, n, ok, _ = pair 0; assert n == 2 && !ok }"),
+        ("tuple_loop", "{ let n = 1; var a, b = { n, n }; while a < 4 { a = a + 1; b = b + a }; assert b == 10 }"),
+        ("tuple_forward", "fn pair x T -> T, bool = x, true\nfn relay x T -> T, bool = pair x\n"
+                          "fn main = { let a, _ = relay 42; let b, ok = relay false; assert a == 42 && !b && ok }"),
+        ("tuple_argument", "fn pair x int -> int, bool = x, true\nfn id x T -> T = x\n"
+                           "fn main = { let a, ok = id (pair 42); assert a == 42 && ok }"),
+        ("tuple_choice", "fn next v int -> int = v + 1\nfn main = { var i = 0; "
+                         "let a, b = if true then { { i = next i; i }, next i } else { 0, 0 }; assert a == 1 && b == 2 }"),
+        ("record", "type R = rec a byte, b int, c bool, d f32\n"
+                   "fn main = { var r = R { 3, 4, true, 1.5 }; let prior = r; r.b = 9; "
+                   "assert r.b == 9 && prior.b == 4 && prior.a == 3 && r.c && r.d == 1.5 }"),
+        ("global_record", "type R = rec tag byte, n int, ready bool\nglobal lead byte = 7\n"
+                          "global r R = R { n = 42, tag = 3 }\nglobal tail byte = 5\n"
+                          "fn main = { let saved = r; r.ready = true; assert r.ready && !saved.ready; "
+                          "r = R { }; assert r.n == 0 && saved.n == 42 && saved.tag == 3 && lead == 7 && tail == 5 }"),
+        ("global_record_call", "type R = rec x u16, y byte\nglobal r R\nfn change -> int = { r.x = 0; 1 }\n"
+                               "fn add a R, b int -> int = int a.x + b\n"
+                               "fn main = { r.x = 41; assert add r (change ()) == 42; assert r.x == 0 && r.y == 0 }"),
+        ("record_named", "type R = rec a byte, b int, c bool\n"
+                         "fn main = { var n = 0; var r = R { b = { n = n + 1; n }, a = byte (n + 1) }; "
+                         "assert r.a == 2 && r.b == 1 && !r.c; r = R { }; assert r.b == 0 }"),
+        ("record_positions", "type A = rec x int, y byte\ntype B = rec y byte, x int\n"
+                             "fn get v T -> int = v.x\n"
+                             "fn main = { assert get (A { 42, 0 }) == 42; assert get (B { 0, 17 }) == 17 }"),
+        ("record_call", "type R = rec len int, ok bool\n"
+                        "fn make n int -> R = { if n == 0 then return R { }; R { n, true } }\n"
+                        "fn get r R, extra int -> int = r.len + extra\n"
+                        "fn main = { var r = make 42; assert get r (if true then { r.len = 1; 0 } else 1) == 42; "
+                        "assert r.len == 1 && !(make 0).ok }"),
+        ("record_choice", "type R = rec n int\nfn id v T -> T = v\n"
+                          "fn main = { var a = R { 3 }; var b = if true then a else R { }; "
+                          "a.n = 4; for i in 0..3 { b.n = b.n + i }; assert (id b).n == 6 && (id a).n == 4 }"),
+        ("generic_id", "fn id x T -> T = x\nfn main = { assert id 42 == 42; assert id true }"),
+        ("generic_nested", "fn id x T -> T = x\nfn relay x T -> T = id (id x)\n"
+                           'fn main = { assert relay true; assert relay 42 == 42; assert (relay "ab")[1] == 98 }'),
+        ("generic_loop", "fn last x T, y T -> T = { var v = x; for _ in 0..2 { v = y }; v }\n"
+                         'fn main = { assert last 1 2 == 2; assert last (u16 1) (u16 2) == 2; assert last false true }'),
+        ("generic_view", "fn first a view T -> T = a[0]\n"
+                         "fn main = { var a = arr 2 int; a[0] = 41; var b = arr 3 byte; b[0] = 9; "
+                         "assert first a == 41; assert first b == 9 }"),
+        ("generic_array", "fn id x T -> T = x\nfn main = { var a = arr 2 int; a[1] = 7; let b = id a; "
+                          "a[1] = 8; assert b[1] == 7; assert id 3 == 3 }"),
         ("constantprint", 'const Word str = "joined"\nfn main = { print Word "!" "\\n" }'),
         ("batch", r'{ nop (); print "batch" "ed"; write "\n"; nop (); assert nop () == 0 }'),
         ("counters", "{ assert cpuHz () > 0; let a = cpuTicks (); assert cpuTicks () >= a }"),
@@ -59,6 +107,10 @@ def main():
         ("store_return", "global x int\nfn stop = { x = if true then return else return; assert false }\n"
                          "fn main = { x = 7; stop (); assert x == 7 }"),
         ("local_return", "{ var x = 0; x = loop { return }; assert x == 1 }"),
+        ("skipped_index_writes", "{ var b = buffer int; push b 1; " + first + loops +
+                                 "b[{ " + writes + "0 }] = if true then return else return }"),
+        ("skipped_arg_writes", "fn f a int, b int = { let _ = a; let _ = b }\nfn main = { " + first + loops +
+                               "f (if true then return else return) (if true then { " + writes + "0 } else 0) }"),
         ("never_stored", "{ " + first + loops + interrupted + "}"),
         ("panic_return", "{ panic (if false then return else return); assert false }"),
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
@@ -72,6 +124,8 @@ def main():
         ("nopsite", '{ nop (); write "pre"; assert false }'),
         ("mixedprint", r'{ print "int " (-17) " byte " (byte 7) " flag " true " float " (f32 1.25) "\n" }'),
         ("literal_comment", '{ print "ok" }'),
+        ("custom_print", "{ print 42 }"),
+        ("dead_print", "{ print true; return; let _ = printlen }"),
         ("custom_call", "{ printint 42 }"),
         ("custom_literal", '{ print "ok" }'),
         ("ordered", 'fn count -> int = { print "inner " 1 "\\n"; 2 }\nfn main = { print "outer " (count ()) "\\n" }'),
@@ -95,6 +149,51 @@ def main():
         ("global_fault", f"global {long_name} int = 1\n"
                          f'global init int = {{ assert {long_name} == 0; panic "later"; 1 }}\n'
                          f"fn main = {{ return; let _ = {long_name}; let _ = init }}"),
+        ("sequence_stop", '{ var a = copy "AB"; print a (if true then return else return) }'),
+        ("build_move", Path("lang/test/build_move.g").read_text()),
+        ("buffer_record", "type R = rec tag byte, x int\n"
+                          "fn main = { var a = buffer R; push a R { 1, 42 }; push a R { }; "
+                          "a[1] = a[0]; a[0].x = 7; let r = a[1]; var b = a; trim a; "
+                          "assert r.x == 42 && b[0].x == 7 && b[1].tag == 1 && b[1].x == 42 }"),
+        ("generic_buffer", "type Box T = rec v T\n"
+                           "fn wrap x T -> buffer (Box T) = { var a = buffer (Box T); push a Box { x }; a }\n"
+                           "fn main = { var a = buffer (Box int); push a Box { 42 }; "
+                           "let b = wrap (byte 7); assert a[0].v == 42 && b[0].v == 7 }"),
+        ("record_iterator", "type R = rec x int\n"
+                            "fn main = { var b = buffer R; push b R { 42 }; "
+                            "for p in b { b[0].x = 9; assert p.x == 42 }; assert b[0].x == 9 }"),
+        ("record_buffer_call", "type R = rec x int\n"
+                               "fn set a ref buffer R = { a[0].x = 9 }\n"
+                               "fn produce a buffer R -> buffer R = { var b = a; set b; b }\n"
+                               "fn main = { var b = buffer R; push b R { 42 }; "
+                               "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
+        ("build_trim", Path("lang/test/build_trim.g").read_text()),
+        ("build_arr", Path("lang/test/build_arr.g").read_text()),
+        ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
+                          "fn show x ref arr byte = { check x 2; print x x.len }\n"
+                          'fn main = { var a = copy "AB"; show a }'),
+        ("buffer_ref_copy", "fn clone x ref buffer int -> buffer int = copy x\n"
+                            "fn test x ref buffer int = { var y = copy x; push y 2; assert x.len == 1 && y.len == 2 }\n"
+                            "fn main = { var a = buffer int; push a 1; test a; let y = clone a; a[0] = 3; "
+                            "assert y[0] == 1 }"),
+        ("array_ref_copy", "fn clone x ref arr int -> arr int = copy x\n"
+                           "fn check y arr int = { assert y.len == 1 && y[0] == 7 }\n"
+                           "fn test x ref arr int = { var y = copy ref x; y[0] = 42; check (copy x); "
+                           "assert x[0] == 7 && y[0] == 42 }\n"
+                           "fn main = { var b = buffer int; push b 7; var a = copy b[0..1]; "
+                           "test a; let z = clone a; a[0] = 1; assert z[0] == 7 }"),
+        ("array_ref_dead", '{ var a = copy "x"; return; let _ = copy { ref a } }'),
+        ("array_ref_dead_call", "fn f x ref arr byte = { return; let _ = copy { x } }\n"
+                                'fn main = { var a = copy "x"; f a }'),
+        ("array_ref_empty", 'fn clone x ref arr byte -> arr byte = copy x\n'
+                            'fn main = { var a = copy ""; let b = clone a; assert b.len == 0 }'),
+        ("array_ref", "fn set x ref arr int = { x[0] = 42 }\n"
+                      "fn relay y ref arr int = set (ref y)\n"
+                      "fn main = { var b = buffer int; push b 1; var a = copy b[0..1]; "
+                      "relay a; assert a[0] == 42 && b[0] == 1 }"),
+        ("sequence_print", '{ var a = copy "AB"; var b = buffer byte; push b 67; print a 1 b a.len }'),
+        ("sequence_write", 'fn tail s str -> arr byte = copy s[1..s.len]\n'
+                           'fn main = { let t = tail "abcd"; write t }'),
         ("array_print", "{ var a = arr 2 byte; a[0] = 65; a[1] = 66; print 1 a 2 }"),
         ("erase", "{ var a = arr 4 byte; a[0] = 42; a[1] = 7; erasebytes a[1..4]; "
                   "assert a[0] == 42 && a[1] == 0; erasebytes a; assert a[0] == 0 }"),
@@ -140,12 +239,138 @@ def main():
                        "fn main = { let v = b[2..5]; set v; assert b[2] == 42 && v.len == 3 }"),
         ("iterate_choice", "{ var a = arr 2 int; a[0] = 1; a[1] = 2; var sum = 0; "
                            "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
+        ("grow_held", "fn verify a view int, b int = { assert a[0] == 42 && b == 12 }\n"
+                      "fn main = { var x = arr 1 int; verify (if true then { var a = buffer int; push a 42; "
+                      "a[0..1] } else x[0..1]) (if true then { var b = buffer int; push b 12; b[0] } else 0) }"),
+        ("grow_iterable", "{ for x in { var z = buffer int; push z 3; var a = buffer int; push a 1; push a 2; a[0..2] } "
+                          "{ var b = buffer int; push b 42; push b 43; assert x < 3 } }"),
+        ("grow_closed", "{ var a = buffer int; push a 3; { let v = a[0..1]; assert v[0] == 3 }; "
+                        "a = buffer int; push a 42; let w = a[0..1]; assert w[0] == 42 }"),
+        ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
+                           "let v = a[0..1]; assert v[0] == i } }"),
+        ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
+                            "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
+                            "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
+        ("trim_explicit", "fn take x ref buffer 2 byte = { assert x.len == 1 }\n"
+                          "fn read x view byte = { assert x[0] == 2 }\n"
+                          "fn main = { var a = buffer 2 byte; push a 1; take (ref a); trim a; "
+                          "push a 2; read a[0..1]; read a[0..1][0..1]; trim a; assert a.len == 0 }"),
+        ("trim_after_print", "{ var b = buffer 2 byte; push b 65; print b[0..1][0..1] b.len; "
+                             "trim b; push b 66; assert b.len == 1 && b[0] == 66 }"),
+        ("grow_param", "fn put a ref buffer int, n int = { trim a; push a n; a[0] = a[0] + 1 }\n"
+                       "fn relay b ref buffer int = put b 41\n"
+                       "fn main = { var a = buffer int; push a 1; relay (ref a); assert a.len == 1 && a[0] == 42 }"),
+        ("trim_other_param", "fn clear a ref buffer int, b ref buffer int = { let v = b[0..1]; "
+                             "trim a; assert v[0] == 42 }\n"
+                             "fn main = { var x = buffer int; var y = buffer int; push x 1; push y 42; "
+                             "clear x y; assert x.len == 0 && y.len == 1 }"),
+        ("trim_then_push", "fn refill a ref buffer int, b ref buffer int = { let v = b[0..1]; "
+                           "trim a; if v.len == 0 then push a 0; push a v[0] }\n"
+                           "fn main = { var x = buffer int; var y = buffer int; push x 1; push y 42; "
+                           "refill x y; assert x.len == 1 && x[0] == 42 }"),
+        ("trim_other_view", "fn clear a ref buffer 2 byte, v view byte = { trim a; assert v[0] == 42 }\n"
+                            "fn main = { var x = buffer 2 byte; var y = buffer 2 byte; push x 1; push y 42; "
+                            "clear x y[0..1]; assert x.len == 0 }"),
+        ("bound_param", "fn add a ref buffer 3 byte -> int = { push a 42; for v in a { assert v == 42 }; a.len }\n"
+                        "fn main = { var a = buffer 3 byte; assert add a == 1; assert a[0] == 42 }"),
+        ("grow_interrupted", "fn add a ref buffer int, n int = { push a n }\n"
+                             "fn main = { var x = buffer int; add x (if true then return else return) }"),
+        ("bound_interrupted", "fn add a ref buffer 2 int, n int = { push a n }\n"
+                              "fn main = { var x = buffer 2 int; add (ref ref x) (loop { return }) }"),
+        ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
+                          "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
+        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
+        ("grow_outer", "{ var a = arr 2 int; var b = arr 2 int; for x in { var z = buffer int; push z 1; "
+                       "if true then a[0..2] else b[0..2] } { var y = buffer int; push y 42; assert x == 0 } }"),
+        ("grow_length", "{ assert { var a = buffer int; push a 42; a.len } + "
+                        "{ var b = buffer int; push b 1; b[0] } == 2 }"),
+        ("grow_nested", "{ for x in { var z = buffer int; push z 19; { var a = buffer int; push a 42; "
+                        "push a 13; a[0..2] } } { var b = buffer int; push b 1; push b 2; assert x > 12 } }"),
+        ("grow_index", "{ assert ({ var a = buffer int; push a 42; a[0..1] })"
+                       "[{ var b = buffer int; push b 0; b[0] }] == 42 }"),
+        ("grow_init", "fn helper -> int = { var x = buffer int; push x 5; x[0] }\n"
+                      "global y int = helper ()\nfn main = { var b = buffer int; push b 1; assert y == 5 && b[0] == 1 }"),
+        ("array_from_slice", '{ var a = copy "abcd"; let b = copy a[1..3]; a[1] = 65; '
+                             'assert a.len == 4 && b.len == 2 && b[0] == 98; let empty = copy ""; assert empty.len == 0 }'),
+        ("array_arm", '{ if true then let _ = copy { var b = copy "xx"; b[0..2] } '
+                      'else { let _ = copy { var c = copy "yy"; c[0..2] } } }'),
+        ("array_exit", '{ let a = copy "x"[{ return; 0 }..1]; assert a.len == 1 }'),
+        ("dead_prefix", "{ return; var x = 7; let _ = ref x }"),
+        ("array_clone", "{ var a = buffer i16; push a (-7); var b = copy a[0..1]; let c = b; b[0] = 2; "
+                        "for x in c { assert x == -7 }; assert b[0] == 2 && a[0] == -7 }"),
+        ("grow_copy", "{ var a = buffer int; push a 1; var b = a; push b 2; assert a.len == 1; "
+                      "a = b; b[0] = 7; assert a.len == 2 && a[0] == 1; a = buffer int; assert a.len == 0 }"),
+        ("grow_copy_trim", "{ var a = buffer int; push a 42; var b = a; var c = buffer int; c = a; let v = b[0..1]; "
+                           "trim a; assert v[0] == 42 && c[0] == 42 && a.len == 0 }"),
+        ("grow_rebind", "{ var a = buffer int; push a 3; push a 4; var b = buffer int; push b 7; "
+                        "let v = b[0..1]; var n = 0; for x in a { n = n + x; a = b }; "
+                        "assert n == 3 && v[0] == 7 && a.len == 1 }"),
+        ("grow_replace", "{ var a = buffer byte; push a 7; var b = buffer byte; for _ in 0..3 { b = a; push b 8 }; "
+                         "b = b; assert a.len == 1 && b.len == 2 && b[1] == 8 }"),
+        ("grow_arms", "{ " + "".join(f"var p{i} = buffer int; push p{i} 2; " for i in range(63)) +
+                      "assert (if true then { var a = buffer int; push a 42; a[0] } "
+                      "else { var b = buffer int; push b 43; b[0] }) == 42 }"),
+        ("grow_later", "fn f v int, k int = { var y = buffer int; push y v; push y k }\n"
+                       "fn main = { f 1 2; f (if true then return else return) "
+                       "(if true then { var x = buffer int; push x 2; x[0] } else 0) }"),
+        ("grow_lhs", "fn f = { var y = buffer int; push y 1 }\n"
+                     "fn main = { f (); var a = arr 3 int; a[{ var x = buffer int; push x 2; x[0] }] "
+                     "= if true then return else return }"),
+        ("grow_scalar", "{ assert { var a = buffer int; push a 42; { let r = a[0..1]; r[0] } } + "
+                        "{ var x = buffer int; push x 2; x[0] } == 44 }"),
+        ("grow_shared_interrupted", "fn f x int = { var a = buffer int; push a x }\n"
+                             "fn mid = { var b = buffer int; push b 1; f (if true then return else return) }\n"
+                             "fn main = { f 2; mid () }"),
+        ("grow_skipped", "fn f x int = { var a = buffer int; push a x }\n"
+                         "fn skip n int = { var b = buffer int; push b n; f n }\n"
+                         "fn main = { skip (if true then return else return); f 1 }"),
+        ("grow_calls", "fn leaf = { var a = buffer int; push a 3 }\n"
+                       "fn mid = { var a = buffer byte; push a 4; leaf (); assert a[0] == 4 }\n"
+                       "fn main = { var b = buffer int; push b 2; leaf (); mid (); assert b[0] == 2 }"),
+        ("grow_loop", "{ var a = buffer i16; push a (-7); push a 4; var n = 0; "
+                      "for x in a { n = n + int x; trim a }; assert n == -7 && a.len == 0 }"),
+        ("grow_scope", "{ { var a = buffer int; push a 1 }; var b = buffer int; "
+                       "push b ({ push b 2; 3 }); b[0] = 4; let v = b[0..2]; assert v[0] == 4 && v[1] == 3 }"),
+        ("counted_order", "{ var a = buffer 2 int; push a ({ push a 1; 2 }); assert a[0] == 1 && a[1] == 2; "
+                          "push a ({ trim a; 7 }); assert a.len == 1 && a[0] == 7 }"),
+        ("counted_disjoint", "{ var a = buffer 2 int; var b = buffer 2 int; push a 1; push b 2; "
+                             "let v = a[0..1]; let n = b[0]; b[0] = 4; trim b; assert v[0] == 1 && b.len == 0 && n == 2 }"),
+        ("counted_argument", "{ var a = buffer 2 int; push a 1; let v = a[0..1]; var c = buffer 2 int; "
+                             "push c ({ var d = buffer 2 int; var e = a; assert d.len == 0; trim d; "
+                             "assert e.len == 1; 3 }); assert v[0] == 1 && c[0] == 3 }"),
+        ("argument_slot", "{ var a = buffer 1 int; push a ({ var x = 1; let y = 2; x = x + y; x }); "
+                          "assert a[0] == 3 }"),
+        ("counted_reuse", "{ { var a = buffer 1 int; push a 3; let v = a[0..1]; assert v[0] == 3 }; "
+                          "var a = buffer 1 int; push a 4; trim a; assert a.len == 0 }"),
+        ("counted_loop", "{ var a = buffer 2 i16; push a (-7); push a 4; var n = 0; "
+                         "for x in a { n = n + int x; trim a }; assert n == -7 }"),
+        ("counted_view", "fn set v view int = { v[0] = 9 }\n"
+                         "fn main = { var a = buffer 2 int; push a 2; set (if true then a else a); "
+                         "set ({ a })[0..1]; assert a[0] == 2; set a; assert a[0] == 9 }"),
+        ("counted_value", "{ var a = buffer 2 int; push a 1; push a 2; var sum = 0; "
+                          "for x in (if true then a else a) { sum = sum + x; a[1] = 9 }; assert sum == 3 && a[1] == 9 }"),
+        ("counted_copy", "fn pair -> buffer 2 byte = { var a = buffer 2 byte; push a 8; a }\n"
+                         "fn main = { var b = pair (); let c = b; b[0] = 2; assert c[0] == 8 && b[0] == 2 }"),
+        ("counted_return", "{ var a = buffer 3 byte; push a 42; push a (loop { return }); assert false }"),
+        ("counted_choice", "{ var a = buffer 3 byte; push a 42; push a (if true then return else return); assert false }"),
+        ("counted_final_return", "{ var a = buffer 3 byte; push a 42; push a (loop { return }) }"),
+        ("counted_final_choice", "{ var a = buffer 3 byte; push a 42; push a (if true then return else return) }"),
+        ("counted_loop_return", "{ var a = buffer 3 byte; push a 42; loop { push a (loop { return }) } }"),
+        ("counted_full", "{ var a = buffer 1 int; push a ({ push a 1; 2 }) }"),
         ("iterate_array", "{ var a = arr 3 int; var sum = 0; for x in a { a[2] = 5; sum = sum + x }; assert sum == 5 }"),
         ("iterate_view", "fn sum a view i16 -> int = { var n = 0; for x in a { n = n + int x }; n }\n"
                          "fn main = { var a = arr 4 i16; a[1] = -7; assert sum a[1..3] == -7 }"),
         ("iterate_slice", '{ var a = "abc"; var n = 0; for x in a { n = n + int x; a = "" }; assert n == 97 }'),
         ("iterate_nested", '{ var n = 0; for x in "ab" { for y in "ab" { if x == y then continue; n = n + 1 } }; '
                            'assert n == 2 }'),
+        ("view_result", "fn tail a view i16 -> view i16 = a[1..3]\n"
+                        "fn pick a slice i16 -> slice i16 = { return if a.len == 2 then a else a[1..2] }\n"
+                        "fn main = { var a = arr 4 i16; let v = tail a[0..4]; v[1] = -7; "
+                        "let r = pick v; assert r.len == 2 && r[1] == -7 && a[2] == -7 }"),
+        ("block_view_result", "global a arr 3 u32\nfn get -> view u32 = { a }\n"
+                             "fn main = { let v = get (); v[1] = 42; assert a[1] == 42 }"),
+        ("array_slice_result", "global a arr 3 u32\nfn get -> slice u32 = a\n"
+                               "fn main = { a[1] = 42; let v = get (); assert v.len == 3 && v[1] == 42 }"),
         ("scalar_view", "fn put x view i16 = { x[1] = -123 }\nfn read x slice i16 -> i16 = x[1..3][1]\n"
                         "fn main = { var a = arr 5 i16; put a[1..4]; assert read a == -123 }"),
         ("scalar_choice", "fn read x slice i32 -> i32 = x[0]\nfn main = { var a = arr 5 i32; a[1] = -7; "
@@ -169,6 +394,40 @@ def main():
         ("two", "fn sub x int, y int -> int = x - y\nfn test x int -> bool = x == 3\nfn main = { assert test (sub 5 2) }"),
         ("repeated", "fn f x int -> int = { if x < 0 then return -x; x }\nfn main = { assert f (-1) + f 2 == 3 }"),
         ("mixed", "fn f x i8, y u32 -> u64 = u64 (int x + int y)\nfn main = { assert f 3 4 == 7 }"),
+        ("discarded_tail", 'fn g = { var a = copy "x"; assert a.len == 1; return; { a } }\nfn main = g ()'),
+        ("sequence_length", 'fn f -> arr byte = copy "abc"\n'
+                            'fn main = { assert (f ()).len == 3; return; assert (f ()).len == 0 }'),
+        ("sequence_replace", "fn make n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn main = { var b = make 1; assert b[0] == 1; b = buffer int; assert b.len == 0 }"),
+        ("sequence_project", "fn f n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                             "fn check a view int, b view int = { assert a[0] == 1 && b[0] == 2 }\n"
+                             "fn main = { assert (f 42)[0] == 42; check (f 1)[0..1] (f 2)[0..1] }"),
+        ("sequence_nested", 'fn id a arr byte -> arr byte = a\n'
+                            'fn main = { assert (id (copy "abc"))[1] == 98 }'),
+        ("sequence_return", "fn twice a arr byte -> arr byte = { var out = buffer byte; "
+                            "for b in a { push out b }; for b in a { push out b }; copy out[0..out.len] }\n"
+                            'fn main = { let d = twice (copy "abc"); assert d.len == 6 && d[3] == 97 }'),
+        ("buffer_return", "fn make n int -> buffer int = { var a = buffer int; push a n; return a }\n"
+                          "fn main = { var x = make 41; let y = make 42; push x 1; assert x[0] + x[1] == y[0] }"),
+        ("tail_copy", "fn tail s str -> arr byte = copy s[1..s.len]\n"
+                         'fn main = { let t = tail "abcd"; assert t.len == 3 && t[0] == 98 }'),
+        ("sequence_args", "fn f a arr byte, b buffer byte, c arr byte -> int = int a[0] + b.len + int c[0]\n"
+                          'fn main = { assert f (copy "A") (buffer byte) (copy "B") == 131 }'),
+        ("sequence_scope", "fn f a arr i32 -> int = int a[0]\n"
+                           "fn main = { assert f (copy { var b = buffer i32; push b 42; b[0..1] }) == 42 }"),
+        ("dead_copy", "fn f a arr byte, n int = { assert a.len == n }\n"
+                      "fn g = { var a = buffer int; push a 42; assert a[0] == 42 }\n"
+                      'fn main = { g (); return; f (copy "x") (if true then return else return) }'),
+        ("array_params", "fn sum n int, x arr i16, y arr i16 -> int = n + int x[0] + int y[0]\n"
+                         "fn main = { var b = buffer i16; push b 3; let a = copy b[0..1]; assert sum 36 a a == 42 }"),
+        ("buffer_param", "fn check a buffer int = { var b = a; b[0] = 4; assert b[0] == 4 && a[0] == 3 }\n"
+                         "fn pass a buffer int = check a\n"
+                         "fn main = { var a = buffer int; push a 3; pass a; assert a[0] == 3 }"),
+        ("array_interrupted", "fn f x arr byte, n int = { assert x.len == n }\n"
+                              'fn main = { let a = copy "abc"; f a (if true then return else return) }'),
+        ("dead_sequence_call", "fn f a arr byte, n int = { assert a.len == n }\n"
+                       'fn main = { let a = copy "abc"; assert a.len == 3; return; '
+                       'f (if true then a else a) (if true then return else return) }'),
         ("interrupted", "fn f x int, y int, z int = { assert x + y == z }\nfn g -> int = 3\n"
                         "fn main = f 1 (if true then return else return) (g ())"),
         ("callee", "fn helper x int = { let y = x; assert y == 0 }\nfn main = helper 1"),
@@ -234,18 +493,194 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("option_value", "fn choose yes bool -> opt i16 = if yes then i16 (-12) else None\n"
+                         "fn main = { if let n = choose true then assert n == -12 else assert false; "
+                         "if let _ = choose false then assert false; try true }"),
+        ("option_order", "global n int\nfn bump -> int = { n = n + 1; n }\n"
+                         "fn pair a opt int, b opt int -> int = try a * 10 + try b\n"
+                         "fn main = { assert pair (bump ()) (Some (bump ())) == 12 && n == 2 }"),
+        ("option_capture", "global data arr 2 int\nfn change -> int = { data[1] = 7; 1 }\n"
+                           "fn read x arr 2 int, i opt int -> int = x[try i]\n"
+                           "fn main = { data[1] = 42; assert read data (change ()) == 42 && data[1] == 7 }"),
+        ("option_view", "fn read x view int, i opt int -> int = x[try i]\n"
+                        "fn main = { var data = arr 2 int; data[1] = 42; assert read data 1 == 42 }"),
+        ("option_arrays", '{ let x = if let _ = Some 42 then arr 3 int else arr 3 int; assert x[0] == 0; '
+                          'var a = arr 2 byte; let y = if let _ = Some 42 then "hi" else a; assert y.len == 2 }'),
+        ("option_copy", "fn read x opt int, i opt int -> int = try x + try i\n"
+                        "fn main = { var x = Some 41; assert read x (int { x = 0; 1 }) == 42 }"),
+        ("global_option", "global first byte = 7\nglobal value opt int = 42\nglobal last opt byte\n"
+                          "fn main = { assert first == 7 && try value == 42; if last then assert false; "
+                          "last = 9; value = None; assert try last == 9; if value then assert false }"),
+        ("global_option_call", "global x opt i16 = Some (i16 (-1))\nfn pick -> opt i16 = x\n"
+                               "global y opt i16 = pick ()\nfn main = { x = 7; assert try y == -1 && try x == 7 }"),
+        ("option_guard", "{ let x = Some (f32 2.5); assert x; assert x == 2.5; "
+                         "var y = Some (byte 42); y = None; y = 7; assert try y == 7 }"),
+        ("enum_tags", "type Key = enum#u64 Zero#0 | Small#7 | Big#0xffffffffffffffff\n"
+                      "global key Key = Big\n"
+                      "fn pick k Key -> Key = match k { Zero | Small => Big; Big => Small }\n"
+                      "fn main = { assert (u64 key) == 0xffffffffffffffff; key = pick key; "
+                      "assert key == Small && (pick Zero) != Zero }"),
+        ("enum_init", "type Shape = enum#u32 Circle#100 | Rect#512\n"
+                      "global early Shape = current ()\nglobal later Shape = Rect\n"
+                      "fn current -> Shape = later\nfn main = { let _ = early }"),
+        ("enum_order", "type Kind = enum NoneHere | First | Second\n"
+                       "fn main = { var k = First; k = Second; "
+                       "assert (match k { NoneHere => 0; First => 1; Second => 2 }) == 2 }"),
+        ("enum_payload", "type Event = enum#u16 Skip#0 | Move#256 x int | Key#511 b byte, n i16, flag bool\n"
+                         "global event Event = Key { flag = true, n = -7, b = 2 }\n"
+                         "fn get e Event -> int = match e { Move x => x; Skip => 0; "
+                         "Key b n f => if f then int b - int n else 1 }\n"
+                         "fn main = { assert get event == 9; event = Move { 42 }; "
+                         "assert get event == 42 && get Skip == 0 && (u16 event) == 256 }"),
+        ("enum_return", "type E = enum A v int | B w int\n"
+                        "fn main = { let _ = B { { return; 1 } }; assert false }"),
+        ("enum_generic", "type Holder T = enum Full v T | Empty\n"
+                         "fn main = { let x = Full { 42 }; assert (match x { Full v => v; Empty => 0 }) == 42 }"),
+        ("scalar_reference", "fn add n ref int = { n = (copy n) + 1 }\n"
+                             "fn relay n ref int = add n\n"
+                             "fn main = { var x = 2; let p = ref x; x = 5; "
+                             "for _ in 0..3 { relay p; x = x + 1 }; assert x == 11 && copy p == 11 }"),
+        ("scalar_specialization", "fn set x ref int = { x = 42 }\n"
+                                  "fn assign n T = { var m = n; set m }\n"
+                                  "fn main = { var x = 1; assign (ref x); assign 1; assert x == 42 }"),
+        ("assign_specialization", "fn assign n T = { var m = n; m = 42; let _ = m }\n"
+                                  "fn main = { var x = 1; assign 1; assign (ref x); assert x == 42 }"),
+        ("loop_specialization", "fn assign n T = { var m = n; m = n; for _ in 0..4 { m = 42 }; "
+                                "var p = m; assert (copy (ref p)) == 42 }\n"
+                                "fn main = { assign 2; var x = 1; assign (ref x); assert x == 42 }"),
+        ("scalar_places", "type Box = rec n i16\nglobal g i16\n"
+                          "fn set n ref i16 = { n = -42 }\n"
+                          "fn main = { var b = Box { 1 }; var a = arr 3 i16; set b.n; set g; set a[1]; "
+                          "assert b.n == -42 && g == -42 && a[1] == -42 && a[0] == 0 }"),
+        ("array_ref_bytes", "{ var a = arr 8 byte; let p = ref a; store p 0 42; assert (load int p 0) == 42; "
+                            "erasebytes p; assert a[0] == 0; let _ = randombytes p }"),
+        ("array_ref_print", "{ var a = arr 2 byte; let p = ref a; a[0] = 65; a[1] = 66; print p; write p }"),
+        ("array_ref_panic", "{ var a = arr 1 byte; a[0] = 65; let p = ref a; panic p }"),
+        ("array_ref_join", "fn check x view int = { assert x.len == 2 }\n"
+                           "fn main = { var a = arr 2 int; let p = ref a; let v = a[0..1]; "
+                           "check (if false then v else p); check (match 1 { 0 => v; _ => p }); check (if true then p else v) }"),
+        ("array_ref_return", "fn id x ref arr 2 byte -> ref arr 2 byte = x\n"
+                             "fn viewit x ref arr 2 byte -> view byte = { return x }\n"
+                             "fn text x ref arr 2 byte -> str = x\n"
+                             "fn main = { var a = arr 2 byte; let p = id a; p[1] = 42; "
+                             "assert (viewit p).len == 2 && (text p)[1] == 42 }"),
+        ("array_reference", "type Row = rec tag byte, a arr 2 int\n"
+                            "fn set a ref arr 2 int, n int = { assert a.len == 2; a[1] = n }\n"
+                            "fn main = { var r = Row { }; set r.a 42; let p = ref r.a; let v = copy p; "
+                            "set p 7; assert p[1] == 7 && v[1] == 42 && r.a[1] == 7 }"),
+        ("array_ref_view", "fn useit a view int, n int = { a[1] = n }\n"
+                           "fn f p ref arr 2 int = { useit p 42; var n = 0; for x in p { n = n + x }; assert n == 42 }\n"
+                           "fn main = { var a = arr 2 int; f a; assert a[1] == 42 }"),
+        ("array_ref_global", "global a arr 2 byte\n"
+                             "fn set a ref arr 2 byte = { a[0] = 42 }\n"
+                             "fn main = { var b = arr 2 byte; set (ref a); set b; "
+                             "let x = ref b; assert a[0] == 42 && x[0..2][0] == 42 && x.len == 2 }"),
+        ("array_field", "type Row = rec tag byte, cells arr 3 i16, n u32\n"
+                        "fn set x ref i16 = { x = -42 }\n"
+                        "fn main = { var a = Row { n = 8 }; set a.cells[1]; var b = Row { }; b.cells = a.cells; "
+                        "a.cells[1] = 2; assert a.n == 8 && b.cells.len == 3 && b.cells[1] == -42 && b.cells[2] == 0 }"),
+        ("array_field_capture", "type Row = rec cells arr 3 int, n int\n"
+                                "fn main = { var a = arr 3 int; a[1] = 42; "
+                                "let r = Row { cells = a, n = { a[1] = 4; 6 } }; "
+                                "assert r.cells[1] == 42 && a[1] == 4 && r.n == 6 }"),
+        ("array_field_call", "type Row = rec tag byte, cells arr 2 int\nglobal g Row\n"
+                             "fn make a arr 2 int -> Row = Row { 1, a }\n"
+                             "fn first a view int -> int = a[0]\n"
+                             "fn main = { g.cells[0] = 42; let r = make g.cells; g.cells[0] = 0; "
+                             "assert first r.cells == 42 && r.tag == 1 && g.cells[0] == 0 }"),
+        ("nested_record", "type Inner = rec x i8, y u32, z i16\n"
+                          "type Outer = rec b byte, i Inner, n i32, on bool\n"
+                          "fn change p ref Inner = { p.x = -3 }\n"
+                          "fn main = { var a = Outer { 1, Inner { -1, 2, 3 }, 4, true }; "
+                          "var b = Outer { }; b.i = a.i; change a.i; b.i.z = -5; "
+                          "assert b.i.x == -1 && a.i.x == -3 && b.i.z == -5 && a.i.z == 3 }"),
+        ("nested_snapshot", "type Inner = rec x int\ntype Outer = rec i Inner, n int\n"
+                            "fn main = { var a = Inner { 1 }; let b = Outer { i = a, n = { a.x = 4; 6 } }; "
+                            "assert b.i.x == 1 && a.x == 4 }"),
+        ("record_reference", "type Box = rec n int\n"
+                             "fn change a ref Box -> int = { a.n = 10; 3 }\n"
+                             "fn read a Box, x int -> int = a.n + x\n"
+                             "fn get a ref Box -> int = read (copy a) (change a)\n"
+                             "fn main = { var a = Box { 7 }; assert read a (change a) == 10; "
+                             "let b = ref a; b.n = 4; assert get b == 7 && a.n == 10 }"),
+        ("reference_choice", "type Box = rec n int\n"
+                             "fn set x ref Box = { x.n = 10 }\n"
+                             "fn main = { var a = Box { 1 }; var b = Box { 2 }; "
+                             "set (if a.n == 1 then ref b else ref a); "
+                             "set (match b.n { 10 => ref a; _ => ref b }); assert a.n == 10 }"),
+        ("enum_reference", "type Event = enum Move x int | Skip\n"
+                           "fn take e ref Event -> int = match e { Move n => { e = Skip; n }; Skip => 0 }\n"
+                           "fn main = { var e = Move { 42 }; assert take e == 42 && take e == 0 }"),
+        ("match_option", "global count int\nfn next -> opt int = { count = count + 1; count }\n"
+                         "fn main = { let x = match next () { Some v => v; None => 0 }; "
+                         "assert x == 1 && count == 1 }"),
+        ("match_payload", "fn pick x opt i16 -> int = match x { None => 0; Some n => int n }\n"
+                          "fn main = { assert pick None == 0 && pick (Some (i16 (-7))) == -7 }"),
+        ("match_scopes", "fn add a opt int, b opt int -> int = match a { Some x => "
+                         "match b { Some y => x + y; _ => x }; _ => 0 }\n"
+                         "fn main = { assert add 20 22 == 42 && add 7 None == 7 && add None 1 == 0 }"),
+        ("option_match", "fn pick n int -> opt int = match n { 0 => None; _ => 42 }\n"
+                         "fn main = { assert try pick 2 == 42 }"),
+        ("option_fail", "{ var x = Some 1; x = None; let _ = try x }"),
+        ("try_fail", "{ try false }"),
+        ("bytes_bad_load", "{ var b = arr 8 byte; let _ = load u64 b 1 }"),
+        ("bytes_bad_store", "{ var b = arr 3 byte; store b 0 (i32 7) }"),
+        ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
+        ("bytes_misaligned", "{ var b = arr 8 byte; let _ = std.atomic.load i32 b 1 }"),
+        ("bytes_bad_atomic", "{ var b = arr 4 byte; let _ = std.atomic.load i32 b 1 }"),
+        ("bytes_scalar", "{ var b = arr 24 byte; store b 1 (i16 (-123)); store b 3 (f32 2.5); "
+                         "assert load i16 b 1 == -123 && load f32 b 3 == 2.5; assert walltime () > 0 }"),
+        ("bytes_tuple", "fn pair -> byte, int = 1, 2\n"
+                        "fn main = { var b = arr 16 byte; store b 0 (pair ()); "
+                        "assert load byte b 0 == 1 && load int b 8 == 2 }"),
+        ("bytes_record", "type Header = rec mark byte, n i16, x f32\n"
+                         "fn main = { var b = arr 16 byte; let h = Header { 170, -1234, 3.5 }; store b 1 h; "
+                         "assert load byte b 1 == 170 && load i16 b 3 == -1234 && load f32 b 5 == 3.5 }"),
+        ("bytes_order", "global n int\nfn tick -> int = { n = n + 1; n }\n"
+                        "fn main = { var b = arr 32 byte; store b[tick ()..32] (tick ()) (tick ()); "
+                        "assert load int b 4 == 2 && n == 3 }"),
+        ("bytes_blit", "{ var b = arr 8 byte; std.blit b[0..4] \"abcd\"; std.blit b[1..5] b[0..4]; "
+                       "assert b[1] == 97 && b[4] == 100 }"),
+        ("bytes_atomic", "{ var b = arr 16 byte; std.atomic.store b 0 (i32 7); "
+                         "assert std.atomic.add b 0 (i32 2) == 7; assert std.atomic.swap b 0 (i32 42) == 9; "
+                         "assert std.atomic.cas b 0 (i32 42) (i32 8); std.atomic.fence (); assert std.atomic.load i32 b 0 == 8 }"),
+        ("match_digit", "fn digit d u64 -> byte = match d { 0 => 48; 1 | 2 => 49; _ => 57 }\n"
+                        "fn main = { assert digit 0 == 48 && digit 2 == 49 && digit 8 == 57 }"),
+        ("match_nested", "const N int = -1\nfn pick x int -> int = match x { N => 7; 2 => "
+                         "match x { 2 => 8; _ => 9 }; _ => 10 }\n"
+                         "fn main = { assert pick (-1) == 7 && pick 2 == 8 && pick 0 == 10 }"),
+        ("match_return", "fn run x int -> int = match x { 0 => return 7; _ => x }\n"
+                         "fn main = { assert run 0 == 7 && run 1 == 1 }"),
+        ("match_total", "fn pick x int -> int = match x { "
+                        + "".join(f"{i} => return {i}; " for i in range(16))
+                        + "_ => return -1 }\nfn main = { assert pick 7 == 7 && pick 20 == -1 }"),
+        ("match_view", '{ var a = arr 3 byte; let v = match a[0] { 1 => "hi"; _ => a }; assert v.len == 3 }'),
+        ("match_fixed", "{ var a = arr 3 int; a[0] = 2; let b = match a[0] { 2 => a; _ => arr 3 int }; "
+                        "a[0] = 0; assert b[0] == 2 }"),
+        ("match_groups", "fn pick x int -> int = { var y = 0; match x { "
+                         + "".join(f"{i} => y = {i + 1}; " for i in range(18))
+                         + "_ => y = 20 }; y }\nfn main = { for i in 0..18 { assert pick i == i + 1 }; assert pick 19 == 20 }"),
         ("zero", "{ let x = 0; let _ = 1 / x }"),
+        ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
+        ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
+                         'if decode bool "x" then assert false; assert decode byte "*" }'),
+        ("decode_scalar", '{ assert try decode byte "*" == 42; assert try decode bool "\\0" == false }'),
         ("fault", "{ assert true; assert false }"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
-            if name in ("custom_call", "custom_literal"):
+            if name in ("custom_print", "custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            text = body if body.startswith(("fn ", "const ", "global ")) else f"fn main = {body}"
+            if name in ("bytes_blit", "bytes_bad_blit"):
+                (tree / "std.g").write_text(Path("src/std.g").read_text())
+            if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
+                (tree / "std").mkdir()
+                (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
+            text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -254,7 +689,7 @@ def main():
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "compiler.assets"):
+    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.printers"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -279,11 +714,37 @@ def main():
 
     # The C snapshot or checked stream cannot represent these cases.
     # Check the same stored definitions directly, including dead uses.
+    # Both block results hold their element places until the assertion ends.
+    live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    # An argument that always returns still contributes a checked edge.
+    leaf = b"\x01fn f x int = {\n  var a = buffer int\n  push a x\n}\n"
+    main = b"\x01fn main = {\n" + live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)\n}\n"
+    one = struct.pack("<I", 1)
+    callee = b"\x04" + one + b"f\0" + snapshot.digest(leaf) + bytes(4)
+    caller = b"\x04" + one + b"main\0" + snapshot.digest(main) + one + b"f\0" + snapshot.digest(callee)
+    pack = lex.unit(caller, main, callee, leaf)
+    raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(caller) + lex.unit(pack)
+    refusals.append((raw, "E026 f:0 "))
     for value, main, why in [
+        (None, live + b"  var x = buffer int\n  push x 1\n  var y = buffer int\n  push y 2\n", "E026 main:129 "),
+        (None, live + b"  assert {\n    var a = buffer int\n    push a 42\n    a[0]\n  } + "
+                      b"{\n    var b = buffer int\n    push b 0\n    b[0]\n  } == 42\n", "E026 main:127 "),
         (b"x" * 16384, b"  @X\n" * 128 + b"  assert @X[0] == 120\n", None),
         (b"x" * 16384, b"  @X\n" * 256, "literal pool capacity"),
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
+        (None, b"  var b = buffer int\n  push b 1\n  let v = b[0..1]\n  b = buffer int\n  assert v[0] == 1\n",
+         "E022 main:4 "),
+        (None, b"  var a = buffer 2 int\n  return\n  let r = push a 66\n  trim a\n  r = 0\n",
+         "E022 main:4 "),
+        (None, b"  var a = buffer 2 byte\n  push a 65\n  print (push a 66) {\n    trim a\n    loop { return }\n  }\n",
+         "E022 main:3 "),
+        (None, b"  var a = buffer 1 int\n  push a 7\n  let v = a[0..1]\n  trim a\n  assert v[0] == 7\n",
+         "E022 main:4 "),
+        (None, b"  var a = buffer int\n  push a 7\n  for x in ({\n    let v = a[0..1]\n    v\n  }) {\n"
+               b"    trim a\n    assert x == 7\n  }\n", "E022 main:3 "),
+        (None, b"  var a = buffer 1 int\n  push a 7\n  for x in a[0..1] {\n    trim a\n    assert x == 7\n  }\n",
+         "E022 main:3 "),
         (None, b'  return\n  let _ = "\\q"\n', "E010 main:2 "),
         (None, b'  let _ = "\\q"\n  assert 1\n', "E008 main:2 "),
         (None, b"  print 42\n  return\n", "E007 main:1 "),
@@ -306,19 +767,44 @@ def main():
             large = raw
         else:
             refusals.append((raw, why))
+    # Clearing the record needs three slots above the live field values.
+    fields = ", ".join(f"a{i} byte" for i in range(254))
+    values = ", ".join("1" for _ in range(254))
+    # With one earlier argument live even 253 fields leave too little room.
+    nested = (f"type R = rec {fields.rsplit(', ', 1)[0]}\nfn sink x int, y R = {{ }}\n"
+              f"fn main = sink 42 (R {{ {values.rsplit(', ', 1)[0]} }})")
+    rejected = []
+    for main, site in [
+        (b"  drop p\n  drop p", 2),
+        (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
+        (b"  for _ in 0..2 { drop p }", 1),
+        (b"  for _ in 0..({\n    drop p\n    2\n  }) { }", 1),
+        (b"  return\n  let tx, _ = channel int\n  select {\n    default => drop p\n"
+         b"    send tx {\n      drop p\n      1\n    } _ => { }\n  }", 3),
+    ]:
+        body = b"{\n" + main + b"\n}" if b"\n" in main else b"{ " + main.strip() + b" }"
+        text = b"\x01fn main p wchan int = " + body + b"\n"
+        group = b"\x04" + struct.pack("<I", 1) + b"main\0" + snapshot.digest(text) + bytes(4)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(lex.unit(group, text))
+        refusals.append((raw, f"E027 main:{site} "))
     for text, why in [
         ("\n".join(chain), "cell stack capacity"),
+        (f"type R = rec {fields}\nfn main = {{ let _ = R {{ {values} }} }}", "constructor capacity"),
+        (nested, "constructor capacity"),
+        ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
+         "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
-        ("fn id x T -> T = x\nfn main = { let _ = id 1 }", "expected ordinary scalar functions"),
+        ("fn f a buffer str, n int = { assert a.len == n }\n"
+         "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
-            if why == "cell stack capacity":
+            if why in ("cell stack capacity", "constructor capacity"):
                 checked = tree / "control.in"
                 subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
-                deep = checked.read_bytes()
+                rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The SDK cannot implement a different revision of the prelude.
@@ -329,16 +815,36 @@ def main():
         root, pack, _, _ = snapshot.freeze(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported prelude printer"))
 
-        (tree / "probe.g").write_text("fn main = { print true; return; let _ = printlen }\n")
-        (tree / "prelude.g").write_text(prelude)
-        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
-        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported application global"))
+    # The wire representation alone does not distinguish a mutable
+    # view or a larger stride. An explicit generic call cannot set
+    # the width of a different, implicit call.
+    for printer, body, error in [
+        ("fn printbytes s slice int = { }", 'let s = "a"; print s', "unsupported printer parameter"),
+        ("fn printbytes s view byte = { }", 'let s = "a"; print s', "unsupported printer parameter"),
+        ("fn printint n T = { let _ = n }", "print 300; printint (byte 7)", "unsupported prelude printer"),
+        ("fn printint n T = { let _ = n }", "printint (byte 7); print 300", "unsupported prelude printer"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text("fn main = { " + body + " }\n")
+            (tree / "prelude.g").write_text(printer + "\nfn printflush = { }\n")
+            root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
     expected = {}
 
+    # The checked worker shares the caller with the byte entry.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "worker.in"
+        subprocess.run([test.BUILD / "export", "--program", "src", "tests.entry.worker", path], check=True)
+        worker_input = path.read_bytes()
+
     def control(peer):
+        target, sdk, page = profiles[0]
+        expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
-            linker.link(peer, target, deep, sdk, page, error="cell stack capacity")
+            for checked, why in rejected:
+                linker.link(peer, target, checked, sdk, page, error=why)
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
                 expected[name, target] = linker.link(peer, target, checked, sdk, page)
@@ -368,6 +874,38 @@ def main():
         print(len(images), "complete application images matched")
 
     lex.main(check)
+    # Byte entry points require a first message. Bind the native
+    # scanner's image under its checked identity in the entry suite.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        home = Path(tmp).relative_to(Path.cwd())
+        caller = Path("_build/tests/entry.g.bin")
+        child = home / "bytes.bin"
+        child.write_bytes(images["entry_bytes", profiles[0][0]])
+        worker = home / "worker.bin"
+        worker.write_bytes(expected["worker", profiles[0][0]])
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
+                                          "--bind", f"tests.entry.worker={worker}", "--fixture", worker,
+                                          "--bind", f"tests.entry_bytes.main={child}", "--fixture", child], text=True)
+        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "entry: three workers and empty entry passed" in log and ": fault:" not in log, log[-1800:]
+        assert "cell 0: exit 0:" in log, log[-1800:]
+        del cases["entry_bytes"], cases["named_bytes"]
+        print("byte entry passed")
+    # A typed entry needs another cell at startup. Exercise explicit
+    # release, fallthrough and an early return with a real endpoint.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        for left, right in peers:
+            paths = [Path(tmp).relative_to(Path.cwd()) / f"peer{i}.bin" for i in range(2)]
+            for path, name in zip(paths, (left, right)):
+                path.write_bytes(images[name, profiles[0][0]])
+            log = subprocess.check_output(["./run.sh", "incognito=1", *paths],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert "bedrock: boot channel:" in log and ": fault:" not in log, log[-1600:]
+            assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+            print("typed entry passed", left, right)
+            for name in set((left, right)):
+                del cases[name]
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
             def expect(start, name, text):
@@ -376,18 +914,29 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
-                          "array_print": b"1AB2",
+                          "array_ref_print": b"ABAB", "array_forward": b"AB2",
+                          "trim_after_print": b"A1",
+                          "build_move": b"3 0 1 2 6 0",
+                          "build_trim": b"3 0 2\n3 c 2 ab 0 1",
+                          "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
+                          "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.assets": b"native assets ready\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
-                faults = {"asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
-                          "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                faults = {"enum_init": b"global later used before initialization", "asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
+                          "array_ref_panic": b"A", "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
-                          "scalar_bounds": b"index out of bounds",
+                          "option_fail": b"try failed", "try_fail": b"try failed",
+                          "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
+                          "bytes_bad_blit": b"std.blit: different lengths",
+                          "bytes_misaligned": b"std.atomic.load misaligned",
+                          "bytes_bad_atomic": b"std.atomic.load out of bounds",
+                          "scalar_bounds": b"index out of bounds", "counted_full": b"buffer full",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
@@ -397,8 +946,9 @@ def main():
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
-                        prefix = {"asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
-                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "panic": b""}
+                        prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
+                                  "option_fail": b"main:3 ", "try_fail": b"main:1 ",
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b""}
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:

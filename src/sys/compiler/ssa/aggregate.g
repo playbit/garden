@@ -24,11 +24,13 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, ty int, dst int, src
   transfer_bytes f s dst src p.table.types[ty].size p.clear p.move
 }
 
+-- A failed put leaves the live operands below the arguments.
+-- Do not consume them as arguments to the memory operation.
 fn transfer_bytes f ref Func, s ref Builder, dst int, src int, size int, clear int, move int -> bool = {
   put s dst
   put s (if src == 0 then literal f s 0 else src)
   put s (literal f s size)
-  invoke f s (if src == 0 then clear else move) 3 input.UNIT
+  s.failed == 0 && invoke f s (if src == 0 then clear else move) 3 input.UNIT
 }
 
 fn fetch f ref Func, s ref Builder, t ref layout.Table, base int, ty int = {
@@ -114,6 +116,13 @@ fn element f ref Func, s ref Builder, base int, n int, stride int -> int = {
   emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
 }
 
+-- Project a counted sequence at the point of use. A trim or
+-- push may have changed the count since its last projection.
+fn counted f ref Func, s ref Builder, header int -> int, int = {
+  let length = read f s header INT
+  address f s header 8, length
+}
+
 -- A borrowed inline subarray may become a slice again. Keep its
 -- packing marker through field and index projections so a return
 -- never exports the temporary frame backing of a short slice.
@@ -134,8 +143,9 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   var n = s.extra[s.count]
   if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
   if item.kind == layout.BUFFER || layout.sequence p.table op.imm then {
-    n = read f s base INT
-    base = address f s base 8
+    let data, length = counted f s base
+    base = data
+    n = length
   }
   if op.op == input.LEN then {
     put s n
@@ -198,7 +208,15 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   invoke f s p.stackcopy 5 ty
 }
 
--- Append evaluates the value first. A nested push can change the length.
+-- Evaluate the new value first. A nested push or trim can
+-- change the insertion point and whether the buffer has room.
+fn checked_count f ref Func, s ref Builder, header int, capacity int -> int = {
+  let n = read f s header INT
+  let limit = literal f s capacity
+  guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = n, b = limit }) true 8
+  n
+}
+
 -- Counted buffers have an explicit limit. Growable ones use the cell's
 -- data stack guard and first-touch mapping.
 -- A reference can target a different task's growable buffer.
@@ -217,11 +235,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let header = take s
   let value = take s
   let second = s.extra[s.count]
-  let n = read f s header INT
-  if item.kind == layout.BUFFER then {
-    let limit = literal f s elem.offset
-    guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = n, b = limit }) true 8
-  }
+  let n = if item.kind == layout.BUFFER then checked_count f s header elem.offset else read f s header INT
   if layout.held p.table op.imm && !holder.room f s p header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
