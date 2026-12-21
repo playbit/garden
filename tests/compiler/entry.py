@@ -66,6 +66,11 @@ def main():
                       "fn main = { var a = arr 2 byte; a[1] = 42; let s, n = pair a; assert s.len == n && s[1] == 42 }"),
         ("tuple_inner", 'fn pair -> int, str = { let a, b = { 40, 2 }; a + b, "ok" }\n'
                         'fn main = { let n, s = pair (); assert n == 42 && s.len == 2 }'),
+        ("tuple_join", 'fn pair a view byte -> view byte, int = a, 2\n'
+                       'fn main = { var a = arr 2 byte; a[1] = 42; '
+                       'let s, n = if true then { ref a, 2 } else { "abc", 3 }; '
+                       'let t, m = match n { 2 => pair a; _ => { "abc", 3 } }; '
+                       'assert s.len == n && t.len == m && s[1] == 42 && t[1] == 42 }'),
         ("tuple_if", "fn pair a ref arr 2 byte, ok bool -> str, int = if ok then { a, 2 } else { a, 3 }\n"
                      "fn main = { var a = arr 2 byte; let s, n = pair a true; assert s.len == n }"),
         ("tuple_match", "global a arr 2 byte\nfn pair x int -> view byte, int = "

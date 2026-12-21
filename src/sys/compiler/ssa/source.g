@@ -342,26 +342,27 @@ fn begin_variant f ref Func, s ref Builder, tree ref types.Source, item types.Ty
   skip
 }
 
--- A comma expression can initialize a local tuple inside a
--- function returning another tuple. Use the declared layout only
--- when this result goes directly to the caller.
-fn result_type tree ref types.Source, t ref types.Table, stack slice Step, actual u32, output u32 -> types.Type = {
-  let item = instance.outer t actual
-  if item.kind != types.Tuple || actual == output || output == 0 then return item
-  let result = instance.outer t output
-  if result.kind != types.Tuple then return item
+-- A local choice converts its arms to the common inferred tuple.
+-- Only a choice returned directly uses the caller's declared layout.
+fn result_type tree ref types.Source, t ref types.Table, stack slice Step, inferred slice u32, node u32, output u32 -> types.Type = {
+  var item = instance.outer t inferred[int node]
+  if item.kind != types.Tuple then return item
   var i = stack.len
   while i > 0 {
     i = i - 1
     let step = stack[i]
     if step.node == 0 then continue
     match tree.nodes[int step.node].kind {
-      parse.Return => return result
-      parse.If | parse.IfLet | parse.Match => { }
+      parse.Return => break
+      parse.If | parse.IfLet | parse.Match => {
+        let joined = instance.outer t inferred[int step.node]
+        if joined.kind != types.Tuple then return item
+        item = joined
+      }
       _ => return item
     }
   }
-  result
+  if output != 0 && (instance.outer t output).kind == types.Tuple then instance.outer t output else item
 }
 
 -- Schedule operands in reverse so implicit Some tags stay with
@@ -1808,7 +1809,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       if !invoke f s target (int (boot.count tree n.b) + 1) layout.FIRST then return "call capacity"
       let base = take s
       if item.kind == types.Tuple then {
-        let result = result_type tree t stack[0..copy depth] inferred[int step.node] output_type
+        let result = result_type tree t stack[0..copy depth] inferred step.node output_type
         if result.plain != item.plain then return forward_tuple f s imports tree t item result base targets n
       }
       let why = inline_result f s imports targets tree stack[0..copy depth] t item base false
@@ -2241,7 +2242,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Boolean => put s (emit f s { op = CONST, ty = BOOL, imm = (if token.kind == lex.True then 1 else 0) })
       parse.Construct | parse.Multi => {
         if entry != 0 then return "unsupported runtime expression"
-        let item = result_type tree t stack[0..depth] inferred[int step.node] output_type
+        let item = result_type tree t stack[0..depth] inferred step.node output_type
         if phase == 0 then {
           let start = begin_variant f s tree item n
           depth = instance.save stack depth Step { step.node, int start + 1 }
@@ -2395,7 +2396,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
         } else if s.path.current != 0 && ty < 0 then {
           let base = take s
-          let issue = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred[int step.node] output_type) base true
+          let issue = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
           if issue.len != 0 then return issue
         }
       }
@@ -2449,7 +2450,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
             let base = take s
-            let why = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred[int step.node] output_type) base true
+            let why = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
             if why.len != 0 then return why
           }
         }
