@@ -256,6 +256,9 @@ def main():
         ("stack_siblings", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
                            "fn pair x buffer int, y buffer int -> int = x[0] * 10 + y[0]\n"
                            "fn main = { assert pair (make 4) (make 2) == 42 }"),
+        ("global_arrays", "type Row = rec k byte, x int\nglobal rows arr 2 Row\nglobal active buffer 2 Row\n"
+                          "fn main = { rows[0].x = 42; push active rows[0]; assert active[0].x == 42; "
+                          "trim active; assert active.len == 0 }"),
         ("global_buffer_call", "fn make x int -> buffer int = { var b = buffer int; push b x; b }\n"
                                "global a buffer int = make 42\n"
                                "fn main = { assert a[0] == 42; a = make 7; assert a[0] == 7 }"),

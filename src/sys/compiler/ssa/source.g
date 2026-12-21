@@ -1509,9 +1509,9 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   var header = 0
   if field then header = take s else if slot > 0x80000000 then header = s.path.slots[int (slot - 0x80000000)] else {
     let member = compiler.fold.declaration tree dst
-    if member < 0 || imports.offsets[member].stack == 0 then return "expected global buffer"
+    if member < 0 || imports.offsets[member].offset == 0 then return "expected global buffer"
     let base, _ = global_place f s imports.offsets[member] false
-    header = aggregate.read f s base PTR
+    header = if seq.kind == types.Bound then base else aggregate.read f s base PTR
   }
   if dst.next == 0 then {
     if seq.kind == types.Bound then aggregate.store_value f s header (aggregate.literal f s 0) else {
@@ -1914,7 +1914,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if item.kind == types.Buffer then {
         let header = aggregate.read f s base PTR
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
-      } else if item.kind == types.Fixed && address then put s base else if inline_value item then {
+      } else if inline_array item.kind && address then put s base else if inline_value item then {
         let why = inline_result f s imports targets tree stack t item base false
         if why.len != 0 then return why
       } else put s (if address then base else aggregate.read f s base ty)

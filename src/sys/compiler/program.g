@@ -276,6 +276,11 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         offsets[int member].stack = stacks
         alignment = 8
         size = 8
+      } else if source.inline_array item.kind then {
+        size = source.inline_size imports tree t item
+        if size == 0 || int item.plain >= t.layouts.len then return "unsupported global array"
+        alignment = int t.layouts[int item.plain].alignment
+        if alignment == 0 then return "missing array layout"
       } else if item.kind == types.Optional then {
         alignment = source.payload_offset t item
         size = source.option_size t item
@@ -287,11 +292,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         alignment = 8
         size = 16
       } else {
-        let fixed = item.kind == types.Fixed
-        let ty = source.scalar (if fixed then (instance.outer t item.a).kind else item.kind)
+        let ty = source.scalar item.kind
         if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
         alignment = input.width ty / 8
-        size = if fixed then int item.b * alignment else alignment
+        size = alignment
       }
       if size == 0 then return "unsupported application global"
       let global_slot = ref offsets[int member]
