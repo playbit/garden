@@ -170,7 +170,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
   p.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
-  p.builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
   if p.builtin[input.CLIPBOARD_OPEN] != 0 then p.builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
   p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
@@ -182,14 +181,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   p.builtin[input.SEND_WORD] = object.symbol obj "app_send"
   p.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
-  p.builtin[input.SELECT_START] = object.symbol obj "app_select_start"
-  p.builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
-  p.builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
-  p.builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
-  p.builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"
-  p.builtin[input.SELECT_WAIT] = object.symbol obj "app_select_wait"
-  p.builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
-  p.builtin[input.SELECT_RECEIVED] = p.builtin[input.SELECT_SENT]
+  select_symbols obj p.builtin[0..p.builtin.len]
   p.builtin[input.OUT] = object.symbol obj "app_write"
   p.builtin[input.HZ] = object.symbol obj "app_hz"
   p.builtin[input.TICKS] = object.symbol obj "app_ticks"
@@ -823,6 +815,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   imports.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
+  select_symbols obj imports.builtin[0..imports.builtin.len]
+  imports.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   imports.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   if message then {
     imports.grants = object.symbol obj "app_grants"
@@ -1017,4 +1011,17 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if end - start < 64 then std.blit obj.catalog[76..76 + end - start] name[start..end]
   }
   ""
+}
+
+fn select_symbols obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  builtin[input.SELECT_START] = object.symbol obj "app_select_start"
+  builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
+  builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
+  builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
+  builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"
+  builtin[input.SELECT_WAIT] = object.symbol obj "app_select_wait"
+  builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
+  builtin[input.SELECT_RECEIVED] = builtin[input.SELECT_SENT]
+  builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
 }

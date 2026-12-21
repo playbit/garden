@@ -767,7 +767,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     let wide = match parent.kind {
       parse.Let | parse.For | parse.Construct | parse.Global => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
-      parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
+      parse.If | parse.IfLet | parse.Match | parse.Select => s.top != 0 && s.frames[s.top - 1].ty == input.STR
       parse.Multi | parse.Call => borrowed
       parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
@@ -1505,11 +1505,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
         }
-        for j in 0..(depth - first) / 2 {
-          let tmp = stack[first + j]
-          stack[first + j] = stack[depth - 1 - j]
-          stack[depth - 1 - j] = tmp
-        }
+        reverse stack[first..depth]
         if printing && arg != 0 then stack[first - 1] = 0
         if !direct then continue
         let stop = arg
@@ -1624,12 +1620,23 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         }
         depth = instance.save stack depth (int n.b)
       }
-      parse.Arm => {
+      parse.Select => {
+        depth = instance.save stack depth scope_end
+        depth = instance.save stack depth (int n.a)
+        depth = instance.save stack depth id
+        depth = instance.save stack depth branch_start
+        let why = select_heads catalog tree t inferred writes stack depth n
+        if why.len != 0 then return why
+      }
+      parse.Case | parse.Arm => {
         if n.next != 0 then {
           depth = instance.save stack depth (int n.next)
           depth = instance.save stack depth next_arm
         }
-        depth = instance.save stack depth (int n.b)
+        if n.kind == parse.Case && n.d != 0 && n.b == 0 then {
+          let _ = remember catalog t (types.intern t types.Optional (types.intern t types.Int 0 0) 0)
+        }
+        depth = instance.save stack depth (int (if n.kind == parse.Case then n.c else n.b))
       }
       parse.If | parse.IfLet | parse.Match => {
         depth = instance.save stack depth scope_end
@@ -3686,6 +3693,7 @@ fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 }
 
 -- The pending tuple supplies the declared field types to inline_result.
+-- A later send expression may change the optional deadline.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes slice u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -3990,6 +3998,16 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if why.len != 0 then return why
         }
       }
+      parse.Case => {
+        let dst = aggregate.slot f s 16
+        if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return "deadline capacity"
+        put s dst
+      }
+      parse.Select => {
+        if entry != 0 || ty < 0 || ty == input.CAP then return "unsupported select result"
+        let why = lower_select f s imports tree t inferred stack depth step choices open locals limit lastset ty
+        if why.len != 0 then return why
+      }
       parse.Match => {
         let subject = instance.through t inferred[int n.a]
         let tag = if nullable t subject then PTR else if subject.kind == types.Optional then BOOL else enum_tag tree subject
@@ -4293,4 +4311,155 @@ fn runtime target input.Target, tree ref types.Source, t ref types.Table, b ref 
   }
   if !linker.runtime target dst[0..page.size] then return 0, "invalid standalone runtime"
   return page.size, ""
+}
+
+fn reverse items view T = {
+  for j in 0..items.len / 2 {
+    let tmp = items[j]
+    items[j] = items[items.len - 1 - j]
+    items[items.len - 1 - j] = tmp
+  }
+}
+
+fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, n parse.Node -> str = {
+  let first = copy depth
+  var id_case = n.a
+  while id_case != 0 {
+    let arm = tree.nodes[int id_case]
+    if arm.a != 0 then {
+      let head = instance.outer t inferred[int arm.a]
+      if arm.d != 0 then {
+        if head.kind != types.Cell && (!endpoint head || (instance.outer t head.a).kind != types.Int) then return "unsupported select payload"
+        if tree.nodes[int arm.a].kind != parse.Name && tree.nodes[int arm.a].kind != parse.Field then return "expected select handle"
+        push writes Write { arm.a, BORROW_HANDLE }
+      }
+      let _ = remember catalog t inferred[int arm.a]
+      depth = instance.save stack (copy depth) (int arm.a)
+      if arm.b != 0 then depth = instance.save stack (copy depth) (int arm.b)
+    }
+    id_case = arm.next
+  }
+  reverse stack[first..copy depth]
+  ""
+}
+
+-- All heads are evaluated before registration. Keep the values on
+-- the operand stack until the last one is ready, including sends.
+fn register_select f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> int, str = {
+  var count = 0
+  var start = s.count
+  var fallback = false
+  var id = first
+  while id != 0 {
+    let arm = tree.nodes[int id]
+    if arm.a == 0 then fallback = true else {
+      count = count + 1
+      start = start - (if arm.b == 0 then 1 else 2)
+    }
+    id = arm.next
+  }
+  if start < 0 then return 0, "select operands"
+  let only = tree.nodes[int first]
+  if only.next == 0 && only.a != 0 && only.d == 0 && imports.newtask == 0 && (instance.outer t inferred[int only.a]).kind != types.Optional then {
+    if !invoke f s imports.builtin[input.WAIT_UNTIL] 1 input.UNIT then return 0, "deadline capacity"
+    return 0, ""
+  }
+  put s (aggregate.literal f s count)
+  put s (emit f s { op = CONST, ty = BOOL, imm = (if fallback then 1 else 0) })
+  if !invoke f s imports.builtin[input.SELECT_START] 2 input.UNIT then return 0, "select capacity"
+  id = first
+  var index = start
+  while id != 0 {
+    let arm = tree.nodes[int id]
+    id = arm.next
+    if arm.a == 0 then continue
+    let head = instance.outer t inferred[int arm.a]
+    var op = input.SELECT_RECV
+    let value = s.stack[index]
+    index = index + 1
+    if arm.d == 0 then {
+      op = input.SELECT_UNTIL
+      if head.kind == types.Optional then {
+        put s (aggregate.read f s value BOOL)
+        put s (aggregate.read f s (aggregate.address f s value 8) INT)
+      } else {
+        put s (emit f s { op = CONST, ty = BOOL, imm = 1 })
+        put s value
+      }
+    } else {
+      put s value
+      if arm.b != 0 then {
+        op = input.SELECT_SEND
+        put s s.stack[index]
+        index = index + 1
+      } else if head.kind == types.Cell then op = input.SELECT_CELL
+    }
+    if !invoke f s imports.builtin[op] (if arm.d == 0 || arm.b != 0 then 2 else 1) input.UNIT then return 0, "select capacity"
+  }
+  s.count = start
+  if !invoke f s imports.builtin[input.SELECT_WAIT] 0 INT then return 0, "select capacity"
+  take s, ""
+}
+
+-- The runtime returns a one-based index or zero for the default.
+-- Only the chosen arm reads a completion and introduces a binding.
+fn lower_select f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, choices ref buffer Choice, open ref int, locals ref int, limit int, lastset ref arr input.BINDINGS int, ty int -> str = {
+  let first = tree.nodes[int step.node].a
+  if step.phase == 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    let mark = copy depth
+    var id = first
+    while id != 0 {
+      let arm = tree.nodes[int id]
+      if arm.a != 0 then depth = instance.save stack (copy depth) Step { arm.a, 0 }
+      if arm.a != 0 && arm.d == 0 && (instance.outer t inferred[int arm.a]).kind == types.Optional then depth = instance.save stack (copy depth) Step { id, 0 }
+      if arm.b != 0 then depth = instance.save stack (copy depth) Step { arm.b, 0 }
+      id = arm.next
+    }
+    reverse stack[mark..copy depth]
+    return ""
+  }
+  if step.phase == 1 then {
+    let pick, why = register_select f s imports tree t inferred first
+    if why.len != 0 then return why
+    open = instance.save choices (copy open) Choice { subject = pick, arm = first, mark = s.top }
+  } else {
+    let index = copy open - 1
+    let prev = tree.nodes[int choices[index].arm]
+    if prev.next == 0 then {
+      open = index
+      close_arms f s choices[index]
+      return ""
+    }
+    other f s s.frames[s.top - 1]
+    choices[index].arm = prev.next
+  }
+  let choice = ref choices[copy open - 1]
+  let arm = tree.nodes[int choice.arm]
+  if arm.a != 0 then choice.pending = choice.pending + 1
+  if arm.next != 0 then {
+    let id = aggregate.literal f s (if arm.a == 0 then 0 else choice.pending)
+    put s (emit f s { op = EQ, ty = BOOL, a = choice.subject, b = id })
+    s.top = instance.save s.frames s.top Frame { }
+    branch f s s.frames[s.top - 1] ty
+  }
+  depth = instance.save stack (copy depth) Step { step.node, 2 }
+  depth = instance.save stack (copy depth) (restore (copy locals) inferred[int step.node])
+  if arm.d != 0 then {
+    if copy locals == limit then return "local capacity"
+    locals = copy locals + 1
+    lastset[copy locals] = 0
+    if arm.b != 0 then {
+      put s (aggregate.literal f s 0)
+      if !invoke f s imports.builtin[input.SELECT_SENT] 1 BOOL then return "select capacity"
+      s.path.slots[copy locals] = take s
+    } else {
+      if !tasks.word_result f s imports.builtin[input.SELECT_RECEIVED] input.SELECT_RECEIVED 0 0 false then return "select capacity"
+      let dst = aggregate.slot f s 16
+      if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return "select capacity"
+      s.path.slots[copy locals] = dst
+    }
+  }
+  if ty == input.STR then depth = schedule_value t inferred stack (copy depth) arm.c inferred[int step.node] else depth = schedule stack (copy depth) arm.c s.count (ty == input.UNIT)
+  ""
 }
