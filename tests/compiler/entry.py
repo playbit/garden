@@ -121,6 +121,10 @@ def qualify(model_dir, scanners):
                           'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
         ("channel_loop", "{ for i in 0..4000 { let tx, rx = channel int 1; "
                          "try send tx i; assert (try recv rx) == i } }"),
+        ("flat_channel", "type M = rec key byte, value u32\n"
+                         "fn main = { let tx, rx = channel M 2; try send tx M { 1, 23 }; "
+                         "try send tx M { 2, 19 }; drop tx; var total = 0; "
+                         "for m in rx { total = total + int m.value }; assert total == 42 }"),
         ("drain", "{ let tx, rx = channel int 2; try send tx 7; try send tx 8; drop tx; "
                   "var total = 0; for n in rx { total = total + n }; assert total == 15 }"),
         ("channel_closed", "{ let tx, rx = channel int; drop tx; let _ = try recv rx }"),
@@ -1122,7 +1126,7 @@ def qualify(model_dir, scanners):
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     for name in ("hello", "entropy", "ask", "answer", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.messages",
+                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
@@ -1411,13 +1415,16 @@ def qualify(model_dir, scanners):
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
-        sender = home / "share.bin"
-        sender.write_bytes(images["split_share", profiles[0][0]])
-        log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],
-                                      text=True, stderr=subprocess.STDOUT, timeout=90)
-        assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
-        del cases["split_share"]
-        print("shared Memory reply passed")
+        for name in ("split_share", "compiler.counted"):
+            sender = home / "share.bin"
+            sender.write_bytes(images[name, profiles[0][0]])
+            log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+            if name == "compiler.counted":
+                assert "counted: 42" in log, log[-1800:]
+            del cases[name]
+            print("shared Memory reply passed", name)
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:

@@ -1135,6 +1135,7 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.kvts.snapshot" then return input.KVTS_SNAPSHOT
   if lex.same name "std.kvts.feed" then return input.KVTS_FEED
   if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
+  if lex.same name "std.mailbox.valid" then return input.MAIL_VALID
   if lex.same name "std.mailbox.share" then return input.MAIL_SHARE
   if lex.same name "std.blit" then return input.BLIT
   if lex.same name "std.atomic.load" then return input.ATOMIC_LOAD
@@ -1152,7 +1153,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || op == input.MAIL_SHARE then {
+  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || op == input.MAIL_VALID || op == input.MAIL_SHARE then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1246,7 +1247,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
-      if op == input.MAIL_SHARE && (endpoint item || memory_handle item) then {
+      if (op == input.MAIL_SHARE || op == input.MAIL_VALID) && (endpoint item || memory_handle item) then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -1949,6 +1950,20 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
+fn schema_literal f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, t ref types.Table, id u32 -> str = {
+  var w = compiler.shape.Writer { }
+  compiler.shape.write w t tree id false
+  if w.failed || w.invalid || t.error.len != 0 || w.bytes.len == 0 then return "unsupported codec schema"
+  if w.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  extend pool w.bytes.len
+  std.blit pool.bytes[pool.n..pool.n + w.bytes.len] w.bytes[0..w.bytes.len]
+  let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
+  pool.n = pool.n + w.bytes.len
+  let schema_length = aggregate.literal f s w.bytes.len
+  putwide s schema schema_length
+  ""
+}
+
 -- Decode fills the aligned payload of a cleared optional.
 -- Encode writes to a fresh byte array. A fixed value needs
 -- its schema and size but no dynamic field-walk table.
@@ -1957,15 +1972,10 @@ fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   let primitive = input.scalar (scalar item.kind)
   let width, offset = payload_layout t item
   if width == 0 then return "unsupported codec layout"
-  var w = compiler.shape.Writer { }
-  compiler.shape.write w t tree item.plain false
-  if w.failed || w.invalid || t.error.len != 0 || w.bytes.len == 0 then return "unsupported codec schema"
-  if w.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
-  extend pool w.bytes.len
-  std.blit pool.bytes[pool.n..pool.n + w.bytes.len] w.bytes[0..w.bytes.len]
-  let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
-  pool.n = pool.n + w.bytes.len
-  let schema_length = aggregate.literal f s w.bytes.len
+  let why = schema_literal f s pool tree t item.plain
+  if why.len != 0 then return why
+  let schema = take s
+  let schema_length = s.extra[s.count]
   let decode = home == 0
   if decode && !holder.unpack_with f s imports.unpack (s.count - 1) then return "decode slice capacity"
   let value = take s
@@ -2032,12 +2042,27 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
 
 -- The sending call consumes the attachments on either outcome.
 -- On receipt only a successful test transfers them to the caller.
-fn record_message f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, send_value bool -> str = {
-  if !owns_fields t item then return "unsupported channel payload"
+fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, send_value bool -> str = {
+  if item.kind != types.Named then return "unsupported channel payload"
+  let owning = owns_fields t item
+  var offset = 8
+  var schema = 0
+  var length = 0
+  if !owning then {
+    let width, alignment = payload_layout t item
+    if width == 0 then return "unsupported channel payload"
+    offset = alignment
+    if !send_value then {
+      let why = schema_literal f s pool tree t item.plain
+      if why.len != 0 then return why
+      schema = take s
+      length = s.extra[s.count]
+    }
+  }
   let row = t.layouts[int item.plain]
-  if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || row.alignment != 8 then return "unsupported record message"
+  if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
-  if attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
+  if owning && attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
   let size = int row.size
   if send_value then {
     put s (aggregate.literal f s size)
@@ -2045,12 +2070,17 @@ fn record_message f ref Func, s ref Builder, imports ref Imports, tree ref types
     if !invoke f s imports.builtin[input.SEND_RECORD] 5 BOOL then return "send capacity"
     return ""
   }
-  let dst = aggregate.slot f s (size + 8)
-  if !aggregate.transfer_bytes f s dst 0 (size + 8) imports.clear imports.move then return "receive capacity"
-  put s (aggregate.address f s dst 8)
+  let dst = aggregate.slot f s (size + offset)
+  if !aggregate.transfer_bytes f s dst 0 (size + offset) imports.clear imports.move then return "receive capacity"
+  put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s size)
-  tasks.attachments f s slots
-  if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
+  if owning then {
+    tasks.attachments f s slots
+    if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
+  } else {
+    putwide s schema length
+    if !invoke f s imports.builtin[input.RECV_FLAT] 4 BOOL then return "receive capacity"
+  }
   aggregate.store_value f s dst (take s)
   put s dst
   ""
@@ -2058,29 +2088,31 @@ fn record_message f ref Func, s ref Builder, imports ref Imports, tree ref types
 
 -- A channel loop tests the receive tag at the header. The element
 -- belongs to one turn and must be released on each exit edge.
-fn receive_loop f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, lastset ref arr input.BINDINGS int, start int -> str = {
+fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, lastset ref arr input.BINDINGS int, start int -> str = {
   if slot < 1 || slot >= local then return "expected local reader"
   let item = instance.outer t port.a
   s.top = instance.save s.frames s.top Frame { }
   loophead f s s.frames[s.top - 1] 0 lastset start
   put s s.path.slots[slot]
   var size = 16
+  var offset = 8
   if item.kind == types.Int then {
     if !tasks.word_result f s imports.builtin[input.RECV_WORD] input.RECV_WORD 1 0 false then return "receive capacity"
   } else {
-    let why = record_message f s imports tree t item false
+    let why = record_message f s pool imports tree t item false
     if why.len != 0 then return why
-    size = int t.layouts[int item.plain].size + 8
+    offset = int t.layouts[int item.plain].alignment
+    size = int t.layouts[int item.plain].size + offset
   }
   let dst = aggregate.slot f s size
   if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
   looptest f s s.frames[s.top - 1] (aggregate.read f s dst BOOL)
-  let value = aggregate.address f s dst 8
+  let value = aggregate.address f s dst offset
   if item.kind == types.Int then s.path.slots[local] = aggregate.read f s value INT else {
-    let base = aggregate.slot f s (size - 8)
-    if !aggregate.transfer_bytes f s base value (size - 8) imports.clear imports.move then return "binding capacity"
+    let base = aggregate.slot f s (size - offset)
+    if !aggregate.transfer_bytes f s base value (size - offset) imports.clear imports.move then return "binding capacity"
     s.path.slots[local] = base
-    retain f s imports local item.plain
+    if owns_fields t item then retain f s imports local item.plain
   }
   lastset[local] = 0
   ""
@@ -2110,9 +2142,9 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
 
 -- A local channel and a split mailbox both return two adjacent
 -- owners. Scope cleanup releases the reader before the writer.
-fn pair_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, op int, binding u32, locals int, limit int -> str = {
+fn pair_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, op int, width int, binding u32, locals int, limit int -> str = {
   if boot.count tree binding != 2 || locals + 2 > limit then return "expected channel pair"
-  if !tasks.word_result f s imports.builtin[op] op 1 0 false then return "channel capacity"
+  if !tasks.word_result f s imports.builtin[op] op 1 width false then return "channel capacity"
   let dst = take s
   let base = aggregate.slot f s 16
   if !aggregate.transfer_bytes f s base dst 16 imports.clear imports.move then return "tuple binding capacity"
@@ -2608,6 +2640,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
+    if service_id == input.MAIL_VALID then {
+      if !invoke f s imports.builtin[service_id] 1 BOOL then return "mailbox valid capacity"
+      return ""
+    }
     if service_id == input.MAIL_SHARE then {
       if !tasks.share f s imports.builtin[service_id] imports.unpack then return "mailbox share capacity"
       return ""
@@ -2733,12 +2769,12 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.SEND_WORD then depth = instance.save stack (copy depth) Step { tree.nodes[int n.b].next, 0 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else if !bytes && (instance.outer t port.a).kind != types.Int then {
-        if op == input.RECV_WORD then {
+        if op == input.RECV_WORD && owns_fields t (instance.outer t port.a) then {
           if copy depth == 0 then return "unsupported owning receive"
           let parent = tree.nodes[int stack[copy depth - 1].node]
           if parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try then return "unsupported owning receive"
         }
-        return record_message f s imports tree t (instance.outer t port.a) (op == input.SEND_WORD)
+        return record_message f s pool imports tree t (instance.outer t port.a) (op == input.SEND_WORD)
       } else if op == input.SEND_WORD then {
         let symbol = imports.builtin[if bytes then input.SEND_BYTES else input.SEND_WORD]
         if !invoke f s symbol 2 BOOL then return "send capacity"
@@ -3328,12 +3364,19 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
   let channel = init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "channel"
   if port != 0 || channel then {
     var op = input.SPLIT_MAILBOX
+    var width = 0
     if channel then {
       let plain = t.items[int item.plain]
       if plain.kind != types.Tuple || plain.count != 2 then return "expected channel pair"
       let tx = instance.outer t imports.fields[int plain.first]
       if tx.kind != types.Send then return "expected sender"
-      if byte_message t tx then op = input.ARRAY_CHANNEL else if (instance.outer t tx.a).kind == types.Int then op = input.CHANNEL_PAIR else return "unsupported channel pair"
+      if byte_message t tx then op = input.ARRAY_CHANNEL else if (instance.outer t tx.a).kind == types.Int then op = input.CHANNEL_PAIR else {
+        let payload = instance.outer t tx.a
+        let bytes, _ = payload_layout t payload
+        if payload.kind != types.Named || bytes == 0 || bytes > 4000 then return "unsupported channel pair"
+        op = input.FIXED_CHANNEL
+        width = bytes
+      }
       let capacity = tree.refs[tree.input.tokens.len + int tree.nodes[int init.a].token]
       let size = if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)
       if imports.channels.len == 0 then return "missing channel placement"
@@ -3347,7 +3390,7 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
       put s s.path.slots[1]
       s.path.slots[1] = emit f s { op = CONST, ty = input.CAP }
     }
-    let why = pair_binding f s imports tree op n.a locals limit
+    let why = pair_binding f s imports tree op width n.a locals limit
     if why.len != 0 then return why
     count = locals + 2
     lastset[locals + 1] = 0
@@ -3865,7 +3908,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if phase == 0 && entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Receive then {
           if locals == limit then return "local capacity"
           let slot = int tree.refs[int range.token] - 0x80000000
-          let why = receive_loop f s imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) lastset (int writes[int step.node])
+          let why = receive_loop f s pool imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) lastset (int writes[int step.node])
           if why.len != 0 then return why
           depth = instance.save stack depth Step { step.node, 5 }
           depth = instance.save stack depth (restore locals 0)

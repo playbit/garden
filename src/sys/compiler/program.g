@@ -702,6 +702,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
+  imports.builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
+  imports.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
+  imports.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
   imports.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
   if t.parents.len != 0 then {
     routes.finish t tree
