@@ -708,11 +708,14 @@ fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = 
   u64 1 << u64 (slot - 1)
 }
 
-fn global_overlap t ref types.Table, tree ref types.Source, mask u64, head u32, own u32, receiver u16 -> bool = {
+fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition u32, head u32, own u32, receiver u16 -> bool = {
   var id = head
   while id != 0 {
     let item = t.loans[int id - 1]
-    if id != own && (receiver == 0 || receiver != item.receiver) && item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    if id != own && (receiver == 0 || receiver != item.receiver) then {
+      if definition != 0 && item.definition == definition then return true
+      if item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    }
     id = item.live
   }
   false
@@ -894,18 +897,21 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- binding, bits 1 through 63 denote top-level record fields.
 -- A shrinkable root takes precedence. Among fixed roots,
 -- keep the first persistent one until a global replaces it.
+-- Trimming an inline global checks live references in this
+-- function. Only a resizable global propagates a stack bit.
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.shrink == instance.STATIC then {
-      var mask = if item.shrink_root == 0 then u64 0 else global_bit t tree t.loans[int item.shrink_root - 1].definition
+      let definition = if item.shrink_root == 0 then u32 0 else t.loans[int item.shrink_root - 1].definition
+      var mask = global_bit t tree definition
       if item.when_called != 0 then {
         let callee = q.functions[int item.when_called - 1]
-        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then mask = 0
+        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
       }
-      if mask != 0 then {
+      if mask != 0 || definition != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
-        t.loans[i].invalidated = item.callback || global_overlap t tree mask item.live 0 item.receiver || global_overlap t tree mask item.held item.source 0
+        t.loans[i].invalidated = item.callback && mask != 0 || global_overlap t tree mask definition item.live 0 item.receiver || global_overlap t tree mask definition item.held item.source 0
       }
       continue
     }

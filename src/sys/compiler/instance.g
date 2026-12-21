@@ -3669,7 +3669,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
             input.field = t.loans[int access.loan - 1].field
             if input.field != 0 then input.receiver = borrow_root t value access & PARTIAL - 1
           }
-          if ty == types.Buffer then input.shrink_root = access.loan
+          if ty == types.Buffer || ty == types.Bound then input.shrink_root = access.loan
         }
       }
       frame.held = loan t { source = input.source, local = input.local, live = frame.held }
@@ -4793,9 +4793,10 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
     }
     let slot = receiver tree dst access
-    if access.loan != 0 && (through t value).kind == types.Buffer then {
+    let direct_global = fold.declaration tree dst >= 0
+    if access.loan != 0 && (direct_global || (through t value).kind == types.Buffer) then {
       global_shrink t tree locals access.loan 0 0 frame.held 0 slot
-      if t.loans[int access.loan - 1].definition != 0 && (slot != 0 || fold.declaration tree dst >= 0) then return types.intern t types.Unit 0 0
+      if t.loans[int access.loan - 1].definition != 0 && (slot != 0 || direct_global) then return types.intern t types.Unit 0 0
     }
     shrink t tree locals (int slot) 0 0 frame.held 0 0
     if slot == 0 || (outer t value).kind == types.Ref && (dst.kind != parse.Name || int slot > inputs) then trims = true

@@ -3503,6 +3503,10 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    compare_order(b"global g buffer 4 int",
+                  b"fn main = {\n  let v = @g[0..0]\n  trim @g\n  assert v.len == 0\n}")
+    compare_order(b"global g buffer 4 int", b"fn clear b ref buffer 4 int = { trim b }",
+                  b"fn main = {\n  let v = @g[0..0]\n  @clear @g\n  assert v.len == 0\n}")
     compare_order(b"global g buffer int", b"fn relay -> view int = @g[0..0]",
                   b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
     compare_order(b"global g buffer int", b"type H = rec r view int",
