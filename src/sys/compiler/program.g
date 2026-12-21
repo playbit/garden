@@ -695,11 +695,15 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
   imports.builtin[input.ENCODE] = object.symbol obj "app_encode"
   imports.builtin[input.DECODE] = object.symbol obj "app_decode"
+  imports.builtin[input.MEM_CREATE] = object.symbol obj "app_mem_create"
+  imports.builtin[input.MEM_SIZE] = object.symbol obj "app_mem_size"
+  imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
+  imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
+  imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   if message then imports.grants = object.symbol obj "app_grants"
   if direction != 0 then {
     imports.direction = direction
     imports.argument = object.symbol obj "app_argument"
-    imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
     if direction == 3 then imports.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   }
   imports.builtin[input.OUT] = object.symbol obj "app_write"

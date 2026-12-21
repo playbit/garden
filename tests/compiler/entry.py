@@ -870,6 +870,19 @@ def qualify(model_dir):
         ("bytes_bad_load", "{ var b = arr 8 byte; let _ = load u64 b 1 }"),
         ("bytes_bad_store", "{ var b = arr 3 byte; store b 0 (i32 7) }"),
         ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
+        ("memory_create", "{ let _ = try memcreate 4097 }"),
+        ("memory_map", "{ let m = try memcreate 4096; let _ = try map arr 3 byte m }"),
+        ("memory_releases", Path("tests/compiler/releases.g").read_text()),
+        ("memory_mapped", Path("lang/test/build_map.g").read_text()),
+        ("memory_atomic", Path("lang/test/build_atomics.g").read_text()),
+        ("memory_clone", "{ if let _ = memcreate 4097 then assert false; "
+                         "if let m = memcreate 4096 then { let n = clone m; drop m; "
+                         "if let v = map n then assert v.len == 4096 else assert false } else assert false }"),
+        ("memory_escape", "{ for i in 0..5 { let m = try memcreate 4096; if i == 0 then continue; "
+                          "if i == 1 then break; drop m } }"),
+        ("memory_result", "fn get early bool -> arr 4 byte = { let m = try memcreate 4096; "
+                          "let a = try map arr 4 byte m; a[0][0] = 42; if early then return a[0]; a[0] }\n"
+                          "fn main = { let a = get true; let b = get false; assert a[0] == 42 && b[0] == 42 }"),
         ("bytes_misaligned", "{ var b = arr 8 byte; let _ = std.atomic.load i32 b 1 }"),
         ("bytes_bad_atomic", "{ var b = arr 4 byte; let _ = std.atomic.load i32 b 1 }"),
         ("bytes_scalar", "{ var b = arr 24 byte; store b 1 (i16 (-123)); store b 3 (f32 2.5); "
@@ -950,7 +963,7 @@ def qualify(model_dir):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -961,7 +974,7 @@ def qualify(model_dir):
             if name.startswith("split_"):
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
-            if name in ("bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
+            if name in ("memory_atomic", "bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
             text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
@@ -1314,6 +1327,7 @@ def qualify(model_dir):
                           "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
+                          "memory_releases": b"drops preserved\n", "memory_mapped": b"4096 7 7 42\n",
                           "compiler.inventory": b"inventory: pull and cancellation\n",
                           "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
@@ -1333,6 +1347,8 @@ def qualify(model_dir):
                           "option_fail": b"try failed", "try_fail": b"try failed",
                           "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
                           "bytes_bad_blit": b"std.blit: different lengths",
+                          "memory_create": b"memcreate failed", "memory_map": b"map failed",
+                          "memory_atomic": b"std.atomic.load misaligned",
                           "bytes_misaligned": b"std.atomic.load misaligned",
                           "bytes_bad_atomic": b"std.atomic.load out of bounds",
                           "scalar_bounds": b"index out of bounds", "counted_full": b"buffer full",
@@ -1346,8 +1362,11 @@ def qualify(model_dir):
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
+                                  "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
                                   "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b"", "panic_probe": b""}
+                        if name == "memory_atomic":
+                            expect(start, name, b"atomics 0 5 7 true false 9 1\norder 2 1027 4 4\n")
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:

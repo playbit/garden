@@ -1557,7 +1557,10 @@ retains its value when the destination expression writes to the original.
 Exercise optional records, arrays, references and views, nested options,
 tuple returns and fixed-size encode/decode round trips. Copy records with
 counted tails through calls and returns. Check both replacement through
-a reference and byte access through the tail. In `tests.math.main`, collect
+a reference and byte access through the tail. Transfer Memory to a callee
+131,072 times, alternating early and normal returns. Check loop exits,
+clones, mapping failures, mapped atomics and an array returned from a
+mapping whose owner leaves scope. In `tests.math.main`, collect
 the bytes of 4,000 floating-point results in a bounded global buffer and
 check the printed hash. In `tests.compiler.ssa.main`, run the source-built
 SSA evaluator and check 30,000 comparisons across 10,000 generated programs.

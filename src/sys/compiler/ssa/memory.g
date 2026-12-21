@@ -1,3 +1,20 @@
+fn acquire f ref Func, s ref Builder, callee int, id int, size int, offset int -> bool = {
+  if !invoke f s callee 1 input.CAP then return false
+  let handle = take s
+  let zero = emit f s { op = CONST, ty = input.CAP }
+  let ok = emit f s { op = NE, ty = BOOL, a = handle, b = zero }
+  if id == input.CAP_CLONE then {
+    guard f s ok true id
+    put s handle
+  } else {
+    let dst = aggregate.slot f s size
+    aggregate.store_value f s dst ok
+    aggregate.store_value f s (aggregate.address f s dst offset) handle
+    put s dst
+  }
+  return true
+}
+
 fn drop_handle f ref Func, s ref Builder, callee int -> bool = {
   if !invoke f s callee 1 BOOL then return false
   let ok = take s
@@ -29,21 +46,8 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return true
   }
   if id == input.MEM_CREATE || id == input.CAP_CLONE then {
-    if !invoke f s p.builtin[id] 1 input.CAP then return false
-    let handle = take s
-    let zero = emit f s { op = CONST, ty = input.CAP }
-    let ok = emit f s { op = NE, ty = BOOL, a = handle, b = zero }
-    if id == input.CAP_CLONE then {
-      guard f s ok true id
-      put s handle
-    } else {
-      let opt = p.table.types[op.ty]
-      let dst = aggregate.slot f s opt.size
-      aggregate.store_value f s dst ok
-      aggregate.store_value f s (aggregate.address f s dst p.table.fields[opt.first + 1].offset) handle
-      put s dst
-    }
-    return true
+    let opt = p.table.types[op.ty]
+    return acquire f s p.builtin[id] id opt.size (if id == input.CAP_CLONE then 0 else p.table.fields[opt.first + 1].offset)
   }
   if id >= input.MEM_MAP && id <= input.MAP_SLICE then {
     let stride = p.table.types[layout.element p.table op.ty].size
