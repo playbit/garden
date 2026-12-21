@@ -1383,6 +1383,79 @@ def bad_bindings(peer):
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
 
+    # Moves join across alternatives. All select heads run before any
+    # body, and the assignment value runs before the target index.
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  drop tx
+  drop tx
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let other = tx
+  drop tx
+  drop rx
+  drop other
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  if true then drop tx
+  drop tx
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  for _ in 0..2 { drop tx }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    default => drop tx
+    send out tx _ => { }
+  }
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    send out tx _ => { }
+    default => drop tx
+  }
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    send out tx _ => { }
+    default => { }
+  }
+  drop tx
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  drop m
+  assert memsize m == 4096
+}""")
+    compare_site(b"""fn main = {
+  var m = try memcreate 4096
+  var a = arr 1 opt cap Memory
+  a[{
+    assert memsize m == 4096
+    0
+  }] = {
+    m
+  }
+}""")
+
     compare_site(b"fn main = { if let y = Some (@make ())[0..1] then { let _ = y.len } }",
                  b"fn make -> arr 2 int = arr 2 int\n")
 

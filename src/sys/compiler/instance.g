@@ -870,6 +870,8 @@ type Place = enum#byte Temporary#0 | Rooted#1 | Immutable#2
 type ArmOrder = enum#byte InOrder#0 | TypedFirst#1 | LiteralsLast#2
 
 type Frame = rec
+  paths int,
+  outer_locals int,
   before_scope u32,
   node u32,
   held u32,
@@ -2104,6 +2106,8 @@ const STATIC u16 = 0xfffe
 -- Target is the bound vertex for a function, a declared type
 -- for a block parameter, or a root slot for a reference.
 type Local = rec
+  effect moves.Effect,
+  pending_move u32,
   declaration u32,
   loan u32,
   scope u32,
@@ -4689,6 +4693,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     types.fail t "expected a local"
     return 0, Temporary
   }
+  moves.use_handle t tree stack locals[slot] slot frame.node
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
     reads[int index] = reads[int index] + 1
@@ -4974,6 +4979,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var count = inputs
   if t.error.len != 0 then return
   let peer = int fnc.member == s.root && inputs == 1 && peer_direction t fnc.signature != 0
+  var tracking = moves.Trace { }
   var dropped = byte 0
   var reads = arr 3 int
   t.statement = 1
@@ -5005,7 +5011,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       place = Temporary
       completed = id
       let n = types.operand tree id
-      var frame = Frame { node = id, before_scope = u32 t.loans.len, read = reading, narrowed = narrowed, use_start = u32 t.uses.len }
+      var frame = Frame { node = id, outer_locals = count, before_scope = u32 t.loans.len, read = reading, narrowed = narrowed, use_start = u32 t.uses.len }
       if depth > 0 then frame.held = stack[depth - 1].held
       reading = false
       id = 0
@@ -5017,6 +5023,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if access.place && tree.refs[int n.token] < 0x80000000 then global_use t tree stack[0..depth] frame.node value global_init body_result
         }
         parse.Assign => {
+          if tree.nodes[int n.a].kind != parse.Name then moves.target tracking t frame locals[0..count]
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred fnc.arity
           if t.error.len != 0 then return
           depth = save stack depth frame
@@ -5068,32 +5075,16 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Prefix => {
-          let op = tree.input.tokens[int n.token].kind
-          if op == lex.Spawn then {
-            if n.flags != 1 then suspend q graph t s
-            let target = start_call t tree n
-            if t.error.len != 0 then return
-            if n.flags == 3 then {
-              frame.arg = target.b
-              depth = save stack depth frame
-              id = program_head tree target
-              context = 0
-              continue
-            }
-            begin_call q t tree frame target 0 ordinals[0..26] calls
-            depth = save stack depth frame
-            value = 0
+          let next, read = begin_prefix q graph t tree s frame n ordinals[0..26] calls
+          if t.error.len != 0 then return
+          depth = save stack depth frame
+          if next != 0 then {
+            id = next
+            context = 0
+            reading = read
             continue
           }
-          if op != lex.Try && op != lex.Copy && op != lex.Ref then {
-            types.fail t "unsupported expression in specialization"
-            return
-          }
-          depth = save stack depth frame
-          context = 0
-          reading = op == lex.Copy
-          id = n.a
-          continue
+          value = 0
         }
         parse.Unary => {
           if tree.input.tokens[int n.token].kind == lex.Bang then {
@@ -5155,46 +5146,22 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         parse.Call => {
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
-          let word = types.spelling tree head
-          let builtin = head.kind == parse.Name && token == 0
-          if builtin && (lex.same word "yield" || lex.same word "send" || lex.same word "recv") then suspend q graph t s
-          if builtin && (lex.same word "binary" || lex.same word "bedrock") then {
-            check_operand t tree word fnc decl frame.node n
+          if head.kind == parse.Name && token == 0 then {
+            let child, result = begin_builtin q graph t tree s fnc frame n edges calls pins context access ordinals[0..26]
             if t.error.len != 0 then return
-            id = n.b
-            context = 0
-            depth = save stack depth frame
-            continue
-          } else if builtin && (lex.same word "prog" || lex.same word "sourceof") then {
-            value = operand q pins s t tree word n.b
-            if t.error.len == 0 && lex.same word "prog" then {
-              program_site q t tree s graph edges calls frame.node
+            if child != 0 then {
+              id = child
+              context = frame.param
+              depth = save stack depth frame
+              continue
             }
-          } else if builtin && operand_call t tree frame word n context then {
-            id = n.b
-            context = frame.param
-            depth = save stack depth frame
-            continue
-          } else if builtin && lex.same word "print" then {
-            if t.items[int context].kind != types.Unit then {
-              types.fail t "print is a statement"
-              return
-            }
-            if boot.count tree n.b > 32 then {
-              types.fail t "more than 32 print arguments"
-              return
-            }
-            frame.arg = n.b
-            frame.mark = top
-            depth = save stack depth frame
-            value = 0
-          } else if builtin && (lex.same word "arr" || lex.same word "buffer") then {
-            value = empty t tree frame.node
-            access.expires = true
-            access.temporary = true
-            type_word q t tree ordinals[0..26] calls n.b 0 value
-          } else {
-            if head.kind == parse.Name && token > 0x80000000 then {
+            value = result
+          } else value = 0
+          if value == 0 then {
+            if head.kind == parse.Name && token == 0 && lex.same (types.spelling tree head) "print" then {
+              frame.arg = n.b
+              frame.mark = top
+            } else if head.kind == parse.Name && token > 0x80000000 then {
               frame.mark = used
               local_call t tree frame n locals[0..count] facts[0..narrowed]
             } else begin_call q t tree frame n context ordinals[0..26] calls
@@ -5224,6 +5191,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
         }
         parse.Select => {
+          moves.begin tracking t frame locals[0..count]
           frame.dropped_before = dropped
           frame.heads = used
           frame.before_arm = held
@@ -5346,12 +5314,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Unary => {
         lend t 0 value access
         access = Access { }
-        let kind = (outer t value).kind
-        if tree.input.tokens[int n.token].kind == lex.Bang then {
-          if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
-          all_literal = false
-          value = types.intern t types.Bool 0 0
-        } else if !numeric kind || span t value != 0 && !all_literal then types.reject t 8 "expected a numeric operand"
+        value = unary_value t tree n value all_literal
       }
       parse.Binary => {
         lend t frame.subject value access
@@ -5366,8 +5329,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
           id = frame.arg
         } else {
-          if frame.arg == n.a then value = binary t tree op value frame.param all_literal frame.literal frame.expected else value = binary t tree op frame.param value frame.literal all_literal frame.expected
-          all_literal = all_literal && frame.literal && !logical && !comparison op
+          value = binary_value t tree n frame op value all_literal
         }
       }
       parse.Panic => {
@@ -5395,6 +5357,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             value = types.intern t types.Unit 0 0
             continue
           }
+          moves.begin tracking t frame locals[0..frame.mark - 1]
           frame.dropped_before = dropped
           let reverse = !statement && resolve.literal tree.nodes tree.input n.b && !resolve.literal tree.nodes tree.input n.c
           id = if reverse then n.c else n.b
@@ -5419,11 +5382,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
+          dropped = close_branch tracking frame locals[0..count] dropped (n.c == 0)
           if !statement then access = leave_scope t tree value access count frame.before_scope
-          if frame.arg != 0 then {
-            frame.dropped_arm = dropped
-            dropped = frame.dropped_before
-          } else dropped = dropped | frame.dropped_arm
           held = arm_places t frame held (frame.arg == 0)
           if frame.arg != 0 then {
             id = frame.arg
@@ -5447,6 +5407,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
       }
       parse.Select => {
+        if frame.subject == tree.nodes[int frame.arg].c then moves.arm tracking frame locals[0..count]
         select_input q t tree frame value values used reads dropped
         let child, end = next_case t tree q.clock frame locals[0..locals.len] count value access all_literal held
         count = end
@@ -5456,10 +5417,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = child
           frame.subject = child
           context = frame.expected
+          if child == tree.nodes[int frame.arg].c then moves.body tracking frame locals[0..count]
           reading = frame.read && child == tree.nodes[int frame.arg].c
           depth = save stack depth frame
         } else {
           let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
+          moves.apply tracking t frame locals[0..count]
           dropped = dropped | frame.dropped_arm
           select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
@@ -5473,6 +5436,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let statement = t.items[int frame.param].kind == types.Unit
         if frame.mark == 0 then {
           lend t 0 value access
+          moves.begin tracking t frame locals[0..count]
           frame.dropped_before = dropped
           frame.before_arm = held
           frame.subject = match_subject t tree frame n.a value access
@@ -5488,6 +5452,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
+          moves.arm tracking frame locals[0..count]
           frame.dropped_arm = frame.dropped_arm | dropped
           dropped = frame.dropped_before
           if !statement then {
@@ -5509,6 +5474,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read
           depth = save stack depth frame
         } else {
+          moves.finish tracking frame locals[0..count] false
           dropped = dropped | frame.dropped_arm
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
@@ -5578,18 +5544,17 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Assign => {
         if frame.param == 0 then {
+          if tree.nodes[int n.a].kind != parse.Name then moves.address tracking frame locals[0..count]
           writable_target t tree frame value access
           depth = save stack depth frame
           id = n.b
           context = value
         } else {
+          if tree.nodes[int n.a].kind != parse.Name then moves.apply tracking t frame locals[0..count]
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           assign t tree locals[0..count] frame.mark frame.param value access frame.access buffers.trims frame.held
-          if peer && frame.mark > 0 && locals[frame.mark - 1].endpoint != 0 then {
-            let bit = byte 1 << locals[frame.mark - 1].endpoint
-            dropped = dropped - (dropped & bit)
-          }
+          dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
           value = types.intern t types.Unit 0 0
         }
@@ -5654,6 +5619,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
         } else {
           access = Access { loan = frame.access.loan, root = frame.access.root, expires = true, temporary = true, borrowed_local = frame.access.borrowed_local }
+          moves.constructed frame.node locals[0..count]
           value = constructed q t tree frame calls
           if t.recording_body && t.error.len == 0 then {
             let first = range_count - frame.mark
@@ -6536,4 +6502,88 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
       types.reject t q.emit_code (if q.emit_code == 7 then "unresolved prelude printer" else "unknown string escape")
     }
   }
+}
+
+fn rebind tree ref types.Source, id u32, locals view Local, slot int, peer bool, dropped byte -> byte = {
+  if slot == 0 then return dropped
+  let local = ref locals[slot - 1]
+  if tree.nodes[int id].kind == parse.Name then {
+    local.effect = moves.Effect { replaced = true, read = local.effect.read }
+    local.pending_move = 0
+  }
+  if !peer || local.endpoint == 0 then return dropped
+  let bit = byte 1 << local.endpoint
+  dropped - (dropped & bit)
+}
+
+fn close_branch tracking ref moves.Trace, frame ref Frame, locals view Local, dropped byte, skipped bool -> byte = {
+  moves.arm tracking frame locals
+  if frame.arg != 0 then {
+    frame.dropped_arm = dropped
+    return frame.dropped_before
+  }
+  moves.finish tracking frame locals skipped
+  dropped | frame.dropped_arm
+}
+
+fn unary_value t ref types.Table, tree ref types.Source, n parse.Node, value u32, all_literal ref bool -> u32 = {
+  let kind = (outer t value).kind
+  if tree.input.tokens[int n.token].kind == lex.Bang then {
+    if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
+    all_literal = false
+    return types.intern t types.Bool 0 0
+  } else if !numeric kind || span t value != 0 && !copy all_literal then types.reject t 8 "expected a numeric operand"
+  value
+}
+
+fn binary_value t ref types.Table, tree ref types.Source, n parse.Node, frame ref Frame, op lex.Kind, value u32, all_literal ref bool -> u32 = {
+  let literal = copy all_literal
+  all_literal = literal && frame.literal && op != lex.And && op != lex.Or && !comparison op
+  if frame.arg == n.a then binary t tree op value frame.param literal frame.literal frame.expected else binary t tree op frame.param value frame.literal literal frame.expected
+}
+
+fn begin_prefix q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, frame ref Frame, n parse.Node, ordinals slice u32, calls ref buffer u32 -> u32, bool = {
+  let op = tree.input.tokens[int n.token].kind
+  if op == lex.Spawn then {
+    if n.flags != 1 then suspend q graph t s
+    let target = start_call t tree n
+    if t.error.len != 0 then return 0, false
+    if n.flags == 3 then {
+      frame.arg = target.b
+      return program_head tree target, false
+    }
+    begin_call q t tree frame target 0 ordinals calls
+    return 0, false
+  }
+  if op != lex.Try && op != lex.Copy && op != lex.Ref then types.fail t "unsupported expression in specialization"
+  n.a, op == lex.Copy
+}
+
+-- A builtin can visit its operand next, complete immediately, or
+-- fall through to ordinary call and argument checking.
+fn begin_builtin q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, fnc Function, frame ref Frame, n parse.Node, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, context u32, access ref Access, ordinals slice u32 -> u32, u32 = {
+  let word = types.spelling tree tree.nodes[int n.a]
+  if lex.same word "yield" || lex.same word "send" || lex.same word "recv" then suspend q graph t s
+  if lex.same word "binary" || lex.same word "bedrock" then {
+    let decl = tree.nodes[int tree.definitions[int fnc.member].node]
+    check_operand t tree word fnc decl frame.node n
+    return n.b, 0
+  }
+  if lex.same word "prog" || lex.same word "sourceof" then {
+    let value = operand q pins s t tree word n.b
+    if t.error.len == 0 && lex.same word "prog" then program_site q t tree s graph edges calls frame.node
+    return 0, value
+  }
+  if operand_call t tree frame word n context then return n.b, 0
+  if lex.same word "print" then {
+    if t.items[int context].kind != types.Unit then types.fail t "print is a statement"
+    if boot.count tree n.b > 32 then types.fail t "more than 32 print arguments"
+  } else if lex.same word "arr" || lex.same word "buffer" then {
+    let value = empty t tree frame.node
+    access.expires = true
+    access.temporary = true
+    type_word q t tree ordinals calls n.b 0 value
+    return 0, value
+  }
+  0, 0
 }
