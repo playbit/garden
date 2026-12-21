@@ -849,14 +849,14 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
     if item.shrink == instance.STATIC then {
-      var mask = global_bit t tree item.definition
+      var mask = if item.shrink_root == 0 then u64 0 else global_bit t tree t.loans[int item.shrink_root - 1].definition
       if item.when_called != 0 then {
         let callee = q.functions[int item.when_called - 1]
-        if item.definition == 0 then mask = callee.global_shrinks else if callee.shrinks & u32 1 << u32 item.argument == 0 then mask = 0
+        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks & u32 1 << u32 item.argument == 0 then mask = 0
       }
       if mask != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
-        t.loans[i].invalidated = global_overlap t tree mask item.live 0 item.receiver || global_overlap t tree mask item.held item.source 0
+        t.loans[i].invalidated = item.callback || global_overlap t tree mask item.live 0 item.receiver || global_overlap t tree mask item.held item.source 0
       }
       continue
     }

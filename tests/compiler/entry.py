@@ -741,6 +741,8 @@ def main():
     data = b"\x01global b buffer int\n"
     glob = b"\x04" + one + b"b\0" + snapshot.digest(data) + bytes(4)
     for reset, call in [(b"fn reset = { trim @b }", b"@reset ()"),
+                        (b"fn reset f (fn ref buffer int) = f @b", b"@reset { trim it }"),
+                        (b"fn reset -> ref buffer int = ref @b", b"trim (@reset ())"),
                         (b"fn reset x ref buffer int = { trim x }", b"@reset @b")]:
         leaf = b"\x01" + reset + b"\n"
         edge = b"b\0" + snapshot.digest(glob)
