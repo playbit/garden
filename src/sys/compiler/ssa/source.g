@@ -1578,6 +1578,10 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Let | parse.Assign => {
         let rhs_type = instance.outer t inferred[int n.b]
+        if n.kind == parse.Let && optional_handle t rhs_type then {
+          let source = raw_operand tree n.b
+          if tree.nodes[int source].kind == parse.Name && handle_role (instance.outer t inferred[int source]) != 0 then push writes Write { source, BORROW_HANDLE }
+        }
         if n.kind == parse.Let && (instance.stack_sequence rhs_type.kind || stack_record t rhs_type) then {
           if initializing then return "unsupported buffer in initializer"
           initializer = n.b
@@ -1652,7 +1656,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           depth = instance.save stack depth next_arm
         }
         if n.kind == parse.Case && n.d != 0 && n.b == 0 then {
-          let head = instance.outer t inferred[int n.a]
+          let head = select_port t inferred[int n.a]
           let payload = if head.kind == types.Cell then types.intern t types.Int 0 0 else head.a
           let _ = remember catalog t (types.intern t types.Optional payload 0)
           if head.kind == types.Receive && byte_message t head then {
@@ -2651,7 +2655,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if item.kind == types.Optional && (handle_role (instance.outer t item.a) != 0 || owns_fields t (instance.outer t item.a)) then {
       if stack.len == 0 then return "unsupported option use"
       let parent = tree.nodes[int stack[stack.len - 1].node]
-      if parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
+      if writes[int id] != BORROW_HANDLE && parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
       put s s.path.slots[local]
       return ""
     }
@@ -3550,7 +3554,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   } else if optional_handle t field then {
     if part.kind != types.Optional || stack.len == 0 then return "unsupported option field"
     let parent = tree.nodes[int stack[stack.len - 1].node]
-    if parent.kind == parse.If && parent.a == id then put s addr else {
+    if use_flags == BORROW_HANDLE || parent.kind == parse.If && parent.a == id then put s addr else {
       if parent.kind != parse.IfLet && parent.kind != parse.Let && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option field"
       let saved = aggregate.slot f s 16
       if !aggregate.transfer_bytes f s saved addr 16 imports.clear imports.move then return "option field capacity"
@@ -3841,6 +3845,7 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     depth = instance.save stack (copy depth) Step { n.b, 0 }
   } else {
+    if optional_handle t item && writes[int (raw_operand tree n.b)] == BORROW_HANDLE && !move_field f s tree n.b then return "expected option owner"
     let why = bind_value f s imports tree t (instance.outer t inferred[int n.b]) n.a locals limit lastset writes
     if why.len != 0 then return why
     locals = locals + int (boot.count tree n.a)
@@ -4144,11 +4149,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Case => {
-        if n.b != 0 && handle_role (instance.outer t inferred[int n.b]) != 0 then {
-          writes[int step.node] = u32 s.stack[s.count - 1]
-          continue
-        }
-        let why = capture_offer f s imports tree t inferred n
+        let why = select_operand f s imports tree t inferred writes step n
         if why.len != 0 then return why
       }
       parse.Select => {
@@ -4475,17 +4476,23 @@ fn reverse items view T = {
   }
 }
 
+fn select_port t ref types.Table, ty u32 -> types.Type = {
+  let item = instance.outer t ty
+  if item.kind == types.Optional then instance.outer t item.a else item
+}
+
 fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, n parse.Node -> str = {
   let first = copy depth
   var id_case = n.a
   while id_case != 0 {
     let arm = tree.nodes[int id_case]
     if arm.a != 0 then {
-      let head = instance.outer t inferred[int arm.a]
+      let head = select_port t inferred[int arm.a]
       if arm.d != 0 then {
         if head.kind != types.Cell then {
           if !endpoint head then return "unsupported select handle"
           let payload = instance.outer t head.a
+          if arm.b != 0 && optional_handle t (instance.outer t inferred[int arm.a]) && !input.scalar (scalar payload.kind) then return "unsupported optional offer"
           if byte_message t head then {
             if arm.b != 0 then {
               let operand = tree.nodes[int arm.b]
@@ -4546,13 +4553,14 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
     let arm = tree.nodes[int id]
     id = arm.next
     if arm.a == 0 then continue
-    let head = instance.outer t inferred[int arm.a]
+    let item = instance.outer t inferred[int arm.a]
+    let head = select_port t inferred[int arm.a]
     var op = input.SELECT_RECV
     let value = s.stack[index]
     index = index + 1
     if arm.d == 0 then {
       op = input.SELECT_UNTIL
-      if head.kind == types.Optional then {
+      if item.kind == types.Optional then {
         put s (aggregate.read f s value BOOL)
         put s (aggregate.read f s (aggregate.address f s value 8) INT)
       } else {
@@ -4560,7 +4568,16 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
         put s value
       }
     } else {
-      put s value
+      if item.kind == types.Optional then {
+        put s (aggregate.read f s value BOOL)
+        s.top = instance.save s.frames s.top Frame { }
+        branch f s s.frames[s.top - 1] input.CAP
+        put s (aggregate.read f s (aggregate.address f s value 8) input.CAP)
+        other f s s.frames[s.top - 1]
+        put s (emit f s { op = CONST, ty = input.CAP })
+        join f s s.frames[s.top - 1]
+        s.top = s.top - 1
+      } else put s value
       if arm.b != 0 then {
         op = input.SELECT_SEND
         put s s.stack[index]
@@ -4606,10 +4623,13 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
     while id != 0 {
       let arm = tree.nodes[int id]
       if arm.a != 0 then depth = instance.save stack (copy depth) Step { arm.a, 0 }
-      if arm.a != 0 && arm.d == 0 && (instance.outer t inferred[int arm.a]).kind == types.Optional then depth = instance.save stack (copy depth) Step { id, 0 }
+      let optional = arm.a != 0 && (instance.outer t inferred[int arm.a]).kind == types.Optional
+      if optional then depth = instance.save stack (copy depth) Step { id, 1 }
       if arm.b != 0 then {
         depth = instance.save stack (copy depth) Step { arm.b, 0 }
-        if !byte_message t (instance.outer t inferred[int arm.a]) && !input.scalar (scalar (instance.outer t inferred[int arm.b]).kind) then depth = instance.save stack (copy depth) Step { id, 0 }
+        if optional then depth = instance.save stack (copy depth) Step { id, 2 }
+        let port = select_port t inferred[int arm.a]
+        if !byte_message t port && !input.scalar (scalar (instance.outer t port.a).kind) then depth = instance.save stack (copy depth) Step { id, 0 }
       }
       id = arm.next
     }
@@ -4653,8 +4673,10 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
     } else {
       let reader = int readers[int choice.arm]
       readers[int choice.arm] = 0
-      let head = instance.outer t inferred[int arm.a]
-      if reader != 0 then put s reader
+      let head = select_port t inferred[int arm.a]
+      if reader != 0 then {
+        if (instance.outer t inferred[int arm.a]).kind == types.Optional then put s (aggregate.read f s (aggregate.address f s reader 8) input.CAP) else put s reader
+      }
       if reader != 0 && byte_message t head then {
         let home = int targets[int choice.arm]
         if home == 0 || !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack (imports.base + home) 8 then return "receive capacity"
@@ -4687,7 +4709,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
 -- it. The binding is independent even for a single case.
 fn capture_offer f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node -> str = {
   let head = instance.outer t inferred[int n.a]
-  let extent = if n.d == 0 then 16 else int t.layouts[int (instance.outer t head.a).plain].size
+  let extent = int t.layouts[int (instance.outer t head.a).plain].size
   if n.b != 0 && tree.nodes[int n.b].kind != parse.Construct then {
     let held = aggregate.slot f s extent
     if !aggregate.transfer_bytes f s held (take s) extent imports.clear imports.move then return "select capacity"
@@ -4949,4 +4971,35 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     return ""
   }
   "missing inline target"
+}
+
+fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, writes view u32, step Step, n parse.Node -> str = {
+  let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a
+  if step.phase != 0 then {
+    if !optional_head f s imports n step.phase (scalar payload.kind) then return "optional select capacity"
+  } else if n.b != 0 && handle_role payload != 0 then {
+    writes[int step.node] = u32 s.stack[s.count - 1]
+  } else return capture_offer f s imports tree t inferred n
+  ""
+}
+
+-- Save the tag and payload together while later heads run. A
+-- disabled send must skip all effects of computing its message.
+fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, phase int, ty int -> bool = {
+  if phase == 1 then {
+    let dst = aggregate.slot f s 16
+    if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return false
+    put s dst
+    if n.b != 0 then {
+      put s (aggregate.read f s dst BOOL)
+      s.top = instance.save s.frames s.top Frame { }
+      branch f s s.frames[s.top - 1] ty
+    }
+  } else {
+    other f s s.frames[s.top - 1]
+    put s (emit f s { op = CONST, ty = ty })
+    join f s s.frames[s.top - 1]
+    s.top = s.top - 1
+  }
+  true
 }

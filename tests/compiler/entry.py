@@ -157,6 +157,28 @@ def qualify(model_dir, scanners):
         ("pick_discard", "type Pair = rec i int, m cap Memory\n"
                          "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
                          'select { recv rx _ => { }; default => panic "unexpected" } }'),
+        ("opt_send", 'type H = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; let h = H { Some tx }; '
+                     'select { send h.tx 42 ok => assert ok; default => panic "missed" }; assert try recv rx == 42 }'),
+        ("opt_none", 'type H = rec tx opt wchan int\n'
+                     'fn main = { let h = H { }; var seen = false; select { send h.tx { seen = true; '
+                     '42 } _ => panic "sent"; default => { } }; assert !seen }'),
+        ("opt_recv", 'fn main = { let tx, rx = channel int 1; let port = Some rx; try send tx 42; '
+                     'select { recv port got => assert try got == 42; default => panic "missed" } }'),
+        ("opt_field", 'type H = rec rx opt rchan int\n'
+                      'fn main = { let tx, rx = channel int 1; let h = H { Some rx }; try send tx 42; '
+                      'select { recv h.rx got => assert try got == 42; default => panic "missed" } }'),
+        ("opt_cell", 'fn child = exit 42\n'
+                     'fn main = { let job = spawn cell child; select { await job code => assert try code == 42 } }'),
+        ("opt_u32", 'type H = rec tx opt wchan u32\n'
+                    'fn main = { let tx, rx = channel u32 1; let h = H { Some tx }; '
+                    'select { send h.tx (u32 42) ok => assert ok; default => panic "missed" }; '
+                    'assert try recv rx == 42 }'),
+        ("opt_bool", 'fn main = { let tx, rx = channel bool 1; let h = Some tx; select { send h true ok => assert ok; '
+                     'default => panic "missed" }; assert try recv rx }'),
+        ("opt_never", 'type H = rec tx opt wchan int\n'
+                      'fn main = { let h = H { }; select { send h.tx { panic "evaluated" } _ => panic "sent"; '
+                      'default => { } } }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
