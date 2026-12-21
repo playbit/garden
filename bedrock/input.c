@@ -505,19 +505,20 @@ static void port_pointer(struct device* d, const struct port_pointer* p) {
     d->moved_x = d->moved_y = 1;
     uint32_t phase = p->event.code == 0 ? (uint32_t)p->event.value : 0;
     if (p->wheel_x || p->wheel_y || phase) {
-        /* One contact boundary per sample, even on a diagonal. */
+        /* Give a vertical gesture first refusal of a diagonal sample.
+         * Begin on its first axis and end on its last. */
         struct sys_input r = { .kind = SYS_INPUT_WHEEL, .time_ns = ns, .wheel_phase = phase };
-        if (p->wheel_x || !p->wheel_y) {
-            r.code = 1;
-            r.value = p->wheel_x;
-            if (p->wheel_y && (phase == SYS_WHEEL_END || phase == SYS_WHEEL_CANCEL))
+        if (p->wheel_y || !p->wheel_x) {
+            r.code = 0;
+            r.value = p->wheel_y;
+            if (p->wheel_x && (phase == SYS_WHEEL_END || phase == SYS_WHEEL_CANCEL))
                 r.wheel_phase = SYS_WHEEL_CHANGE;
             device_record(d, &r);
         }
-        if (p->wheel_y) {
-            r.code = 0;
-            r.value = p->wheel_y;
-            r.wheel_phase = p->wheel_x && phase == SYS_WHEEL_BEGIN ? SYS_WHEEL_CHANGE : phase;
+        if (p->wheel_x) {
+            r.code = 1;
+            r.value = p->wheel_x;
+            r.wheel_phase = p->wheel_y && phase == SYS_WHEEL_BEGIN ? SYS_WHEEL_CHANGE : phase;
             device_record(d, &r);
         }
         d->moved_x = d->moved_y = 0;

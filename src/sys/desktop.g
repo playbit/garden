@@ -693,9 +693,18 @@ fn inspect c ref Caps, t cap Memory = {
 
 -- A disconnect revokes every route immediately. A shown hide revokes only
 -- grants that preceded that frame.
+-- A hidden client's nodes can stay alive. Discard its remaining
+-- gesture, including momentum, without retargeting the new space.
 fn forget k int, hiddenframe int = {
-  use std.scene.host
-  if std.scene.selection.owner == k then std.scene.selection.clear ()
+  use std.scene.host std.scene
+  if scene.selection.owner == k then scene.selection.clear ()
+  for axis in 0..2 {
+    let s = ref scrolls[axis]
+    if s.hit.node == 0 || s.hit.slot != k then continue
+    if scene.store.stretch[s.axis].lifetime == s.hit.lifetime then scene.store.stretch[s.axis] = scene.store.Stretch { }
+    s.hit = host.Hit { slot = -1 }
+    s.stopped = true
+  }
   if target.slot == k then {
     target = host.Hit { slot = -1 }
     told = false
@@ -1188,8 +1197,8 @@ fn scalekey c ref Caps, r InputRecord -> bool = {
   true
 }
 
--- A shortcut owns the physical key through release even when focus or
--- modifiers change. Only stepping between tiles repeats.
+-- Shortcuts and the map own presses through release. A key already
+-- down when the map opened still owes its client a release.
 global railheld arr 768 bool
 
 -- A modifier pressed mid-repeat must not turn typing into a command.
@@ -1197,9 +1206,9 @@ fn railkey c ref Caps, r InputRecord -> bool = {
   use home.rail
   let code = int r.code
   let action = rail.shortcut r.logical modifiers
-  if r.value == 1 then railheld[code] = action != rail.Unbound
-  if !railheld[code] then return r.value == 2 && action != rail.Unbound
-  if r.value == 0 then railheld[code] = false else if r.value == 1 || action == rail.Step then {
+  if r.value == 1 then railheld[code] = action != rail.Unbound || rail.overview ()
+  if !railheld[code] then return r.value == 2 && (action != rail.Unbound || rail.overview ())
+  if r.value == 0 then railheld[code] = false else if action != rail.Unbound && (r.value == 1 || action == rail.Step) then {
     tellinput c std.scene.host.own (encode std.scene.Key { kind = std.scene.MsgKey, code = r.code, value = std.scene.KeyDown, modifiers = modifiers, logical = r.logical })
   }
   true
@@ -1306,7 +1315,7 @@ global composing bool
 fn showncaret f ref std.scene.host.Snapshot, k int -> InputTarget, InputCaret = {
   use std.scene.host std.paint
   let none = InputTarget { slot = -1 }
-  if !host.onscreen f k then return none, InputCaret { }
+  if home.rail.overview () || !host.onscreen f k then return none, InputCaret { }
   let a = host.clients[k].caret
   if a.field == std.scene.NoInput || host.chainin f then return none, InputCaret { }
   if caretrow < 0 || caretrow >= f.frame.drawn || f.frame.rows[caretrow].slot != k || f.frame.rows[caretrow].tree.node.id != a.node then {
@@ -1403,6 +1412,7 @@ fn input c ref Caps, r InputRecord = {
   lastinput = r.time
   inputrecords = inputrecords + 1
   if r.kind == Composition then {
+    if rail.overview () then return
     let action = if r.code == 0 then scene.Mark else if r.code == 1 then scene.Decide else scene.CancelMark
     sendcomposition c r.gesture { kind = scene.MsgComposition, action = action, start = r.start, end = r.end, before = r.logical, textsize = r.textsize, text = compositiontext r }
     return
@@ -1502,6 +1512,7 @@ fn input c ref Caps, r InputRecord = {
     if rail.enabled && swipe c r moved then return
     if moved == 0 then return
     let held = scrolls[int r.code]
+    if held.stopped then return
     if held.hit.node != 0 then {
       if (chained held.hit).slot >= 0 then wheel held.hit held.axis moved r
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
@@ -1567,7 +1578,6 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     if rail.enabled && railkey c r then return
-    if rail.overview () then return
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
     if rail.enabled && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
       send c.picked Pick { scene = host.cellof focus, kind = Typing } _ => { }
