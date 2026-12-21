@@ -52,6 +52,13 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages")]
     for name, body in [
+        ("packed_projection", 'type R = rec key arr 2 byte\ntype H = rec items slice R\n'
+                              'fn part h ref H -> str = h.items[0].key[1..2]\n'
+                              'fn sum s str -> int = { var n = 0; for b in s { n = n + int b }; n }\n'
+                              'fn main = { var a = arr 1 R; var k = arr 2 byte; k[0] = 1; k[1] = 2; '
+                              'a[0] = R { k }; var h = H { a[0..1] }; let b = part h; '
+                              'assert sum h.items[0].key == 3; assert h.items[0].key.len == 2; '
+                              'assert h.items[0].key[0] == 1 && sum b == 2 }'),
         ("split_share", 'type Reply = rec text str\n'
                         'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
                         'var out = tx; let first = try recv rx; let second = try recv rx; '

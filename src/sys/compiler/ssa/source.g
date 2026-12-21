@@ -2851,6 +2851,23 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- A projection from a packed slice points into the unpack scratch.
+-- Keep its origin through record and array projections. At a conversion
+-- to a slice, repack the selected bytes before the scratch expires.
+fn projected f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, stack slice Step, original int -> str = {
+  if original == 0 then return ""
+  if s.count == 0 then return "missing projection"
+  let next = if stack.len > 0 then tree.nodes[int stack[stack.len - 1].node].kind else parse.Return
+  if item.kind == types.Named || inline_array item.kind && (next == parse.Index || next == parse.Field) then {
+    s.origin[s.count - 1] = original
+  } else if inline_array item.kind && s.extra[s.count - 1] != 0 then {
+    put s original
+    put s (aggregate.literal f s (stride_of t item))
+    if !invoke f s imports.range 3 input.STR then return "projected slice capacity"
+  }
+  ""
+}
+
 fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, t ref types.Table, inferred slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, place parse.Node, storing bool, entry int, size int -> str = {
   let phase = step.phase
   if phase == 0 then {
@@ -2869,7 +2886,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
     } else depth = instance.save stack (copy depth) Step { place.b, 0 }
     if storing then depth = instance.save stack (copy depth) Step { tree.nodes[int step.node].b, 0 }
   } else {
-    var original = 0
+    var original = if s.count > 0 then s.origin[s.count - 1] else 0
     if entry == 0 && imports.unpack != 0 && (instance.through t inferred[int place.a]).kind == types.Slice then {
       original = s.extra[s.count - 1]
       if !holder.unpack_with f s imports.unpack (s.count - 1) then return "slice capacity"
@@ -2903,6 +2920,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
           } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s ptr else {
             let why = inline_result f s imports targets tree stack[0..copy depth] t part ptr false
             if why.len != 0 then return why
+            return projected f s imports tree t part stack[0..copy depth] original
           }
         } else if storing then aggregate.store_value f s ptr (take s) else if writes[int step.node] & ADDRESS != 0 then put s ptr else put s (aggregate.read f s ptr element)
       }
@@ -3050,6 +3068,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let item = instance.through t inferred[int tree.nodes[int id].a]
   let bytes, offset, _ = field_layout imports tree t item targets[int id]
   if bytes == 0 || targets[int id] == 0 then return "unsupported field"
+  let original = if s.count > 0 then s.origin[s.count - 1] else 0
   let addr = aggregate.address f s (take s) offset
   let part = instance.outer t inferred[int id]
   let field = t.items[int imports.fields[int (t.items[int item.plain].first + targets[int id] - 1)]]
@@ -3083,6 +3102,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   } else if inline_array part.kind && address then put s addr else if inline_value t part then {
     let why = inline_result f s imports targets tree stack t part addr false
     if why.len != 0 then return why
+    return projected f s imports tree t part stack original
   } else put s (if address then addr else aggregate.read f s addr ty)
   ""
 }
