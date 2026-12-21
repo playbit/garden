@@ -4447,6 +4447,28 @@ fn finish_borrows t ref types.Table, tree ref types.Source, frame ref Frame, buf
   }
 }
 
+-- A scalar conversion consumes the element immediately. A field
+-- used as the assignment destination is evaluated after the value.
+-- Copying a plain record into a binding leaves no interior borrow.
+fn consumed_element t ref types.Table, tree ref types.Source, stack slice Frame, element u32 -> bool = {
+  var i = stack.len - 1
+  while i > 0 {
+    let id = stack[i].node
+    let n = tree.nodes[int stack[i - 1].node]
+    if n.kind == parse.Field && n.a == id then {
+      i = i - 1
+      continue
+    }
+    if n.kind == parse.Assign && n.a == id then return true
+    if n.kind == parse.Call && n.b == id then {
+      let head = tree.nodes[int n.a]
+      return head.kind == parse.Name && tree.refs[int head.token] == 0 && numeric (types.scalar (types.spelling tree head))
+    }
+    return n.kind == parse.Let && n.b == id && (outer t element).kind == types.Named && !contains t tree element StackResult && !contains t tree element AnyLinks
+  }
+  false
+}
+
 -- Placement checks ranges in discarded blocks through
 -- scope exit. An explicit copy of a range owns its elements.
 -- printable holds this range only through the last argument.
@@ -4470,7 +4492,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
       if use_site.kind == parse.Field && use_site.a == stack[stack.len - 1].node && lex.same (types.spelling tree use_site) "len" then return
       if use_site.kind == parse.Let && discarded_scope tree stack[0..stack.len - 2] then return
       if use_site.kind == parse.Prefix && tree.input.tokens[int use_site.token].kind == lex.Copy then return
-    } else if numeric element || element == types.Bool then {
+    } else if consumed_element t tree stack seq.a then return else if numeric element || element == types.Bool then {
       if use_site.kind == parse.Binary || use_site.kind == parse.Unary || use_site.kind == parse.Let || use_site.kind == parse.Assign then return
     }
   }

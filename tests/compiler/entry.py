@@ -251,6 +251,12 @@ def main():
         ("trim_scalar", "fn first v view byte -> byte = v[0]\n"
                         "fn main = { var a = buffer 3 byte; push a 42; let n = first a[0..1]; "
                         "trim a; push a 7; assert n == 42 && a[0..1].len == 1 }"),
+        ("trim_convert", "{ var a = buffer u32; push a 42; let n = int a[0]; trim a; "
+                         "assert n == 42 && a[0..0].len == 0 }"),
+        ("trim_record_read", "type Row = rec value u32\n"
+                             "fn main = { var a = buffer Row; push a Row { 42 }; let row = a[0]; "
+                             "a[0].value = 7; let n = int a[0].value; trim a; "
+                             "assert row.value == 42 && n == 7 && a[0..0].len == 0 }"),
         ("trim_generic", "fn first a view T -> T = a[0]\n"
                          "fn main = { var a = buffer int; push a 42; let n = first a[0..1]; "
                          "trim a; assert n == 42 }"),
