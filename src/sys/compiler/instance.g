@@ -104,6 +104,7 @@ type Loan = rec
   alternatives u32,
   held u32,
   receiver u16,
+  holds_root bool,
   when_called u16,
   through_parameter bool,
   outer_count u16,
@@ -1151,7 +1152,7 @@ fn constructed q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     let f = tree.nodes[int field]
     if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then {
       let ft = field_type t tree f t.items[int ty].b
-      if !has_zero t tree ft false then types.fail t "missing field without a zero value"
+      if !has_zero t tree ft false then types.reject t 9 "missing field without a zero value"
     }
     i = i + 1
     field = f.next
@@ -2598,7 +2599,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     if local.lent then trims = true
   }
   let whole = (through t target).kind
-  if (whole == types.Buffer || whole == types.Array) && !reference t value then shrink t locals slot 0 0 held 0
+  if (whole == types.Buffer || whole == types.Array) && !reference t value then shrink t tree locals slot 0 0 held 0
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -3949,7 +3950,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     while arg != 0 {
       t.loans[int arg - 1].callee = u16 target
       let input = t.loans[int arg - 1]
-      if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t locals (int input.receiver) (u16 target) input.argument frame.held input.held
+      if !start && target != 0 && input.receiver != 0 && int input.receiver <= locals.len then shrink t tree locals (int input.receiver) (u16 target) input.argument frame.held input.held
       arg = input.prior
     }
   } else if t.recording_body && !frame.device && frame.call.arity == 1 then {
@@ -4370,13 +4371,19 @@ fn receiver tree ref types.Source, arg parse.Node, access Access -> u16 = {
 -- Share the list of live references across calls in the same
 -- scope. Zero means uncached. Popping a binding restores the
 -- previous prefix without disturbing pending placement checks.
-fn active_loans t ref types.Table, locals view Local -> u32 = {
+-- Like lang/roots.c shrunk_check, treat a later value holding a
+-- reference as a possible borrower even after field replacement.
+fn active_loans t ref types.Table, tree ref types.Source, locals view Local -> u32 = {
   var start = locals.len
   while start != 0 && locals[start - 1].active == 0 { start = start - 1 }
   var head = if start == 0 then u32 0 else locals[start - 1].active - 1
   for i in start..locals.len {
     let local = ref locals[i]
-    if local.loan != 0 && reference t local.ty then head = loan t { source = local.loan, receiver = u16 (i + 1), live = head }
+    if reference t local.ty then {
+      if local.loan != 0 then head = loan t { source = local.loan, receiver = u16 (i + 1), live = head }
+    } else if local.binding != BlockParam && contains t tree local.ty Roots then {
+      head = loan t { holds_root = true, receiver = u16 (i + 1), live = head }
+    }
     local.active = head + 1
   }
   head
@@ -4387,7 +4394,7 @@ fn active_loans t ref types.Table, locals view Local -> u32 = {
 -- after the callee's parameter effects are known.
 -- A projection into an aggregate does not shrink the
 -- entire owner. Only follow aliases of the sequence itself.
-fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument byte, held u32, own u32 = {
+fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int, callee u16, argument byte, held u32, own u32 = {
   if !t.recording_body || slot == 0 || slot > locals.len then return
   var root = slot
   if (outer t locals[slot - 1].ty).kind == types.Ref then {
@@ -4400,7 +4407,7 @@ fn shrink t ref types.Table, locals view Local, slot int, callee u16, argument b
   let target = locals[root - 1]
   let param = (outer t target.ty).kind == types.Ref
   if param && (root > 32 || target.loan == 0 || t.loans[int target.loan - 1].sources != u32 1 << u32 (root - 1)) then return
-  let live = active_loans t locals
+  let live = active_loans t tree locals
   let site = loan t { shrink = u16 root, outer_count = target.outer_count, statement = t.statement, when_called = callee, argument = argument, through_parameter = param, receiver = u16 slot, live = live, held = held, source = own }
   push t.uses Use { site, u16 target.ty, LoanCheck, false }
 }
@@ -4646,7 +4653,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
   frame.param = buffer_element t value access
   if !pushing then {
     let slot = receiver tree dst access
-    shrink t locals (int slot) 0 0 frame.held 0
+    shrink t tree locals (int slot) 0 0 frame.held 0
     if slot == 0 || (outer t value).kind == types.Ref && (dst.kind != parse.Name || int slot > inputs) then trims = true
     return types.intern t types.Unit 0 0
   }

@@ -667,6 +667,7 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
       continue
     }
     if id != check.source && item.receiver != check.receiver then {
+      if item.holds_root then return true
       if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
       } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
