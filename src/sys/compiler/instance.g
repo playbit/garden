@@ -4769,7 +4769,8 @@ fn stack_sequence kind types.Kind -> bool = kind == types.Buffer || kind == type
 -- An unbraced arm has no following statement in its scope.
 -- Only a binding directly inside a block keeps its stack.
 fn sequence_binding t ref types.Table, tree ref types.Source, stack slice Frame, calls ref buffer u32, id u32, value u32, count int = {
-  if calls.len == 0 || !stack_sequence (outer t value).kind then return
+  let kind = (outer t value).kind
+  if calls.len == 0 || !stack_sequence kind && !(kind == types.Named && contains t tree value VariableSize) then return
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 

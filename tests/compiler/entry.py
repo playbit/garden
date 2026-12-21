@@ -260,6 +260,17 @@ def main():
                              "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
                              "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
                              "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("record_tail", "type Pool = rec n int, bytes buffer byte\n"
+                        "fn add p ref Pool = { push p.bytes 42 }\n"
+                        "fn main = { var p = Pool { n = 1 }; add p; var q = p; q.bytes[0] = 1; "
+                        "var n = 0; for b in p.bytes { n = n + int b }; "
+                        "assert n == 42 && p.n == 1 && q.bytes[0] == 1 }"),
+        ("record_tail_ref", "type Pool = rec n int, bytes buffer byte\n"
+                            "fn add xs ref buffer byte = { push xs 42 }\n"
+                            "fn main = { var p = Pool { }; add p.bytes; assert p.bytes[0] == 42 }"),
+        ("record_tail_rows", "type Row = rec k byte, n int\ntype Pool = rec n u16, rows buffer Row\n"
+                             "fn main = { var p = Pool { n = 1 }; push p.rows (Row { 1, 42 }); "
+                             "assert p.rows[0].n == 42 }"),
         ("global_arrays", "type Row = rec k byte, x int\nglobal rows arr 2 Row\nglobal active buffer 2 Row\n"
                           "fn main = { rows[0].x = 42; push active rows[0]; assert active[0].x == 42; "
                           "trim active; assert active.len == 0 }"),

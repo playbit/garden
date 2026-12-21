@@ -83,3 +83,79 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
   }
   true
 }
+
+-- Source placement omits the inline size of a dynamic record.
+-- The runtime wants the prefix up to its counted tail, plus the
+-- stride of a single tail element. Keep the descriptor format
+-- shared with the checked backend.
+fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.source.Catalog, t ref types.Table, tree ref types.Source, fields slice u32, imports ref ssa.source.Imports -> bool = {
+  var p = input.Program { }
+  layout.primitives p.table
+  var i = layout.FIRST
+  while i < catalog.count {
+    let id = int catalog.order[i]
+    let item = t.items[id]
+    let row = ref p.table.types[i]
+    row.first = p.table.used
+    row.shape = 1
+    if item.kind == types.Named then {
+      if tree.nodes[int tree.nodes[int item.a].a].kind != parse.Record || id >= t.layouts.len then return false
+      let info = t.layouts[id]
+      if info.state < placement.COMPLETE || info.flags & placement.NONPLAIN - 1 != 0 || item.count == 0 then return false
+      row.kind = layout.RECORD
+      row.shape = int info.shape + 1
+      row.count = int item.count
+      if row.count > p.table.fields.len - p.table.used then return false
+      for j in 0..row.count {
+        let field = fields[int item.first + j]
+        let child = instance.outer t field
+        let ty = ssa.source.remember catalog t field
+        if ty == 0 || int child.plain >= t.layouts.len then return false
+        let part = t.layouts[int child.plain]
+        let width = if instance.stack_sequence child.kind then 8 else int part.alignment
+        if width == 0 then return false
+        let offset = layout.round row.size width
+        p.table.fields[p.table.used] = layout.Field { ty, offset, width }
+        p.table.used = p.table.used + 1
+        row.size = offset + int part.size
+      }
+      if info.shape == placement.FIXED then row.size = int info.size
+    } else {
+      if p.table.used == p.table.fields.len then return false
+      row.count = 1
+      let ty = ssa.source.remember catalog t item.a
+      if ty == 0 then return false
+      let child = instance.outer t item.a
+      let width = if ty < layout.FIRST then p.table.types[ty].alignment else if instance.stack_sequence child.kind || ssa.source.tail_record t child then 8 else if int child.plain < t.layouts.len then int t.layouts[int child.plain].alignment else 0
+      var count = 0
+      match item.kind {
+        types.Ref => {
+          row.kind = layout.REF
+          row.size = 8
+        }
+        types.View => {
+          row.kind = layout.VIEW
+          row.size = 16
+        }
+        types.Array | types.Buffer => {
+          row.kind = if item.kind == types.Array then layout.SIZED else layout.GROW
+          row.shape = if item.kind == types.Array then 3 else 4
+        }
+        types.Fixed | types.Bound => {
+          row.kind = if item.kind == types.Fixed then layout.ARRAY else layout.BUFFER
+          row.size = ssa.source.inline_size imports tree t item
+          count = int item.b
+        }
+        _ => return false
+      }
+      p.table.fields[p.table.used] = layout.Field { ty, count, width }
+      p.table.used = p.table.used + 1
+    }
+    i = i + 1
+  }
+  if !layout.finish p.table (catalog.count - layout.FIRST) then return false
+  if !prepare obj p pool then return false
+  imports.desc = p.desc
+  imports.place = p.place
+  p.place != 0
+}

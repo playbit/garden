@@ -26,10 +26,15 @@ fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src i
     put s ptr
     return true
   }
-  descriptor f s p ty
-  put s (aggregate.literal f s (s.private_base + dest - 1))
+  local f s p.desc p.place ty (s.private_base + dest - 1) src
+}
+
+fn local f ref Func, s ref Builder, desc int, symbol int, ty int, slot int, src int -> bool = {
+  put s (emit f s { op = DATA, ty = PTR, imm = desc })
+  put s (aggregate.literal f s ty)
+  put s (aggregate.literal f s slot)
   put s (if src == 0 then aggregate.literal f s 0 else src)
-  invoke f s p.place 4 ty
+  invoke f s symbol 4 ty
 }
 
 fn store_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int, first int, second int -> bool = {

@@ -636,6 +636,8 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   symbols[0] = 1
   var index = 0
   var first_body_call = 0
+  var catalog = source.Catalog { count = layout.FIRST }
+  for _ in t.items { push catalog.ids 0 }
   while index < order.len {
     let item = functions[order[index]]
     specialize q t item sites inferred targets symbols[0..0]
@@ -650,7 +652,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
       if instance.stack_sequence (instance.outer t parameter.a).kind then paths[index + 1].need = paths[index + 1].need + 1
       param = parameter.b
     }
-    let error = source.discover tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
+    let error = source.discover catalog tree t functions body.c index inferred targets order changes symbols[0..functions.len] callees printers[0..(if local_print then printers.len else 0)] paths[index + 1].need first_body_call
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
@@ -730,6 +732,10 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     ssa.extend pool schema.bytes.len
     std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
     pool.n = pool.n + schema.bytes.len
+  }
+  if catalog.needed then {
+    if !holders.from_source obj pool catalog t tree fields imports then return "unsupported record storage"
+    imports.descriptors = catalog.ids[0..catalog.ids.len]
   }
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer u32
