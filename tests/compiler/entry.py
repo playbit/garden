@@ -128,6 +128,8 @@ def qualify(model_dir, scanners):
                        'var tx = out; var rx = input; let row = Row { "abc" }; '
                        'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
                        'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("receive_again", '{ let tx, rx = channel arr byte 2; try send tx (copy "ab"); try send tx (copy "x"); '
+                          'var b = try recv rx; while b.len == 2 { b = try recv rx }; assert b[0] == 120 }'),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
                           "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
                           "if let n = recv rx then assert n == 42 else assert false }"),

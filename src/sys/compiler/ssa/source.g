@@ -1615,7 +1615,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             initializer = n.b
             if through_ref then push writes Write { n.b, slot }
           }
-          if rhs == types.Buffer then initializer = n.b
+          if rhs == types.Buffer || rhs == types.Array && receive tree tree.nodes[int n.b] != 0 then initializer = n.b
           if optional_bytes t rhs_type && receive_port tree tree.nodes[int n.b] != 0 then initializer = n.b
           if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int n.token]
@@ -1920,7 +1920,7 @@ fn fill_stack f ref Func, s ref Builder, imports ref Imports, home int, stride i
   ""
 }
 
-fn assign_buffer f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, place parse.Node, locals int, homes slice byte -> str = {
+fn assign_sequence f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, place parse.Node, locals int, homes slice byte -> str = {
   let slot = tree.refs[int place.token]
   if slot > 0x80000000 + u32 locals then return "expected buffer"
   if slot <= 0x80000000 then {
@@ -3978,50 +3978,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         let storing = n.kind == parse.Assign
         let place = if storing then types.operand tree n.a else n
         if entry == 0 && storing && place.kind == parse.Name then {
-          let lhs = instance.outer t inferred[int n.a]
-          if stack_record t lhs then {
-            if owns_fields t lhs then return "unsupported owner assignment"
-            let slot = tree.refs[int place.token]
-            if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local record"
-            let local = int (slot - 0x80000000)
-            let port = receive_port tree tree.nodes[int n.b]
-            if phase == 0 then {
-              depth = instance.save stack depth Step { step.node, 1 }
-              depth = instance.save stack depth Step { (if port != 0 then port else n.b), 0 }
-            } else if port != 0 then {
-              if !optional_bytes t lhs || homes[local] == 0 then return "unsupported receive destination"
-              if !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack (imports.base + int homes[local]) 8 then return "receive capacity"
-              s.path.slots[local] = take s
-            } else {
-              if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
-              s.path.slots[local] = take s
-            }
-            continue
-          }
-          if (instance.through t inferred[int n.a]).kind == types.Array then return "unsupported array assignment"
-          if (instance.through t inferred[int n.a]).kind == types.Buffer && (instance.outer t inferred[int n.b]).kind == types.Buffer then {
-            if phase == 0 then {
-              let operand, error = sequence_operand tree t inferred targets n.b types.Buffer
-              if error.len != 0 then return error
-              if operand != 0 then {
-                depth = instance.save stack depth Step { step.node, 1 }
-                depth = instance.save stack depth Step { operand, 0 }
-                continue
-              }
-            }
-            let why = assign_buffer f s imports tree t inferred n place locals homes[0..homes.len]
-            if why.len != 0 then return why
-            continue
-          }
-          if phase == 0 then {
-            depth = instance.save stack depth Step { step.node, 1 }
-            let target = instance.outer t inferred[int n.a]
-            let through_ref = target.kind == types.Ref && (instance.outer t target.a).kind == types.Optional && (instance.outer t inferred[int n.b]).kind != types.Ref
-            depth = schedule_value t inferred stack depth n.b (if through_ref then target.a else inferred[int n.a])
-          } else {
-            let why = store_name f s imports tree t inferred writes n place locals
-            if why.len != 0 then return why
-          }
+          let why = assign_name f s imports tree t inferred targets writes stack depth step locals homes[0..homes.len]
+          if why.len != 0 then return why
         } else if entry == 0 && storing && place.kind == parse.Field then {
           let why = store_field f s imports tree t inferred targets stack depth step place fields
           if why.len != 0 then return why
@@ -4673,6 +4631,60 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
       let message = tree.nodes[int handle].next
       if !sequence_source tree t inferred targets writes message then return "unsupported byte message"
     }
+  }
+  ""
+}
+
+-- Assign through a named place. A local sequence keeps its assigned
+-- stack when a receive replaces the previous value in a loop.
+fn assign_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, locals int, homes slice byte -> str = {
+  let n = tree.nodes[int step.node]
+  let place = types.operand tree n.a
+  let phase = step.phase
+  let lhs = instance.outer t inferred[int n.a]
+  if stack_record t lhs then {
+    if owns_fields t lhs then return "unsupported owner assignment"
+    let slot = tree.refs[int place.token]
+    if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local record"
+    let local = int (slot - 0x80000000)
+    let port = receive_port tree tree.nodes[int n.b]
+    if phase == 0 then {
+      depth = instance.save stack (copy depth) Step { step.node, 1 }
+      depth = instance.save stack (copy depth) Step { (if port != 0 then port else n.b), 0 }
+    } else if port != 0 then {
+      if !optional_bytes t lhs || homes[local] == 0 then return "unsupported receive destination"
+      if !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack (imports.base + int homes[local]) 8 then return "receive capacity"
+      s.path.slots[local] = take s
+    } else {
+      if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
+      s.path.slots[local] = take s
+    }
+    return ""
+  }
+  let sequence = (instance.through t inferred[int n.a]).kind
+  if sequence == types.Array && (lhs.kind == types.Ref || receive tree tree.nodes[int n.b] == 0) then return "unsupported array assignment"
+  if instance.stack_sequence sequence && (instance.outer t inferred[int n.b]).kind == sequence then {
+    if phase == 0 then {
+      let operand, error = sequence_operand tree t inferred targets n.b sequence
+      if error.len != 0 then return error
+      if operand != 0 then {
+        depth = instance.save stack (copy depth) Step { step.node, 1 }
+        depth = instance.save stack (copy depth) Step { operand, 0 }
+        return ""
+      }
+    }
+    let why = assign_sequence f s imports tree t inferred n place locals homes
+    if why.len != 0 then return why
+    return ""
+  }
+  if phase == 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    let target = instance.outer t inferred[int n.a]
+    let through_ref = target.kind == types.Ref && (instance.outer t target.a).kind == types.Optional && (instance.outer t inferred[int n.b]).kind != types.Ref
+    depth = schedule_value t inferred stack (copy depth) n.b (if through_ref then target.a else inferred[int n.a])
+  } else {
+    let why = store_name f s imports tree t inferred writes n place locals
+    if why.len != 0 then return why
   }
   ""
 }
