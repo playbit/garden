@@ -360,6 +360,9 @@ def main():
                              "fn fill a ref buffer 2 int = { push a 1; push a 2 }\n"
                              "fn main = { var t = Table { }; fill t.row.a; var n = 0; "
                              "for x in t.row.a { n = n + x; t.row.a[1] = 41 }; assert n == 42 }"),
+        ("push_field_capture", "type Holder = rec rows buffer 2 arr 2 int\n"
+                               "fn main = { var h = Holder { }; var a = arr 2 int; a[0] = 42; "
+                               "push ({ a[0] = 7; ref h }).rows a; assert h.rows[0][0] == 42 && a[0] == 7 }"),
         ("bound_field_ref", "type Row = rec a buffer 3 int\n"
                             "fn main = { var r = Row { }; let a = ref r.a; push a 42; assert r.a[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "

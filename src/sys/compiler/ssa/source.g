@@ -499,6 +499,7 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- belong to one later argument.
 -- A tuple element is captured before the next operand unless the
 -- declared result borrows its storage as a view or slice.
+-- A push evaluates its fixed element before the destination.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -548,6 +549,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
     borrowed = tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "push"
+    if !borrowed && later != 0 then capture = true
     if item.kind != types.Tuple && later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
