@@ -910,6 +910,16 @@ fn global_string f ref Func, s ref Builder, offset int, ptr ref int, length ref 
   length = aggregate.read f s (aggregate.address f s base 8) INT
 }
 
+-- A small slice can be packed into the two words of the value.
+-- Decode it at each length test and load, retaining the original
+-- pair for the next iteration when the iterable is an expression.
+fn unpack_iteration f ref Func, s ref Builder, symbol int, base int, length int -> int, int = {
+  putwide s base length
+  if !holder.unpack_with f s symbol (s.count - 1) then return 0, 0
+  let data = take s
+  data, s.extra[s.count]
+}
+
 -- Allocate hidden counters from the high end of the local slots.
 -- The checked binding numbers in the body stay unchanged.
 -- Capture the initial extent once and read elements at each turn.
@@ -933,10 +943,17 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, eleme
     let _, initial = aggregate.counted f s header
     length = initial
   }
+  let packed = seq.kind == types.Slice && imports.unpack != 0
+  var limit = length
+  if packed then {
+    let _, count = unpack_iteration f s imports.unpack base length
+    if count == 0 then return false
+    limit = count
+  }
   loophead f s s.frames[s.top - 1] index lastset start
   if seq.kind == types.Buffer && local != 0 then header = s.path.slots[local]
   let i = s.path.slots[index]
-  let cond = emit f s { op = LT, ty = BOOL, a = i, b = length }
+  let cond = emit f s { op = LT, ty = BOOL, a = i, b = limit }
   looptest f s s.frames[s.top - 1] cond
   if seq.kind == types.Slice || counted seq.kind then {
     if counted seq.kind then {
@@ -946,7 +963,13 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, eleme
       base = s.path.slots[local]
       length = s.path.slots[local + input.LOCALS]
     } else if global_slot != 0 then global_string f s global_slot base length
-    put s (emit f s { op = GE, ty = BOOL, a = i, b = length })
+    var bound = length
+    if packed then {
+      let _, count = unpack_iteration f s imports.unpack base length
+      if count == 0 then return false
+      bound = count
+    }
+    put s (emit f s { op = GE, ty = BOOL, a = i, b = bound })
     s.top = instance.save s.frames s.top Frame { }
     branch f s s.frames[s.top - 1] input.UNIT
     if !escape f s input.BREAK then return false
@@ -960,6 +983,11 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, eleme
     let data, current = aggregate.counted f s header
     length = current
     base = data
+  } else if packed then {
+    let data, current = unpack_iteration f s imports.unpack base length
+    if current == 0 then return false
+    base = data
+    length = current
   }
   put s i
   let ptr = aggregate.element f s base length stride

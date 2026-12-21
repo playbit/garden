@@ -51,6 +51,10 @@ def qualify(model_dir):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages")]
     for name, body in [
+        ("packed_iteration", 'type R = rec data str\n'
+                             'fn sum s str -> int = { var n = 0; for b in s { n = n + int b }; n }\n'
+                             'fn main = { let r = R { "abc" }; assert sum r.data == 294; '
+                             'var n = 0; for b in r.data { n = n + int b }; assert n == 294 }'),
         ("send_word", "fn send_value tx wchan int = { try send tx 42 }\n"
                       "fn main p wchan int = { send_value (clone p); drop p }"),
         ("receive_word", "fn get rx rchan int -> int = try recv rx\n"
