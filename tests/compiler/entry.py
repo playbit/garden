@@ -83,6 +83,18 @@ def main():
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
         ("tuple_strings", 'fn split text str -> str, str = text[0..1], text[1..text.len]\n'
                           'fn main = { let a, b = split "ABC"; assert a[0] == 65 && b.len == 2 && b[1] == 67 }'),
+        ("slice_records", "type Row = rec k byte, x int\n"
+                          "fn sum xs slice Row -> int = { var n = 0; for r in xs { n = n + r.x }; n }\n"
+                          "fn set xs view Row = { xs[0] = xs[1] }\n"
+                          "fn main = { var a = buffer 2 Row; push a (Row { }); push a (Row { 1, 21 }); "
+                          "set a; assert sum a == 42 }"),
+        ("copy_records", "type Row = rec k byte, x int\n"
+                         "fn work xs slice Row -> int = { var a = copy xs; a[0].x = 0; xs[0].x }\n"
+                         "fn main = { var a = buffer Row; push a (Row { 1, 42 }); assert work a == 42 }"),
+        ("matrix_view", "fn set xs view arr 2 int = { xs[1][0] = 42 }\n"
+                        "fn main = { var a = arr 2 arr 2 int; set a; assert a[1][0] == 42 }"),
+        ("matrix_push", "{ var a = buffer arr 2 int; var b = arr 2 int; b[1] = 42; push a b; b[1] = 0; "
+                        "var n = 0; for row in a { n = n + row[1] }; assert n == 42 }"),
         ("tuple_record", "type Pair = rec x i8, y i32\n"
                          "fn pack a i8, b i32, c byte -> Pair, byte = Pair { a, b }, c\n"
                          "fn main = { let p, n = pack 9 (-300) 255; assert p.x == 9 && p.y == -300 && n == 255 }"),

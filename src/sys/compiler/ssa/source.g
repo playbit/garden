@@ -41,7 +41,7 @@ fn fault_name tree ref types.Source, decl parse.Node -> str = {
 -- element type determines the stride at each projection.
 fn representation t ref types.Table, id u32 -> int = {
   let x = instance.outer t id
-  if (x.kind == types.Slice || x.kind == types.View) && input.scalar (scalar (instance.outer t x.a).kind) then return input.STR
+  if (x.kind == types.Slice || x.kind == types.View) && stride_of t x != 0 then return input.STR
   scalar x.kind
 }
 
@@ -260,9 +260,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
-  if seq.kind == types.Fixed then {
-    if item.kind != types.Named && item.kind != types.Fixed then return 0
-  } else if item.kind != types.Named || seq.kind != types.Buffer then return 0
+  if item.kind != types.Named && item.kind != types.Fixed then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
@@ -549,6 +547,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   if !discard && parent.kind == parse.Call then {
     let head = tree.nodes[int parent.a]
     let member = compiler.fold.declaration tree head
+    borrowed = tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "push"
     if item.kind != types.Tuple && later == 1 && byte_op tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
@@ -579,8 +578,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       parse.Let | parse.For | parse.Construct => false
       parse.Assign => (types.operand tree parent.a).kind == parse.Index
       parse.If | parse.IfLet | parse.Match => s.top != 0 && s.frames[s.top - 1].ty == input.STR
-      parse.Multi => borrowed
-      parse.Call | parse.Panic | parse.Field | parse.Index => true
+      parse.Multi | parse.Call => borrowed
+      parse.Panic | parse.Field | parse.Index => true
       _ => { return "unsupported array use" }
     }
     let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
@@ -1525,7 +1524,7 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let base = aggregate.address f s header 8
     let addr = emit f s { op = (if seq.kind == types.Bound then ELEMENT else NEXT), ty = PTR, a = base, b = count, imm = stride }
     let value = take s
-    if (instance.outer t seq.a).kind == types.Named then {
+    if inline_value (instance.outer t seq.a) then {
       if !aggregate.transfer_bytes f s addr value stride imports.clear imports.move then return "buffer element capacity"
     } else aggregate.store_value f s addr value
     aggregate.store_value f s header (sum f s count (aggregate.literal f s 1))
