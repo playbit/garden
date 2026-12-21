@@ -6545,4 +6545,4 @@ if __name__ == "__main__":
                 root, data, expected, manifest = snapshot
                 compare(peer, root, data, path.name, expected, manifest)
 
-        lex.main(run)
+        lex.main(run, batch=args.programs)
