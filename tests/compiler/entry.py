@@ -885,6 +885,11 @@ def main():
                          'assert (sha256 (copy "abc"))[0] == 186 && (sha256 (buffer byte))[0] == 227 }'),
         ("bytes_blit", "{ var b = arr 8 byte; std.blit b[0..4] \"abcd\"; std.blit b[1..5] b[0..4]; "
                        "assert b[1] == 97 && b[4] == 100 }"),
+        ("bytes_grow", "fn more b ref buffer byte -> int = { push b 3; push b 4; 2 }\n"
+                       "fn main = { var b = buffer byte; push b 1; push b 2; "
+                       "std.atomic.store b[0..4] 0 (u16 (more b)); let first = load byte b[0..4] 0; "
+                       "trim b; push b 1; push b 2; let old = std.atomic.add b[0..4] (more b) (u16 1); "
+                       "assert first == 2 && old == 1027 && b.len == 4 && b[2] == 4 }"),
         ("bytes_atomic", "{ var b = arr 16 byte; std.atomic.store b 0 (i32 7); "
                          "assert std.atomic.add b 0 (i32 2) == 7; assert std.atomic.swap b 0 (i32 42) == 9; "
                          "assert std.atomic.cas b 0 (i32 42) (i32 8); std.atomic.fence (); assert std.atomic.load i32 b 0 == 8 }"),
@@ -950,7 +955,7 @@ def main():
             if name.startswith("split_"):
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
-            if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
+            if name in ("bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
             text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
@@ -1059,6 +1064,8 @@ def main():
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
         (None, b"  var b = buffer int\n  push b 1\n  let v = b[0..1]\n  b = buffer int\n  assert v[0] == 1\n",
          "E022 main:4 "),
+        (None, b"  var b = buffer byte\n  push b 42\n  let v = b[0..1]\n  let _ = load byte b[0..1] 0\n"
+               b"  trim b\n  assert v[0] == 42\n", "E022 main:5 "),
         (None, b"  var a = buffer 2 int\n  return\n  let r = push a 66\n  trim a\n  r = 0\n",
          "E022 main:4 "),
         (None, b"  var a = buffer 2 byte\n  push a 65\n  print (push a 66) {\n    trim a\n    loop { return }\n  }\n",

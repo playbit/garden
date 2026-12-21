@@ -4562,6 +4562,8 @@ fn consumed_element t ref types.Table, tree ref types.Source, stack slice Frame,
 -- Unit and scalar results cannot carry a borrow. accept_argument
 -- holds it through later operands, and placement checks the
 -- callee's shrink effects before the call returns.
+-- Byte access evaluates the offset and stored value before
+-- borrowing its byte operand. No borrow survives the operation.
 fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u32, local ref Local, buffers ref BufferUses, slot int = {
   let seq = through t local.ty
   if seq.kind != types.Bound && seq.kind != types.Buffer || stack.len == 0 then return
@@ -4590,6 +4592,7 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
     let frame = stack[caller]
     let n = tree.nodes[int frame.node]
     if n.kind == parse.Call then {
+      if frame.bytes_last && frame.arg == operand then return
       if frame.call.first_use != 0 then {
         buffers.count = save buffers.items buffers.count PendingBorrow { frame.node, u16 slot }
         return
