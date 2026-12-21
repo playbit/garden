@@ -51,7 +51,7 @@ def qualify(model_dir, scanners):
     peers = [("ask", "answer"), ("route", "reply"), ("sender", "receiver"), ("mailbox", "mailbox"),
              ("split_return", "split_scope"), ("split_branch", "split_assign"),
              ("send_word", "receive_word"), ("split_send", "split_reply"),
-             ("split_messages", "compiler.messages")]
+             ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
     for name, body in [
         ("packed_projection", 'type R = rec key arr 2 byte\ntype H = rec items slice R\n'
                               'fn part h ref H -> str = h.items[0].key[1..2]\n'
@@ -1216,7 +1216,7 @@ def qualify(model_dir, scanners):
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.inventory", "compiler.messages", "compiler.multi",
+                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
     stored = ("counter", "settings", "user_old", "user_bad", "user")
@@ -1578,6 +1578,8 @@ def qualify(model_dir, scanners):
             assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
             if left == "ask":
                 assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
+            if left == "compiler.grants":
+                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]
