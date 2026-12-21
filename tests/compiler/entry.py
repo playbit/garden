@@ -40,11 +40,17 @@ def main():
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
-    peers = [("sender", "receiver"), ("mailbox", "mailbox")]
+    peers = [("sender", "receiver"), ("mailbox", "mailbox"),
+             ("split_return", "split_scope"), ("split_branch", "split_branch")]
     for name, body in [
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
         ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
+        ("split_return", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                         "drop tx; if true then return; drop rx }"),
+        ("split_scope", "fn main p cap Mailbox = { { let _, rx = std.mailbox.split int p; drop rx }; assert true }"),
+        ("split_branch", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split int p; "
+                         "if true then drop tx else drop rx }"),
         # The index runs first. The base loops need no phis for these writes.
         ("indexwrites", "{" + first + 'let _ = ({ ' + loops + ' "a" })[{' + writes + "0 }] }"),
         ("indexloop", f"{{ var n = 0; let _ = {base}[{index}] }}"),
@@ -677,6 +683,9 @@ def main():
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
             if name in ("bytes_blit", "bytes_bad_blit"):
                 (tree / "std.g").write_text(Path("src/std.g").read_text())
+            if name.startswith("split_"):
+                (tree / "std").mkdir()
+                (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
@@ -774,6 +783,15 @@ def main():
     nested = (f"type R = rec {fields.rsplit(', ', 1)[0]}\nfn sink x int, y R = {{ }}\n"
               f"fn main = sink 42 (R {{ {values.rsplit(', ', 1)[0]} }})")
     rejected = []
+    split = b"\x01fn split port cap Mailbox -> wchan T, rchan T\n"
+    leaf = b"\x04" + one + b"std.mailbox.split\0" + snapshot.digest(split) + bytes(4)
+    for extra, site in [(b"drop p", 2), (b"drop tx", 3), (b"if true then drop rx", 4),
+                        (b"for _ in 0..2 { drop tx }", 2)]:
+        text = (b"\x01fn main p cap Mailbox = {\n  let tx, rx = @std.mailbox.split arr byte p\n  " +
+                extra + b"\n  drop tx\n  drop rx\n}\n")
+        group = b"\x04" + one + b"main\0" + snapshot.digest(text) + one + b"std.mailbox.split\0" + snapshot.digest(leaf)
+        raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(lex.unit(group, text, leaf, split))
+        refusals.append((raw, f"E027 main:{site} "))
     for main, site in [
         (b"  drop p\n  drop p", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),

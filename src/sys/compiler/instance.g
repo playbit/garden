@@ -871,10 +871,10 @@ type Frame = rec
   access Access,
   read bool,
   broke bool,
-  dropped_before bool,
-  dropped_arm bool,
-  reads_before int,
-  reads_arm bool,
+  dropped_before byte,
+  dropped_arm byte,
+  reads_before arr 3 int,
+  reads_arm byte,
   device bool,
   explicit bool,
   atomic bool,
@@ -2098,6 +2098,7 @@ type Local = rec
   lent bool,
   trimmed bool,
   group u16,
+  endpoint byte,
   late bool,
   outer_count u16,
   unused u32
@@ -2220,6 +2221,8 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     return count
   }
   let scoped = stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block
+  let port = split_port tree tree.nodes[int n.b]
+  let split = port != 0 && tree.nodes[int port].kind == parse.Name && tree.refs[int tree.nodes[int port].token] == 0x80000001
   var cursor = first
   while name != 0 {
     let item = if list == 0 then value else t.items[int list].a
@@ -2231,6 +2234,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     let _ = join_use t item t.uses.len
     locals[count] = declare t tree locals[0..count] narrowed tree.nodes[int name].token item mutable
     locals[count].declaration = name
+    if split then locals[count].endpoint = byte (count - start + 1)
     locals[count].late = payload.kind == types.Tuple
     if scoped then {
       let parent = if stack.len >= 2 && stack[stack.len - 2].callbacks then 2 else 1
@@ -2671,15 +2675,32 @@ fn loop_depth tree ref types.Source, stack slice Frame -> int = {
   0
 }
 
-fn drops_peer q ref Queue, t ref types.Table, tree ref types.Source, stack slice Frame, word str, arg u32 -> bool = {
-  if !lex.same word "drop" || tree.refs[int tree.nodes[int arg].token] != 0x80000001 then return false
+-- Only a resolved device declaration consumes a mailbox here.
+-- The type argument can span several nodes, as in arr byte.
+fn split_port tree ref types.Source, n parse.Node -> u32 = {
+  if n.kind != parse.Call || n.b == 0 then return 0
+  let id = tree.refs[int tree.nodes[int n.a].token]
+  if id == 0 || id >= 0x80000000 then return 0
+  let d = tree.definitions[types.member tree.definitions (id - 1)]
+  if tree.nodes[int d.node].c != 0 || !lex.same tree.input.source[d.name..d.end] "std.mailbox.split" then return 0
+  var arg = n.b
+  while tree.nodes[int arg].next != 0 { arg = tree.nodes[int arg].next }
+  arg
+}
+
+-- The boot handle has index zero. Splitting it creates one writer
+-- and one reader. A branch can move any subset of these three.
+fn consume q ref Queue, t ref types.Table, tree ref types.Source, stack slice Frame, locals slice Local, arg u32 -> byte = {
+  if arg == 0 || tree.nodes[int arg].kind != parse.Name then return 0
+  let slot = local_slot tree locals tree.nodes[int arg]
+  if slot < 0 || slot != 0 && locals[slot].endpoint == 0 then return 0
   if q.peer_error == 0 && loop_depth tree stack != 0 then q.peer_error = t.statement
-  true
+  byte 1 << locals[slot].endpoint
 }
 
 -- Every send operand runs before the chosen body. A later
 -- operand can therefore invalidate a read in an earlier arm.
-fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, value u32, values ref buffer u32, used ref int, reads int, dropped ref bool = {
+fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, value u32, values ref buffer u32, used ref int, reads arr 3 int, dropped ref byte = {
   let arm = tree.nodes[int frame.arg]
   if frame.subject != 0 && frame.subject == arm.a && arm.d != 0 then {
     var channel_type = outer t value
@@ -2687,11 +2708,13 @@ fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref
     if channel_type.kind == types.Send || channel_type.kind == types.Receive then used = save values (copy used) channel_type.a
   }
   if frame.subject != 0 && frame.subject == arm.c then {
-    frame.reads_arm = frame.reads_arm || reads != frame.reads_before
-    frame.dropped_arm = frame.dropped_arm || copy dropped
+    for i in 0..reads.len {
+      if reads[i] != frame.reads_before[i] then frame.reads_arm = frame.reads_arm | byte 1 << byte i
+    }
+    frame.dropped_arm = frame.dropped_arm | copy dropped
     dropped = frame.dropped_before
   } else {
-    if copy dropped && frame.reads_arm && q.peer_error == 0 then q.peer_error = t.statement
+    if copy dropped & frame.reads_arm != 0 && q.peer_error == 0 then q.peer_error = t.statement
     frame.dropped_before = copy dropped
   }
   frame.reads_before = reads
@@ -4525,7 +4548,7 @@ fn peer_direction t ref types.Table, signature u32 -> int = {
   }
 }
 
-fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped bool, reads ref int, inferred opt view u32, stack slice Frame, trims ref bool -> u32, Place = {
+fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, context u32, calls ref buffer u32, access ref Access, locals view Local, facts slice Narrowing, inputs int, peer bool, dropped byte, reads ref arr 3 int, inferred opt view u32, stack slice Frame, trims ref bool -> u32, Place = {
   let n = types.operand tree frame.node
   if tree.refs[int n.token] < 0x80000000 then {
     let value = named_value q t tree frame n context calls access
@@ -4539,9 +4562,10 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     types.fail t "expected a local"
     return 0, Temporary
   }
-  if peer && slot == 0 then {
-    reads = copy reads + 1
-    if dropped && q.peer_error == 0 then q.peer_error = t.statement
+  if peer && (slot == 0 || locals[slot].endpoint != 0) then {
+    let index = locals[slot].endpoint
+    reads[int index] = reads[int index] + 1
+    if dropped & byte 1 << index != 0 && q.peer_error == 0 then q.peer_error = t.statement
   }
   if let _ = inferred then {
     record_slot t tree n (slot + 1)
@@ -4715,6 +4739,17 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
   ty, place
 }
 
+fn finish_device q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, calls ref buffer u32, peer bool, stack slice Frame, locals slice Local -> byte = {
+  if !frame.device || frame.call.arity != 1 || t.error.len != 0 then return 0
+  let d = tree.definitions[int frame.call.member]
+  if belongs tree.input.source[d.name..d.end] "std.instance." then {
+    let ty = frame.call.bindings[0]
+    if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
+    selection q t tree calls n.a t.items[int ty].plain
+  } else if peer then return consume q t tree stack locals (split_port tree n)
+  0
+}
+
 -- Body locals go out of scope before unifying the result.
 -- The callback parameters remain until after unification.
 -- A function or callback body delivers its last expression
@@ -4737,8 +4772,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var count = inputs
   if t.error.len != 0 then return
   let peer = int fnc.member == s.root && inputs == 1 && peer_direction t fnc.signature != 0
-  var dropped = false
-  var reads = 0
+  var dropped = byte 0
+  var reads = arr 3 int
   t.statement = 1
   var all_literal = false
   var ranges = buffer FieldUse
@@ -5196,7 +5231,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.arg != 0 then {
             frame.dropped_arm = dropped
             dropped = frame.dropped_before
-          } else dropped = dropped || frame.dropped_arm
+          } else dropped = dropped | frame.dropped_arm
           held = arm_places t frame held (frame.arg == 0)
           if frame.arg != 0 then {
             id = frame.arg
@@ -5233,7 +5268,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           depth = save stack depth frame
         } else {
           let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
-          dropped = dropped || frame.dropped_arm
+          dropped = dropped | frame.dropped_arm
           select_uses t tree n.a values[frame.heads..used] frame.fields
           used = frame.heads
           if !frame.blank then suspend q graph t s
@@ -5261,7 +5296,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           narrowed = frame.narrowed
           held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
-          frame.dropped_arm = frame.dropped_arm || dropped
+          frame.dropped_arm = frame.dropped_arm | dropped
           dropped = frame.dropped_before
           if !statement then {
             access = leave_scope t tree value access count frame.before_scope
@@ -5282,7 +5317,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = frame.read
           depth = save stack depth frame
         } else {
-          dropped = dropped || frame.dropped_arm
+          dropped = dropped | frame.dropped_arm
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
           let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
@@ -5486,7 +5521,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !lex.same word "print" then {
             lend t 0 value access
             value = handle_value t tree locals[0..count] word n.b value
-            if peer && drops_peer q t tree stack[0..depth] word n.b then dropped = true
+            if peer && lex.same word "drop" then dropped = dropped | consume q t tree stack[0..depth] locals[0..count] n.b
             access = Access { }
             continue
           }
@@ -5534,14 +5569,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           }
           value = finish_call q t tree frame n start edges locals[0..count]
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
-          if frame.device && frame.call.arity == 1 && t.error.len == 0 then {
-            let d = tree.definitions[int frame.call.member]
-            if belongs tree.input.source[d.name..d.end] "std.instance." then {
-              let ty = frame.call.bindings[0]
-              if t.items[int ty].plain == 0 then types.normalize t tree (int ty)
-              selection q t tree calls n.a t.items[int ty].plain
-            }
-          }
+          dropped = dropped | finish_device q t tree frame n calls peer stack[0..depth] locals[0..count]
           access = call_access t tree value frame.access.loan
         }
       }
