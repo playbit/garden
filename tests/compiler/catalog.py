@@ -638,11 +638,12 @@ def home_panel(directory, versions):
             stderr=subprocess.STDOUT, text=True, timeout=90)
         assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
         lines = [line for line in log.splitlines() if line.startswith("home_panel:")]
-        assert len(lines) == 23, lines
-        assert lines[-4].startswith("home_panel: fixed window outline, highlight and hard shadow"), lines
-        assert lines[-3].startswith("home_panel: Share holds the selected hash"), lines
-        assert lines[-2].startswith("home_panel: drawing review tracks identities"), lines
-        assert lines[-1].startswith("home_panel: a pin matching Original"), lines
+        assert len(lines) == 24, lines
+        assert lines[-5].startswith("home_panel: fixed window outline, highlight and hard shadow"), lines
+        assert lines[-4].startswith("home_panel: Share holds the selected hash"), lines
+        assert lines[-3].startswith("home_panel: drawing review tracks identities"), lines
+        assert lines[-2].startswith("home_panel: a pin matching Original"), lines
+        assert lines[-1] == "home_panel: a trial and its private base are both visible", lines
         if reference is not None:
             assert lines == reference, lines
         reference = lines
