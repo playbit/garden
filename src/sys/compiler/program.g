@@ -832,6 +832,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
   imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
+  imports.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
   imports.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
   select_symbols obj imports.builtin[0..imports.builtin.len]

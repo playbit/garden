@@ -453,7 +453,7 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
 fn option_base f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, save bool -> int = {
   if optional_bytes t item then return take s
   let part = instance.outer t item.a
-  let size = if handle_role part != 0 then 16 else if optional_handle t part then 24 else option_size t item
+  let size = if handle_role part != 0 then 16 else if optional_handle t part then 24 else if owns_fields t part then 8 + int t.layouts[int part.plain].size else option_size t item
   if size == 0 then return -1
   let base = take s
   if !save then return base
@@ -484,7 +484,7 @@ fn test_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table,
 fn payload f ref Func, s ref Builder, t ref types.Table, item types.Type, base int -> int = {
   if nullable t item then return base
   let ty = representation t item.a
-  let addr = aggregate.address f s base (if ty == input.CAP || optional_handle t (instance.outer t item.a) then 8 else payload_offset t item)
+  let addr = aggregate.address f s base (if ty == input.CAP || optional_handle t (instance.outer t item.a) || owns_fields t (instance.outer t item.a) then 8 else payload_offset t item)
   if input.wordvalue ty then aggregate.read f s addr ty else addr
 }
 
@@ -498,11 +498,11 @@ fn bind_payload f ref Func, s ref Builder, imports ref Imports, t ref types.Tabl
     return true
   }
   let part = instance.outer t item.a
-  let size = if optional_handle t part then 16 else option_size t item - payload_offset t item
+  let size = if optional_handle t part then 16 else if owns_fields t part then int t.layouts[int part.plain].size else option_size t item - payload_offset t item
   let dst = aggregate.slot f s size
   s.path.slots[local] = dst
   if !aggregate.transfer_bytes f s dst value size imports.clear imports.move then return false
-  if optional_handle t part then retain f s imports local part.plain
+  if optional_handle t part || owns_fields t part then retain f s imports local part.plain
   true
 }
 
@@ -2017,8 +2017,8 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
   ""
 }
 
-fn schema_literal f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, t ref types.Table, id u32 -> str = {
-  var w = compiler.shape.Writer { }
+fn schema_literal f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, message bool -> str = {
+  var w = compiler.shape.Writer { message = message }
   compiler.shape.write w t tree id false
   if w.failed || w.invalid || t.error.len != 0 || w.bytes.len == 0 then return "unsupported codec schema"
   if w.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
@@ -2039,7 +2039,7 @@ fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   let primitive = input.scalar (scalar item.kind)
   let width, offset = payload_layout t item
   if width == 0 then return "unsupported codec layout"
-  let why = schema_literal f s pool tree t item.plain
+  let why = schema_literal f s pool tree t item.plain false
   if why.len != 0 then return why
   let schema = take s
   let schema_length = s.extra[s.count]
@@ -2091,7 +2091,7 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
   for i in 0..int item.count {
     let id = int imports.fields[int item.first + i]
     if t.layouts[id].flags & placement.HANDLE == 0 then {
-      if !boot && t.layouts[id].flags != 0 then return 0
+      if !boot && t.layouts[id].flags & placement.NONPLAIN - 1 != 0 then return 0
       continue
     }
     let part = t.items[id]
@@ -2127,7 +2127,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     if width == 0 then return "unsupported channel payload"
     offset = alignment
     if !send_value then {
-      let why = schema_literal f s pool tree t item.plain
+      let why = schema_literal f s pool tree t item.plain false
       if why.len != 0 then return why
       schema = take s
       length = s.extra[s.count]
@@ -2138,6 +2138,17 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
+  if !send_value && owns_fields t item then {
+    for i in 0..int item.count {
+      let flags = t.layouts[int imports.fields[int item.first + i]].flags
+      if flags & (placement.HANDLE | placement.NONPLAIN) != placement.NONPLAIN then continue
+      let why = schema_literal f s pool tree t item.plain true
+      if why.len != 0 then return why
+      schema = take s
+      length = s.extra[s.count]
+      break
+    }
+  }
   let size = int row.size
   if send_value then {
     if word then {
@@ -2161,7 +2172,10 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   put s (aggregate.literal f s size)
   if owning then {
     tasks.attachments f s slots
-    if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
+    if schema != 0 then {
+      putwide s schema length
+      if !invoke f s imports.builtin[input.RECV_TYPED] 6 BOOL then return "receive capacity"
+    } else if !invoke f s imports.builtin[input.RECV_RECORD] 5 BOOL then return "receive capacity"
   } else {
     putwide s schema length
     if !invoke f s imports.builtin[input.RECV_FLAT] 4 BOOL then return "receive capacity"
@@ -2278,17 +2292,8 @@ fn release_tasks f ref Func, s ref Builder, imports ref Imports, header int -> b
   true
 }
 
-fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, local int, base int, live int -> bool = {
-  let item = t.items[int imports.owners[local]]
-  put s live
-  s.top = instance.save s.frames s.top Frame { }
-  branch f s s.frames[s.top - 1] input.UNIT
-  if task_buffer t item then {
-    if !release_tasks f s imports base then return false
-  } else if item.kind == types.Optional then {
-    if handle_role (instance.outer t item.a) == 0 then return false
-    if !release_option f s imports t item base then return false
-  } else for j in 0..int item.count {
+fn release_record f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, base int -> bool = {
+  for j in 0..int item.count {
     let id = int imports.fields[int item.first + j]
     let part = t.items[id]
     if optional_handle t part then {
@@ -2309,6 +2314,32 @@ fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types
     put s (aggregate.read f s (aggregate.address f s base offset) input.CAP)
     if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
   }
+  true
+}
+
+fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, local int, base int, live int -> bool = {
+  let item = t.items[int imports.owners[local]]
+  put s live
+  s.top = instance.save s.frames s.top Frame { }
+  branch f s s.frames[s.top - 1] input.UNIT
+  if task_buffer t item then {
+    if !release_tasks f s imports base then return false
+  } else if item.kind == types.Optional then {
+    let part = instance.outer t item.a
+    if owns_fields t part then {
+      put s (aggregate.read f s base BOOL)
+      s.top = instance.save s.frames s.top Frame { }
+      branch f s s.frames[s.top - 1] input.UNIT
+      let size = int t.layouts[int part.plain].size
+      let address = aggregate.address f s base 8
+      let temp = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s temp address size imports.clear imports.move then return false
+      if !release_record f s imports tree t part temp then return false
+      other f s s.frames[s.top - 1]
+      join f s s.frames[s.top - 1]
+      s.top = s.top - 1
+    } else if handle_role part == 0 || !release_option f s imports t item base then return false
+  } else if !release_record f s imports tree t item base then return false
   other f s s.frames[s.top - 1]
   join f s s.frames[s.top - 1]
   s.top = s.top - 1
@@ -2615,7 +2646,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if writes[int id] != BORROW_HANDLE then s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
       return ""
     }
-    if item.kind == types.Optional && handle_role (instance.outer t item.a) != 0 then {
+    if item.kind == types.Optional && (handle_role (instance.outer t item.a) != 0 || owns_fields t (instance.outer t item.a)) then {
       if stack.len == 0 then return "unsupported option use"
       let parent = tree.nodes[int stack[stack.len - 1].node]
       if parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
@@ -3480,7 +3511,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
         return ""
       }
       let value = payload f s t item base
-      if handle_role part != 0 then consume_option f s tree call
+      if handle_role part != 0 || owns_fields t part then consume_option f s tree call
       if inline_array part.kind then return inline_result f s imports targets tree stack[0..copy depth] t part value false
       putwide s value length
     }
@@ -3745,7 +3776,7 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
         let payload = instance.outer t tx.a
         let bytes, _ = payload_layout t payload
         width = if optional_handle t payload && endpoint (instance.outer t payload.a) then 16 else bytes
-        if width == 0 || width > 4000 then return "unsupported channel pair"
+        if width == 0 || width > 65536 - 8 then return "unsupported channel pair"
         op = input.FIXED_CHANNEL
       }
       put s (aggregate.literal f s size)
@@ -4185,7 +4216,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 2 }
           if entry == 0 && !logical then depth = instance.save stack depth (restore locals inferred[int step.node])
           if n.kind == parse.IfLet then {
-            if condition.kind == types.Optional && handle_role (instance.outer t condition.a) != 0 then consume_option f s tree tree.nodes[int n.a]
+            if condition.kind == types.Optional && (handle_role (instance.outer t condition.a) != 0 || owns_fields t (instance.outer t condition.a)) then consume_option f s tree tree.nodes[int n.a]
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
@@ -4439,7 +4470,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
               let operand = tree.nodes[int arm.b]
               if operand.kind != parse.Prefix && operand.kind != parse.Call || !sequence_source tree t inferred targets writes arm.b then return "expected select byte copy"
             }
-          } else if handle_role payload == 0 then {
+          } else if handle_role payload == 0 && (arm.b != 0 || !owns_fields t payload) then {
             let width, _ = payload_layout t payload
             if width == 0 || width > 4000 then return "unsupported select payload"
           }
@@ -4613,7 +4644,9 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
           let item = instance.outer t head.a
           let why = record_message f s pool imports tree t item input.RECV_RECORD
           if why.len != 0 then return why
-          if handle_role item == 0 then {
+          if owns_fields t item then {
+            size = 8 + int t.layouts[int item.plain].size
+          } else if handle_role item == 0 then {
             let width, alignment = payload_layout t item
             size = width + alignment
           }
@@ -4621,7 +4654,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
         let dst = aggregate.slot f s size
         if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "select capacity"
         s.path.slots[copy locals] = dst
-        if reader != 0 && handle_role (instance.outer t head.a) != 0 then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
+        if reader != 0 && (handle_role (instance.outer t head.a) != 0 || owns_fields t (instance.outer t head.a)) then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
       }
     }
   }
@@ -4646,7 +4679,7 @@ fn capture_offer f ref Func, s ref Builder, imports ref Imports, tree ref types.
 }
 
 fn offer_bytes f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, head types.Type -> str = {
-  let why = schema_literal f s pool tree t (instance.outer t head.a).plain
+  let why = schema_literal f s pool tree t (instance.outer t head.a).plain false
   if why.len != 0 then return why
   if !tasks.offer_array f s imports.builtin[input.SELECT_ARRAY] 1 true then return "select capacity"
   ""

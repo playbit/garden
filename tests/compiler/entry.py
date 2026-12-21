@@ -148,6 +148,15 @@ def qualify(model_dir, scanners):
                            'select { send tx out ok => try ok }; let other = try recv rx; try send other 42; assert try recv input == 42 }'),
         ("pick_ignored", 'fn main = { let tx, rx = channel wchan int 1; let sender, answer = channel int 1; '
                          'try send tx sender; select { recv rx _ => {} }; if let _ = recv answer then panic "unexpected" }'),
+        ("pick_record", "type Pair = rec i int, m cap Memory\n"
+                        "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                        'select { recv rx v => { let pair = try v; assert memsize pair.m == 4096 }; default => panic "unexpected" } }'),
+        ("pick_bound", "type Pair = rec i int, m cap Memory\n"
+                       "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                       'select { recv rx v => if let pair = v then assert memsize pair.m == 4096; default => panic "unexpected" } }'),
+        ("pick_discard", "type Pair = rec i int, m cap Memory\n"
+                         "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                         'select { recv rx _ => { }; default => panic "unexpected" } }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
@@ -1243,7 +1252,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "lend", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1632,6 +1641,7 @@ def qualify(model_dir, scanners):
                           "task_frames": b"task frames: 42\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
+                          "queued_wait": b"queued_wait: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
