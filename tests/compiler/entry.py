@@ -48,7 +48,8 @@ def qualify(model_dir):
     cases = {}
     peers = [("sender", "receiver"), ("mailbox", "mailbox"),
              ("split_return", "split_scope"), ("split_branch", "split_assign"),
-             ("send_word", "receive_word"), ("split_send", "split_reply")]
+             ("send_word", "receive_word"), ("split_send", "split_reply"),
+             ("split_messages", "compiler.messages")]
     for name, body in [
         ("send_word", "fn send_value tx wchan int = { try send tx 42 }\n"
                       "fn main p wchan int = { send_value (clone p); drop p }"),
@@ -58,6 +59,19 @@ def qualify(model_dir):
                        'try send tx (copy "abc"); let b = try recv rx; assert b.len == 3 && b[2] == 99 }'),
         ("split_reply", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
                         "let a = try recv rx; assert a.len == 3 && a[0] == 97; try send tx a }"),
+        ("split_messages", "type Hello = rec kind u32, n i32, ok bool\n"
+                           "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                           "try send tx (encode Hello { 3, 0, true }); try send tx (encode Hello { 1, 13, true }); "
+                           "let a = try decode Hello (try recv rx); assert a.n == 42 && a.ok; "
+                           "let b = try decode Hello (try recv rx); assert b.n == 7 && b.ok; "
+                           "let c = try decode Hello (try recv rx); assert c.kind == 3 && !c.ok }"),
+        ("channel_options", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                            'try send tx (copy "xy"); drop tx; let a = recv rx; let b = recv rx; '
+                            'if let first = a then { let second = try b; assert first.len == 3 && first[0] == 97 '
+                            '&& second[0] == 120 } else assert false; if recv rx then assert false }'),
+        ("channel_replace", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                            'try send tx (copy "xy"); var a = recv rx; if let first = a then assert first.len == 3; '
+                            'a = recv rx; if let b = a then assert b.len == 2 else assert false }'),
         ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
                           "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
                           "if let n = recv rx then assert n == 42 else assert false }"),
@@ -1029,7 +1043,8 @@ def qualify(model_dir):
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     for name in ("hello", "entropy", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.printers", "compiler.ssa"):
+                 "compiler.assets", "compiler.bytes", "compiler.inventory", "compiler.messages",
+                 "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
 
     # Compare both the real pin and a complete, offline byte vocabulary.
