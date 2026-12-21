@@ -260,6 +260,23 @@ def main():
                              "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
                              "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
                              "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("record_tail_reset", "type Pool = rec n int, bytes buffer byte\n"
+                              "fn reset q ref Pool = { q = Pool { n = q.bytes.len } }\n"
+                              "fn main = { var p = Pool { }; push p.bytes 42; reset p; "
+                              "assert p.n == 1 && p.bytes.len == 0 }"),
+        ("record_tail_replace", "type Pool = rec n int, bytes buffer byte\n"
+                                "fn replace q ref Pool, p Pool = { q = p }\n"
+                                "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
+                                "replace q p; q.bytes[0] = 1; assert p.bytes[0] == 42 && q.bytes[0] == 1 }"),
+        ("record_tail_tuple", "type Pool = rec n int, bytes buffer byte\n"
+                              'fn pair x int -> int, str = x, "x"\n'
+                              "fn size a slice int -> int = a.len\n"
+                              "fn main = { var p = Pool { }; push p.bytes 42; let x, b = pair p.bytes.len; "
+                              "assert x == 1 && b.len == 1; var ns = arr 3 int; assert size ns[1..3] == 2 }"),
+        ("record_tail_option", "type Pool = rec n int, bytes buffer byte\n"
+                               "type Foo = enum A | B\n"
+                               "fn main = { var p = Pool { }; push p.bytes 42; let a = Some A; "
+                               "let b = try a; match b { A => assert p.bytes[0] == 42; B => assert false } }"),
         ("record_tail_assign", "type Pool = rec n int, bytes buffer byte\n"
                                "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
                                "q = p; q.bytes[0] = 0; assert p.bytes[0] == 42 && q.bytes[0] == 0 }"),

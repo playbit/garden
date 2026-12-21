@@ -601,6 +601,7 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- and write through a reference in another. Replay just this
 -- instance's positions and address uses in the shared scratch.
 -- An argument may return before its checked call emits a relocation.
+-- The runtime table includes types used only by a signature.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -646,9 +647,11 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let body = tree.nodes[int tree.definitions[int member].node]
     if body.flags != 0 || body.c == 0 then return "unsupported application function"
     push paths Usage { cursor = callees.len, first_write = changes.len }
+    let _ = source.remember catalog t (instance.result t item.signature)
     var param = t.items[int item.signature].a
     while param != 0 {
       let parameter = t.items[int param]
+      let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
       if instance.stack_sequence value.kind || source.tail_record t value then paths[index + 1].need = paths[index + 1].need + 1
       param = parameter.b

@@ -136,6 +136,7 @@ type Imports = rec
   stack int,
   stackcopy int,
   place int,
+  assign int,
   unpack int,
   range int,
   desc int,
@@ -175,6 +176,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let item = storage_type t value
   let ty = scalar item.kind
   if ty >= 0 then return ty
+  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
   if id == 0 || id >= c.ids.len then return 0
@@ -320,7 +322,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
-  if field.state < placement.COMPLETE || field.flags != 0 || field.shape != placement.FIXED then return 0
+  if field.state < placement.COMPLETE || field.flags & placement.NONPLAIN - 1 != 0 || field.shape != placement.FIXED then return 0
   int field.size
 }
 
@@ -536,12 +538,20 @@ fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type,
 
 -- Evaluate the written operands before clearing the destination.
 -- Named initializers carry the checked field position in targets.
+-- A constructor assigned through a reference reuses its
+-- destination after evaluating the fixed operands.
 fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, n parse.Node, start u32, home int -> str = {
   let head = if n.kind == parse.Name || item.kind == types.Tuple then u32 0 else n.a
   var dst = 0
   if tail_record t item then {
-    if !place_record f s imports item home 0 then return "record capacity"
-    dst = take s
+    if home > int ADDRESS then {
+      dst = s.path.slots[home - int ADDRESS]
+      let bytes, _, _ = field_layout imports tree t item t.items[int item.plain].count
+      if bytes == 0 || !aggregate.transfer_bytes f s dst 0 bytes imports.clear imports.move then return "record reset capacity"
+    } else {
+      if !place_record f s imports item home 0 then return "record capacity"
+      dst = take s
+    }
   } else {
     let bytes = inline_size imports tree t item
     if bytes == 0 then return "unsupported constructor"
@@ -1355,6 +1365,12 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
           }
           let rhs = (instance.outer t inferred[int n.b]).kind
           let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
+          if through_ref && tree.nodes[int n.b].kind == parse.Construct && tail_record t rhs_type then {
+            let slot = tree.refs[int place.token]
+            if slot <= ADDRESS || slot > ADDRESS + u32 input.LOCALS then return "expected local record reference"
+            initializer = n.b
+            push writes Write { n.b, slot }
+          }
           if rhs == types.Buffer then initializer = n.b
           if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int n.token]
@@ -2351,6 +2367,13 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   var base = 0
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
+    if target.kind == types.Ref && tail_record t item then {
+      if tree.nodes[int n.b].kind == parse.Construct then return ""
+      if int item.plain >= imports.descriptors.len then return "missing record descriptor"
+      let ty = int imports.descriptors[int item.plain]
+      if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty s.path.slots[local] value then return "record assignment capacity"
+      return ""
+    }
     if input.scalar (scalar item.kind) && (target.kind == types.Ref || writes[int tree.refs[tree.input.tokens.len + int n.token]] & ADDRESS != 0) then {
       aggregate.store_value f s s.path.slots[local] value
       return ""
@@ -2876,8 +2899,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if why.len != 0 then return why
         } else {
           if !lex.same (types.spelling tree n) "len" then return "unsupported runtime field"
-          let _ = take s
           let seq = instance.through t inferred[int n.a]
+          if entry == 0 && seq.kind == types.Slice && !holder.unpack_with f s imports.unpack (s.count - 1) then return "slice length capacity"
+          let _ = take s
           if entry == 0 && seq.kind == types.Fixed && (instance.outer t inferred[int n.a]).kind == types.Ref then {
             put s (aggregate.literal f s (int seq.b))
           } else put s (if entry == 0 then s.extra[s.count] else size)

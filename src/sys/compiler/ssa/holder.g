@@ -41,6 +41,15 @@ fn local f ref Func, s ref Builder, desc int, symbol int, ty int, slot int, src 
   invoke f s symbol 4 ty
 }
 
+-- Assignment through a reference preserves the destination stack.
+fn assign_with f ref Func, s ref Builder, desc int, symbol int, ty int, addr int, src int -> bool = {
+  put s (emit f s { op = DATA, ty = PTR, imm = desc })
+  put s (aggregate.literal f s ty)
+  put s addr
+  put s src
+  invoke f s symbol 4 input.UNIT
+}
+
 fn store_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int, first int, second int -> bool = {
   if layout.slice p.table ty then {
     put s addr
@@ -48,12 +57,7 @@ fn store_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int, 
     put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
     return invoke f s p.keep 3 input.UNIT
   }
-  if layout.dynamic p.table ty then {
-    descriptor f s p ty
-    put s addr
-    put s first
-    return invoke f s p.assign 4 input.UNIT
-  }
+  if layout.dynamic p.table ty then { return assign_with f s p.desc p.assign ty addr first }
   aggregate.assign f s p addr ty first second
 }
 
