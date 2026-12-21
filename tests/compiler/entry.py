@@ -41,7 +41,7 @@ def main():
     long_name = "k" * 64
     cases = {}
     peers = [("sender", "receiver"), ("mailbox", "mailbox"),
-             ("split_return", "split_scope"), ("split_branch", "split_branch")]
+             ("split_return", "split_scope"), ("split_branch", "split_assign")]
     for name, body in [
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
@@ -49,6 +49,7 @@ def main():
         ("split_return", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
                          "drop tx; if true then return; drop rx }"),
         ("split_scope", "fn main p cap Mailbox = { { let _, rx = std.mailbox.split int p; drop rx }; assert true }"),
+        ("split_assign", "fn main p cap Mailbox = { var tx, rx = std.mailbox.split int p; tx = tx; drop tx; drop rx }"),
         ("split_branch", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split int p; "
                          "if true then drop tx else drop rx }"),
         # The index runs first. The base loops need no phis for these writes.
@@ -946,13 +947,22 @@ def main():
     rejected = []
     split = b"\x01fn split port cap Mailbox -> wchan T, rchan T\n"
     leaf = b"\x04" + one + b"std.mailbox.split\0" + snapshot.digest(split) + bytes(4)
-    for extra, site in [(b"drop p", 2), (b"drop tx", 3), (b"if true then drop rx", 4),
-                        (b"for _ in 0..2 { drop tx }", 2)]:
-        text = (b"\x01fn main p cap Mailbox = {\n  let tx, rx = @std.mailbox.split arr byte p\n  " +
-                extra + b"\n  drop tx\n  drop rx\n}\n")
+    for payload, extra, error, site in [
+        (b"int", b"drop p", 27, 2),
+        (b"int", b"drop tx", 27, 3),
+        (b"int", b"if true then drop rx", 27, 4),
+        (b"int", b"for _ in 0..2 { drop tx }", 27, 2),
+        (b"int", b"for _ in 0..1 { tx = tx }", 27, 2),
+        (b"int", b"return\n  let _ = tx", 27, 4),
+        (b"buffer int", b"", 29, 1),
+        (b"cap Any", b"", 25, 1),
+        (b"cap Channel", b"", 25, 1),
+    ]:
+        text = (b"\x01fn main p cap Mailbox = {\n  var tx, rx = @std.mailbox.split " + payload + b" p\n" +
+                (b"  " + extra + b"\n" if extra else b"") + b"  drop tx\n  drop rx\n}\n")
         group = b"\x04" + one + b"main\0" + snapshot.digest(text) + one + b"std.mailbox.split\0" + snapshot.digest(leaf)
         raw = struct.pack("<I", 0xfffffff8) + snapshot.digest(group) + lex.unit(lex.unit(group, text, leaf, split))
-        refusals.append((raw, f"E027 main:{site} "))
+        refusals.append((raw, f"E{error:03} main:{site} "))
     for main, site in [
         (b"  drop p\n  drop p", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
