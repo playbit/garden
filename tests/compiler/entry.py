@@ -167,6 +167,12 @@ def main():
                                "fn produce a buffer R -> buffer R = { var b = a; set b; b }\n"
                                "fn main = { var b = buffer R; push b R { 42 }; "
                                "assert (produce b)[0].x == 9 && b[0].x == 42 }"),
+        ("build_buffer", Path("lang/test/build_buffer.g").read_text()),
+        ("global_buffer", "global a buffer int = buffer int\nglobal b buffer int\n"
+                          "fn add x ref buffer int = { push x 42 }\n"
+                          "fn main = { add a; b = a; let c = b; a = buffer int; "
+                          "{ let r = ref b; r[0] = 7 }; assert a.len == 0 && b[0] == 7 && c[0] == 42; "
+                          "let q = ref b; trim q; assert b.len == 0 }"),
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
@@ -669,7 +675,7 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -930,6 +936,7 @@ def main():
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "build_move": b"3 0 1 2 6 0",
+                          "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
