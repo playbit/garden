@@ -1124,6 +1124,8 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- needs the receiving binding's stack even there.
 -- A negative node beyond the write positions requests a
 -- stack for a projected call after evaluating any index.
+-- Taking an element address needs the container descriptor
+-- before the element is read through the new reference.
 fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer u16, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -1223,6 +1225,13 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
           if instance.split_port tree n != 0 then continue
           let op = byte_op tree tree.nodes[int n.a]
           if op != 0 then {
+            if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
+              let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
+              if bytes == 0 then return "missing byte view"
+              if t.items[int bytes].plain == 0 then types.normalize_range t tree (int bytes) (int bytes + 1)
+              while catalog.ids.len < t.items.len { push catalog.ids 0 }
+              let _ = remember catalog t bytes
+            }
             let args = byte_args tree op n.b
             for i in 0..args.len {
               let child = args[args.len - 1 - i]
@@ -1230,7 +1239,7 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
                 let arg = types.operand tree child
                 let item = instance.outer t inferred[int child]
                 var returned = false
-                if arg.kind == parse.Name && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
+                if (arg.kind == parse.Name || arg.kind == parse.Field) && counted (instance.through t inferred[int child]).kind then push writes Write { child, SEQUENCE_DATA } else if instance.stack_sequence item.kind then {
                   returned = arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] != 0
                   if !returned && !sequence_source tree t inferred targets writes child then return "unsupported byte sequence"
                 }
@@ -1417,6 +1426,10 @@ fn discover catalog ref Catalog, tree ref types.Source, t ref types.Table, funct
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Ref || op == lex.Copy && sequence_ref t (instance.outer t inferred[int n.a]) then {
+          let place = types.operand tree n.a
+          if op == lex.Ref && place.kind == parse.Index then {
+            let _ = remember catalog t inferred[int place.a]
+          }
           let why = address_use tree t inferred targets writes n.a
           if why.len != 0 then {
             if op == lex.Ref then return why
@@ -2184,7 +2197,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
         depth = schedule_value t inferred stack (copy depth) child 0
       }
-    } else if service_id >= input.SHA && service_id <= input.GHASH then {
+      return ""
+    }
+    if !bytes.unpack_args f s imports.unpack service_id then return "byte slice capacity"
+    if service_id >= input.SHA && service_id <= input.GHASH then {
       let item = instance.outer t inferred[int step.node]
       let bytes_count = inline_size imports tree t item
       if bytes_count == 0 || !bytes.fixed_call f s imports.builtin[service_id] service_id (int (boot.count tree n.b)) bytes_count then return "byte result capacity"
@@ -2879,6 +2895,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = schedule_value t inferred stack depth n.a 0
         } else {
+          if !holder.unpack_with f s imports.unpack (s.count - 1) then return "panic slice capacity"
           if !invoke f s imports.builtin[input.OUT] 1 input.UNIT then return "call capacity"
           finish f s TRAP 0 0 0
           s.path.current = 0

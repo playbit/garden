@@ -1554,10 +1554,13 @@ that all 32 arguments retain their order and that an edited printer is
 refused. Compile and run `tests.hello.main` from its frozen pack and check
 the greeting, timings and counter frequency. Check that a pushed array
 retains its value when the destination expression writes to the original.
-Exercise optional records and arrays, nested options, tuple returns and
-fixed-size encode/decode round trips. In `tests.math.main`, collect the
-bytes of 4,000 floating-point results in a bounded global buffer and check
-the printed hash.
+Exercise optional records, arrays, references and views, nested options,
+tuple returns and fixed-size encode/decode round trips. Copy records with
+counted tails through calls and returns. Check both replacement through
+a reference and byte access through the tail. In `tests.math.main`, collect
+the bytes of 4,000 floating-point results in a bounded global buffer and
+check the printed hash. In `tests.compiler.ssa.main`, run the source-built
+SSA evaluator and check 30,000 comparisons across 10,000 generated programs.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.

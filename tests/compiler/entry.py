@@ -260,6 +260,9 @@ def main():
                              "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
                              "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
                              "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("record_tail_bytes", "type Pool = rec n int, bytes buffer byte\n"
+                              "fn set p ref Pool = { store p.bytes 0 (byte 42); assert load byte p.bytes 0 == 42 }\n"
+                              "fn main = { var p = Pool { }; push p.bytes 7; set p; assert p.bytes[0] == 42 }"),
         ("record_tail_reset", "type Pool = rec n int, bytes buffer byte\n"
                               "fn reset q ref Pool = { q = Pool { n = q.bytes.len } }\n"
                               "fn main = { var p = Pool { }; push p.bytes 42; reset p; "
@@ -967,7 +970,7 @@ def main():
             cases[name] = request, checked.read_bytes()
 
     for name in ("hello", "entropy", "math", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.printers"):
+                 "compiler.assets", "compiler.bytes", "compiler.printers", "compiler.ssa"):
         with tempfile.TemporaryDirectory() as tmp:
             program = f"tests.{name}.main"
             root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -1281,6 +1284,7 @@ def main():
                           "tails": b"tails 3 100 3 9 4 9\n",
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
+                          "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
                           "compiler.assets": b"native assets ready\n",

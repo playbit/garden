@@ -1,7 +1,19 @@
+-- Read-only byte arguments can use the packed slice representation.
+-- Writable views already carry a data pointer and element count.
+fn unpack_args f ref Func, s ref Builder, symbol int, id int -> bool = {
+  if symbol == 0 then return true
+  if id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.BLIT || id == input.SHA || id == input.AES then {
+    if !holder.unpack_with f s symbol (s.count - 1) then return false
+    if id == input.AES && !holder.unpack_with f s symbol (s.count - 2) then return false
+  }
+  true
+}
+
 -- The final argument is the view. Its creation can depend on effects of
 -- evaluating the offset and each stored operand, including buffer growth.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if !unpack_args f s p.unpack id then return false
   if id == input.BLIT then return blit f s p.move
   if id >= input.SHA && id <= input.GHASH then {
     return fixed_call f s p.builtin[id] id op.imm p.table.types[op.ty].size
