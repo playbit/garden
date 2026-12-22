@@ -163,7 +163,7 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
         value = append e { kind = parse.Prefix, token = op, a = value } param.a 0
       }
       outer.locals = outer.locals + 1
-      let name = append e { kind = parse.Name, token = call.token } 0 0
+      let name = append e { kind = parse.Name, token = call.token } param.a 0
       bind e scope name 0 0
       let id = append e { kind = parse.Let, token = call.token, a = name, b = value, c = name } e.unit 0
       if last == 0 then head = id else e.nodes[int last].next = id

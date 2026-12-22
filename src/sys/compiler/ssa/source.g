@@ -1628,7 +1628,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         depth = instance.save stack depth (int n.b)
       }
       parse.Let | parse.Assign => {
-        let rhs_type = instance.outer t inferred[int n.b]
+        let rhs_type = instance.outer t (binding_type t inferred n)
         if optional_handle t rhs_type then {
           let source = raw_operand tree n.b
           if tree.nodes[int source].kind == parse.Name && handle_role (instance.outer t inferred[int source]) != 0 then push writes Write { source, BORROW_HANDLE }
@@ -4027,6 +4027,16 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
   ""
 }
 
+-- An expanded call borrows an array passed to a view parameter.
+-- Keep the original storage and its length through the synthetic let.
+fn binding_type t ref types.Table, inferred slice u32, n parse.Node -> u32 = {
+  if n.kind == parse.Let && n.c == n.a then {
+    let formal = instance.outer t inferred[int n.a]
+    if formal.kind == types.View || formal.kind == types.Slice then return inferred[int n.a]
+  }
+  inferred[int n.b]
+}
+
 fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, count ref int, homes view byte, lastset ref arr input.BINDINGS int -> str = {
   let limit = homes.len - 1
   let n = types.operand tree step.node
@@ -4034,7 +4044,8 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
   var locals = copy count
   let init = tree.nodes[int n.b]
   let port = instance.split_port tree init
-  let item = instance.outer t inferred[int n.b]
+  let binding = binding_type t inferred n
+  let item = instance.outer t binding
   let channel = init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "channel"
   if port != 0 || channel then {
     var op = input.SPLIT_MAILBOX
@@ -4135,9 +4146,11 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     s.path.slots[locals] = take s
   } else if phase == 0 then {
     if handle_buffer t item && (init.kind != parse.Call || tree.refs[int tree.nodes[int init.a].token] != 0 || !lex.same (types.spelling tree tree.nodes[int init.a]) "buffer") then return "expected handle buffer initializer"
-    if if inline_value t item then !optional_handle t item && inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT && !supported_ref imports tree t item && !sequence_ref t item && !nullable t item then return "unsupported local"
+    if if inline_value t item then !optional_handle t item && inline_size imports tree t item == 0 else representation t binding <= input.UNIT && !supported_ref imports tree t item && !sequence_ref t item && !nullable t item then return "unsupported local"
     depth = instance.save stack (copy depth) Step { step.node, 1 }
-    depth = instance.save stack (copy depth) Step { n.b, 0 }
+    if n.c == n.a && (item.kind == types.View || item.kind == types.Slice) then {
+      depth = schedule_field tree t inferred stack (copy depth) n.b inferred[int n.a]
+    } else depth = instance.save stack (copy depth) Step { n.b, 0 }
   } else {
     if optional_handle t item && writes[int (raw_operand tree n.b)] == BORROW_HANDLE && !move_field f s tree n.b then return "expected option owner"
     if n.c == n.a && inline_value t item && item.kind != types.Tuple then {
@@ -4147,7 +4160,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       if !aggregate.transfer_bytes f s snapshot (take s) size imports.clear imports.move then return "callback argument capacity"
       put s snapshot
     }
-    let why = bind_value f s imports tree t (instance.outer t inferred[int n.b]) n.a locals limit lastset writes
+    let why = bind_value f s imports tree t item n.a locals limit lastset writes
     if why.len != 0 then return why
     locals = locals + int (boot.count tree n.a)
   }

@@ -563,6 +563,15 @@ def qualify(model_dir, scanners):
                          'fn read rx rchan T -> R = select { recv rx v => (try v).a; default => R { 99 } }\n'
                          'fn main = { let tx, rx = channel T 1; try send tx T { R { 42 } }; '
                          'assert (read (clone rx)).value == 42; assert (read (clone rx)).value == 99 }'),
+        ("inline_view", 'global a arr 3 byte\n'
+                        'fn useit v view byte, body (fn int) = { v[0] = 42; body v.len }\n'
+                        'fn main = { useit a { n => assert n == 3 }; assert a[0] == 42 }'),
+        ("inline_fixed", 'fn each body (fn view int) = { var a = arr 3 int; body a; assert a[2] == 42 }\n'
+                         'fn main = each { v => v[v.len - 1] = 42 }'),
+        ("inline_bound", 'fn each body (fn view int) = { var a = buffer 3 int; push a 1; body a; assert a[0] == 42 }\n'
+                         'fn main = each { v => v[v.len - 1] = 42 }'),
+        ("inline_dyn", 'fn each body (fn view int) = { var a = buffer int; push a 1; body a; assert a[0] == 42 }\n'
+                       'fn main = each { v => v[v.len - 1] = 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
