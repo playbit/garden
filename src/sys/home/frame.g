@@ -541,7 +541,8 @@ fn commands which int, id int = {
     if files.available () then if command 2 "Drawings" then open FILES
     if isapp id then {
       let app = ref launch.windows[APP - id]
-      if command 5 "Show Source" then revision.show app.hash 0
+      if command 5 "Show Source" then revision.inspect app.hash 0 app.space
+      if app.space != 0 && command 6 "Show Branch" then sources.returnto app.space
       if app.branch.len > 0 && command 6 "Show Branch" then revision.reopen app.branch
       programs.load ()
       if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash

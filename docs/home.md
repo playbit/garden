@@ -1642,6 +1642,35 @@ can differ from the pinned Code snapshot. **Save Draft** updates just
 that definition. If the session changed, the editor keeps the unsaved
 text. **Changes** also opens the editor for a changed definition.
 
+**Run Draft** opens the saved branch version in a separate window.
+Choose it immediately after saving, or select the program's namespace
+or one of its definitions under Code. The namespace in the snapshot
+must have a window entry. Home checks the saved session before resolving
+that entry, then uses its exact program hash for preparation. This uses
+the existing session and leaves both branch and main commits alone.
+Cancel stops the launch. Running the same revision again raises its
+window. A different revision gets another window.
+
+The **Running draft** row follows the frontmost preview of that program
+on this branch. **Show Source** there or in the preview's application
+menu opens its read-only revision, including after another edit.
+**Show Branch** returns to the editable work. The short revision in the
+window title distinguishes previews in the Window menu.
+
+```mermaid
+sequenceDiagram
+  participant B as Home browser
+  participant S as Source
+  participant L as Window launcher
+  B->>S: Read thread-2-work or use the last save receipt
+  B->>S: Resolve tide_clock.main if the session still matches
+  S-->>B: Program hash H
+  B->>L: Prepare H and open a new window
+  B->>S: Save a later edit to thread-2-work
+  L->>B: Show Source for H
+  B->>S: Read the program pinned by H
+```
+
 **Commit** reviews the working session and commits all its edits to
 the branch. Source checks the session's ref, base and tree on read,
 save and commit. **Merge** shows the branch commit and the differences

@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46
 
 type Ask = rec
   kind RequestKind,
@@ -201,6 +201,8 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskOp then return llm.sendop g asks[i].cell
   let other = asks[i].other
   let q = match kind {
+    AskDraft => Query { op = gateway.SourceSessions, session = data.workname where }
+    AskDraftHash => Query { op = gateway.SourceHash, flags = gateway.SOURCE_IF_SESSION, session = data.workname where, where = where, name = key name, base = look.unhex other }
     AskHistory => Query { op = gateway.SourceLog, where = where }
     AskBefore | AskAfter => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = key name }
     AskRef | AskSnapshot => Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = where }
@@ -226,7 +228,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
     AskHash | AskCommitted | AskTrialHead | AskProgramHash => Query { op = gateway.SourceHash, where = where, name = key name }
     _ => return false
   }
-  gateway.sourceat g q.op q.flags "" q.where q.name q.other "" q.columns q.base
+  gateway.sourceat g q.op q.flags q.session q.where q.name q.other "" q.columns q.base
 }
 
 -- ---- The answers ----

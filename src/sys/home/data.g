@@ -502,7 +502,11 @@ fn refname t int -> buffer 64 byte = if t == MAIN then look.words "main" else if
 -- the ref's with "-work" after it.
 fn sessionname t int -> buffer 64 byte = {
   if t == MAIN || t == STABLE then return buffer 64 byte
-  var s = look.num "thread-" t
+  workname (refname t)
+}
+
+fn workname name str -> buffer 64 byte = {
+  var s = look.words name
   add (ref s) "-work"
   s
 }

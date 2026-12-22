@@ -3,12 +3,13 @@
 -- a late preview or transfer status out of a subsequently opened dialog.
 type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12 | Uncopied#13
 
-type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4 | Try#5 | Inspect#6 | Window#7 | Read#8
+type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4 | Try#5 | Inspect#6 | Window#7 | Read#8 | Draft#9
 
 global phase Phase = Closed
 global hasaccount bool
 global action Action = Add
 global generation int
+global draftspace int
 global statusowed bool
 global polling bool
 
@@ -56,6 +57,7 @@ fn cancel = {
 fn start choice Action = {
   close ()
   action = choice
+  draftspace = 0
   let _ = std.ui.set (ref field) hashtext ""
   trim root
   trim name
@@ -64,6 +66,11 @@ fn start choice Action = {
 }
 
 fn fail reason str = {
+  if action == Draft then {
+    finder.note finder.owner reason
+    close ()
+    return
+  }
   phase = Failed
   note reason
   std.ui.again ()
@@ -85,7 +92,7 @@ fn enter choice Action = {
 -- The Source browser and Programs share a single pending transfer.
 -- Let the person cancel it explicitly before starting another.
 fn progress = {
-  std.ui.label (if finding () then if phase == Fetching then "Fetching program..." else "Checking program..." else if phase == Fetching then "Fetching Sketch..." else "Checking Sketch...") look.GREY 11 false
+  std.ui.label (if action == Draft && phase == Preparing then "Checking draft..." else if finding () then if phase == Fetching then "Fetching program..." else "Checking program..." else if phase == Fetching then "Fetching Sketch..." else "Checking Sketch...") look.GREY 11 false
   if look.button 99997 "Cancel" false then cancel ()
 }
 
@@ -119,7 +126,7 @@ fn offer item programs.Version = {
   phase = Confirm
 }
 
-fn finding -> bool = phase != Closed && (action == Inspect || action == Window || action == Read)
+fn finding -> bool = phase != Closed && (action == Inspect || action == Window || action == Draft || action == Read)
 fn receiving -> bool = (action == Try || finding ()) && (phase == Preparing || phase == Fetching || phase == Building)
 fn modal -> bool = phase != Closed && !receiving ()
 fn demand -> bool = action == Run || action == Try || finding ()
@@ -244,11 +251,56 @@ fn advance = {
   }
 }
 
+-- The namespace belongs to an immutable Code visit. Only resolve its
+-- main against the saved working tree. No new session or commit is made.
+fn rundraft window int, space int, guard str = {
+  if phase != Closed || launch.owner != 0 then return
+  let t = (sources.node (sources.node space).root).thread
+  if data.concluded t then return finder.note window "This branch is closed."
+  let path = sources.path space
+  if path.len == 0 || path.len > 123 then return finder.note window "This program name is too long to run."
+  finder.owner = window
+  finder.note window ""
+  start Draft
+  draftspace = space
+  phase = Preparing
+  var entry = buffer 128 byte
+  data.add128 (ref entry) path
+  data.add128 (ref entry) ".main"
+  if !real.queue (if guard.len == 0 then real.AskDraft else real.AskDraftHash) generation entry (data.refname t) guard then fail "Home is busy. Try again."
+  std.ui.again ()
+}
+
+fn draftreply a real.Ask, result int, text str, err str = {
+  let t = (sources.node (sources.node draftspace).root).thread
+  if data.concluded t then return fail "This branch is closed."
+  if result == std.gateway.SOURCE_CHANGED then return fail (if a.kind == real.AskDraft then "Save a draft first, or choose Run Snapshot." else "The saved draft changed. Review it before running again.")
+  if result != 0 || real.cut then return fail (if err.len > 0 then err else "Could not read the draft entry.")
+  if a.kind == real.AskDraft then {
+    var saved = real.Draft { }
+    if !branch.snapshot (ref saved) a.where text then return fail "This session belongs to another branch or has an unresolved merge."
+    if !real.queue real.AskDraftHash generation a.name a.where (fs.shared.hex (sha256 (encode saved))) then fail "Home is busy. Try again."
+    return
+  }
+  if text.len < 65 || text[64] != 32 || !look.ishex text[0..64] then return fail "Could not find a runnable main in the saved draft."
+  root = look.words text[0..64]
+  let hash = look.unhex root
+  for i in 0..files.VIEWS {
+    let app = ref launch.windows[i]
+    if app.scene != 0 && app.space == draftspace && std.ap.equal app.hash hash then {
+      close ()
+      return frame.open (frame.APP - i)
+    }
+  }
+  submit ()
+}
+
 -- On-demand programs can have assets that are not local yet. Read the
 -- entry from the retained source, as Show Source does. Preparation
 -- separately checks the exact argument declaration.
 fn answer a real.Ask, result int, text str, err str = {
   if a.cell != generation then return
+  if action == Draft && phase == Preparing && (a.kind == real.AskDraft || a.kind == real.AskDraftHash) then return draftreply a result text err
   if a.kind == real.AskRun && a.name.len == 0 && phase == Building then {
     if result >= 0 then close () else fail err
     return
@@ -275,7 +327,7 @@ fn answer a real.Ask, result int, text str, err str = {
     }
     let hash = look.unhex root
     close ()
-    if action == Inspect then finder.inspect hash name else launch.start finder.owner hash (finder.title name)
+    if action == Inspect then finder.inspect hash name else launch.start finder.owner hash (finder.title name) draftspace
   } else if a.kind == real.AskEntry && phase == Building && action == Try then {
     if result != 0 then {
       fail "Could not read this version of Sketch. Check that the author is online."
