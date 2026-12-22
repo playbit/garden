@@ -90,12 +90,12 @@ def run(directory, control=False):
     funded(directory, versions)
     objects(directory, versions)
     devices(directory, versions)
-    measured(directory, versions)
+    observations = measured(directory, versions)
     vault.run(directory, versions)
     models.unavailable(directory, versions)
     backpressure(directory, versions)
-    home_panel(directory, versions)
-    desktop_case.run(directory, versions)
+    observations[HOME_PANEL] = home_panel(directory, versions)
+    observations[desktop_case.SKETCH] = desktop_case.run(directory, versions)
     gateway_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
@@ -103,8 +103,9 @@ def run(directory, control=False):
     links(directory, versions)
     direct(directory, versions)
     services(directory, versions)
-    scenes(directory, versions)
+    observations.update(scenes(directory, versions))
     starts(directory, versions)
+    return observations
 
 
 def selection(caller, *workers, index=0):
@@ -170,6 +171,7 @@ def starts(directory, versions):
 
 
 def measured(directory, versions, names=MEASURED):
+    observations = {}
     for name in names:
         reference = None
         for variant in versions:
@@ -201,6 +203,8 @@ def measured(directory, versions, names=MEASURED):
                 reference = readings
             assert readings == reference, (binary, readings)
             print("program checks", binary, flush=True)
+        observations[f"src.tests.{name}.main"] = reference
+    return observations
 
 
 def first_device(directory, versions):
@@ -508,6 +512,7 @@ def entries(directory, versions):
 
 
 def scenes(directory, versions, names=SCENES):
+    digests = {}
     for name in names:
         source = Path("src/tests", *name.split(".")).with_suffix(".g")
         expected = re.findall(r"^-- run: (.*)$", source.read_text(), re.M)
@@ -588,6 +593,9 @@ def scenes(directory, versions, names=SCENES):
             pattern = pattern.replace("<GiB/s>", r"\d+\.\d+").replace("<hex>", r"[a-f0-9]{64}")
             pattern = pattern.replace(re.escape("<Dawn's message>"), ".+")
             assert expected and re.fullmatch(pattern, "\n".join(lines)), (client, lines)
+        if reference is not None:
+            digests[f"src.tests.{name}.main"] = reference
+    return digests
 
 
 def direct(directory, versions):
@@ -658,3 +666,4 @@ def home_panel(directory, versions):
             assert lines == reference, lines
         reference = lines
         print("home_panel", binary, len(lines), "checks")
+    return reference

@@ -1865,11 +1865,14 @@ Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
-of its initialized globals. A rebuilt G compiler checks and links each
-pack for both targets. The suite checks the ISA and runtime page of every
-image and compares installed program trailers against each target's own
-build. It runs the recorded scenarios on both profiles, including restarts,
-migrations, model admission and Home. See the separate reports in
+of its initialized globals. The suite freezes installed programs for each
+target to capture its Bedrock, Source and C program identities. A rebuilt
+G compiler checks and links each pack. The suite checks every image's ISA
+and runtime page and compares all installed trailers using each target's
+program manifest. It runs the recorded scenarios on both profiles, including
+restarts, migrations, model admission and Home. It compares normalized
+benchmark and model output, panel checks, frame hashes and Sketch pixels
+across targets. See the separate reports in
 `_build/native/corpus/{,web/}results.json`. Executed cases also count as
 linked. Four build refusals compare complete diagnostics for a loan
 across cells, two persistent program launches and the 65th stack.

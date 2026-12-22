@@ -113,3 +113,4 @@ def run(directory, versions):
                 except BaseException:
                     print(console.read_text(errors="replace")[-2200:])
                     raise
+    return sha256(reference).hexdigest()
