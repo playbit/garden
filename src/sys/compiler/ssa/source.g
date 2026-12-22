@@ -2901,6 +2901,8 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
 -- A guard narrows an immutable option without changing its storage.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
+-- A block result or an explicit return transfers ownership
+-- before the outgoing scope releases its other locals.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -2939,6 +2941,11 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       return ""
     }
     if item.kind == types.Optional && (handle_role (instance.outer t item.a) != 0 || owns_fields t (instance.outer t item.a)) then {
+      if writes[int id] != BORROW_HANDLE && (stack.len == 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
+        put s s.path.slots[local]
+        consume_owner f s tree n
+        return ""
+      }
       if stack.len == 0 then return "unsupported option use"
       let parent = tree.nodes[int stack[stack.len - 1].node]
       var consumer = stack.len - 1
@@ -5362,7 +5369,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
 -- Only the chosen arm reads a completion and introduces a binding.
 fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, readers view u32, stack ref buffer Step, depth ref int, step Step, choices ref buffer Choice, open ref int, locals ref int, lastset view int -> str = {
   let result = instance.outer t inferred[int step.node]
-  let record = result.kind == types.Named && inline_size imports tree t result != 0
+  let record = (result.kind == types.Named || result.kind == types.Optional && !optional_record t result && !optional_handle t result) && inline_size imports tree t result != 0
   let ty = if record || sized_message t result then layout.FIRST else representation t inferred[int step.node]
   if ty < 0 || ty == input.CAP then return "unsupported select result"
   let first = tree.nodes[int step.node].a

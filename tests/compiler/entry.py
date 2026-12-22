@@ -817,6 +817,16 @@ def qualify(model_dir, scanners):
                       'fn clear r ref R, i int = { assert i == 1; r.out = None }\n'
                       'fn main = { var a = arr 3 R; let tx, rx = channel int; a[1] = R { Some tx }; clear (ref a[1]) 1; '
                       'if let _ = recv rx then panic "open" }'),
+        ("take_option", 'type Box = rec m opt cap Memory\n'
+                        'fn take value ref Box -> opt cap Memory = { let old = value.m; value.m = None; old }\n'
+                        'fn main = { let m = try memcreate 4096; var b = Box { Some m }; let x = try take b; '
+                        'let a = try map x; a[0] = 42; assert a[0] == 42; if b.m then panic "not moved" }'),
+        ("pass_option", 'fn pass m opt cap Memory -> opt cap Memory = { return m }\n'
+                        'fn main = { let m = try pass (Some (try memcreate 4096)); let a = try map m; a[0] = 42; '
+                        'assert a[0] == 42 }'),
+        ("selected_option", 'type Answer = rec id int\n'
+                            'fn main = { let tx, rx = channel Answer 1; try send tx Answer { 42 }; '
+                            'let answer = select { recv rx receipt => receipt }; assert (try answer).id == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
