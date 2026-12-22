@@ -142,7 +142,7 @@ fn distanceToBox(edges: vec4f, radii: vec4f) -> f32 {
     let halfSize = (edges.zw - edges.xy) * 0.5;
     let pair = select(radii.yz, radii.xw, center.x > 0.0);
     let radius = min(select(pair.y, pair.x, center.y > 0.0), min(halfSize.x, halfSize.y));
-    let d = abs(center) - halfSize + radius;
+    let d = max(edges.xy, -edges.zw) + radius;
     return length(max(d, vec2f(0.0))) + min(0.0, max(d.x, d.y)) - radius;
 }
 fn cover(edges: vec4f, radii: vec4f) -> f32 {
@@ -198,6 +198,31 @@ fn notchHeight(t: f32, q: Corner) -> f32 {
     let slope = a.x - b.x;
     let u = dx / (slope + sqrt(max(0.0, slope*slope - dx*(a.x - 2.0*b.x + c.x))));
     return evaluate(a.y, b.y, c.y, u);
+}
+// A clip also determines which client gets a tap. Keep the same
+// shoulder as scene.store.inround even on the compact path. Evaluate
+// the shallower half of the curve at the pixel centre instead of
+// integrating the two wings. Unequal radii can cross the midpoint.
+fn clipCover(edges: vec4f, radii: vec4f) -> f32 {
+    if (!COMPACT_COVERAGE) { return cover(edges, radii); }
+    let size = edges.zw - edges.xy;
+    let clipped = min(radii, vec4f(0.5 * min(size.x, size.y)));
+    let extent = clamp(min(edges.zw, vec2f(0.5)) - max(edges.xy, vec2f(-0.5)), vec2f(0.0), vec2f(1.0));
+    var area = extent.x * extent.y;
+    for (var i = 0u; i < 4u; i++) {
+        let r = clipped[i];
+        let p = select(-edges.xy, edges.zw, vec2<bool>(i == 1u || i == 2u, i >= 2u));
+        let t = max(p.x, p.y);
+        if (r <= 0.0 || t >= CORNER_REACH * r) { continue; }
+        let spans = reach(size, clipped, i);
+        let span = select(spans.y, spans.x, p.x >= p.y);
+        if (t >= span) { continue; }
+        let x = max(t, r * 0.2928932188);
+        var inset = r - sqrt(max(0.0, x * (2.0 * r - x)));
+        if (span > r) { inset = notchHeight(x, corner(r, span)); }
+        area = min(area, clamp(0.5 + min(p.x, p.y) - inset, 0.0, 1.0));
+    }
+    return area;
 }
 fn notch(a: f32, d: f32, r: f32, span: f32, s: f32, k: f32) -> f32 {
     let peak = r * 0.2928932188;
@@ -379,7 +404,7 @@ fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
     var inside = q.kind.y;
     for (var j = 0u; j < 2u && inside != 0u; j++) {
         let c = screen.rounds[(inside & 255u) - 1u];
-        v *= cover(c.rect * scale - pos.xyxy, c.radii * scale);
+        v *= clipCover(c.rect * scale - pos.xyxy, c.radii * scale);
         inside = inside >> 8u;
     }
     v *= 1.0 - q.params.z;

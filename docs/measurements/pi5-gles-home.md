@@ -72,3 +72,12 @@ includes one startup interval and gaps between gestures below the cutoff.
 It excludes six longer gaps. It does not measure tap-to-photon latency
 or the panel refresh rate. The third composite took 129 ms. No GPU
 errors appeared in the portion of the log received over Ethernet.
+
+## Review follow-up
+
+The paired timings above describe the original compact optimization
+at f867dad7e. After restoring the rounded clip's Bézier shoulder and
+preserving wide-box edge precision, a fresh capture of the gesture
+yielded 14 frames. One Pi OS replay reached the first map at 2,121 ms
+and the last at 3,677 ms with zero validation errors. The changed frame
+count precludes a frame-by-frame comparison to the 17-frame sequence.

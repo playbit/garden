@@ -221,8 +221,9 @@ No trial includes an SD driver or an SSH server. The hello test is headless.
 
 The Pi kernel uses the board's temperature thresholds for the Active
 Cooler, with the first step at 50°C. A stationary fan on a cool Pi is
-normal. Connect a USB keyboard or mouse before boot so the Input scan
-can find it. The display target is the DSI panel, even with an HDMI
+normal. Connect a USB keyboard before boot so the Input scan can find
+it. Use touch or an absolute pointer. Bedrock does not translate
+relative mouse motion. The display target is the DSI panel, even with an HDMI
 capture device attached.
 
 For a **7-inch Touch Display 2** on CAM/DISP 1, substitute
