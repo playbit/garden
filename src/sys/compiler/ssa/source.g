@@ -4058,6 +4058,7 @@ fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 
 -- The pending tuple supplies the declared field types to inline_result.
 -- A later send expression may change the optional deadline.
+-- The final expression of a unit callback may itself return a value.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes view u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -4223,7 +4224,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             stack[depth - 2] = stack[depth - 1]
             depth = depth - 1
           }
-          if !pushed then depth = schedule stack depth child s.count (more || discarded)
+          let ignored = n.c == step.node && imports.statements.len != 0 && ty == input.UNIT
+          if !pushed then depth = schedule stack depth child s.count (more || discarded || ignored)
         }
       }
       parse.Global => {

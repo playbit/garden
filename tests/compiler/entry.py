@@ -475,6 +475,12 @@ def qualify(model_dir, scanners):
                             'fn make -> buffer R = { var a = buffer R; push a R { "text" }; a }\n'
                             'fn first a buffer R -> int = a[0].s.len\nfn main = { assert first (make ()) == 4 }'),
         ("splitbuf_empty", 'type R = rec s str\nfn size a buffer R -> int = a.len\nfn main = { assert size (buffer R) == 0 }'),
+        ("unit_int", 'fn run body (fn) = { body (); assert true }\nfn num -> int = 42\nfn main = run { num () }'),
+        ("unit_repeat", 'global n int\n'
+                        'fn tap body (fn int) -> int = { body 42; n = n + 1; 42 }\n'
+                        'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a == 42 && n == 3 }'),
+        ("unit_record", 'type P = rec id int\n'
+                        'fn run body (fn) = { body (); assert true }\nfn num -> P = P { 42 }\nfn main = run { num () }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
