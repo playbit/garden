@@ -164,14 +164,14 @@ def check(peer, bodies):
 
 
 def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", selection="",
-            image="_build/initramfs.cpio"):
+            image="_build/initramfs.cpio", memory_mib=2048):
     # Only the parent test cell and init. No Source, build port or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
         cmd = ["_build/vzrun", "_build/linux/Image", image,
                "console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 first=1 "
                f"{selection} -- /garden/{parent} /garden/_build/apps/init.bin",
-               "2048", "4", f"share={Path.cwd()}", "disk=_build/store.img", "incognito=1", "peer=" + path]
+               str(memory_mib), "4", f"share={Path.cwd()}", "disk=_build/store.img", "incognito=1", "peer=" + path]
         # The full corpus shares one compiler across hundreds of
         # independent VM boots. Keep the per-request timeout below.
         if batch:

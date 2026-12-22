@@ -295,7 +295,7 @@ fn file s ref Snapshot, input ref parse.Input, p ref parse.Parser, ns Namespace 
     let obj = s.objects[d.text]
     p.pos = d.token
     p.site = parse.Site { ns.start, ns.end, obj.start + 1, line }
-    parse.file p input
+    parse.file p input "" None
     if p.fault != parse.OK then return "invalid stored syntax"
     if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
     var start = d.end

@@ -103,9 +103,10 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
       v.cursor = v.cursor + 1
       v.field = tree.nodes[int v.field].next
       if item.shape >= SIZED && v.field != 0 then {
-        types.reject t 25 "variable-size field before the last field"
-        return 0
+        types.detail t 25 "variable-size field before the last field" 0 0 v.id
+        if !types.collect t then return 0
       }
+      if item.shape == GROW && v.value.shape == GROW then types.detail t 26 "multiple growable parts" 0 0 v.id
       if item.shape > v.value.shape then v.value.shape = item.shape
       if item.alignment > v.alignment then v.alignment = item.alignment
       v.value.flags = v.value.flags | item.flags
@@ -150,7 +151,10 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
     }
     types.Slice | types.Object | types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => {
       let item = values[int ty.a]
-      if item.parts != 0 && k != types.Optional && k != types.Packed then types.reject t 26 "variable-size tuple elements"
+      if item.parts != 0 && k != types.Optional && k != types.Packed then {
+        t.actual = types.intern t k ty.a ty.b
+        types.reject t 26 "variable-size tuple elements"
+      }
       if k == types.Object then {
         if item.flags & (REFERENCE | SLICE | HANDLE | OBJECT) != 0 then types.reject t 25 "object requires a persistent payload without owned fields"
         out.size = 16
@@ -202,6 +206,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 -- needs a child's layout. A reference or link ends this walk.
 -- A tuple's variable-size components have independent stacks.
 -- Only the pointer to each such component lives in the header.
+-- A rejected type must not leave an in-progress ancestor in
+-- the layout cache for the next independent declaration.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
@@ -246,7 +252,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
     }
     if child != 0 then {
       let state = values[int child].state
-      if state == 1 then types.reject t 25 "type contains itself" else if state == 0 then {
+      if state == 1 then types.detail t 25 "type contains itself" 0 0 child else if state == 0 then {
         if depth == stack.len then {
           types.reject t 4 "types nest deeper than 64"
           return
@@ -256,9 +262,17 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       }
     } else {
       values[int v.id] = measure t tree ty stack[depth - 1].value values[0..values.len]
+      if t.error.len != 0 && (t.code == 25 || t.code == 26) && t.actual == 0 then {
+        t.actual = v.id
+        if ty.kind == types.Slice || ty.kind == types.Array || ty.kind == types.Buffer then {
+          t.subject = u32 values[int ty.a].flags
+          t.expected = u32 values[int ty.a].shape
+        } else t.expected = u32 values[int v.id].shape
+      }
       depth = depth - 1
     }
   }
+  for i in 0..depth { values[int stack[i].id].state = 0 }
 }
 
 -- A channel transfers at most sixteen capabilities. Only a
@@ -292,11 +306,19 @@ fn attachments t ref types.Table, tree ref types.Source, fields slice u32, value
         }
         types.Fixed => { if i < ty.b then child = ty.a }
         types.Named => {
-          if tree.nodes[int tree.nodes[int ty.a].a].kind != parse.Record then types.reject t 25 "message capability has no fixed offset" else if i < ty.count then child = fields[int (ty.first + i)]
+          if tree.nodes[int tree.nodes[int ty.a].a].kind != parse.Record then types.reject t 25 "message capability has no fixed offset" else if i < ty.count then {
+            child = fields[int (ty.first + i)]
+            if values[int child].flags & CAPABILITY != 0 then {
+              for j in 0..int i {
+                if values[int fields[int ty.first + j]].shape >= SIZED then types.reject t 25 "message capability has no fixed offset"
+              }
+            }
+          }
         }
         _ => types.reject t 25 "message capability has no fixed offset"
       }
     }
+    if t.error.len != 0 && t.code == 25 then t.actual = root
     if child == 0 then depth = slot else {
       next[slot] = i + 1
       if values[int child].flags & CAPABILITY == 0 then continue
@@ -347,6 +369,26 @@ fn channel t ref types.Table, tree ref types.Source, fields ref buffer u32, valu
   check_message t tree fields values seen ty.a
 }
 
+fn first_part t ref types.Table, fields slice u32, values slice Value, root u32, mask byte -> u32 = {
+  var id = root
+  for _ in 0..t.items.len {
+    let ty = t.items[int id]
+    var next = u32 0
+    if ty.kind == types.Named || ty.kind == types.Tuple then {
+      for i in 0..int ty.count {
+        let field = fields[int ty.first + i]
+        if values[int field].flags & mask != 0 then {
+          next = field
+          break
+        }
+      }
+    } else if ty.kind == types.Fixed || ty.kind == types.Bound || ty.kind == types.Optional || ty.kind == types.Packed then next = ty.a
+    if next == 0 then break
+    id = next
+  }
+  id
+}
+
 fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, message u32 = {
   for prior in seen { if prior == message then return }
   layout t tree fields values message
@@ -354,7 +396,10 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
   let item = values[int message]
   let held = item.shape == HELD && t.items[int message].kind == types.Named
   if item.flags & (ADDRESS | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
-    types.reject t 24 "message holds a reference or owned object"
+    let mask = if held then ADDRESS | OBJECT else ADDRESS | OBJECT | SLICE
+    let id = first_part t fields[0..fields.len] values[0..values.len] message mask
+    if seen.len < 256 then push seen message
+    types.detail t 24 "message holds a reference or owned object" message 0 id
     return
   }
   if seen.len == 256 then {
@@ -384,6 +429,7 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
     let ty = t.items[int id]
     if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
     if item.shape >= SIZED then {
+      t.actual = id
       types.reject t 29 "variable-size mailbox message"
       return
     }
@@ -398,6 +444,10 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
       }
       types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
       _ => types.reject t 25 "handle stays in its cell"
+    }
+    if t.error.len != 0 then {
+      t.actual = id
+      t.subject = root
     }
   }
 }
@@ -503,20 +553,23 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 -- Subtract the KVT header and root header from KV_VALUE_MAX.
 const ROOT_BYTES int = 1048576 - 41 - 40
 
-fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer hash.Identity = {
+fn persistent t ref types.Table, tree ref types.Source, fields slice u32, values slice Value, id u32, item Value, objects int, schemas ref buffer hash.Identity = {
   if item.flags & (REFERENCE | HANDLE) != 0 then {
-    types.reject t 24 "persistent root holds a reference or handle"
+    types.detail t 24 "persistent root holds a reference or handle" id 0 (first_part t fields values id (REFERENCE | HANDLE))
     return
   }
   if !instance.has_zero t tree id false then {
-    types.reject t 33 "persistent root has no zero value"
+    types.detail t 33 "persistent root has no zero value" 0 0 id
     return
   }
   var w = shape.Writer { }
   if let digest = shape.digest w t tree id true then {
     if item.shape >= SIZED then {
-      if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
-    } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
+      if objects >= 32 then {
+        t.actual = id
+        types.reject t 33 "more than 32 variable-size roots"
+      }
+    } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.detail t 33 "persistent root exceeds its entry" item.size (u32 (ROOT_BYTES - aligned w.bytes.len 8)) id
     push schemas hash.Identity { t.member, digest }
   }
 }
@@ -529,8 +582,11 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- declaration, even if its callee receives the same type.
 -- Signatures and declarations have first claim. Substitution
 -- can also make a field concrete for the first time at a call.
+-- Read discovery has finished. Reuse its mark for the bit
+-- number, sharing the last bit as lang/stacks.c does.
 fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer hash.Identity, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
+  var shrinkable = byte 0
   var queued = buffer byte
   var pending = buffer Concrete
   let entry = q.functions[0].member
@@ -565,18 +621,29 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     types.normalize t tree start
     instances t tree Instance { ty, u16 member, VisitType } queued pending
     layout t tree fields values ty
-    if t.error.len != 0 then return
+    if t.error.len != 0 then {
+      if types.collect t then continue
+      return
+    }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
+      if types.recovering t && (n.kind == parse.Global || n.kind == parse.Persist) then {
+        t.values[int member].mark = 0
+        if values[int id].shape != FIXED || instance.contains t tree ty instance.Mapping then {
+          if shrinkable < 64 then shrinkable = shrinkable + 1
+          t.values[int member].mark = shrinkable
+        }
+      }
       if n.kind == parse.Persist then {
         let item = values[int id]
-        persistent t tree id item objects schemas
+        persistent t tree fields[0..fields.len] values[0..values.len] id item objects schemas
+        if t.error.len != 0 && types.collect t then continue
         if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then {
         if values[int id].shape != FIXED then {
           q.globals = q.globals + 1
-          if t.items[int id].kind == types.Buffer then t.values[int member].placement = u16 q.globals
+          t.values[int member].placement = u16 q.globals
         }
         channels t tree fields values seen id
       }
@@ -634,6 +701,7 @@ fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice hash.I
     while slots[slot] != 0 {
       let area, other = key tree prefix (u32 slots[slot] - 1)
       if lex.same name other && lex.same space area then {
+        t.subject = u32 slots[slot] - 1
         types.reject t 33 "duplicate persistent key"
         return
       }
@@ -702,32 +770,40 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
--- Each global buffer has one of the program's 64 data stacks.
+-- Only resizable globals and mapping owners propagate a shrink.
 fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = {
+  if types.recovering t && definition != 0 then {
+    let bit = t.values[int definition - 1].mark
+    return if bit == 0 then 0 else u64 1 << u64 (bit - 1)
+  }
   if definition == 0 || tree.nodes[int tree.definitions[int definition - 1].node].kind != parse.Global then return 0
   let slot = t.values[int definition - 1].placement
   if slot == 0 || int slot > input.STACKS then return 0
   u64 1 << u64 (slot - 1)
 }
 
-fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition u32, head u32, own u32, receiver u16 -> bool = {
+fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition u32, head u32, own u32, receiver u16 -> u32 = {
   var id = head
   while id != 0 {
     let item = t.loans[int id - 1]
-    if id != own && (receiver == 0 || receiver != item.receiver) then {
-      if definition != 0 && item.definition == definition then return true
-      if item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    if !item.conflict && id != own && (receiver == 0 || receiver != item.receiver) then {
+      if definition != 0 && item.definition == definition then return id
+      if item.shrinking && mask & global_bit t tree item.definition != 0 then return id
     }
     id = item.live
   }
-  false
+  0
 }
 
-fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
+fn overlaps t ref types.Table, check instance.Loan, head u32 -> u32 = {
   var id = head
+  var earliest = u32 0
   while id != 0 {
     let item = t.loans[int id - 1]
-    if item.receiver != 0 && item.receiver <= check.shrink then break
+    if item.receiver != 0 && item.receiver <= check.shrink then {
+      id = item.live
+      continue
+    }
     if item.first_closed != 0 && item.first_closed <= check.shrink then break
     if item.wide && item.alternatives != 0 then {
       id = item.alternatives
@@ -735,14 +811,13 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
     }
     let same_field = item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
     if same_field && id != check.source && item.receiver != check.receiver then {
-      if item.holds_root then return true
-      if check.through_parameter then {
-        if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
-      } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
+      if item.holds_root then earliest = id else if check.through_parameter then {
+        if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then earliest = id
+      } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then earliest = id
     }
     id = item.live
   }
-  false
+  earliest
 }
 
 -- An initializer joins its global before entering statement one.
@@ -750,18 +825,39 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
 -- A named stack cannot be held for an indirect borrow.
 -- An optional reference may be absent after filtering
 -- the inputs of a call. Clearing a link needs no root.
+-- Save the enclosing stack mask on the boundary itself.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32, peak ref int = {
   var used = if copy peak == input.STACKS then u64 0xffffffffffffffff else (u64 1 << u64 (copy peak)) - 1
   var slots = arr input.STACKS u64
   var depth = 0
   var pending = buffer u64
   var held = 0
+  var boundary = 0
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
     if site.statement == 0 then t.member = types.NO_MEMBER else t.member = member
     let id = t.items[int site.ty].plain
     match site.kind {
+      instance.Suspension => { }
+      instance.EnterBlock => {
+        t.uses[i].stacks = used
+        t.uses[i].ordinal = u32 boundary
+        t.uses[i].ty = u16 (copy peak)
+        boundary = i + 1
+        used = 0
+        peak = 0
+      }
+      instance.LeaveBlock => {
+        if boundary != 0 then {
+          let saved = t.uses[boundary - 1]
+          t.uses[boundary - 1].stacks = u64 (copy peak)
+          used = saved.stacks
+          peak = int saved.ty
+          boundary = int saved.ordinal
+        }
+      }
+      instance.Inplace => types.detail t 13 "unbound temporary handle" 0 0 (u32 site.ty)
       instance.Layout => layout t tree fields values id
       instance.BindingStack | instance.ReleaseStack | instance.HoldStack => {
         layout t tree fields values id
@@ -782,6 +878,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
               limit = limit + 1
             }
             used = used | bit
+            t.uses[i].stacks = t.uses[i].stacks | bit
             slots[depth] = bit
             depth = depth + 1
             if limit > copy peak then peak = limit
@@ -810,33 +907,62 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.conflict then types.reject t 21 "a shrinkable global needs a single root" else if loan.mapping_owner != 0 then {
-          if loan.wide || loan.local != loan.mapping_owner then types.reject t 21 "mapped view requires its owning handle"
+        if loan.handle_event then holds.check t tree loan else if loan.checked_place != 0 then {
+          if loan.invalidated then {
+            let source = t.loans[int loan.source - 1]
+            if source.block_result != 0 then types.detail t 22 "block may shrink" loan.checked_place source.block_result 0 else if source.far || loan.root_name != 0 then types.detail t 22 "shrink read out" loan.checked_place (if loan.root_name != 0 then loan.root_name else if source.temporary_base then 0 else source.root_name) 0 else if source.wide then types.detail t 22 "shrink ambiguous" loan.checked_place 0 0
+          }
+        } else if loan.operation != 0 && loan.retarget != 0 then {
+          let target = t.loans[int loan.retarget - 1]
+          if !loan.shrinking && loan.definition == 0 && (target.definition != 0 || target.callback || target.far || target.wide || target.sources != 0 || target.block_result != 0 || loan.last_local > target.local && target.local != 0 && loan.last_local != instance.PARTIAL && loan.rank > target.rank) && loan.root_name != 0 then types.detail t 21 "escape to place" loan.root_name loan.operation 0
+        } else if loan.conflict then types.detail t 21 "a shrinkable global needs a single root" loan.root_name loan.other_name 0 else if loan.mapping_owner != 0 then {
+          if loan.wide || loan.local != loan.mapping_owner then types.detail t 21 "mapped view requires its owning handle" (if loan.wide then 0 else loan.root_name) loan.token loan.caller_name
+        } else if loan.link_store && loan.stored then {
+          if loan.root_name != 0 then {
+            let same = loan.retarget != 0 && t.loans[int loan.retarget - 1].root_name == loan.root_name
+            if !same || loan.holds_root && loan.definition != 0 then types.detail t 23 "constructed link" loan.token loan.root_name (if same then 1 else 0)
+          }
         } else if loan.stored then {
-          if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
+          if loan.shrinking then types.detail t 21 (if loan.joining && types.recovering t then "stored call result" else "stored borrow of a shrinkable global") loan.definition loan.token loan.caller_name
         } else if loan.shrink != 0 then {
-          let conflict = if loan.shrink == instance.STATIC then loan.invalidated else overlaps t loan loan.live || overlaps t loan loan.held
-          if conflict then types.reject t 22 "shrink under live reference"
+          let shared = loan.shrink == instance.STATIC
+          var live = if shared then loan.live else overlaps t loan loan.live
+          if live != 0 && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
+            if site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
+            live = 0
+          }
+          let held_id = if shared then loan.held else overlaps t loan loan.held
+          if if shared then loan.invalidated else live != 0 || held_id != 0 then {
+            var token = site.token
+            if shared then {
+              let conflict = if live != 0 then live else held_id
+              let def = if conflict == 0 then loan.definition else t.loans[int conflict - 1].definition
+              if def != 0 then token = tree.nodes[int tree.definitions[int def - 1].node].token
+            }
+            if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if live == 0 && site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else if shared && loan.callback then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && site.ordinal != 0 then types.detail t 22 "shrink through place" site.ordinal 0 t.loans[int live - 1].token else if live == 0 then {
+              if held_id != 0 && loan.operation != 0 && t.loans[int held_id - 1].token == loan.operation then types.detail t 22 "shrink under argument" token loan.caller_name (u32 t.loans[int held_id - 1].argument + 1) else types.detail t 22 "shrink under held reference" token 0 0
+            } else types.detail t 22 "shrink under live reference" token loan.caller_name t.loans[int live - 1].token
+          }
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
-          if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
+          if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.detail t 21 "reference outlives its block" (if !loan.scope_end then 0 else loan.root_name) loan.token (if loan.arm_end && loan.root_name != 0 then 2 else if loan.scope_end && loan.root_name != 0 then 1 else 0)
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           let local = loan.local != 0 || loan.sources != 0
           let absent = !local && !loan.static_data && loan.definition == 0 && !loan.wide
-          if loan.link_store && local && (original.wide || original.far) then {
+          if loan.link_store && loan.wide && types.recovering t then types.detail t 23 "ambiguous link" loan.token loan.caller_name 0 else if loan.link_store && local && (original.wide || original.far) then {
             types.reject t 21 "link destination may reach another root"
           } else if loan.wide || !loan.link_store && loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.last_temp != original.last_temp || loan.definition != original.definition || loan.static_data != original.static_data then {
-            if !loan.link_store then types.reject t 21 "reference changes root" else if !absent then types.reject t 23 "link points outside its storage"
+            if !loan.link_store then types.detail t 21 "reference changes root" loan.root_name loan.token loan.definition else if !absent then types.detail t 23 "link points outside its storage" loan.token loan.root_name original.root_name
           }
-        } else if !loan.joining && loan.local != 0 then types.reject t 21 "reference outlives its storage"
+        } else if !loan.joining && loan.local != 0 then types.detail t 21 "reference outlives its storage" loan.root_name 0 0
       }
-      instance.EscapingResult => types.reject t 21 "reference outlives its storage"
-      instance.ReadLink => types.reject t 23 "link read from a copy"
+      instance.EscapingResult => types.detail t 21 "reference outlives its storage" site.token site.ordinal 0
+      instance.ReadLink => types.detail t 23 "link read from a copy" site.token 0 0
       instance.ExplicitCopy | instance.GlobalMove => {
         layout t tree fields values id
         if t.error.len != 0 then return
-        if values[int id].flags & HANDLE != 0 then types.reject t 27 (if site.kind == instance.GlobalMove then "cannot move a handle out of a global" else "copy holds a handle")
+        if values[int id].flags & HANDLE != 0 then types.detail t 27 (if site.kind == instance.GlobalMove then "cannot move a handle out of a global" else "copy holds a handle") site.token 0 0
       }
       instance.BoundCopy | instance.PartCopy => {
         layout t tree fields values id
@@ -845,29 +971,41 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         var header = t.items[int id]
         while header.kind == types.Optional { header = t.items[int header.a] }
         let indirect = header.kind == types.Tuple && item.flags & ADDRESS != 0
-        if item.flags & LINK != 0 || site.kind == instance.PartCopy && (indirect || item.state & NESTED_LINKS != 0) then types.reject t 23 "copy holds links"
+        if item.flags & LINK != 0 || site.kind == instance.PartCopy && (indirect || item.state & NESTED_LINKS != 0) then types.detail t 23 "copy holds links" site.token site.ordinal id
       }
       instance.Mapped => {
         layout t tree fields values id
         if t.error.len != 0 then return
         let ty = t.items[int id]
         let element = if ty.kind == types.Slice then ty.a else id
-        if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements" else mark_mapped t fields[0..fields.len] values[0..values.len] element
+        if values[int element].flags & NONPLAIN != 0 then {
+          t.actual = element
+          types.reject t 25 "map requires plain elements"
+          let _ = types.collect t
+        } else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
       instance.Message | instance.MailboxMessage => {
         check_message t tree fields values seen id
-        if t.error.len == 0 && site.kind == instance.MailboxMessage then mailbox_message t tree fields values id
+        if !t.check_only && t.error.len == 0 && site.kind == instance.MailboxMessage then {
+          mailbox_message t tree fields values id
+          unit.application_error t tree
+          let _ = types.collect t
+        }
       }
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len != 0 then return
         let item = values[int id]
         if site.kind == instance.Spawned then {
-          if item.shape != FIXED then types.reject t 26 "a cell's first message is fixed-size"
-        } else if item.flags & HANDLE != 0 then types.reject t 25 "bytes cannot carry a handle" else if site.kind == instance.Stored && item.shape != FIXED then types.reject t 26 "store needs a fixed-size value"
+          if item.shape != FIXED then types.detail t 26 "a cell's first message is fixed-size" 0 0 id
+        } else if item.flags & HANDLE != 0 then types.detail t 25 "bytes cannot carry a handle" 0 0 id else if site.kind == instance.Stored && item.shape != FIXED then {
+          t.actual = id
+          types.reject t 26 "store needs a fixed-size value"
+        }
       }
     }
-    if site.last || t.error.len != 0 then return
+    if t.error.len != 0 && !types.collect t then return
+    if site.last then return
   }
 }
 
@@ -905,6 +1043,13 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
+    if item.checked_place != 0 then {
+      if item.when_called == 0 then t.loans[i].invalidated = true else {
+        let start = q.functions[int item.when_called - 1].shrinks
+        if start != 0 && effects[int start - 1 + int item.argument] != 0 then t.loans[i].invalidated = true
+      }
+      continue
+    }
     if item.shrink == instance.STATIC then {
       let definition = if item.shrink_root == 0 then u32 0 else t.loans[int item.shrink_root - 1].definition
       if item.global_only then {
@@ -916,9 +1061,15 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         let callee = q.functions[int item.when_called - 1]
         if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
       }
-      if mask != 0 || definition != 0 then {
+      if mask != 0 || definition != 0 && (!types.recovering t || item.when_called == 0 && item.global_only) then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
-        t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || global_overlap t tree mask definition item.live 0 item.receiver || global_overlap t tree mask definition item.held item.source 0
+        let live = global_overlap t tree mask definition item.live 0 item.receiver
+        let held = global_overlap t tree mask definition item.held item.source 0
+        t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || live != 0 || held != 0
+        t.loans[i].live = live
+        t.loans[i].held = held
+        t.loans[i].definition = definition
+        if item.when_called != 0 && item.shrink_root == 0 then t.loans[i].caller_name = q.functions[int item.when_called - 1].member + 1
       }
       continue
     }
@@ -965,6 +1116,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       let source = t.loans[int item.source - 1]
       if source.local != 0 then {
         item.local = source.local
+        item.root_name = source.root_name
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
         item.last_temp = source.last_temp
@@ -973,17 +1125,25 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           item.last_local = instance.PARTIAL
         } else item.rank = source.rank
       }
+      if source.root_name != 0 then item.root_name = source.root_name
+      item.temporary_base = item.temporary_base || source.temporary_base
+      if source.block_result != 0 then item.block_result = source.block_result
       item.far = item.far || source.far
       item.sources = source.sources
       if item.field == 0 && !item.far then item.field = source.field
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
+      item.other_name = source.other_name
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.shrinking && (item.shrinking && prior.definition != item.definition || item.local != 0 || item.sources != 0) then {
+        item.other_name = item.root_name
+        item.root_name = prior.root_name
+      } else if item.shrinking && (prior.local != 0 || prior.sources != 0) then item.other_name = prior.root_name
       if prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
@@ -992,6 +1152,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         if item.local != 0 && item.local != prior.local then item.wide = true
         if item.local == 0 || prior.rank >= item.rank then {
           item.local = prior.local
+          if !item.shrinking then item.root_name = prior.root_name
           item.rank = prior.rank
         }
       }
@@ -1037,11 +1198,18 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.static_data = item.definition == 0 && callee.static_data
       }
     }
-    if index >= 0 && item.statement != 0 && !item.joining && !item.stored && item.retarget == 0 && item.first_closed == 0 && item.shrink == 0 then {
+    if index >= 0 && item.statement != 0 && item.operation == 0 && !item.joining && !item.stored && item.retarget == 0 && item.first_closed == 0 && item.shrink == 0 then {
       let mask = item.sources
       if item.static_data then q.functions[index].static_data = true
       let prior = q.functions[index]
       if item.shrinking && (prior.sources != 0 || prior.shrinking && prior.definition != item.definition) || prior.shrinking && mask != 0 then item.conflict = true
+      if item.conflict && prior.definition != 0 then {
+        let name = tree.nodes[int tree.definitions[int prior.definition - 1].node].token
+        if item.shrinking then item.other_name = name else {
+          item.other_name = item.root_name
+          item.root_name = name
+        }
+      }
       if item.definition != 0 then {
         let decl = tree.nodes[int tree.definitions[int item.definition - 1].node]
         if item.shrinking || !prior.shrinking && (prior.definition == 0 || decl.kind == parse.Global) then {
@@ -1074,9 +1242,12 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     while param != 0 {
       let item = t.items[int param]
       layout t tree fields values item.a
-      if t.error.len != 0 then return
-      channels t tree fields values seen item.a
-      if t.error.len != 0 then return
+      if t.error.len == 0 then channels t tree fields values seen item.a
+      if t.error.len != 0 then {
+        if !types.collect t then return
+        param = item.b
+        continue
+      }
       if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
@@ -1084,8 +1255,9 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     let body = bodies[int f.body - 1]
     results q t tree body (int index) effects
     if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
+    q.functions[int index].first_use = body.first_use
     q.functions[int index].stacks = peak
-    if t.error.len != 0 then return
+    if t.error.len != 0 && !types.collect t then return
   }
 }
 
@@ -1119,6 +1291,7 @@ fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, g
   if q.globals + peak > input.STACKS then {
     t.member = member
     t.statement = 0
+    t.subject = u32 (q.globals + peak)
     types.reject t 26 "program needs more than 64 data stacks"
   }
 }

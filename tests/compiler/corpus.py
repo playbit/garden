@@ -84,12 +84,9 @@ def link(parent, frozen, profile, directory):
         for name in batch:
             case, request = frozen[name]
             if case.code:
-                # Match the first diagnostic code and site. The G and C
-                # checkers have separate renderers for the explanation.
-                code, site, _ = case.error.split(maxsplit=2)
-                prefix = f"{code} {site} ".encode()
-                diagnostic = test.exchange(peer, request + support, 0, prefix)
-                assert diagnostic.startswith(prefix), (name, diagnostic)
+                expected = case.error.encode()
+                diagnostic = test.exchange(peer, request + support, 0, expected)
+                assert diagnostic == expected, (name, diagnostic, expected)
                 rows[name] = dict(status="diagnostic", reason=diagnostic.decode())
                 continue
             path = directory / (name + ".bin")

@@ -57,8 +57,8 @@ def corpus(peer):
             try:
                 if control.returncode:
                     assert control.returncode == 1 and not control.stdout
-                    first = control.stderr.partition(b"\n")[0]
-                    assert test.exchange(peer, payload, 0, first, diagnostic_limit=len(payload) + 256) == first
+                    expected = control.stderr
+                    assert test.exchange(peer, payload, 0, expected, diagnostic_limit=len(expected)) == expected
                     errors += 1
                 else:
                     limit = 12 + 28 * (2304 << 10) + (14 << 20)
@@ -201,11 +201,11 @@ def check(peer):
         path.write_bytes(data)
         control = subprocess.run([test.BUILD / "syntax", path], capture_output=True)
         assert control.returncode == 1 and not control.stdout, text[:120]
-        first = control.stderr.partition(b"\n")[0]
-        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + data, 0, first,
-                               diagnostic_limit=len(data) + 256)
-        assert result == first, (result, first)
-    print(len(failures), "first diagnostics and sites matched")
+        expected = control.stderr
+        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + data, 0, expected,
+                               diagnostic_limit=len(expected))
+        assert result == expected, (result, expected)
+    print(len(failures), "complete diagnostics and sites matched")
     corpus(peer)
 
 

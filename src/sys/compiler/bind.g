@@ -38,7 +38,11 @@ type Argument = rec
   site u32,
   sources u64
 
-type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
+type Bindings = rec
+  table cap Memory,
+  slots view Symbol in table,
+  owners opt view u32,
+  edges buffer Edge
 
 fn create count int -> Bindings = {
   let table = try memcreate ((count * 16 + 4095) / 4096 * 4096)
@@ -81,11 +85,17 @@ fn record_call word str -> bool = {
 }
 
 -- A root system declaration is separate from ordinary name lookup.
+const BUILTINS str = "write exit monotime walltime randombytes nop cpuTicks cpuHz memcreate memsize memread memwrite map sendraw encode store yield recordmount recordstage recordedit recordeditread recordadopt recordwrite recordread recordhash recordhashstep recordfinish recordpublish recorddrop recordretry recordgrant recordmap sha256 send recv"
+
 fn declarable word str -> bool = {
-  if lex.same word "write" || lex.same word "exit" || lex.same word "randombytes" || integer_query word then return true
-  if lex.same word "memcreate" || lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" || lex.same word "sendraw" then return true
-  if lex.same word "encode" || lex.same word "store" || lex.same word "yield" || lex.same word "sha256" then return true
-  lex.same word "send" || lex.same word "recv" || record_call word
+  var i = 0
+  while i < BUILTINS.len {
+    let first = i
+    while i < BUILTINS.len && BUILTINS[i] != 32 { i = i + 1 }
+    if lex.same word BUILTINS[first..i] then return true
+    i = i + 1
+  }
+  false
 }
 
 fn identities b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
@@ -186,7 +196,7 @@ fn connected b ref Bindings, s ref snapshot.Snapshot, reverse bool -> bool = {
   queue.len == s.definitions.len
 }
 
-fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
+fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser, collision (fn int, str, bool -> bool) -> str = {
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     let root = p.nodes[int d.node]
@@ -198,14 +208,19 @@ fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p re
     while a != 0 {
       let v = p.nodes[int a]
       let word = parse.spelling input (int v.token)
-      if lex.same word "Some" || lex.same word "None" then return "reserved variant name"
+      if lex.same word "Some" || lex.same word "None" then {
+        if !collision i word true then return "reserved variant name"
+        a = v.next
+        continue
+      }
       if word.len > 64 then return "variant name too long"
       var name = buffer 584 byte
       for c in input.source[ns.start..ns.end] { push name c }
       for c in word { push name c }
       let pos = slot b s input name[0..name.len]
-      if b.slots[pos].owner != 0 then return "duplicate variant name"
-      b.slots[pos] = Symbol { u32 (i + 1), v.token }
+      if b.slots[pos].owner != 0 then {
+        if !collision i word false then return "duplicate variant name"
+      } else b.slots[pos] = Symbol { u32 (i + 1), v.token }
       a = v.next
     }
   }
@@ -222,5 +237,5 @@ fn read b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref pa
   let edge_error = edges b s input
   if edge_error.len > 0 then return edge_error
   if !connected b s false || !connected b s true then return "disconnected source group"
-  variants b s input p
+  variants b s input p { _ _ _ => false }
 }

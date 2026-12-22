@@ -85,7 +85,7 @@ fn decimal out ref buffer byte, n int = {
   }
 }
 
-fn diagnostic p ref Parser, input ref Input -> buffer byte = {
+fn diagnostic p ref Parser, input ref Input, path str -> buffer byte = {
   var out = buffer byte
   let reason = p.detail[0..p.detail.len]
   let k = kind p input
@@ -159,6 +159,10 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     put out ", line "
     decimal out line
     put out " of "
+    if path.len != 0 then {
+      put out path
+      return out
+    }
     if prefix.len == 0 then put out "prelude" else {
       for b in prefix[0..prefix.len - 1] { push out (if b == 46 then byte 47 else b) }
     }
@@ -1427,17 +1431,49 @@ fn definition p ref Parser, input ref Input -> u32 = {
 
 fn entries_limit p ref Parser = report p Limit "more than 4096 definitions and free comments in one file"
 
-fn file p ref Parser, input ref Input = {
+-- Skip a failed definition through the semicolon before the next
+-- declaration. A failed block may have left expression frames open.
+fn recover p ref Parser, input ref Input = {
+  p.name = 0
+  p.stmt = 0
+  p.start = 0
+  p.top = 0
+  p.value = 0
+  p.comments = 0
+  p.last = 0
+  p.nodes[0] = Node { }
+  trim p.detail
+  p.fault = OK
+  while kind p input != lex.End {
+    let k = kind p input
+    p.pos = p.pos + 1
+    if k != lex.Semi then continue
+    match kind p input {
+      lex.Fn | lex.Type | lex.Global | lex.Const | lex.Persist | lex.Raw => return
+      lex.Lower => if lex.same (text p input) "scrub" && input.tokens[p.pos + 1].kind == lex.Fn then return
+      _ => { }
+    }
+  }
+}
+
+fn file p ref Parser, input ref Input, path str, diagnostics opt ref buffer byte = {
   if p.nodes.len == 0 then push p.nodes Node { }
   var entries = Frame { }
   comments p input
   var count = 0
   while kind p input != lex.End && p.fault == OK {
     let d = definition p input
-    if p.fault != OK then return
-    if kind p input != lex.Semi then {
-      fail p "the end of the line or \";\""
-      return
+    if kind p input != lex.Semi then fail p "the end of the line or \";\""
+    if p.fault != OK then {
+      if let errors = diagnostics then {
+        if p.nodes.len + p.reused == lex.MAX then break
+        let message = diagnostic p input path
+        put errors message[0..message.len]
+        push errors 10
+        recover p input
+        continue
+      }
+      break
     }
     let semi = input.tokens[p.pos]
     p.pos = p.pos + 1
@@ -1464,4 +1500,11 @@ fn file p ref Parser, input ref Input = {
     comments p input
   }
   p.first = entries.head
+  if let errors = diagnostics then {
+    if p.fault != OK then {
+      let message = diagnostic p input path
+      put errors message[0..message.len]
+      push errors 10
+    }
+  }
 }
