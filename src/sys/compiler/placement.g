@@ -371,9 +371,10 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
   var pending = buffer u32
   var visited = buffer byte
   push pending root
-  while pending.len != 0 && t.error.len == 0 {
-    let id = pending[pending.len - 1]
-    trim pending
+  var next = 0
+  while next < pending.len && t.error.len == 0 {
+    let id = pending[next]
+    next = next + 1
     while visited.len <= int id { push visited 0 }
     if visited[int id] != 0 then continue
     visited[int id] = 1
@@ -393,7 +394,7 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
       }
       types.Program | types.Cell => { }
       types.Named | types.Tuple => {
-        for i in 0..int ty.count { push pending fields[int ty.first + int ty.count - 1 - i] }
+        for i in 0..int ty.count { push pending fields[int ty.first + i] }
       }
       types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
       _ => types.reject t 25 "handle stays in its cell"

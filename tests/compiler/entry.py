@@ -2156,6 +2156,21 @@ def qualify(model_dir, scanners):
                 rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
+    # The loan forces a cross-cell layout check. A valid first field
+    # must not hide the local-only type of the second.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Local = rec m cap Memory, any opt cap Any
+fn main = {
+  let tx, rx = channel Local 1
+  let m = try memcreate 4096
+  try send tx Local { lend m, None }
+  drop rx
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
+
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)

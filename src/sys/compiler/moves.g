@@ -145,6 +145,8 @@ fn constructed id u32, locals view instance.Local = {
 
 -- Reserve an offer while the remaining fields are evaluated. Only
 -- its enclosing send can make the reservation available to await.
+-- A loan always goes through Bedrock. Check the entire payload,
+-- including siblings of the loan, even for a local channel.
 fn offer t ref types.Table, tree ref types.Source, stack slice instance.Frame, locals view instance.Local, arg u32, held u32 = {
   if t.error.len != 0 then return
   let slot = instance.local_slot tree locals tree.nodes[int arg]
@@ -155,6 +157,7 @@ fn offer t ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     if n.kind == parse.Construct then continue
     if n.kind != parse.Call then break
     if frame.send && !frame.device then {
+      if t.recording_body then push t.uses instance.Use { t.statement, u16 frame.call.bindings[0], instance.MailboxMessage, false }
       instance.shrink t tree locals (slot + 1) 0 0 held 0 0
       locals[slot].effect.lent = true
       locals[slot].offered = frame.node
