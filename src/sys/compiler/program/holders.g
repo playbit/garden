@@ -102,7 +102,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     if item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional then {
       if id >= t.layouts.len then return false
       let info = t.layouts[id]
-      if info.state < placement.COMPLETE || info.parts != 0 || info.flags & (placement.LINK | placement.OBJECT) != 0 then return false
+      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple || info.flags & (placement.LINK | placement.OBJECT) != 0 then return false
       let option = item.kind == types.Optional
       if info.flags & placement.HANDLE != 0 then {
         if info.shape != placement.FIXED && item.kind != types.Named then return false
@@ -113,6 +113,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       let sized = variant && info.shape == placement.SIZED
       if variant && !sized && info.shape != placement.FIXED then return false
       row.kind = if variant then layout.VARIANT else layout.RECORD
+      if info.parts != 0 then row.pack = layout.PACK
       row.shape = int info.shape + 1
       row.count = if option then 1 else int item.count
       if tag != 0 then {
@@ -154,6 +155,11 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         if item.kind == types.Tuple && child.kind == types.Slice then row.borrowed = true
         p.table.fields[p.table.used] = layout.Field { ty, offset, width }
         p.table.used = p.table.used + 1
+        if row.pack != 0 && part.shape != placement.FIXED then {
+          if part.shape < placement.SIZED then return false
+          row.size = offset + 8
+          continue
+        }
         row.size = offset + int part.size
         if part.shape == placement.SIZED && child.kind == types.Named then {
           let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
@@ -162,7 +168,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         }
       }
       if tag != 0 then row.count = row.count + 1
-      if info.shape < placement.SIZED || sized then row.size = int info.size
+      if row.pack != 0 then row.size = layout.round row.size 8 else if info.shape < placement.SIZED || sized then row.size = int info.size
     } else if item.kind == types.Prog then {
       if p.table.used == p.table.fields.len then return false
       row.kind = layout.ARRAY

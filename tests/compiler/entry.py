@@ -841,6 +841,12 @@ def qualify(model_dir, scanners):
         ("copied_argument", 'fn change a view byte -> byte = { a[0] = 99; 99 }\n'
                             'fn check a str, c byte = { assert a[0] == 42 && c == 99 }\n'
                             'fn main = { var a = arr 1 byte; a[0] = 42; check (copy a[0..1]) (change a) }'),
+        ("return_bytes", 'fn pair s str -> int, arr byte = s.len, copy s\n'
+                         'fn main = { let n, s = pair "ab"; let m, t = pair "cd"; '
+                         'assert n == 2 && m == 2 && s[0] == 97 && t[1] == 100 }'),
+        ("return_buffer", 'fn pair s byte -> buffer byte, int = { var b = buffer byte; push b s; b, 42 }\n'
+                          'fn main = { var a, n = pair 1; let b, m = pair 2; push a 3; '
+                          'assert a[0] == 1 && a[1] == 3 && b[0] == 2 && n == m }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
@@ -1728,6 +1734,7 @@ def qualify(model_dir, scanners):
         ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
         ("memory_create", "{ let _ = try memcreate 4097 }"),
         ("memory_map", "{ let m = try memcreate 4096; let _ = try map arr 3 byte m }"),
+        ("maybe_pack", Path("src/tests/compiler/maybe_pack.g").read_text()),
         ("memory_releases", Path("tests/compiler/releases.g").read_text()),
         ("memory_mapped", Path("lang/test/build_map.g").read_text()),
         ("memory_atomic", Path("lang/test/build_atomics.g").read_text()),
@@ -1819,7 +1826,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2292,6 +2299,7 @@ def qualify(model_dir, scanners):
                           "tuples": b"255 -300 9\n-128 70000 33\n",
                           "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
                           "held_copy": b"bc", "memory": b"memory: ok\n",
+                          "maybe_pack": b"packet: first second\n",
                           "memory_releases": b"drops preserved\n", "memory_mapped": b"4096 7 7 42\n",
                           "compiler.inventory": b"inventory: pull and cancellation\n",
                           "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
