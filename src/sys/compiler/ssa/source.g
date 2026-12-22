@@ -4451,7 +4451,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if why.len != 0 then return why
       }
       parse.Select => {
-        if entry != 0 || ty < 0 && !sized_message t (instance.outer t inferred[int step.node]) || ty == input.CAP then return "unsupported select result"
+        if entry != 0 then return "unsupported runtime select"
         let why = lower_select f s pool imports tree t inferred targets writes stack depth step choices open locals lastset[0..limit + 1]
         if why.len != 0 then return why
       }
@@ -4920,7 +4920,10 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
 -- The runtime returns a one-based index or zero for the default.
 -- Only the chosen arm reads a completion and introduces a binding.
 fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, readers view u32, stack ref buffer Step, depth ref int, step Step, choices ref buffer Choice, open ref int, locals ref int, lastset view int -> str = {
-  let ty = if sized_message t (instance.outer t inferred[int step.node]) then layout.FIRST else representation t inferred[int step.node]
+  let result = instance.outer t inferred[int step.node]
+  let record = result.kind == types.Named && !owns_fields t result && inline_size imports tree t result != 0
+  let ty = if record || sized_message t result then layout.FIRST else representation t inferred[int step.node]
+  if ty < 0 || ty == input.CAP then return "unsupported select result"
   let first = tree.nodes[int step.node].a
   if step.phase == 0 then {
     depth = instance.save stack (copy depth) Step { step.node, 1 }

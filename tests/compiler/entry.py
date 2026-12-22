@@ -555,6 +555,14 @@ def qualify(model_dir, scanners):
                           'global a arr 2 Box\n'
                           'fn main = { let tx, rx = channel int 1; a[1] = Box { Some tx }; a[1] = Box {}; '
                           'if let _ = recv rx then panic "leak" }'),
+        ("select_result", 'type R = rec value int\n'
+                          'fn main = { let tx, rx = channel int 1; try send tx 42; '
+                          'let a = select { recv rx n => R { try n }; default => R { } }; assert a.value == 42 }'),
+        ("select_field", 'type R = rec value int\n'
+                         'type T = rec a R\n'
+                         'fn read rx rchan T -> R = select { recv rx v => (try v).a; default => R { 99 } }\n'
+                         'fn main = { let tx, rx = channel T 1; try send tx T { R { 42 } }; '
+                         'assert (read (clone rx)).value == 42; assert (read (clone rx)).value == 99 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
