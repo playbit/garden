@@ -565,7 +565,7 @@ Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
 Control-Up/Down switches spaces. If macOS takes the shortcut, use
 Option-Control-Up/Down. The rail is at the top, with fullscreen
-windows below it in creation order. A pull
+windows below it in map order. A pull
 past either end stretches the space and springs back on release.
 
 Press Option-Space to zoom out to a live map of the rail and every
@@ -574,6 +574,14 @@ Down move between spaces and remember the last rail selection. Press
 Return or click a window to zoom into it, including one beyond the
 edge of the display. Escape or Option-Space restores the original
 window and scroll position.
+
+Drag a window in the map to reorder it on the rail. Drop it below
+the rail to create a fullscreen space. Drag a fullscreen space up
+or down to reorder the spaces, or drop it on the rail to restore
+its window width. The blue line shows where it will go when crossing
+between the rail and fullscreen. Release to keep arranging, then
+press Return to enter the selected window. Escape during a drag
+leaves the map without committing that move.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press

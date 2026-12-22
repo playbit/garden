@@ -42,7 +42,7 @@ global sampled MonoTime
 global anchor f32
 global tap bool
 
--- Space zero is the desktop. Fullscreen spaces are in creation order.
+-- Space zero is the desktop. The map orders the fullscreen spaces below it.
 -- Keep their windows in the document so each has a slot to return to.
 fn spaceof id int -> int = {
   for i in 0..nspaces { if spaces[i] == id then return i + 1 }
@@ -133,6 +133,7 @@ fn choose id int = {
 }
 
 fn removed id int, i int = {
+  if carried == id then carried = frame.NONE
   forget id
   if railactive == id then railactive = nearest i
   if active == id then choose railactive
@@ -365,6 +366,7 @@ fn advance = {
 }
 
 fn leave = {
+  carried = frame.NONE
   mapping = false
   altitude = 0
   stopslide ()
@@ -418,6 +420,7 @@ fn navigation = {
     let k = ui.keyevents[i]
     let step = if k.logical == ui.KEY_UP || k.logical == ui.KEY_LEFT || k.logical == ui.edit.KEY_TAB && k.modifiers & std.scene.MOD_SHIFT != 0 then -1 else 1
     let action = shortcut k.logical k.modifiers
+    if carried != frame.NONE && action != Map then continue
     if overview () && action == Unbound then continue
     match action {
       Map => if mapping then dive active false else climb ()
@@ -556,7 +559,7 @@ fn tile i int, x int, amount f32 = {
   let panel = if amount == 0 && id <= frame.SHEET then trial.panel (frame.SHEET - id) w full else 0
   let h = full - panel
   let dx = if moving == id then heldx - f32 x else if amount == 1 && !transition then -f32 GAP else if amount > 0 then (viewport () - f32 (x + GAP)) * amount else 0
-  let animate = id != moving && !resizing && !transition && !overview () && amount == 0
+  let animate = id != moving && id != carried && !resizing && !transition && !flying () && amount == 0
   let lift = phase * phase * (3 - 2 * phase)
   let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
   origin = id
@@ -697,6 +700,11 @@ global zoom f32 = 1
 global mapoff f32
 global mapchoice int = frame.NONE
 global maprail int = frame.NONE
+global carried int = frame.NONE
+global gripx f32
+global gripy f32
+
+const HIGHLIGHT u64 = 0x3C00371B33CC2E66
 
 fn overview -> bool = mapping || altitude > 0
 fn flying -> bool = if mapping then altitude < 1 else altitude > 0
@@ -735,6 +743,7 @@ fn dive id int, confirm bool = {
   if !mapping then return
   let i = frame.index id
   if i < 0 && id != frame.NONE then return
+  carried = frame.NONE
   mapping = false
   mapchoice = id
   activate id
@@ -751,12 +760,106 @@ fn dive id int, confirm bool = {
 -- A single hit layer over the live clients keeps a map click out of
 -- their content. Keyboard input is reserved until the dive ends.
 fn destination id int, x f32, y f32, w int, h int, radius int = {
-  std.ui.key (6000 + id)
-  std.ui.box { overlay = true, offsetx = x, offsety = y } {
-    let edge = if mapchoice == id then u64 0x3C00371B33CC2E66 else 0
-    let hit = std.ui.press 1 { w = w, h = h, radius = radius, border = 3 / zoom, bordercolor = edge, pressed = 0x30003C003C003C00 } { }
-    if hit.clicked then dive id true
+  use std.ui
+  ui.key (6000 + id)
+  ui.box { overlay = true, offsetx = x, offsety = y } {
+    let edge = if carried == frame.NONE && mapchoice == id then HIGHLIGHT else 0
+    ui.press 1 { w = w, h = h, radius = radius, border = 3 / zoom, bordercolor = edge } { hit =>
+      if !mapping || ui.sunk != 0 then return
+      let key = ui.els[ui.current].key
+      ui.els[ui.current].drags = id != frame.NONE
+      if ui.pressin.owner == key then {
+        gripx = ui.pressin.x
+        gripy = ui.pressin.y
+      }
+      if ui.dragin.owner == key && carried == frame.NONE && !flying () then {
+        let dx = (ui.dragin.x - gripx) * zoom
+        let dy = (ui.dragin.y - gripy) * zoom
+        if dx * dx + dy * dy > std.scene.CLICKNEAR * std.scene.CLICKNEAR then {
+          carried = id
+          ui.again ()
+        }
+      }
+      if hit.clicked && carried == frame.NONE then dive id true
+    }
   }
+}
+
+-- Locate the gap in the original layout. Windows can slide aside
+-- without moving their own thresholds under a stationary pointer.
+type Gap = rec full bool, rank int, x int
+
+fn gap x f32, y f32, step f32 -> Gap = {
+  var slot = Gap { full = sys.desktop.pointery >= y + f32 std.ui.winh }
+  if slot.full then {
+    for i in 0..nspaces {
+      if sys.desktop.pointery < y + f32 (i + 1) * step + f32 std.ui.winh / 2 then break
+      if spaces[i] != carried then slot.rank = slot.rank + 1
+    }
+  } else {
+    var pos = GAP
+    for i in 0..frame.count {
+      if !visible i then continue
+      let w = width i
+      if sys.desktop.pointerx < x + f32 pos + f32 w / 2 then break
+      pos = pos + w + GAP
+      if frame.stack[i].id == carried then continue
+      slot.x = slot.x + w + GAP
+      slot.rank = slot.rank + 1
+    }
+  }
+  slot
+}
+
+-- Commit once on release. Fullscreen windows keep their document
+-- slot until explicitly placed back on the rail.
+fn place slot Gap = {
+  use std.ui
+  let id = carried
+  carried = frame.NONE
+  let i = frame.index id
+  if i < 0 then return
+  forget id
+  if slot.full then {
+    var j = nspaces
+    while j > slot.rank {
+      spaces[j] = spaces[j - 1]
+      j = j - 1
+    }
+    spaces[j] = id
+    nspaces = nspaces + 1
+    if railactive == id then railactive = nearest i
+    if maprail == id then maprail = railactive
+  } else {
+    var rank = 0
+    for j in 0..i { if visible j then rank = rank + 1 }
+    var j = i
+    while rank != slot.rank {
+      let step = if rank < slot.rank then 1 else -1
+      let next = neighbor j step
+      if next < 0 then break
+      let tile = frame.stack[j]
+      frame.stack[j] = frame.stack[next]
+      frame.stack[next] = tile
+      rank = rank + step
+      j = next
+    }
+    if railactive == frame.NONE || active == id then railactive = id
+    if active == frame.NONE then active = id
+    maprail = id
+  }
+  if active == id then {
+    fullscreen = slot.full
+    phase = if fullscreen then 1 else 0
+    returning = fullscreen
+  }
+  let a = frame.index railactive
+  if a >= 0 then mapoff = -ui.shown (f32 (left a)) (f32 (width a + 2 * GAP)) (-mapoff) (f32 ui.winw)
+  mapoff = ui.clampf mapoff 0 (limit ())
+  parked = if fullscreen then Some mapoff else None
+  mapchoice = id
+  slide = frame.NONE
+  ui.again ()
 }
 
 fn atlas = {
@@ -779,6 +882,13 @@ fn atlas = {
   let step = (f32 stride * target * t + h * (1 - t)) / zoom
   let wide = int (w / zoom) + 1
   let tall = int (h / zoom) + 1
+  let lifted = frame.index carried
+  let sourcepage = spaceof carried
+  var slot = Gap { }
+  if lifted >= 0 then {
+    slot = gap x y step
+    if ui.held == 0 then return place slot
+  }
   ui.key 5000
   ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
   ui.key 5001
@@ -786,19 +896,61 @@ fn atlas = {
     ui.box { w = railw, h = ui.winh, padx = GAP, gap = -ui.winh, clip = true, color = BACKGROUND, radius = radius } {
       if frame.count == nspaces then plus frame.NONE
       var pos = 0
+      var rank = 0
       for i in 0..frame.count {
-        if !visible i then continue
+        if !visible i || i == lifted then continue
+        if lifted >= 0 && sourcepage == 0 && !slot.full && rank == slot.rank then pos = pos + width lifted + GAP
         tile i pos 0
         pos = pos + width i + GAP
+        rank = rank + 1
       }
     }
   }
+  var row = 0
   for i in 0..nspaces {
     let id = spaces[i]
-    ui.key (5100 + i)
-    ui.box { overlay = true, offsetx = column, offsety = y + f32 (i + 1) * step } {
+    if id == carried then continue
+    if sourcepage != 0 && slot.full && row == slot.rank then row = row + 1
+    row = row + 1
+    ui.key (8000 + id)
+    ui.box { overlay = true, offsetx = column, offsety = y + f32 row * step, curve = (if flying () then std.scene.NoCurve else std.scene.EaseOut), duration = SLIDE } {
       ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = radius, color = BACKGROUND } {
         tile (frame.index id) 0 1
+      }
+    }
+  }
+  if lifted >= 0 then {
+    let full = sourcepage != 0
+    let compact = full && !slot.full
+    let inset = if full && !compact then 0 else GAP
+    let tw = if inset == 0 then ui.winw else width lifted
+    let th = ui.winh - 2 * inset
+    let r = if inset == 0 then radius else 4
+    let px = sys.desktop.pointerx - (if compact then gripx * f32 tw / w else gripx)
+    let py = sys.desktop.pointery - (if compact then gripy * f32 th / h else gripy)
+    ui.key 5004
+    ui.box { overlay = true, offsetx = px, offsety = py, fade = 0.14 } {
+      ui.box { w = tw, h = th, clip = true, radius = r, shadow = 16 / zoom, shadowy = 6 / zoom, shadowcolor = ui.half 0.38 << 48 } {
+        ui.box { offsetx = f32 (GAP - inset), offsety = -f32 inset } {
+          tile lifted 0 (if inset == 0 then 1 else 0)
+        }
+      }
+    }
+    ui.key 5005
+    ui.box { overlay = true, offsetx = px, offsety = py } {
+      ui.rect { w = tw, h = th, radius = r, border = 3 / zoom, bordercolor = HIGHLIGHT }
+    }
+    let bar = ui.max 1 (int (3 / zoom + 0.5))
+    if slot.full && !full then {
+      let line = ui.clampf (y + f32 (slot.rank + 1) * step - (step - h + f32 bar) / 2) 0 (f32 tall - 2 * f32 bar)
+      ui.key 5006
+      ui.box { overlay = true, offsetx = column, offsety = line } {
+        ui.rect { w = ui.winw, h = bar, radius = bar / 2, color = HIGHLIGHT, spread = 1 / zoom, shadowcolor = look.WHITE }
+      }
+    } else if !slot.full && full then {
+      ui.key 5007
+      ui.box { overlay = true, offsetx = x + f32 slot.x + f32 (GAP - bar) / 2, offsety = y + f32 GAP } {
+        ui.rect { w = bar, h = ui.winh - 2 * GAP, radius = bar / 2, color = HIGHLIGHT, spread = 1 / zoom, shadowcolor = look.WHITE }
       }
     }
   }
