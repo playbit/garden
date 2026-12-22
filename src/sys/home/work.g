@@ -405,7 +405,10 @@ fn compare pane ref files.Browser, w int, t int, c int, preview bool = {
   } else if p.after.state == data.Unasked && real.offer real.AskAfter p.ticket item.name location "" then p.after.state = data.Asked
   let limit = if preview then 4 else 12
   ui.box { w = ui.FILL, h = (if preview then 0 else ui.FILL), pad = (if preview then 0 else 14), gap = 8, scroll = !preview } {
-    ui.para item.name look.BLACK
+    ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+      ui.cuttitle item.name look.BLACK ui.Start
+      if !preview && !item.gone && !data.concluded t && look.button 19 "Edit Draft..." false then branch.begin pane branch.Edit t item.name
+    }
     if p.before.state == data.Refused || p.after.state == data.Refused then {
       ui.para "Could not read the complete definition. Refresh to try again." look.GREY
     } else if p.before.state != data.Filled || p.after.state != data.Filled then ui.text "Reading changes..." look.GREY else {
@@ -539,6 +542,7 @@ fn footer pane ref files.Browser = {
   let p = page pane
   ui.box { w = ui.FILL, row = true, h = 48, padx = 12, gap = 8, across = ui.Center } {
     if id == files.AGENT then {
+      if look.button 35 "New Branch..." false then branch.begin pane branch.New 0 ""
       ui.rect { w = ui.FILL }
       if look.button 36 "New Conversation..." true then files.reveal pane files.NEW_CHAT
     } else if t == data.MAIN then {
@@ -549,15 +553,13 @@ fn footer pane ref files.Browser = {
           leave pane
           ui.again ()
         }
-      } else if (sources.node id).kind == sources.Work then {
-        if look.button 36 "Branch Tools..." false then {
-          pickthread t
-          choose PageSource
-          frame.open frame.HOME
-        }
-      } else if look.button 32 "Open in New Window" false then files.separate pane
+      } else if (sources.node id).kind == sources.History || data.concluded t then {
+        if look.button 32 "Open in New Window" false then files.separate pane
+      } else if look.button 33 "Agent" false then files.reveal pane (roots[t] - 1)
       ui.rect { w = ui.FILL }
-      if look.button 33 "Agent" false then files.reveal pane (roots[t] - 1)
+      if (sources.node id).kind == sources.History || data.concluded t then {
+        if look.button 34 "Agent" false then files.reveal pane (roots[t] - 1)
+      } else branch.actions pane t
     }
   }
 }

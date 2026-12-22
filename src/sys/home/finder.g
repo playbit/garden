@@ -135,10 +135,14 @@ fn inspect hash arr 32 byte, name str = {
 }
 
 fn begin window int, choice sharing.Action = {
-  owner = window
   note window ""
+  prepare window choice (page window).item.hash
+}
+
+fn prepare window int, choice sharing.Action, hash arr 32 byte = {
+  owner = window
   sharing.start choice
-  data.add (ref sharing.root) (fs.shared.hex (page window).item.hash)
+  data.add (ref sharing.root) (fs.shared.hex hash)
   sharing.submit ()
 }
 

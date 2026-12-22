@@ -90,6 +90,7 @@ fn close id int = {
     return
   }
   if iscode id && !revision.canclose id then return
+  if isbrowser id && !branch.leave (files.bywindow id) then return
   if id <= SHEET then {
     if trial.owns (SHEET - id) then return trial.discard ()
     if !files.busy then {
