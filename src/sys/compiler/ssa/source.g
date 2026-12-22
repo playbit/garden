@@ -2969,7 +2969,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
     let base = aggregate.slot f s (size - offset)
     if !aggregate.transfer_bytes f s base value (size - offset) imports.clear imports.move then return "binding capacity"
     s.path.slots[local] = base
-    if owns_fields t item then retain f s imports local item.plain
+    if owns_fields t item || optional_handle t item then retain f s imports local item.plain
   }
   lastset[local] = 0
   ""
@@ -3054,7 +3054,8 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
       }
     } else if owner.kind == types.Optional then {
       if frame.field == 0 then {
-        if !optional_handle t owner && !optional_record t owner && (instance.outer t owner.a).kind != types.Task then return false
+        let part = instance.outer t owner.a
+        if !optional_handle t owner && !optional_record t owner && !optional_handle t part && part.kind != types.Task then return false
         put s (aggregate.read f s frame.base BOOL)
         s.top = instance.save s.frames s.top Frame { }
         branch f s s.frames[s.top - 1] input.UNIT
@@ -6438,7 +6439,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
           let item = instance.outer t head.a
           let why = record_message f s pool imports tree t item input.RECV_RECORD
           if why.len != 0 then return why
-          if owns_fields t item then {
+          if owns_fields t item || optional_handle t item then {
             size = 8 + int t.layouts[int item.plain].size
           } else if handle_role item == 0 then {
             let width, alignment = payload_layout t item
@@ -6448,7 +6449,10 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
         let dst = aggregate.slot f s size
         if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "select capacity"
         s.path.slots[copy locals] = dst
-        if reader != 0 && (handle_role (instance.outer t head.a) != 0 || owns_fields t (instance.outer t head.a)) then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
+        if reader != 0 then {
+          let item = instance.outer t head.a
+          if handle_role item != 0 || owns_fields t item || optional_handle t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
+        }
       }
     }
   }

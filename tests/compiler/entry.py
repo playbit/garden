@@ -872,6 +872,12 @@ def qualify(model_dir, scanners):
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
                           'if let _ = recv rx then panic "open" }'),
+        ("discard_loop", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                         'try send tx (Some out); drop tx; for _ in rx { }; '
+                         'select { recv input _ => {}; default => panic "open" } }'),
+        ("discard_select", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                           'try send tx (Some out); drop tx; select { recv rx _ => {} }; '
+                           'select { recv input _ => {}; default => panic "open" } }'),
         ("message_byte", 'type Flag = enum#byte First#2 | Last#255\n'
                          'type Request = rec id int, mode Flag, reply wchan int\n'
                          'fn main = { let tx, rx = channel Request 1; let out, answer = channel int 1; '
