@@ -248,7 +248,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   let space, key = placement.key tree prefix member
   if space.len != 0 && g.space == 0 then return "missing bound storage"
   let row = t.layouts[int ty]
-  if row.flags & (placement.OBJECT | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
+  if row.flags & (placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
@@ -339,7 +339,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         if decl.b != 0 then global_slot.space = source.namespace_mask tree imports.spaces decl.b
         let why = persistent pool tree t member prefix item.plain global_slot
         if why.len != 0 then return why
-        if decl.b == 0 then imports.roots = imports.roots + 1
+        if decl.b == 0 then {
+          imports.roots = imports.roots + 1
+          if imports.documents then global_slot.document = imports.roots
+        }
       } else if decl.b != 0 then {
         global_slot.name = u32 pool.n
         let word = source.fault_name tree decl
@@ -905,9 +908,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         if catalog.spaces.len == 31 then return "namespace capacity"
         push catalog.spaces global_decl.b
       }
-    }
-    if global_decl.kind == parse.Persist then {
       let id = instance.outer t (instance.field_type t tree global_decl 0)
+      if t.layouts[int id.plain].flags & placement.OBJECT != 0 then catalog.documents = true
       if t.layouts[int id.plain].flags & placement.SLICE != 0 then {
         catalog.needed = true
         let _ = source.remember catalog t id.plain
@@ -1001,7 +1003,14 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.MEM_WRITE] = object.symbol obj "app_mem_write"
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
-  imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  imports.documents = catalog.documents
+  if imports.documents then {
+    imports.builtin[input.OBJ_NEW] = object.symbol obj "app_object_new"
+    imports.builtin[input.OBJ_OPEN] = object.symbol obj "app_object_open"
+    imports.builtin[input.OBJ_MOVE] = object.symbol obj "cell_obj_move"
+    imports.builtin[input.OBJ_REF] = object.symbol obj "cell_obj_ref"
+  }
+  imports.builtin[input.CAP_DROP] = object.symbol obj (if imports.documents then "app_owner_drop" else "app_cap_drop")
   imports.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   imports.builtin[input.SEND_ARRAY] = object.symbol obj "app_send_array"
   imports.builtin[input.RECV_ARRAY] = object.symbol obj "app_recv_array"
@@ -1087,7 +1096,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     obj.writer = obj.spaces == 0
     imports.is_root = object.symbol obj "app_is_root"
     imports.rootread = object.symbol obj "app_root_read"
-    imports.commit = object.symbol obj "app_commit"
+    imports.commit = object.symbol obj (if imports.documents then "app_owner_commit" else "app_commit")
   }
   if record != 0 then {
     let row = t.layouts[int record]

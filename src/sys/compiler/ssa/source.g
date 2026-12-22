@@ -58,7 +58,7 @@ fn endpoint item types.Type -> bool = item.kind == types.Send || item.kind == ty
 -- Channel is represented by its typed endpoints. An erased Any
 -- cannot supply a transfer role for a message field.
 fn cap_handle item types.Type -> bool = {
-  if item.kind == types.Program then return true
+  if item.kind == types.Program || item.kind == types.Opened then return true
   if item.kind != types.Cap then return false
   let kind = item.a
   kind == types.capability "Memory" || kind == types.capability "Space" || kind == types.capability "Mailbox" || kind == types.capability "Display" || kind == types.capability "Input" || kind == types.capability "Instance" || kind == types.capability "Clipboard"
@@ -129,6 +129,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 -- immediately after their storage. Even taking the address
 -- before initialization faults at the access site.
 type Global = rec
+  document int,
   descriptor int,
   space u32,
   mapped bool,
@@ -178,6 +179,7 @@ type Imports = rec
   snapshot_end int,
   spaces slice u32,
   reads u32,
+  documents bool,
   objects int,
   rootread int,
   is_root int,
@@ -240,6 +242,7 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 type Catalog = rec
   reads u32,
   initial u32,
+  documents bool,
   persistent bool,
   spaces buffer 31 u32,
   launcher int,
@@ -271,7 +274,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let ty = scalar item.kind
   if ty >= 0 then return ty
   if relative_link t item then return input.I32
-  if item.kind == types.Cap || item.kind == types.Program || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
+  if item.kind == types.Opened || item.kind == types.Cap || item.kind == types.Program || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
   if id == 0 || id >= c.ids.len then return 0
@@ -382,10 +385,10 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
           if !optional_handle t t.items[id] && payload_offset t t.items[id] == 0 then return 0, 0, 0
-        } else if kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
+        } else if kind != types.Object && kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
-      if kind == types.Named && (field.flags & placement.OBJECT != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
+      if kind == types.Named && !held && field.flags & placement.SLICE != 0 then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -459,7 +462,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
-  if field.state < placement.COMPLETE || field.flags & placement.NONPLAIN - 1 - placement.LINK != 0 || field.shape != placement.FIXED then return 0
+  if field.state < placement.COMPLETE || field.flags & placement.NONPLAIN - 1 - placement.LINK - placement.OBJECT != 0 || field.shape != placement.FIXED then return 0
   int field.size
 }
 
@@ -1880,6 +1883,25 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct then {
           let kind = (instance.outer t inferred[id]).kind
+          if catalog.documents then {
+            let word = types.spelling tree tree.nodes[int n.a]
+            if lex.same word "objref" then push writes Write { n.b, BORROW_HANDLE }
+            if lex.same word "newobj" || lex.same word "openobj" then {
+              let field = instance.outer t inferred[int n.b]
+              let part = instance.outer t field.a
+              if remember catalog t part.plain == 0 then return "object type capacity"
+              if lex.same word "newobj" then {
+                let arg = tree.nodes[int n.b].next
+                let value = instance.outer t inferred[int arg]
+                if instance.stack_sequence value.kind then push writes Write { arg, ADDRESS }
+                if optional_array t part && value.plain != part.plain then {
+                  catalog.needed = true
+                  targets[id] = take_stack scopes[0..open] TEMPORARY active need
+                  if targets[id] == 0 then return "data stack capacity"
+                }
+              }
+            }
+          }
           pending = buffer_operand catalog tree t inferred targets writes arms pending n
           if encoding tree n && (instance.outer t inferred[int n.b]).kind == types.Array && !sequence_source tree t inferred targets writes n.b then return "unsupported encode array"
           if encoding tree n && tree.nodes[int n.b].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int n.b].token].kind == lex.Copy && (instance.outer t inferred[int n.b]).kind == types.Array then {
@@ -3232,7 +3254,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       put s (aggregate.read f s s.path.slots[local] input.CAP)
       return ""
     }
-    if item.kind == types.Cap || item.kind == types.Program || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
+    if item.kind == types.Opened || item.kind == types.Cap || item.kind == types.Program || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
       if item.kind == types.Cap && !cap_handle item && item.a != types.capability "Any" then return "unsupported peer use"
       if address && (endpoint item || cap_handle item) then {
         let dst = aggregate.slot f s 8
@@ -3742,6 +3764,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if op == input.SEND_RAW then return raw_send f s imports tree t inferred stack depth step n
     if lex.same word "bedrock" && ty == input.UNIT then return ""
     if lex.same word "commit" then return commit_roots f s imports tree n.b
+    if imports.documents && instance.persistent_call word then return object_call f s pool imports tree t inferred targets stack depth step n word
     if lex.same word "sourceof" then {
       let member = compiler.fold.declaration tree (types.operand tree n.b)
       if member < 0 || pool.n > linker.PROGRAM_MAX - 32 then return "source digest capacity"
@@ -4715,6 +4738,10 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let addr = aggregate.address f s (take s) offset
   let part = instance.outer t inferred[int id]
   let field = t.items[int imports.fields[int (t.items[int item.plain].first + targets[int id] - 1)]]
+  if field.kind == types.Object then {
+    put s addr
+    return ""
+  }
   if relative_link t field then {
     if !aggregate.link f s addr { op = input.LINK_LOAD } then return "link load capacity"
     return ""
@@ -6143,7 +6170,8 @@ fn commit_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     if member < 0 || imports.offsets[member].schema_len == 0 then return "missing persistent root"
     left = left - 1
     if imports.offsets[member].space != 0 then return "cannot commit a bound root"
-    if !persistent_root f s imports imports.offsets[member] left imports.commit then return "root commit capacity"
+    let g = imports.offsets[member]
+    if !persistent_root f s imports g (g.document * input.TYPE_RADIX + left) imports.commit then return "root commit capacity"
     id = arg.next
   }
   ""
@@ -6949,5 +6977,61 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
   let empty = aggregate.slot f s stride
   if !aggregate.transfer_bytes f s empty 0 stride imports.clear imports.move || !aggregate.transfer_bytes f s ptr empty stride imports.clear imports.move then return "element clear capacity"
   put s kept
+  ""
+}
+
+-- An object slot contains a persistent id. Use the same transaction
+-- number for every projection of a root, including indexed fields.
+fn document imports ref Imports, tree ref types.Source, arg u32 -> int = {
+  var node = types.operand tree arg
+  while node.kind == parse.Index || node.kind == parse.Field { node = types.operand tree node.a }
+  let member = compiler.fold.declaration tree node
+  if member < 0 then 0 else imports.offsets[member].document
+}
+
+fn object_call f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, word str -> str = {
+  let id = if lex.same word "objref" then input.OBJ_REF else if lex.same word "openobj" then input.OBJ_OPEN else if lex.same word "moveobj" then input.OBJ_MOVE else input.OBJ_NEW
+  let arg = tree.nodes[int n.b].next
+  if step.phase == 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    if arg != 0 then depth = instance.save stack (copy depth) Step { arg, 0 }
+    depth = instance.save stack (copy depth) Step { n.b, 0 }
+    return ""
+  }
+  var op = input.Op { id = id, ty = layout.FIRST }
+  var stride = 0
+  if id != input.OBJ_REF then {
+    let root = document imports tree n.b
+    if root == 0 then return "missing object owner"
+    op.imm = root * input.TYPE_RADIX
+    if id == input.OBJ_MOVE then {
+      let dst = document imports tree arg
+      if dst == 0 then return "missing move destination"
+      op.imm = op.imm + dst
+    } else {
+      let field = instance.outer t inferred[int n.b]
+      let part = instance.outer t field.a
+      let row = t.layouts[int part.plain]
+      if row.flags & (placement.LINK | placement.SLICE) != 0 || row.state & placement.NESTED_LINKS != 0 || row.shape == placement.FIXED && row.flags & placement.NONPLAIN != 0 then return "unsupported object payload"
+      let desc = if input.scalar (scalar part.kind) then scalar part.kind else int imports.descriptors[int part.plain]
+      if desc == 0 then return "missing object descriptor"
+      op.imm = op.imm + desc
+      if row.shape >= placement.SIZED then {
+        let seq = if optional_array t part then instance.outer t part.a else part
+        stride = stride_of t seq
+        if stride == 0 then return "unsupported object tail"
+        if id == input.OBJ_NEW && seq.plain != part.plain && (instance.outer t inferred[int arg]).plain == seq.plain then {
+          let src = take s
+          if !place_record f s imports part (int targets[int step.node]) 0 then return "object option capacity"
+          let dst = s.stack[s.count - 1]
+          aggregate.store_value f s dst (emit f s { op = CONST, ty = BOOL, imm = 1 })
+          if !aggregate.replace_buffer f s imports.stackcopy (aggregate.address f s dst 8) src (aggregate.read f s src INT) stride false then return "object copy capacity"
+        }
+      }
+      let why = schema_literal f s pool tree t part.plain false
+      if why.len != 0 then return why
+    }
+  }
+  if !memory.child_with f s imports.builtin[id] op stride then return "object call capacity"
   ""
 }

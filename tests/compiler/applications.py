@@ -32,7 +32,7 @@ CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
     "src.tests.fs_trainer.main", "src.tests.compiler.job.worker", "src.tests.compiler.job.main",
     "src.tests.compiler.open_file.main", *catalog.DEPENDENCIES, "src.sys.ap.main",
     *(f"src.tests.{name}.main" for group in UPGRADES for name, _ in suite.SCENARIOS[group]),
-    *(f"src.tests.{name}.main" for name in STANDALONE + MEASURED + RESTART),
+    *(f"src.tests.{name}.main" for name in STANDALONE + MEASURED + RESTART + catalog.OBJECTS),
 }
 
 
@@ -73,7 +73,7 @@ def exercise():
         suite.sequence([DIR / f"src.tests.{name}.main.bin" for name, _ in steps],
                        [expected for _, expected in steps])
         print(group, len(steps), "boots passed")
-    for scenario in (catalog.starts, catalog.direct, catalog.entries, catalog.grants, catalog.funded,
+    for scenario in (catalog.objects, catalog.starts, catalog.direct, catalog.entries, catalog.grants, catalog.funded,
                      catalog.files, catalog.backpressure, vault.run, desktop_case.run, gateway_case.run):
         scenario(DIR, ("",))
         print(scenario.__module__, scenario.__name__, "passed")

@@ -71,7 +71,15 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
 }
 
 fn child f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let fnid = p.builtin[op.id]
+  var stride = 0
+  if op.id == input.OBJ_NEW || op.id == input.OBJ_OPEN then {
+    let ty = op.imm % input.TYPE_RADIX
+    stride = if layout.sequence p.table ty then p.table.types[layout.element p.table ty].size else p.table.types[ty].stride
+  }
+  child_with f s p.builtin[op.id] op stride
+}
+
+fn child_with f ref Func, s ref Builder, fnid int, op input.Op, stride int -> bool = {
   if op.id == input.OBJ_REF then return invoke f s fnid 1 op.ty
   let root = aggregate.literal f s (op.imm / input.TYPE_RADIX)
   let ty = op.imm % input.TYPE_RADIX
@@ -98,8 +106,6 @@ fn child f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   put s field
   putwide s schema len
   put s (aggregate.literal f s ty)
-  let item = p.table.types[ty]
-  let stride = if layout.sequence p.table ty then p.table.types[layout.element p.table ty].size else item.stride
   put s (aggregate.literal f s stride)
   if fresh then put s value else {
     value = aggregate.slot f s 16

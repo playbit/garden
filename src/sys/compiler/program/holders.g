@@ -105,7 +105,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     if item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional then {
       if id >= t.layouts.len then return false
       let info = t.layouts[id]
-      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple || info.flags & placement.OBJECT != 0 then return false
+      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple then return false
       let option = item.kind == types.Optional
       if info.flags & placement.HANDLE != 0 then {
         if info.shape != placement.FIXED && item.kind != types.Named && !(option && info.shape == placement.HELD) then return false
@@ -173,6 +173,13 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       }
       if tag != 0 then row.count = row.count + 1
       if row.pack != 0 then row.size = layout.round row.size 8 else if packed then row.size = 0 else if info.shape < placement.SIZED || sized then row.size = int info.size
+    } else if item.kind == types.Object then {
+      if p.table.used == p.table.fields.len then return false
+      row.kind = layout.ARRAY
+      row.count = 1
+      row.size = 16
+      p.table.fields[p.table.used] = layout.Field { input.U64, 2, 8 }
+      p.table.used = p.table.used + 1
     } else if item.kind == types.Prog then {
       if p.table.used == p.table.fields.len then return false
       row.kind = layout.ARRAY
