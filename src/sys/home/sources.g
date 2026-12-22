@@ -99,6 +99,8 @@ global listing buffer LIST_BYTES byte
 
 -- Children of one LIST occupy a contiguous range. The same names
 -- under two commits never share a cache entry.
+-- A namespace keeps its direct window entry's source hash from
+-- this LIST. A later change to the ref must not redirect Run.
 fn listed id int, result int, text str = {
   let n = node id
   n.state = data.Refused
@@ -136,6 +138,11 @@ fn listed id int, result int, text str = {
         child.kind = Definition
         child.tag = look.words line[start..pos]
         data.add128 (ref child.name) name
+        if n.kind == Namespace && data.same child.tag "fn" && data.same name "main" then {
+          let signature = line[0..real.sentence line]
+          let arg = real.wordend signature (pos + 6)
+          if arg < signature.len && data.same signature[arg..signature.len] " std.start.Grants" then n.tag = look.words line[0..64]
+        }
       } else continue
       if nodes.len == LIMIT then { return }
       push nodes child
@@ -227,17 +234,56 @@ type Preview = rec
 
 global previews arr files.BROWSERS Preview
 
+-- Only committed definitions use this ring. A node belongs to a single
+-- immutable snapshot, even when its branch moves or a draft changes.
+-- Longer definitions still have the full per-window reply buffer.
+type Recent = rec id int, code buffer 8192 byte
+
+global recent arr 24 Recent
+global next int
+
+fn cached id int -> int = {
+  for i in 0..recent.len { if recent[i].id == id then return i }
+  -1
+}
+
+-- Use the interval between press and release for the read. A cancelled
+-- press can warm the cache, but cannot change selection or pagination.
+fn press id int = {
+  if !dynamic id || (node id).kind != Definition || cached id >= 0 || real.nasks != 0 then return
+  if (path id).len > 0 then { let _ = real.offer real.AskBody id "" (node (node id).root).tag "" }
+}
+
+fn fill p ref Preview, text str = {
+  trim p.code
+  for c in text { push p.code c }
+  p.first = 0
+  p.state = data.Filled
+}
+
+fn preview p ref Preview, id int = {
+  if p.id != id then {
+    p.id = id
+    p.state = data.Unasked
+    let i = cached id
+    if i >= 0 then fill p recent[i].code
+  }
+  if p.state == data.Unasked && real.offer real.AskBody id "" (node (node id).root).tag "" then p.state = data.Asked
+}
+
 fn received id int, result int, text str = {
+  if result == 0 && !real.cut && text.len <= 8192 && cached id < 0 then {
+    let slot = ref recent[next]
+    slot.id = id
+    trim slot.code
+    for c in text { push slot.code c }
+    next = (next + 1) % recent.len
+  }
   for i in 0..files.BROWSERS {
     let p = ref previews[i]
     if p.id != id || p.state != data.Asked then continue
     p.state = data.Refused
-    if result == 0 && !real.cut && text.len <= 65536 then {
-      trim p.code
-      for c in text { push p.code c }
-      p.first = 0
-      p.state = data.Filled
-    }
+    if result == 0 && !real.cut && text.len <= 65536 then fill p text
   }
 }
 
@@ -249,6 +295,8 @@ fn refresh pane ref files.Browser = {
   if dynamic id then {
     let n = node id
     if n.state == data.Refused then n.state = data.Unasked
+    let i = cached id
+    if i >= 0 then recent[i].id = 0
     previews[frame.FILES - pane.window].id = 0
   }
   heads ()
@@ -346,6 +394,10 @@ fn view pane ref files.Browser, w int = {
     } else ui.label "Read only" look.GREY 11 false
   }
   files.rule ()
+  let program = finder.page pane.window
+  if program.message.len > 0 && runnable id != 0 then ui.box { w = ui.FILL, pad = 12 } {
+    ui.para program.message look.BLACK
+  }
   if n.kind == Binary then {
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
       ui.title "Binary" look.BLACK
@@ -354,12 +406,10 @@ fn view pane ref files.Browser, w int = {
     }
   } else if n.kind == Definition then {
     let p = ref previews[frame.FILES - pane.window]
-    if p.id != id then {
+    if name.len == 0 then {
       p.id = id
-      p.state = data.Unasked
-    }
-    if name.len == 0 then p.state = data.Refused
-    if p.state == data.Unasked && real.offer real.AskBody id "" root.tag "" then p.state = data.Asked
+      p.state = data.Refused
+    } else preview p id
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
       ui.para name look.BLACK
       if p.state == data.Refused then ui.para "Could not read this definition. Choose Refresh to retry." look.GREY else if p.state != data.Filled then ui.text "Reading definition..." look.GREY else {
@@ -391,11 +441,50 @@ fn view pane ref files.Browser, w int = {
   }
 }
 
-fn footer pane ref files.Browser = {
+-- Return the owning namespace for either its row or its main function.
+fn runnable id int -> int = {
+  if !dynamic id then return 0
+  let item = node id
+  var owner = id
+  if item.kind == Definition && data.same item.name "main" then owner = item.parent
+  let ns = node owner
+  if ns.kind == Namespace && ns.state == data.Filled && ns.tag.len == 64 then owner else 0
+}
+
+fn footer pane ref files.Browser, w int = {
   use std.ui
   if work.here pane.place.id then return work.footer pane
   let id = pane.place.id
   ui.box { w = ui.FILL, row = true, h = 48, padx = 12, gap = 8, across = ui.Center } {
+    let entry = runnable id
+    if entry != 0 then {
+      let window = pane.window
+      let root = node (node entry).root
+      if root.kind == Code then {
+        if w >= 337 && look.button 56 "Changes" false then files.reveal pane (work.roots[root.thread] - 2)
+      } else if w >= 337 && look.button 52 "Open in New Window" false then files.separate pane
+      ui.rect { w = ui.FILL }
+      if sharing.receiving () then sharing.progress () else if launch.owner != 0 then {
+        ui.cut "Preparing..." look.GREY ui.End
+        if look.button 57 "Cancel" false then launch.cancel ()
+      } else {
+        if root.kind == Code && entry != id && !data.concluded root.thread && look.button 55 "Edit Draft..." false then branch.begin pane branch.Edit root.thread (path id)
+        if look.button 58 "Run Snapshot" true then {
+          finder.note window ""
+          finder.prepare window sharing.Window (look.unhex (node entry).tag)
+        }
+      }
+      return
+    }
+    if dynamic id && (node id).root != 0 && (node (node id).root).kind == Code then {
+      let t = (node (node id).root).thread
+      if look.button 56 "Changes" false then files.reveal pane (work.roots[t] - 2)
+      ui.rect { w = ui.FILL }
+      if (node id).kind == Definition && !data.concluded t then {
+        if look.button 55 "Edit Draft..." true then branch.begin pane branch.Edit t (path id)
+      } else if look.button 52 "Open in New Window" false then files.separate pane
+      return
+    }
     if look.button 50 "Project Tools..." false then {
       choose PageSource
       frame.open frame.HOME

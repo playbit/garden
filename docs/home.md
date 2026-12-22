@@ -1599,6 +1599,19 @@ commit from that visit. Private branches return to their editable
 Source windows. **History** under a ref lists commits from the selected
 snapshot. Open any commit to browse the code at that point.
 
+Select **tide_clock** or **tide_clock.main** and choose **Run Snapshot**
+to open a window at the displayed commit. The browser uses the entry
+hash from the namespace listing. It offers Run for a direct `main` taking
+`std.start.Grants`. The Programs launch path checks that type before
+preparation. To run a later commit, open it in History first. Saving a
+draft does not change which snapshot runs.
+
+Pressing a definition starts reading its body before the click completes.
+Browsers share recent short definitions from the same immutable snapshot.
+Selection and pagination stay local to the window. Refresh requests a
+fresh read of the selected definition. For namespace or definition reads
+taking at least 100 ms, Home logs its queue time and the gateway round trip.
+
 **Sources → Agent Branches → New Conversation** starts a thread from
 `main` on the first Send. The message stays in Home while disconnected.
 An agent can read it when it connects. Each conversation keeps its own
@@ -1618,8 +1631,47 @@ Each Agent branch has four views.
 - **History** follows first parents. A commit opens its own tree in the
   browser. The conversation link returns to the same draft.
 
-Select the branch itself and choose **Branch Tools** to merge or discard
-in the older interface. **Project Tools** still opens the project editor.
+**Sources → Agent Branches → New Branch** starts a branch from main
+without sending a message. The branch can be edited with no agent
+connected. **Project Tools** still opens the older project editor.
+
+Choose **Code → tide_clock → caption → Edit Draft**. The editor reads
+the working session. Edit and Commit resume it at the current branch
+head when clean and preserve saved edits and pending merges. Its contents
+can differ from the pinned Code snapshot. **Save Draft** updates just
+that definition. If the session changed, the editor keeps the unsaved
+text. **Changes** also opens the editor for a changed definition.
+
+**Commit** reviews the working session and commits all its edits to
+the branch. Source checks the session's ref, base and tree on read,
+save and commit. **Merge** shows the branch commit and the differences
+from main. Home rechecks the branch and merges the reviewed commit by
+ID. A working session must match the reviewed commit’s entire tree,
+even if its base differs. A pending merge blocks this operation.
+If Source reports a new head or draft during the merge, Home leaves
+the thread open for review. The automatic merge applies to the current
+main. It does not replace a running application or update existing
+drawings.
+
+**Discard** ends the conversation and archives the branch without
+merging. The ref, saved draft and messages remain available. Neither
+closing the editor nor cancelling a review discards the branch.
+
+```mermaid
+sequenceDiagram
+  participant B as Home browser
+  participant S as Source
+  B->>S: Read thread-2-work on thread-2
+  S-->>B: Base and draft tree
+  B->>S: Save tide_clock.caption if the draft still matches
+  S-->>B: Updated tree
+  B->>S: Review and commit that draft on thread-2
+  S-->>B: Branch commit C
+  B->>S: Compare main with C
+  B->>S: After confirmation, recheck head and working tree
+  B->>S: Merge C into main
+  B->>S: Check for concurrent work before closing the conversation
+```
 
 ```mermaid
 sequenceDiagram

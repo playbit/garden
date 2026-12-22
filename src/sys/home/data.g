@@ -561,7 +561,10 @@ fn landable t int -> bool = !live || diffs[t] == Filled && (!hassession[t] || co
 -- and the first must not be lost for the second.
 fn touched where str = {
   for t in 0..threads.len {
-    if where.len == 0 || same where "main" || same where (refname t) || same where (sessionname t) then rediff t
+    if where.len == 0 || same where (refname t) || same where (sessionname t) then {
+      home.branch.changed t
+      rediff t
+    } else if same where "main" then rediff t
   }
   let other = stale && !same stalewhere where
   stalewhere = buffer 64 byte

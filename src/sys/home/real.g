@@ -14,12 +14,14 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44
 
 type Ask = rec
   kind RequestKind,
   cell int,
   inc u64,
+  queued MonoTime,
+  sent MonoTime,
   name buffer 128 byte,
   where buffer 64 byte,
   other buffer 64 byte
@@ -92,6 +94,7 @@ fn queue kind RequestKind, cell int, name str, where str, other str -> bool = {
     return false
   }
   asks[nasks] = Ask { kind = kind, cell = cell }
+  if kind == AskBody || kind == AskTree then asks[nasks].queued = monotime ()
   data.add128 (ref asks[nasks].name) name
   data.add (ref asks[nasks].where) where
   data.add (ref asks[nasks].other) other
@@ -141,6 +144,8 @@ fn refreshcells = {
   }
 }
 
+fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || kind == AskBranch
+
 -- The requests that wait, sent while fewer than OUT are out.
 -- A namespace can span more messages than the inbox holds. Drain
 -- earlier replies before sending its text, and finish its reply first.
@@ -148,7 +153,8 @@ fn pump g ref std.gateway.Gateway = {
   refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
   while nsent < nasks && nsent < OUT {
-    if nsent > 0 && (asks[nsent].kind == AskEditor || asks[0].kind == AskEditor || asks[nsent].kind == AskCode || asks[0].kind == AskCode) then return
+    if nsent > 0 && (exclusive asks[nsent].kind || exclusive asks[0].kind) then return
+    if asks[nsent].kind == AskBody || asks[nsent].kind == AskTree then asks[nsent].sent = monotime ()
     if !sendone g nsent then {
       if !unsent then print "home: a request to the gateway was not sent: asked again later\n"
       unsent = true
@@ -158,50 +164,69 @@ fn pump g ref std.gateway.Gateway = {
   }
 }
 
+type Query = rec
+  op std.gateway.SourceOp,
+  session buffer 64 byte,
+  flags u32,
+  where buffer 64 byte,
+  name buffer 592 byte,
+  other buffer 64 byte,
+  columns u32,
+  base arr 32 byte
+
+fn key text str -> buffer 592 byte = {
+  var path = buffer 592 byte
+  for c in text { push path c }
+  path
+}
+
+-- A suspending send expands at each call site. Share one send across
+-- the browser's Source requests, keeping unused wire fields empty.
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
   use std.gateway
   let kind = asks[i].kind
   let name = asks[i].name
   let where = asks[i].where
-  let other = asks[i].other
-  if kind == AskHistory then return gateway.log g where
-  if kind == AskBefore || kind == AskAfter then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where name "" ""
-  if kind == AskRef || kind == AskSnapshot then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" where "" "" ""
-  if kind == AskTree || kind == AskBody then {
-    let path = sources.path asks[i].cell
-    if kind == AskBody then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" where path "" ""
-    return gateway.list g where path
-  }
+  if kind == AskBranch then return branch.sendone g asks[i].cell
   if kind == AskCode then return revision.sendone g asks[i].cell
-  if kind == AskPrograms then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
-  if kind == AskBranches then return gateway.source g gateway.SourceSessions 0 "" "" "" "" ""
-  if kind == AskRevision then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" "main" "" "" ""
   if kind == AskPropose then return gateway.propose g (look.unhex where)
   if kind == AskCells then return gateway.cells g (data.showingcells || data.acting >= 0)
   if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)
   if kind == AskLog then return gateway.celllog g (u32 asks[i].cell) asks[i].inc
   if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
-  if kind == AskList then return gateway.list g where name
-  if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
-  if kind == AskFind then return gateway.find g where name true
-  if kind == AskMains || kind == AskCatalog then return gateway.find g where "main" false
-  if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
-  if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
-  if kind == AskShare then return gateway.source g gateway.SourcePublish 0 "" where "" "" ""
-  if kind == AskOnDemand then return gateway.source g gateway.SourceOnDemand 0 "" where "" "" ""
-  if kind == AskAdd then return gateway.source g gateway.SourceAdd 0 "" where "" "" ""
-  if kind == AskWindowType then return gateway.source g gateway.SourceHash gateway.SOURCE_BUILD_PINNED "" where "std.start.Grants" "" ""
-  if kind == AskOpener then return gateway.source g gateway.SourceHash gateway.SOURCE_BUILD_PINNED "" where name "" ""
-  if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
-  if kind == AskEntry then return gateway.sourceat g gateway.SourceShow (gateway.SOURCE_BASE | gateway.SOURCE_DEFINITION) "" "" "" "" "" 0 (look.unhex where)
-  if kind == AskPreview then return gateway.source g gateway.SourcePreview 0 "" where "" "" ""
-  if kind == AskInstalled then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
   if kind == AskRun then return gateway.launch g name where "" (arr 32 byte)
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
   if kind == AskEditor then return editor.sendone g
   if kind == AskOp then return llm.sendop g asks[i].cell
-  gateway.source g gateway.SourceHash 0 "" where name "" ""
+  let other = asks[i].other
+  let q = match kind {
+    AskHistory => Query { op = gateway.SourceLog, where = where }
+    AskBefore | AskAfter => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = key name }
+    AskRef | AskSnapshot => Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = where }
+    AskTree => Query { op = gateway.SourceList, where = where, name = sources.path asks[i].cell }
+    AskBody => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = sources.path asks[i].cell }
+    AskPrograms | AskInstalled => Query { op = gateway.SourceInstalled }
+    AskBranches => Query { op = gateway.SourceSessions }
+    AskRevision => Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = look.words "main" }
+    AskList => Query { op = gateway.SourceList, where = where, name = key name }
+    AskShow => Query { op = gateway.SourceShow, where = where, name = key name, columns = u32 asks[i].cell }
+    AskFind => Query { op = gateway.SourceFind, flags = gateway.SOURCE_REFS, where = where, name = key name }
+    AskMains | AskCatalog => Query { op = gateway.SourceFind, where = where, name = key "main" }
+    AskDiff | AskCompare => Query { op = gateway.SourceDiff, where = where, other = other }
+    AskMerge => Query { op = gateway.SourceMerge, where = where, other = other }
+    AskShare => Query { op = gateway.SourcePublish, where = where }
+    AskOnDemand => Query { op = gateway.SourceOnDemand, where = where }
+    AskAdd => Query { op = gateway.SourceAdd, where = where }
+    AskWindowType => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key "std.start.Grants" }
+    AskOpener => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key name }
+    AskStatus => Query { op = gateway.SourceStatus, where = where }
+    AskEntry => Query { op = gateway.SourceShow, flags = gateway.SOURCE_BASE | gateway.SOURCE_DEFINITION, base = look.unhex where }
+    AskPreview => Query { op = gateway.SourcePreview, where = where }
+    AskHash | AskCommitted | AskTrialHead | AskProgramHash => Query { op = gateway.SourceHash, where = where, name = key name }
+    _ => return false
+  }
+  gateway.sourceat g q.op q.flags "" q.where q.name q.other "" q.columns q.base
 }
 
 -- ---- The answers ----
@@ -325,6 +350,10 @@ fn sized p str, size int -> bool = {
 -- request first so the window's next request isn't coalesced with it.
 fn finish result int = {
   let a = asks[0]
+  if a.kind == AskBody || a.kind == AskTree then {
+    let now = monotime ()
+    if now - a.queued >= 100ms then print "home: slow " (if a.kind == AskBody then "definition" else "namespace") " read, queued " ((a.sent - a.queued) / 1ms) " ms, gateway round trip " ((now - a.sent) / 1ms) " ms\n"
+  }
   let name = a.name
   let here = data.same a.where data.listedat
   let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
@@ -390,6 +419,7 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
+  if a.kind == AskBranch then branch.answer a.cell result text err
   if a.kind == AskHistory then {
     trim record
     work.received a (if result != 0 && noref () then 0 else result) text

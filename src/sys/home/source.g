@@ -575,7 +575,7 @@ fn changelist t int, n int = {
   }
   ui.rect { h = 12 }
   let state = data.threads[t].state
-  if state == data.Open then {
+  if state == data.Open && branch.holds t then ui.para "Finish the branch operation in the browser first." look.GREY else if state == data.Open then {
     let lands = data.landable t
     let even = n == 0 && lands && (data.hasref[t] || data.hassession[t]) && data.waiting t == 0 && data.activity[t].len == 0
     ui.box { row = true, gap = look.GAP } {

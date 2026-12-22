@@ -389,6 +389,7 @@ fn checkeditors = {
 }
 
 fn edit pane ref Browser, action Action, name str = {
+  if branch.active pane then return
   if !ready () || pane.editing != Browse then return
   frame.open pane.window
   if requester == pane.window then {
@@ -486,7 +487,7 @@ fn browser pane ref Browser, w int, h int = {
   pane.height = h
   let width = if w >= 720 then 247 else if w >= 620 then 216 else if w >= 560 then 202 else 166
   let show = !pane.hidden && w >= 480
-  if frame.front () == pane.window && pane.editing == Browse && !locked () && !dialog () then {
+  if frame.front () == pane.window && pane.editing == Browse && !locked () && !dialog () && !branch.active pane then {
     if (updates.get pane).phase == updates.Closed then keyboard pane else updates.keys pane
   }
   ui.box { row = true, w = ui.FILL, h = ui.FILL } {
@@ -496,7 +497,7 @@ fn browser pane ref Browser, w int, h int = {
     }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
       if !show then navigation pane
-      detail pane (if show then w - width - 1 else w)
+      if branch.active pane then branch.view pane else detail pane (if show then w - width - 1 else w)
       if pane.editing != Browse && !busy then editor pane
       feedback pane
     }
@@ -825,7 +826,10 @@ fn depth id int, root int -> int = {
 
 fn showplace pane ref Browser, target Place = {
   (updates.get pane).phase = updates.Closed
-  if pane.place.id == FIND then finder.leave pane.window
+  if pane.place.id == FIND || sources.runnable pane.place.id != 0 then {
+    finder.leave pane.window
+    trim (finder.page pane.window).message
+  }
   work.leave pane
   pane.place = target
   (work.page pane).focus = target.id == NEW_CHAT
@@ -858,6 +862,7 @@ fn showplace pane ref Browser, target Place = {
 
 fn visit pane ref Browser, root int, id int = {
   if locked () || pane.editing != Browse || root == pane.place.root && id == pane.place.id then return
+  if !branch.leave pane then return
   pane.history[pane.cursor] = pane.place
   if pane.cursor == pane.history.len - 1 then {
     for i in 1..pane.history.len { pane.history[i - 1] = pane.history[i] }
@@ -868,6 +873,7 @@ fn visit pane ref Browser, root int, id int = {
 
 fn travel pane ref Browser, step int = {
   if locked () || pane.editing != Browse || pane.cursor + step < 0 || pane.cursor + step > pane.last then return
+  if !branch.leave pane then return
   pane.history[pane.cursor] = pane.place
   pane.cursor = pane.cursor + step
   showplace pane pane.history[pane.cursor]
@@ -904,6 +910,7 @@ fn activate pane ref Browser = {
 }
 
 fn disclose pane ref Browser, id int = {
+  if branch.active pane then return
   if !folder id || locked () || pane.editing != Browse then return
   if expanded pane id && depth pane.place.id id > 0 then reveal pane id
   pane.toggled[-id] = !pane.toggled[-id]
@@ -1011,7 +1018,10 @@ fn sidebar pane ref Browser, width int = {
       let ink = look.ink active
       let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else look.PAPER
       let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.BUTTON) } { _ =>
-        if ui.pressin.owner == ui.els[ui.current].key && ui.pressin.clicks == 2 && marked then activate pane
+        if ui.pressin.owner == ui.els[ui.current].key then {
+          if !marked then sources.press id
+          if ui.pressin.clicks == 2 && marked then activate pane
+        }
         ui.rect { w = 2 + 14 * look.min (look.max 0 (depth id pane.place.root)) (look.max 0 ((width - 132) / 14)) }
         if folder id then {
           let arrow = ui.press 7 { w = 18, h = 26, along = ui.Center, across = ui.Center } {
@@ -1049,6 +1059,7 @@ fn newdrawing pane ref Browser = if button 2 "New Drawing..." std.ui.icons.Plus 
 fn link pane ref Browser, id int, note str, value str = {
   use std.ui
   let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.HOVER } {
+    if ui.pressin.owner == ui.els[ui.current].key then sources.press id
     ui.icon (symbol pane id) false
     ui.box { w = ui.FILL, gap = 2 } {
       if id > 0 then filename (findfile id) look.BLACK else ui.cuttitle (title id) look.BLACK ui.Start
@@ -1372,7 +1383,7 @@ fn detail pane ref Browser, w int = {
     }
   }
   if requester == pane.window then if offer then return
-  if sources.here id && pane.editing == Browse then sources.footer pane else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
+  if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
 -- A comparison is pinned to the complete filesystem selection.

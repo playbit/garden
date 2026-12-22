@@ -1,4 +1,5 @@
 -- run: home_source: independent source visits keep their commits
+-- run: home_branches: stale draft, exact merge and concurrent changes
 -- run: home_source: branch drafts and late comparisons stay separate
 -- Each Agent branch is a stable object even when the title changes.
 -- A Source notification invalidates both sides of an in-flight comparison.
@@ -49,13 +50,15 @@ fn main = {
   assert a.place.id == root - 1 && b.place.id == other - 1
   let kept = work.composer a
   assert data.same kept.text[0..kept.field.len] "Keep UTC"
+  editing ()
   print "home_source: branch drafts and late comparisons stay separate\n"
 }
 
 -- A ref can move while one browser is waiting for a definition.
 -- A visit or a late gateway answer must never switch to the other tip.
+-- Run uses the selected snapshot even after main moved.
 fn sourcebrowser = {
-  use sys.home.sources sys.home sys.home.files sys.home.real sys.home.data
+  use sys.home.sources sys.home sys.home.real sys.home.files sys.home.data
   real.cut = false
   real.nasks = 0
   real.nsent = 0
@@ -65,7 +68,7 @@ fn sourcebrowser = {
   assert sources.dynamic root
   sources.listed root 0 "-- top\nnamespace tide_clock  -- Sample tides\n"
   let space = sources.key (sources.node root).first - 1
-  sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n"
+  sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n3020304050607080900010203040506070809000102030405060708090000000 fn main startup std.start.Grants  -- clock\n"
   let item = sources.key (sources.node space).first
   assert data.same (sources.path item) "tide_clock.caption"
   let a = files.bywindow home.frame.FILES
@@ -73,18 +76,29 @@ fn sourcebrowser = {
   files.visit a root item
   files.visit b files.SOURCES files.REFS
   assert files.makeoutline a == 3
-  assert files.outline.len == 4
+  assert files.outline.len == 5
   sources.resolved 0 0 "2020304050607080900010203040506070809000102030405060708090000000\n"
   assert sources.tips[0].id != root
   assert data.same (sources.node (sources.node item).root).tag head[0..64]
   assert a.place.id == item && b.place.id == files.REFS
+  assert sources.runnable space == space && sources.runnable (item - 1) == space
+  assert sources.runnable item == 0
+  assert data.same (sources.node space).tag "3020304050607080900010203040506070809000102030405060708090000000"
   files.travel a (-1)
   files.travel a 1
   assert a.place.root == root && a.place.id == item
-  sources.previews[0].id = item
-  sources.previews[0].state = data.Asked
+  real.nasks = 0
+  sources.press item
+  sources.preview (ref sources.previews[0]) item
+  assert real.nasks == 1 && real.asks[0].cell == item
+  real.nasks = 0
   sources.received item 0 "fn caption -> str = \"Pier\""
   assert sources.previews[0].state == data.Filled && sources.previews[1].state == data.Unasked
+  sources.previews[0].first = 24
+  sources.preview (ref sources.previews[1]) item
+  assert real.nasks == 0 && sources.previews[1].state == data.Filled
+  assert data.same sources.previews[1].code sources.previews[0].code
+  assert sources.previews[1].first == 0 && sources.previews[0].first == 24
   let latest = sources.tips[0].id
   real.nasks = 0
   assert real.queue real.AskTree latest "" "" ""
@@ -99,14 +113,123 @@ fn sourcebrowser = {
   part[1023] = 10
   for _ in 0..66 { real.take (ref g) part }
   assert !real.cut && sources.listing.len > 65536
-  for c in "binary c.accountstore\n1020304050607080900010203040506070809000102030405060708090000000 scrub raw fn readkey a int\n" {
+  for c in "namespace tide_clock\nbinary c.accountstore\n1020304050607080900010203040506070809000102030405060708090000000 scrub raw fn readkey a int\n" {
     push sources.listing c
   }
   real.finish 0
   assert sources.listing.len == 0
-  let binary = sources.key (sources.node latest).first - 1
+  let binary = sources.key (sources.node latest).first - 2
   assert (sources.node binary).kind == sources.Binary
   assert data.same (sources.path (binary - 1)) "readkey"
   assert data.same (sources.node (binary - 1)).tag "fn"
+  let newer = sources.key (sources.node latest).first - 1
+  sources.listed newer 0 "1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n2020304050607080900010203040506070809000102030405060708090000000 fn main file std.open_file.OpenFile\n"
+  let caption = sources.key (sources.node newer).first
+  assert sources.runnable newer == 0 && sources.runnable (caption - 1) == 0
+  sources.preview (ref sources.previews[1]) caption
+  assert real.nasks == 1 && data.same real.asks[0].where (sources.node latest).tag
+  real.nasks = 0
   print "home_source: independent source visits keep their commits\n"
+}
+
+-- The editor writes only what was read. A reviewed merge is addressed
+-- by commit, and a new draft after the merge keeps the thread open.
+-- Another session committed the same tree from a different base.
+fn editing = {
+  use sys.home.branch sys.home sys.home.data std.gateway sys.home.real
+  let a = home.files.bywindow home.frame.FILES
+  let p = branch.page a.window
+  let t = data.start "Pier label" "main"
+  real.nasks = 0
+  real.nsent = 0
+  branch.begin a branch.Edit t "tide_clock.caption"
+  let tx, rx = channel std.scene.Msg 2
+  var g = gateway.Gateway { out = tx, inbox = rx }
+  assert p.step == branch.Opening && branch.sendone (ref g) a.window
+  let resume = try recv g.inbox
+  assert load u32 resume 8 == u32 gateway.SourceOpen && load u32 resume 12 == gateway.SOURCE_RESUME
+  branch.answer a.window 0 "" ""
+  assert p.step == branch.Session
+  let pin = "1020304050607080900010203040506070809000102030405060708090000000"
+  var info = buffer 512 byte
+  data.addtext (ref info) (data.refname t)
+  push info 32
+  data.addtext (ref info) pin
+  push info 32
+  data.addtext (ref info) pin
+  push info 32
+  data.addtext (ref info) real.ZERO_HASH
+  push info 10
+  branch.answer a.window 0 info ""
+  assert p.step == branch.Read
+  branch.answer a.window 0 "fn caption -> str = \"Pier\"" ""
+  assert p.step == branch.Editing && !branch.leave a
+  let code = "fn caption -> str = \"East Pier\""
+  assert std.ui.set (ref p.field) p.code code
+  branch.confirm p
+  assert branch.sendone (ref g) a.window
+  let put = try recv g.inbox
+  assert load u32 put 8 == u32 gateway.SourcePut
+  assert load u32 put 12 == gateway.SOURCE_IF_SESSION | gateway.SOURCE_DEFINITION
+  assert data.same put[24..56] (sha256 (encode p.draft))
+  assert data.same put[200..218] "tide_clock.caption"
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Editing && data.same p.code[0..p.field.len] code
+  p.step = branch.Idle
+  branch.begin a branch.Commit t ""
+  assert p.step == branch.Opening
+  branch.answer a.window 0 "" ""
+  branch.answer a.window 0 info ""
+  branch.answer a.window 0 "" ""
+  assert p.step == branch.Failed && data.diffs[t] == data.Unasked && branch.leave a
+  p.step = branch.Publish
+  data.diffs[t] = data.Filled
+  branch.answer a.window 3 "" ""
+  assert p.step == branch.Failed && data.diffs[t] == data.Unasked && real.has p.note "garden src conflicts" && branch.leave a
+  let head = "1020304050607080900010203040506070809000102030405060708090000000\n"
+  branch.begin a branch.Merge t ""
+  branch.answer a.window 0 head ""
+  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  assert p.step == branch.Review
+  branch.confirm p
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  branch.answer a.window 0 "2020304050607080900010203040506070809000102030405060708090000000\n" ""
+  assert p.step == branch.Failed && !data.concluded t
+  p.step = branch.Review
+  branch.confirm p
+  let other = info.len - 2
+  info[other] = 49
+  branch.answer a.window 0 info ""
+  assert p.step == branch.Failed && !data.concluded t
+  info[other] = 48
+  p.step = branch.Review
+  branch.confirm p
+  branch.answer a.window 0 info ""
+  assert p.step == branch.CleanTree && branch.sendone (ref g) a.window
+  let tree = try recv g.inbox
+  assert load u32 tree 8 == u32 gateway.SourceHash && data.same tree[128..192] pin
+  let changed = "2020304050607080900010203040506070809000102030405060708090000000\n"
+  branch.answer a.window 0 changed ""
+  assert p.step == branch.Failed && !data.concluded t
+  info[(data.refname t).len + 1] = 50
+  p.step = branch.Review
+  branch.confirm p
+  branch.answer a.window 0 info ""
+  branch.answer a.window 0 head ""
+  branch.answer a.window 0 head ""
+  assert p.step == branch.Integrate && branch.sendone (ref g) a.window
+  let merge = try recv g.inbox
+  assert load u32 merge 8 == u32 gateway.SourceMerge
+  assert data.same merge[128..132] "main" && data.same merge[792..856] pin
+  branch.answer a.window 0 "" ""
+  branch.answer a.window 0 info ""
+  branch.answer a.window 0 changed ""
+  assert p.step == branch.Failed && !data.concluded t
+  p.step = branch.VerifyDraft
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Verify
+  data.touched (data.refname t)
+  branch.answer a.window 0 head ""
+  assert p.step == branch.Failed && !data.concluded t
+  print "home_branches: stale draft, exact merge and concurrent changes\n"
 }

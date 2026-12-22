@@ -207,10 +207,7 @@ fn answer id int, result int, text str, err str = {
       let app = ref launch.windows[i]
       if app.scene != 0 && data.same app.branch p.branch && std.ap.equal app.hash hash then return frame.open (frame.APP - i)
     }
-    finder.owner = id
-    sharing.start sharing.Window
-    data.add (ref sharing.root) (fs.shared.hex hash)
-    sharing.submit ()
+    finder.prepare id sharing.Window hash
     return
   }
   if step == Creating || step == Saving then {
