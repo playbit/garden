@@ -1714,7 +1714,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
         let port = receive tree n
-        if port != 0 && u32 id == initializer && byte_message t (instance.outer t inferred[int port]) then {
+        if port != 0 && u32 id == initializer && (byte_message t (instance.outer t inferred[int port]) || stack_record t (instance.outer t inferred[id])) then {
           if tree.nodes[int port].kind != parse.Name && tree.nodes[int port].kind != parse.Field then return "expected handle binding"
           push writes Write { port, BORROW_HANDLE }
           depth = instance.save stack depth (int port)
@@ -3767,7 +3767,8 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
   ""
 }
 
-fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, count ref int, limit int, homes view byte, lastset ref arr input.BINDINGS int, peer int -> str = {
+fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, count ref int, homes view byte, lastset ref arr input.BINDINGS int, peer int -> str = {
+  let limit = homes.len - 1
   let n = types.operand tree step.node
   let phase = step.phase
   var locals = copy count
@@ -3815,14 +3816,18 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
     return ""
   }
   if stack_record t item then {
+    let reader = receive tree init
     if phase == 0 then {
       depth = instance.save stack (copy depth) Step { step.node, 1 }
-      depth = instance.save stack (copy depth) Step { n.b, 0 }
+      depth = instance.save stack (copy depth) Step { (if reader == 0 then n.b else reader), 0 }
       return ""
     }
     if locals == limit || tree.nodes[int n.a].next != 0 || int item.plain >= imports.descriptors.len then return "record binding capacity"
     let kind = tree.nodes[int n.b].kind
-    if kind != parse.Construct && receive_port tree init == 0 && !((kind == parse.If || kind == parse.IfLet) && writes[int n.b] != 0) then {
+    if reader != 0 then {
+      let why = receive_packed f s pool imports tree t item (int targets[int step.node])
+      if why.len != 0 then return why
+    } else if kind != parse.Construct && receive_port tree init == 0 && !((kind == parse.If || kind == parse.IfLet) && writes[int n.b] != 0) then {
       if !place_record f s imports item (int targets[int step.node]) (take s) then return "record copy capacity"
     }
     locals = locals + 1
@@ -4137,7 +4142,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Let => {
         if entry != 0 then return "unsupported runtime expression"
-        let why = lower_binding f s imports tree t inferred targets writes stack depth step locals limit homes[0..homes.len] lastset peer
+        let why = lower_binding f s pool imports tree t inferred targets writes stack depth step locals homes[0..limit + 1] lastset peer
         if why.len != 0 then return why
       }
       parse.Index | parse.Assign => {
@@ -5033,5 +5038,28 @@ fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.T
       if s.count == 0 || s.extra[s.count - 1] == 0 then return "missing view length"
     } else if !some f s imports t item then return "unsupported option"
   }
+  ""
+}
+
+-- A direct try-receive writes into the binding's stack. Only a
+-- successful decode transfers the attachments to the new local.
+fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, home int -> str = {
+  let row = t.layouts[int item.plain]
+  if item.kind != types.Named || row.shape != placement.HELD || row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return "unsupported packed receive"
+  var slots = arr input.MESSAGE_FIELDS int
+  if owns_fields t item && attachments imports tree t item.plain slots false == 0 then return "unsupported packed attachments"
+  let why = schema_literal f s pool tree t item.plain (owns_fields t item)
+  if why.len != 0 then return why
+  let schema = take s
+  let length = s.extra[s.count]
+  if !place_record f s imports item home 0 then return "packed destination capacity"
+  let dst = s.stack[s.count - 1]
+  tasks.attachments f s slots
+  putwide s schema length
+  put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
+  put s (aggregate.literal f s (int imports.descriptors[int item.plain]))
+  if !invoke f s imports.builtin[input.RECV_PACKED] 7 BOOL then return "packed receive capacity"
+  guard f s (take s) true input.TRY_RECV
+  put s dst
   ""
 }

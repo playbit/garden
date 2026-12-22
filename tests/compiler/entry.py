@@ -191,6 +191,20 @@ def qualify(model_dir, scanners):
         ("packed_lost", 'type Reply = rec data str, out wchan int\n'
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
                         'try send tx Reply { "test", out }; drop rx; if let _ = recv input then panic "bad" }'),
+        ("packed_recv", 'type Reply = rec data str\n'
+                        'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test" }; let reply = try recv rx; '
+                        'assert reply.data.len == 4 && reply.data[0] == 116 }'),
+        ("packed_inbox", 'type Reply = rec data str, output cap Memory\n'
+                         'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test", try memcreate 4096 }; '
+                         'let reply = try recv rx; assert reply.data.len == 4 && reply.data[0] == 116; '
+                         'assert memsize reply.output == 4096 }'),
+        ("packed_end", 'type Reply = rec data str, out wchan int\n'
+                       'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                       'try send tx Reply { "test", out }; let reply = try recv rx; try send reply.out 42; '
+                       'assert try recv input == 42 }'),
+        ("packed_result", 'type Reply = rec size int, output opt cap Memory, why str\n'
+                          'fn main = { let tx, rx = channel Reply 1; try send tx Reply { 0, None, "test" }; '
+                          'let reply = try recv rx; assert reply.why.len == 4 && reply.why[3] == 116 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

@@ -852,6 +852,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.PACKED_CHANNEL] = object.symbol obj "app_packed_channel"
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  imports.builtin[input.RECV_PACKED] = object.symbol obj "app_recv_packed"
   imports.builtin[input.SEND_PACKED] = object.symbol obj "app_send_packed"
   imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   imports.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
