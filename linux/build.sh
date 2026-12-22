@@ -56,7 +56,7 @@ case ${1-} in
       # The debug initramfs contains a private per-pair key. Keep every
       # copy separate from the ordinary image and its boot directory.
       umask 077
-      test -f "$REPO/_build/kms/debug.key" || { echo 'Run node host/pi5/debug.mjs pair first' >&2; exit 1; }
+      test -f "$REPO/_build/kms/debug.key" || { echo 'Run python3 host/pi5/debug.py pair first' >&2; exit 1; }
     fi
     TARBALL="$OUT/linux-$VERSION.tar.gz"
     CONFIG="$OUT/pi5.config"
@@ -224,16 +224,12 @@ dir /gpu 0755 0 0
 file /logo.xrgb $OUT/logo.xrgb 0444 0 0
 file /system-assets $REPO/_build/system-assets 0444 0 0
 file /build-grants $REPO/_build/build-grants 0400 0 0
-file /gpu/service.mjs $REPO/host/pi5/service.mjs 0444 0 0
+file /gpu/service $REPO/_build/kms/service 0755 0 0
 file /gpu/mesa.json $REPO/host/pi5/mesa.json 0444 0 0
-file /gpu/ring.node $REPO/_build/pi-gpu/ring.node 0444 0 0
-file /gpu/gpu.js $REPO/host/web/gpu.js 0444 0 0
-file /gpu/wire.js $REPO/host/web/wire.js 0444 0 0
 EOF
       if [ "$2" = kms ]; then
         cat >> "$OUT/root.list" <<EOF
 file /gpu/panel $REPO/_build/kms/panel 0755 0 0
-file /gpu/panel.mjs $REPO/host/pi5/kms/panel.mjs 0444 0 0
 file /gpu/sdr.wgsl $REPO/src/std/paint/sdr.wgsl 0444 0 0
 EOF
         if [ "${PI5_DEBUG-}" = 1 ]; then
@@ -241,8 +237,6 @@ EOF
           cat >> "$OUT/root.list" <<EOF
 file /debug $REPO/_build/kms/debug 0700 0 0
 file /debug.key $REPO/_build/kms/debug.key 0400 65533 65533
-file /debug.mjs $REPO/host/pi5/debug.mjs 0444 0 0
-file /gpu/inspect.mjs $REPO/host/pi5/kms/inspect.mjs 0444 0 0
 dir /metrics 0750 65534 65533
 EOF
         fi

@@ -269,8 +269,8 @@ flowchart TB
    executes in the GPU process over `dawn_wire`), which is exactly cell to
    host GPU service. Dawn validates requests from untrusted cells and
    compiles WGSL at run time. The Mac links Dawn into `vzrun` and uses
-   Metal. On the Pi 5 the [trial](running.md#raspberry-pi-5) runs the web
-   host's wire server in Node with Dawn over OpenGL ES on V3D, in a
+   Metal. On the Pi 5 the [trial](running.md#raspberry-pi-5) runs Dawn's
+   native wire server over OpenGL ES on V3D, in a
    process beside Bedrock. A cell reaches it through the `gpu` cell, which
    holds the ring to it and relays (docs/m7.md decisions 2 and 7). The
    compositor is such a cell, and draws everything that is on screen this

@@ -915,12 +915,11 @@ pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel
 
 # The development GPU host is outside the cells. Cache the large runtime
 # separately so subsequent image builds work with the Pi offline.
-$(B)/pi-gpu/runtime.gz: host/pi5/runtime.sh _build/linux/gen_init_cpio
+$(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-$(B)/pi-gpu/ring.node: host/pi5/ring.c cell/gpu.h bedrock/linux.h $(B)/pi-gpu/runtime.gz
-	@$(CC) $(BEDROCK_TARGET) -I. -I$(@D)/package/include/node -ffreestanding -nostdlib -fPIC \
-	  -Wall -Wextra -Werror -O2 -fuse-ld=lld -shared $< -o $@
+$(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
+	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
 # The disposable store needs the same ephemeral compiler service as the web
 # host. Reuse the native ARM64 compiler and generate its actual SDK digest.
@@ -941,34 +940,36 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@python3 host/pi5/seed.py
 
 .PHONY: pi5-home pi5-kms
-pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/pi-gpu/ring.node \
+pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/pi-gpu/cc-files $(B)/pi-gpu/initial.store
 	@sh linux/build.sh pi5 $(@:pi5-%=%)
 
+pi5-home: $(B)/pi-gpu/runtime.gz
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifneq ($(PI5_DEBUG),)
 pi5-kms: $(B)/kms/debug
 export PI5_DEBUG
 endif
-$(B)/kms/debug: host/pi5/debug.c
+$(B)/kms/debug: host/pi5/debug.c cell/agent.h cell/sys.h
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
-	  -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -o $@
+	  -Wall -Wextra -Werror -I. -O2 -fuse-ld=lld $< -Wl,-Bstatic -lssl -lcrypto -lz -lzstd \
+	  -lbrotlienc -lbrotlidec -lbrotlicommon -Wl,-Bdynamic -ldl -pthread -o $@
 
-$(B)/kms/out/dawn.node: host/pi5/kms/dawn.sh host/pi5/kms/dawn.patch
+$(B)/kms/out/build.ninja: host/pi5/kms/dawn.sh host/pi5/kms/egl.patch host/pi5/kms/service.cmake
 	@sh host/pi5/kms/dawn.sh
+
+$(B)/kms/service: $(B)/kms/out/build.ninja host/pi5/service.cc host/macos/gpuring.c \
+                  host/macos/gpuring.h host/macos/dawn.h host/macos/wire.h cell/gpu.h
+	@ninja -C $(B)/kms/out -j8 garden_gpu
+	@$(LLVM_BIN)/llvm-strip --strip-unneeded -o $@ $(@D)/out/garden_gpu
 
 $(B)/kms/panel: host/pi5/kms/panel.c
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
 	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
 
-$(B)/kms/runtime.zst: $(B)/kms/out/dawn.node $(B)/pi-gpu/runtime.gz Makefile
-	@$(LLVM_BIN)/llvm-strip --strip-unneeded -o $(@D)/node-stripped $(B)/pi-gpu/package/bin/node
-	@sed -e 's|^file /gpu/dawn.node .*|file /gpu/dawn.node $(abspath $<) 0644 0 0|' \
-	     -e 's|^file /gpu/node .*|file /gpu/node $(abspath $(@D))/node-stripped 0755 0 0|' \
-	     $(B)/pi-gpu/libs.list > $(@D)/libs.list
-	@_build/linux/gen_init_cpio $(@D)/libs.list > $(@D)/libs.cpio
-	@zstd -q -T4 -15 -c $(@D)/libs.cpio > $@.tmp && mv $@.tmp $@
+$(B)/kms/runtime.zst: $(B)/pi-gpu/libs.cpio
+	@zstd -q -T4 -15 -c $< > $@.tmp && mv $@.tmp $@
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.
 .PHONY: virt-efi virt-disk test-disk-boot

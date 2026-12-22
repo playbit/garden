@@ -34,7 +34,14 @@ _Static_assert(
     "the bridging header's kinds are cell/gpu.h's");
 
 static uint64_t now_ns(void) {
+#ifdef __APPLE__
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) < 0)
+        __builtin_trap();
+    return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec;
+#endif
 }
 
 // n bytes from fd: 0, or -1 when the pipe closed or failed.
@@ -332,7 +339,13 @@ static int take_frame(
         struct pollfd on[2] = {
             { .fd = in_fd, .events = POLLIN }, { .fd = wake_pipe[0], .events = POLLIN }
         };
+#ifdef __linux__
+        // The Pi services the panel and inspector on the ring thread.
+        extern int panel_wait(struct pollfd*, int, int);
+        int        ready = panel_wait(on, s->vsyncs != 0, s->more);
+#else
         int ready = poll(on, 2, s->more ? LOOK_MS : -1);
+#endif
         (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
         gpu_wake(&ring->to_host); // a knock may be an old one, with the flag still ours
         if (ready < 0 && errno == EINTR) {
