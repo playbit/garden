@@ -93,6 +93,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
   if !instance.contains g tree (if ty.kind == types.Ref then ty.a else value) instance.Handles then return
   let n = tree.nodes[int id]
   if n.kind == parse.Name then {
+    if ty.kind == types.Optional && lex.same (types.spelling tree n) "None" then return
     let _ = join g id (name tree locals n)
   } else if n.kind == parse.Field then {
     push g.projections Field { n.a, n.token, id }

@@ -744,7 +744,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
   }
   var capture = !discard && parent.kind == parse.For && (choice || scopes != 0 || item.kind == types.Bound && (types.operand tree parent.a).kind != parse.Name)
   if !discard && later != 0 && (parent.kind == parse.Construct || parent.kind == parse.Assign) then capture = true
-  if !discard && parent.kind == parse.Assign && owns_fields t item && tree.nodes[int parent.b].kind == parse.Name then capture = true
+  if !discard && parent.kind == parse.Assign && owns_fields t item && tree.nodes[int parent.a].kind == parse.Name && tree.nodes[int parent.b].kind == parse.Name then capture = true
   var borrowed = false
   if !discard && parent.kind == parse.Multi then {
     let result = t.items[step.phase - 1]
@@ -1584,7 +1584,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Let | parse.Assign => {
         let rhs_type = instance.outer t inferred[int n.b]
-        if n.kind == parse.Let && optional_handle t rhs_type then {
+        if optional_handle t rhs_type then {
           let source = raw_operand tree n.b
           if tree.nodes[int source].kind == parse.Name && handle_role (instance.outer t inferred[int source]) != 0 then push writes Write { source, BORROW_HANDLE }
         }
@@ -2752,6 +2752,9 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if item.kind == types.Buffer then {
         let header = aggregate.read f s base PTR
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
+      } else if optional_handle t item then {
+        if writes[int id] != BORROW_HANDLE then return "unsupported global handle use"
+        put s base
       } else if inline_array item.kind && address then put s base else if inline_value t item then {
         let why = inline_result f s imports targets tree stack t item base false
         if why.len != 0 then return why
@@ -3090,6 +3093,25 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let destination = instance.through t inferred[int n.a]
   let item = if destination.kind == types.Optional && source.kind != types.Ref then destination else source
   var base = 0
+  if optional_handle t item then {
+    if writes[int (raw_operand tree n.b)] == BORROW_HANDLE && !move_field f s tree n.b then return "expected option owner"
+    if slot > ADDRESS then {
+      let local = int (slot - ADDRESS)
+      if local > locals || target.kind == types.Ref then return "unsupported local handle replacement"
+      let addr = s.path.slots[local]
+      if !release_fields f s imports tree t local addr s.path.slots[local + input.LOCALS] then return "owner release capacity"
+      if !aggregate.transfer_bytes f s addr value 16 imports.clear imports.move then return "local handle store capacity"
+      retain f s imports local item.plain
+      return ""
+    }
+    let member = compiler.fold.declaration tree place
+    if member < 0 || imports.offsets[member].offset == 0 then return "missing option global"
+    let old, _ = global_place f s imports.offsets[member] false
+    if !release_previous f s imports t item old then return "global handle release capacity"
+    let dst, _ = global_place f s imports.offsets[member] false
+    if !aggregate.transfer_bytes f s dst value 16 imports.clear imports.move then return "global handle store capacity"
+    return ""
+  }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     if task_buffer t item then return "unsupported task buffer replacement"
@@ -3734,8 +3756,14 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     let item = instance.through t inferred[int place.a]
     let bytes, offset, _ = field_layout imports tree t item targets[int n.a]
     if bytes == 0 || targets[int n.a] == 0 then return "unsupported field assignment"
-    let addr = aggregate.address f s (take s) offset
     let part = instance.outer t inferred[int n.a]
+    if optional_handle t part && !move_field f s tree n.b then return "expected option owner"
+    let addr = aggregate.address f s (take s) offset
+    if optional_handle t part then {
+      if !release_previous f s imports t part addr then return "field handle release capacity"
+      if !aggregate.transfer_bytes f s addr (take s) 16 imports.clear imports.move then return "field handle store capacity"
+      return ""
+    }
     if endpoint part || memory_handle part || owns_fields t part then return "unsupported handle assignment"
     if instance.stack_sequence part.kind then {
       if receive tree tree.nodes[int n.b] != 0 then {
@@ -5149,4 +5177,12 @@ fn receive_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
   if offset == 0 then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
   put s dst
   ""
+}
+
+-- Keep the old tag and handle together while the drop changes
+-- control flow. The new value has already been evaluated.
+fn release_previous f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, addr int -> bool = {
+  let old = aggregate.slot f s 16
+  if !aggregate.transfer_bytes f s old addr 16 imports.clear imports.move then return false
+  release_option f s imports t item old
 }

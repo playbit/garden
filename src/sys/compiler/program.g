@@ -293,6 +293,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         if size == 0 || int item.plain >= t.layouts.len then return "unsupported global array"
         alignment = int t.layouts[int item.plain].alignment
         if alignment == 0 then return "missing array layout"
+      } else if source.optional_handle t item && decl.kind == parse.Global && decl.b == 0 then {
+        alignment = 8
+        size = 16
       } else if item.kind == types.Optional then {
         alignment = source.payload_offset t item
         size = source.option_size t item

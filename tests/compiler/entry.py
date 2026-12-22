@@ -259,6 +259,25 @@ def qualify(model_dir, scanners):
         ("opt_call", 'fn packet -> arr byte = copy "test"\n'
                      'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; '
                      'select { send active (packet ()) ok => assert ok }; let data = try recv rx; assert data.len == 4 }'),
+        ("port_global", 'global port opt wchan int\n'
+                        'fn main = { let tx, rx = channel int 1; port = Some tx; select { send port 42 ok => assert ok }; '
+                        'assert try recv rx == 42; port = None; if let _ = recv rx then panic "open" }'),
+        ("port_reset", 'type Pair = rec out opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; var p = Pair {}; p.out = Some tx; '
+                       'select { send p.out 42 ok => assert ok }; assert try recv rx == 42; p.out = None; '
+                       'if let _ = recv rx then panic "open" }'),
+        ("port_new", 'type Pair = rec out opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; var p = Pair { Some tx }; let a, b = channel int 1; '
+                     'p.out = Some a; if let _ = recv rx then panic "open"; select { send p.out 42 ok => assert ok }; '
+                     'assert try recv b == 42 }'),
+        ("port_reader", 'global port opt rchan int\n'
+                        'fn main = { let tx, rx = channel int 1; port = Some rx; try send tx 42; '
+                        'select { recv port v => assert try v == 42 }; port = None; assert !(send tx 1) }'),
+        ("port_local", 'fn main = { let tx, rx = channel int 1; var port = Some tx; let a, b = channel int 1; '
+                       'port = Some a; if let _ = recv rx then panic "open"; select { send port 42 ok => assert ok }; '
+                       'assert try recv b == 42; port = None; if let _ = recv b then panic "open" }'),
+        ("port_memory", 'fn main = { var m = Some (try memcreate 4096); m = Some (try memcreate 8192); let block = try m; '
+                        'assert memsize block == 8192 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
