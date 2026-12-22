@@ -110,10 +110,6 @@ fn session f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if inventory_op id then return inventory f s symbol id op.imm p.unpack p.clear p.move
   if id == input.REPLICA_UNWATCH then return invoke f s symbol 0 input.UNIT
   if id == input.REPLICA_ADAPT then return invoke f s symbol 1 input.CAP
-  if id == input.INSTANCE_CHANGES then {
-    put s (aggregate.literal f s 0)
-    return invoke f s symbol 1 input.CAP
-  }
   if id == input.REPLICA_IDENTIFY || id == input.REPLICA_RESTRICT then {
     let item = p.table.types[op.ty]
     return pair f s symbol BOOL item.size p.table.fields[item.first + 1].offset p.clear p.move

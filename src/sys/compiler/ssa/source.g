@@ -1286,6 +1286,16 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   let d = tree.definitions[types.member tree.definitions (refid - 1)]
   if tree.nodes[int d.node].c != 0 then return 0
   let name = tree.input.source[d.name..d.end]
+  if lex.same name "std.input.write" then return input.INPUT_WRITE
+  if lex.same name "std.instance.inspect" then return input.INSTANCE_INSPECT
+  if lex.same name "std.instance.identity" then return input.INSTANCE_IDENTITY
+  if lex.same name "std.instance.stop" then return input.INSTANCE_STOP
+  if lex.same name "std.instance.spaces" then return input.INSTANCE_SPACES
+  if lex.same name "std.instance.changes" then return input.INSTANCE_CHANGES
+  if lex.same name "std.space.read" then return input.SPACE_READ
+  if lex.same name "std.space.write" then return input.SPACE_WRITE
+  if lex.same name "std.binary_cache.read" then return input.CACHE_READ
+  if lex.same name "std.binary_cache.assets" then return input.CACHE_ASSETS
   if lex.same name "std.display.info" then return input.DISPLAY_INFO
   if lex.same name "std.display.map" then return input.DISPLAY_MAP
   if lex.same name "std.display.present" then return input.DISPLAY_PRESENT
@@ -1322,14 +1332,14 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
 -- order. The byte address is taken after the offset and values.
 fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 7 u32 = {
   var args = arr 7 u32
-  if op == input.FENCE || op == input.DISPLAY_FRAMES || op == input.INPUT_EVENTS then return args
+  if op == input.INSTANCE_CHANGES || op == input.INSTANCE_IDENTITY || op == input.FENCE || op == input.DISPLAY_FRAMES || op == input.INPUT_EVENTS then return args
   var data = first
   if op == input.DISPLAY_INFO then {
     while tree.nodes[int data].next != 0 { data = tree.nodes[int data].next }
     args[0] = data
     return args
   }
-  if op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op == input.CACHE_READ || op == input.CACHE_ASSETS || memory.management op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1411,7 +1421,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
-  if record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
+  if op == input.CACHE_READ || op == input.CACHE_ASSETS || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
     if bytes == 0 then return "missing byte view"
@@ -1426,7 +1436,9 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
-      if (op == input.MEM_READ || op == input.MEM_WRITE || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET) && child == args[0] then {
+      if op == input.CACHE_READ && (arg.kind == parse.Name || arg.kind == parse.Field) then push writes Write { child, ADDRESS }
+      if op == input.CACHE_ASSETS && (child == args[0] || child == args[2]) then push writes Write { child, BORROW_HANDLE }
+      if (memory.management op || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET) && child == args[0] then {
         if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected capability binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -3124,6 +3136,37 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
         depth = schedule_value t inferred stack (copy depth) child 0
       }
+      return ""
+    }
+    if service_id == input.CACHE_READ then {
+      let result = instance.outer t inferred[int step.node]
+      let digest = instance.outer t inferred[int n.b]
+      if digest.kind != types.Fixed || digest.b != 32 || (instance.outer t digest.a).kind != types.Byte then return "invalid cache digest"
+      if result.kind != types.Tuple || result.count != 2 || inline_size imports tree t result != 24 then return "invalid cache result"
+      let gift = instance.outer t imports.fields[int result.first + 1]
+      if (instance.outer t imports.fields[int result.first]).kind != types.Int || !optional_handle t gift || !memory_handle (instance.outer t gift.a) then return "invalid cache response"
+      if !record.access f s imports.builtin[service_id] service_id 1 imports.unpack imports.clear imports.move 24 8 8 then return "cache read capacity"
+      return ""
+    }
+    if service_id == input.CACHE_ASSETS then {
+      if !invoke f s imports.builtin[service_id] 4 INT then return "asset check capacity"
+      return ""
+    }
+    if memory.management service_id then {
+      let result = instance.outer t inferred[int step.node]
+      if service_id == input.INSTANCE_IDENTITY then {
+        if result.kind != types.Fixed || result.b != 16 || (instance.outer t result.a).kind != types.Byte then return "invalid instance identity"
+      } else if service_id == input.INSTANCE_SPACES then {
+        if result.kind != types.Tuple || result.count != 3 || inline_size imports tree t result != 40 then return "invalid spaces result"
+        if (instance.outer t imports.fields[int result.first]).kind != types.Int then return "invalid spaces status"
+        for i in 1..3 {
+          let part = instance.outer t imports.fields[int result.first + i]
+          if !optional_handle t part || (instance.outer t part.a).a != types.capability "Space" then return "invalid space capability"
+        }
+      } else if service_id == input.INSTANCE_CHANGES then {
+        if result.kind != types.Receive || (instance.outer t result.a).kind != types.Bool then return "invalid changes channel"
+      } else if result.kind != types.Int then return "invalid instance result"
+      if !memory.manage f s imports.builtin[service_id] service_id imports.unpack then return "instance call capacity"
       return ""
     }
     if service_id >= input.DISPLAY_INFO && service_id <= input.INPUT_CARET then {

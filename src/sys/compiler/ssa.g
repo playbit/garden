@@ -613,32 +613,16 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     return true
   }
   if id >= input.MAIL_VALID && id <= input.MAIL_SHARE then return tasks.lower f s p op
-  if id == input.INSTANCE_IDENTITY then {
-    let dst = aggregate.slot f s 16
-    put s dst
-    if !invoke f s p.builtin[id] 1 input.UNIT then return false
-    put s dst
-    return true
-  }
-  if id >= input.KVTS_RESET && id <= input.KVTS_FEED || id >= input.KVTS_CANCEL && id <= input.INSTANCE_CHANGES then return record.session f s p op
+  if memory.management id then return memory.manage f s p.builtin[id] id p.unpack
+  if id >= input.KVTS_RESET && id <= input.KVTS_FEED || id >= input.KVTS_CANCEL && id < input.INSTANCE_CHANGES then return record.session f s p op
   if id >= input.OBJ_NEW && id <= input.OBJ_REF then return memory.child f s p op
   if id == input.CACHE_READ then return record.lower f s p op
-  if id == input.SPACE_WRITE && !holder.unpack f s p (s.count - 1) then return false
-  if id == input.SPACE_READ || id == input.SPACE_WRITE || id == input.CACHE_ASSETS then return invoke f s p.builtin[id] op.imm INT
+  if id == input.CACHE_ASSETS then return invoke f s p.builtin[id] op.imm INT
   if id == input.INSTANCE_OPEN_BOOT then {
     if !holder.unpack f s p (s.count - 3) then return false
     return invoke f s p.builtin[id] op.imm INT
   }
   if id == input.INSTANCE_START || id == input.INSTANCE_START_PROGRAM then return tasks.admit f s p op
-  if id == input.INSTANCE_SPACES then {
-    if !holder.unpack f s p (s.count - 1) then return false
-    let dst = aggregate.slot f s p.table.types[op.ty].size
-    put s dst
-    if !invoke f s p.builtin[id] 3 input.UNIT then return false
-    put s dst
-    return true
-  }
-  if id == input.INPUT_WRITE || id == input.INSTANCE_INSPECT || id == input.INSTANCE_STOP then return invoke f s p.builtin[id] op.imm INT
   if id >= input.RECORD_MOUNT && id <= input.MAIL_OFFER then return record.lower f s p op
   if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p op
   if id == input.GET_BLOB then {

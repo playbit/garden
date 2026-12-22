@@ -50,6 +50,16 @@ fn record_symbols obj ref arm64.object.File, builtin view int = {
 
 fn device_symbols obj ref arm64.object.File, builtin view int = {
   use arm64.object
+  if builtin[input.INPUT_WRITE] != 0 then builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
+  if builtin[input.INSTANCE_INSPECT] != 0 then builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
+  if builtin[input.INSTANCE_IDENTITY] != 0 then builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
+  if builtin[input.INSTANCE_STOP] != 0 then builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
+  if builtin[input.INSTANCE_SPACES] != 0 then builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
+  if builtin[input.INSTANCE_CHANGES] != 0 then builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
+  if builtin[input.SPACE_READ] != 0 then builtin[input.SPACE_READ] = object.symbol obj "cell_space_read"
+  if builtin[input.SPACE_WRITE] != 0 then builtin[input.SPACE_WRITE] = object.symbol obj "cell_space_write"
+  if builtin[input.CACHE_ASSETS] != 0 then builtin[input.CACHE_ASSETS] = object.symbol obj "app_cached_assets"
+  if builtin[input.CACHE_READ] != 0 then builtin[input.CACHE_READ] = object.symbol obj "cell_cached_program"
   if builtin[input.DISPLAY_INFO] != 0 then builtin[input.DISPLAY_INFO] = object.symbol obj "app_display_info"
   if builtin[input.DISPLAY_MAP] != 0 then builtin[input.DISPLAY_MAP] = object.symbol obj "app_display_map"
   if builtin[input.DISPLAY_PRESENT] != 0 then builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
@@ -77,18 +87,9 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
-  if p.builtin[input.INPUT_WRITE] != 0 then p.builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
-  if p.builtin[input.INSTANCE_INSPECT] != 0 then p.builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
-  if p.builtin[input.SPACE_READ] != 0 then p.builtin[input.SPACE_READ] = object.symbol obj "cell_space_read"
-  if p.builtin[input.SPACE_WRITE] != 0 then p.builtin[input.SPACE_WRITE] = object.symbol obj "cell_space_write"
-  if p.builtin[input.CACHE_READ] != 0 then p.builtin[input.CACHE_READ] = object.symbol obj "cell_cached_program"
-  if p.builtin[input.CACHE_ASSETS] != 0 then p.builtin[input.CACHE_ASSETS] = object.symbol obj "app_cached_assets"
   if p.builtin[input.INSTANCE_OPEN_BOOT] != 0 then p.builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
   if p.builtin[input.INSTANCE_START] != 0 then p.builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
   if p.builtin[input.INSTANCE_START_PROGRAM] != 0 then p.builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
-  if p.builtin[input.INSTANCE_STOP] != 0 then p.builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
-  if p.builtin[input.INSTANCE_SPACES] != 0 then p.builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
-  if p.builtin[input.INSTANCE_IDENTITY] != 0 then p.builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
   device_symbols obj p.builtin[0..p.builtin.len]
   inventory_symbols obj p.builtin[0..p.builtin.len]
   if p.builtin[input.REPLICA_ADAPT] != 0 then p.builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
@@ -96,7 +97,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.REPLICA_RESTRICT] != 0 then p.builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
   if p.builtin[input.REPLICA_SELECTED] != 0 then p.builtin[input.REPLICA_SELECTED] = object.symbol obj "cell_replica_selected"
   if p.builtin[input.REPLICA_UNWATCH] != 0 then p.builtin[input.REPLICA_UNWATCH] = object.symbol obj "cell_replica_unwatch"
-  if p.builtin[input.INSTANCE_CHANGES] != 0 then p.builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
   if p.replica then {
     p.builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
     p.builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"

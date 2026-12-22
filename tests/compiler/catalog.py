@@ -203,7 +203,7 @@ def measured(directory, versions):
             print("program checks", binary, flush=True)
 
 
-def devices(directory, versions):
+def first_device(directory, versions):
     # The first cell gets the Instance and both Input directions.
     for variant in versions:
         binary = directory / f"{FIRST}{variant}.bin"
@@ -213,6 +213,9 @@ def devices(directory, versions):
         assert log.splitlines().count("device: inspected cell and input rights") == 1, log[-1600:]
         print("device", binary, flush=True)
 
+
+def devices(directory, versions):
+    first_device(directory, versions)
     display_loans(directory, versions)
 
     script = directory / "button.input"

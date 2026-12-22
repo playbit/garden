@@ -125,3 +125,25 @@ fn startup f ref Func, s ref Builder, builtin ref arr input.BUILTINS int -> str 
   }
   ""
 }
+
+fn management id int -> bool = id >= input.INPUT_WRITE && id <= input.INSTANCE_SPACES || id >= input.INSTANCE_CHANGES && id <= input.SPACE_WRITE
+
+fn manage f ref Func, s ref Builder, symbol int, id int, unpack int -> bool = {
+  if id == input.INSTANCE_CHANGES then {
+    put s (aggregate.literal f s 0)
+    return invoke f s symbol 1 input.CAP
+  }
+  if id == input.SPACE_WRITE || id == input.INSTANCE_SPACES then {
+    if !holder.unpack_with f s unpack (s.count - 1) then return false
+  }
+  if id == input.INSTANCE_IDENTITY || id == input.INSTANCE_SPACES then {
+    let identity = id == input.INSTANCE_IDENTITY
+    let dst = aggregate.slot f s (if identity then 16 else 40)
+    put s dst
+    if !invoke f s symbol (if identity then 1 else 3) input.UNIT then return false
+    put s dst
+    return true
+  }
+  let count = if id == input.INSTANCE_INSPECT then 5 else if id == input.INPUT_WRITE then 2 else 3
+  invoke f s symbol count INT
+}

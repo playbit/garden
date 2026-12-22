@@ -1795,6 +1795,7 @@ def qualify(model_dir, scanners):
     for name in stored:
         frozen(name, Path("src"), f"tests.{name}.main")
     stored += ("records",)
+    frozen(catalog.FIRST, Path("src"), "tests.compiler.device.main")
     frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
     frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
@@ -2059,6 +2060,9 @@ def qualify(model_dir, scanners):
     receiver.write_bytes(images["channel_promotion", target])
     catalog.promotion(model_dir, ("",))
     del cases["channel_promotion"]
+    (model_dir / (catalog.FIRST + ".bin")).write_bytes(images[catalog.FIRST, target])
+    catalog.first_device(model_dir, ("",))
+    del cases[catalog.FIRST]
     (model_dir / (catalog.LOANS + ".bin")).write_bytes(images[catalog.LOANS, target])
     catalog.display_loans(model_dir, ("",))
     del cases[catalog.LOANS]
