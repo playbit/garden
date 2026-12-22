@@ -1091,7 +1091,9 @@ fn unpack_iteration f ref Func, s ref Builder, symbol int, base int, length int 
 -- An array expression supplies a view once. A local array
 -- supplies its fixed count at the bound and again at the load.
 -- A slice variable can be rebound to a shorter slice in the body.
-fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, element int, stride int, local int, global_slot int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
+-- Slice offsets are relative to the field. Rebase them while copying
+-- the value, before the body can mutate the original element.
+fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, part types.Type, home int, element int, stride int, local int, global_slot int, binding int, index int, lastset ref arr input.BINDINGS int, start int -> bool = {
   if stride == 0 then return false
   var base = 0
   var length = 0
@@ -1161,7 +1163,10 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, eleme
     if !invoke f s imports.borrow 1 input.STR then return false
     s.path.slots[binding] = take s
     s.path.slots[binding + input.LOCALS] = s.extra[s.count]
-  } else if input.scalar element then s.path.slots[binding] = aggregate.read f s ptr element else {
+  } else if input.scalar element then s.path.slots[binding] = aggregate.read f s ptr element else if home != 0 then {
+    if !place_record f s imports part home ptr then return false
+    s.path.slots[binding] = take s
+  } else {
     let dst = aggregate.slot f s stride
     if !aggregate.transfer_bytes f s dst ptr stride imports.clear imports.move then return false
     s.path.slots[binding] = dst
@@ -1912,6 +1917,11 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           if kind == types.Bound && (types.operand tree n.a).kind == parse.Field then push writes Write { n.a, ADDRESS }
           if tree.nodes[int n.a].kind != parse.Range then {
             let seq = instance.through t inferred[int n.a]
+            if kind != types.Receive && stack_record t (instance.outer t seq.a) then {
+              let _ = remember catalog t seq.a
+              targets[id] = take_stack scopes[0..open] TEMPORARY active need
+              if targets[id] == 0 then return "iteration stack capacity"
+            }
             depth = instance.save stack depth (next_arm + int seq.a)
           }
           depth = instance.save stack depth (0 - id)
@@ -5263,7 +5273,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             let local = if tree.nodes[int n.a].kind == parse.Name && slot > 0x80000000 && !((instance.outer t inferred[int n.a]).kind == types.Ref && seq.kind == types.Fixed) then int (slot - 0x80000000) else 0
             if locals == limit then return "local capacity"
             lastset[limit] = 0
-            if !iterate f s imports seq (representation t seq.a) (stride_of t seq) local global_slot locals limit lastset start then return "invalid iterable"
+            if !iterate f s imports seq (instance.outer t seq.a) (int targets[int step.node]) (representation t seq.a) (stride_of t seq) local global_slot locals limit lastset start then return "invalid iterable"
             limit = limit - 1
           }
           depth = instance.save stack depth Step { step.node, 2 }
