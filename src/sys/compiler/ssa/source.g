@@ -2893,6 +2893,8 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
 }
 
 -- A guard narrows an immutable option without changing its storage.
+-- The scheduler copies the last argument before another
+-- expression can mutate its slot.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -2935,7 +2937,13 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       let parent = tree.nodes[int stack[stack.len - 1].node]
       var consumer = stack.len - 1
       while consumer > 0 && stack[consumer].phase == 0 { consumer = consumer - 1 }
-      let store = tree.nodes[int stack[consumer].node]
+      let origin = tree.nodes[int stack[consumer].node]
+      let store = resolve.invocation tree.nodes origin
+      if origin.kind == parse.Prefix && origin.flags == 1 && n.next == 0 && writes[int id] != BORROW_HANDLE then {
+        put s s.path.slots[local]
+        s.path.slots[local + input.LOCALS] = emit f s { op = CONST, ty = BOOL }
+        return ""
+      }
       let argument = store.kind == parse.Call && tree.refs[int tree.nodes[int store.a].token] != 0 && writes[int id] != BORROW_HANDLE
       if store.kind == parse.Construct || argument || store.kind == parse.Assign && store.b == id && optional_record t item then {
         let bytes = option_size t item
@@ -3952,6 +3960,8 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
 -- Spawn arguments are evaluated left to right before starting the task.
 -- The scheduler takes one word directly or receives the saved arguments
 -- in reverse order. A moved endpoint is owned by the new frame.
+-- A view tied to its Memory travels in the same fixed header.
+-- The coroutine receives the owner and the existing mapping.
 fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
   let target = int targets[int step.node]
   if n.flags != 1 || target <= 1 || target > imports.signatures.len || imports.newtask == 0 then return "unsupported spawn target"
@@ -3977,6 +3987,10 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if ty == input.STR && tree.nodes[int arg].kind == parse.String then {
       widths[i] = 1
       slots = slots + 1
+    } else if owns_fields t (instance.outer t formal.a) || optional_handle t (instance.outer t formal.a) || optional_record t (instance.outer t formal.a) then {
+      let size = inline_size imports tree t (instance.outer t formal.a)
+      if size == 0 then return "unsupported coroutine owner"
+      widths[i] = 0 - size
     } else if !input.wordvalue ty then {
       let bytes, _ = payload_layout t (instance.outer t formal.a)
       if bytes == 0 then return "unsupported coroutine argument"

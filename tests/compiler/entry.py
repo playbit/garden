@@ -784,6 +784,24 @@ def qualify(model_dir, scanners):
                       'fn main = { let x = get 1; x.id = 42; assert rows[1].id == 42 && (get 1).id == 42 }'),
         ("ref_word", 'global rows arr 4 int\n'
                      'fn get i int -> ref int = ref rows[i]\nfn main = { let x = get 1; x = 42; assert rows[1] == 42 }'),
+        ("window_task", 'type Ring = rec owner cap Memory, bytes view byte in owner\n'
+                        'type Window = rec ring opt Ring\n'
+                        'fn work win Window = { var w = win; '
+                        'if let r = w.ring then assert r.bytes[0] == 42 else panic "lost" }\n'
+                        'fn main = { let m = try memcreate 4096; let bytes = try map m; bytes[0] = 42; '
+                        'let w = Window { Some Ring { m, bytes } }; let t = spawn coro work w; assert await t }'),
+        ("task_options", 'type R = rec answer wchan int\n'
+                         'fn work r opt R, a opt rchan int = { let tx = try r; let rx = try a; '
+                         'try send tx.answer (try recv rx) }\n'
+                         'fn main = { let tx, rx = channel int; let ans, reply = channel int; '
+                         'let t = spawn coro work (Some R { ans }) (Some rx); try send tx 42; assert try recv reply == 42; '
+                         'assert await t }'),
+        ("task_option_local", 'type R = rec answer wchan int\n'
+                              'fn work r opt R, a opt rchan int = { let tx = try r; let rx = try a; '
+                              'try send tx.answer (try recv rx) }\n'
+                              'fn main = { let tx, rx = channel int; let ans, reply = channel int; let input = Some rx; '
+                              'let t = spawn coro work (Some R { ans }) input; try send tx 42; assert try recv reply == 42; '
+                              'assert await t }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
