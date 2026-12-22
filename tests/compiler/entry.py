@@ -682,6 +682,19 @@ def qualify(model_dir, scanners):
                     'assert code >= 0 && digest[0] == 186; let size, grant = recordgrant key; '
                     'if let space = grant then { let status, bytes = recordmap space size; '
                     'assert status == 0 && bytes.len == 3 && bytes[2] == 99 } else panic "missing"; print "mapped\\n" }'),
+        ("sel_name", 'fn main = { let tx, rx = channel arr byte 1; let a = copy "abc"; '
+                     'select { send tx a ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("sel_optname", 'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; let a = copy "abc"; '
+                        'select { send active a ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("sel_later", 'fn main = { let tx, rx = channel arr byte 1; let other, wait = channel int; var a = copy "abc"; '
+                      'select { send tx a ok => assert ok; send other { a[0] = 9; 42 } _ => panic "sent" }; '
+                      'let b = try recv rx; assert b[0] == 97 && a[0] == 9; drop wait }'),
+        ("sel_block", 'fn main = { let tx, rx = channel arr byte 1; let a = copy "abc"; '
+                      'select { send tx { a } ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("split_raw_return", 'fn msg -> arr byte = copy "ok"\n'
+                             'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; let _ = try recv rx; '
+                             'let _ = try recv rx; let m = try memcreate 4096; try sendraw tx (msg ()) (Some m); '
+                             'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
@@ -2034,7 +2047,7 @@ def qualify(model_dir, scanners):
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
-        for name in ("split_share", "split_raw", "split_raw_clone", "compiler.counted"):
+        for name in ("split_share", "split_raw", "split_raw_clone", "split_raw_return", "compiler.counted"):
             sender = home / "share.bin"
             sender.write_bytes(images[name, profiles[0][0]])
             log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],

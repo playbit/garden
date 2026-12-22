@@ -1417,6 +1417,26 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
   ""
 }
 
+-- A buffer mutation needs its header. Place a record argument only
+-- once, even when a call supplies it to a split buffer.
+fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, pending int, n parse.Node -> int = {
+  if n.b == 0 then return pending
+  let word = types.spelling tree tree.nodes[int n.a]
+  if !lex.same word "push" && !lex.same word "trim" then return pending
+  let item = instance.through t inferred[int n.b]
+  let split = split_buffer t item
+  if !split && ((types.operand tree n.b).kind != parse.Field || !counted item.kind) then return pending
+  push writes Write { n.b, ADDRESS }
+  let element = tree.nodes[int n.b].next
+  if element == 0 then return pending
+  let _ = remember catalog t inferred[int element]
+  if split then {
+    if tree.nodes[int element].kind == parse.Construct then targets[int element] = TEMPORARY
+    if tree.nodes[int element].kind == parse.Call then return instance.save arms pending Write { element, 0 }
+  }
+  pending
+}
+
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
@@ -1575,20 +1595,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
         if n.kind == parse.Call && !direct then {
           let kind = (instance.outer t inferred[id]).kind
-          if n.b != 0 && ((types.operand tree n.b).kind == parse.Field && counted (instance.through t inferred[int n.b]).kind || split_buffer t (instance.through t inferred[int n.b])) then {
-            let word = types.spelling tree tree.nodes[int n.a]
-            if lex.same word "push" || lex.same word "trim" then {
-              push writes Write { n.b, ADDRESS }
-              let element = tree.nodes[int n.b].next
-              if element != 0 then {
-                let _ = remember catalog t inferred[int element]
-                if split_buffer t (instance.through t inferred[int n.b]) then {
-                  if tree.nodes[int element].kind == parse.Construct then targets[int element] = TEMPORARY
-                  if tree.nodes[int element].kind == parse.Call then pending = instance.save arms pending Write { element, 0 }
-                }
-              }
-            }
-          }
+          pending = buffer_operand catalog tree t inferred targets writes arms pending n
           if kind == types.Array && encoding tree n && u32 id != initializer then {
             if initializing then return "unsupported array in initializer"
             let home = take_stack scopes[0..open] TEMPORARY active need
@@ -1631,7 +1638,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if held && tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
             if held || (instance.outer t want).kind == types.View then depth = instance.save stack depth (next_arm + int want)
           }
-          let projection = held && ordinal != 0 && returned_sequence tree t inferred child && (instance.outer t fields[int (t.items[int record.plain].first + ordinal - 1)]).kind == types.Slice
+          let projection = (op == input.SEND_RAW || held && ordinal != 0 && (instance.outer t fields[int (t.items[int record.plain].first + ordinal - 1)]).kind == types.Slice) && returned_sequence tree t inferred child
           depth = instance.save stack depth (if projection then 0 - tree.nodes.len - int child else int child)
           if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
@@ -4870,6 +4877,8 @@ fn select_port t ref types.Table, ty u32 -> types.Type = {
   if item.kind == types.Optional then instance.outer t item.a else item
 }
 
+-- Calls and explicit copies already own a temporary. Snapshot
+-- other sends here before a later arm can mutate the value.
 fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, n parse.Node -> str = {
   let first = copy depth
   var id_case = n.a
@@ -4884,8 +4893,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
           if arm.b != 0 && optional_handle t (instance.outer t inferred[int arm.a]) && (handle_role payload != 0 || owns_fields t payload) then return "unsupported optional offer"
           if array_message t head then {
             if arm.b != 0 then {
-              let operand = tree.nodes[int arm.b]
-              if operand.kind != parse.Prefix && operand.kind != parse.Call || !sequence_source tree t inferred targets writes arm.b then return "expected select array copy"
+              if !sequence_source tree t inferred targets writes arm.b then return "expected select array copy"
             }
           } else if sized_message t payload then {
             if arm.b != 0 && (instance.outer t inferred[int arm.a]).kind == types.Optional then return "unsupported optional sized offer"
@@ -4907,7 +4915,9 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
       depth = instance.save stack (copy depth) (int arm.a)
       if arm.b != 0 then {
         depth = instance.save stack (copy depth) (int arm.b)
-        if sized_message t (instance.outer t head.a) && tree.nodes[int arm.b].kind != parse.Call then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
+        let arg = tree.nodes[int arm.b]
+        let copied = arg.kind == parse.Prefix && tree.input.tokens[int arg.token].kind == lex.Copy
+        if (sized_message t (instance.outer t head.a) || array_message t head && !copied) && arg.kind != parse.Call then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
       }
     }
     id_case = arm.next
@@ -5029,8 +5039,9 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
       if optional then depth = instance.save stack (copy depth) Step { id, 1 }
       if arm.b != 0 then {
         depth = instance.save stack (copy depth) Step { arm.b, 0 }
-        if optional then depth = instance.save stack (copy depth) Step { id, 2 }
         let port = select_port t inferred[int arm.a]
+        if array_message t port && targets[int id] != 0 then depth = instance.save stack (copy depth) Step { id, 0 }
+        if optional then depth = instance.save stack (copy depth) Step { id, 2 }
         if !array_message t port && !input.scalar (scalar (instance.outer t port.a).kind) then depth = instance.save stack (copy depth) Step { id, 0 }
       }
       id = arm.next
@@ -5412,7 +5423,8 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
     var home = 0
     if n.b != 0 && payload.kind == types.Array then {
       let arg = tree.nodes[int n.b]
-      home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
+      home = int targets[int step.node]
+      if home == 0 then home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
       if home == 0 || home > input.STACKS then return "missing optional array slot"
     }
     let operand = tree.nodes[int n.b]
@@ -5421,6 +5433,10 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
     let copy_value = n.b != 0 && !fresh
     if !optional_head f s imports n step.phase t payload home copy_value then return "optional select capacity"
   } else {
+    if payload.kind == types.Array then {
+      let header = take s
+      return fill_stack f s imports (imports.base + int targets[int step.node]) (stride_of t payload) header (aggregate.read f s header INT) false
+    }
     if sized_message t payload then {
       let home = int targets[int step.node]
       if home != 0 && !place_record f s imports payload home (take s) then return "sized offer placement"
