@@ -734,6 +734,22 @@ def qualify(model_dir, scanners):
                          'try send tx M { Some out }; var got = select { recv rx v => try v; default => panic "missing" }; '
                          'if let ch = got.tx then try send ch 42; assert try recv inbox == 42; '
                          'if let _ = recv inbox then panic "open" }'),
+        ("opt_offer", 'type M = rec tx wchan int\n'
+                      'fn main = { let tx, rx = channel M 1; let active = Some tx; let out, inbox = channel int 1; '
+                      'select { send active M { out } ok => assert ok }; let got = try recv rx; try send got.tx 42; '
+                      'assert try recv inbox == 42 }'),
+        ("opt_offer_name", 'type M = rec tx wchan int\n'
+                           'fn main = { let tx, rx = channel M 1; let active = Some tx; let out, inbox = channel int 1; '
+                           'let m = M { out }; select { send active m ok => assert ok }; let got = try recv rx; '
+                           'try send got.tx 42; assert try recv inbox == 42 }'),
+        ("opt_offer_skip", 'type M = rec tx wchan int\n'
+                           'fn disable -> opt wchan M = None\n'
+                           'fn main = { let active = disable (); let out, inbox = channel int 1; var ran = false; '
+                           'select { send active { ran = true; M { out } } _ => panic "sent"; default => assert !ran }; '
+                           'drop inbox }'),
+        ("opt_offer_end", 'fn main = { let tx, rx = channel wchan int 1; let active = Some tx; '
+                          'let out, inbox = channel int 1; select { send active out ok => assert ok }; '
+                          'let got = try recv rx; try send got 42; assert try recv inbox == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

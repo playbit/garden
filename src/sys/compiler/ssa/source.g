@@ -4956,7 +4956,6 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         if head.kind != types.Cell then {
           if !endpoint head then return "unsupported select handle"
           let payload = instance.outer t head.a
-          if arm.b != 0 && optional_handle t (instance.outer t inferred[int arm.a]) && (handle_role payload != 0 || owns_fields t payload) then return "unsupported optional offer"
           if array_message t head then {
             if arm.b != 0 then {
               if !sequence_source tree t inferred targets writes arm.b then return "expected select array copy"
@@ -5501,11 +5500,15 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
       if home == 0 then home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
       if home == 0 || home > input.STACKS then return "missing optional array slot"
     }
-    let operand = tree.nodes[int n.b]
+    var operand = tree.nodes[int n.b]
+    while operand.kind == parse.Block && operand.b != 0 {
+      operand = tree.nodes[int operand.b]
+      while operand.next != 0 { operand = tree.nodes[int operand.next] }
+    }
     let member = if operand.kind == parse.Name then compiler.fold.declaration tree operand else -1
     let fresh = operand.kind == parse.Construct || member >= 0 && tree.nodes[int tree.definitions[member].node].kind == parse.Type
     let copy_value = n.b != 0 && !fresh
-    if !optional_head f s imports n step.phase t payload home copy_value then return "optional select capacity"
+    if !optional_head f s imports tree n step.phase t payload home copy_value then return "optional select capacity"
   } else {
     if payload.kind == types.Array then {
       let header = take s
@@ -5525,9 +5528,10 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
 
 -- Save the tag and payload together while later heads run. A
 -- disabled send must skip all effects of computing its message.
-fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, phase int, t ref types.Table, payload types.Type, home int, copy_value bool -> bool = {
+-- Retire the owner on the enabled path after copying the payload.
+fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, n parse.Node, phase int, t ref types.Table, payload types.Type, home int, copy_value bool -> bool = {
   let word = scalar payload.kind
-  let ty = if input.scalar word then word else PTR
+  let ty = if handle_role payload != 0 then input.CAP else if input.scalar word then word else PTR
   if phase == 1 then {
     let dst = aggregate.slot f s 16
     if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return false
@@ -5544,6 +5548,7 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, p
       if !aggregate.transfer_bytes f s held (take s) size imports.clear imports.move then return false
       put s held
     }
+    if owns_fields t payload && s.path.current != 0 then consume_owner f s tree tree.nodes[int n.b]
     other f s s.frames[s.top - 1]
     if home != 0 then {
       put s (aggregate.literal f s (imports.base + home - 1))
