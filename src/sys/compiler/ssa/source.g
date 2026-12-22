@@ -4111,6 +4111,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let phase = step.phase
     let token = tree.input.tokens[int n.token]
     let ty = expression_type imports tree t n inferred[int step.node]
+    if phase == tree.nodes.len + 1 && n.kind == parse.Block then continue
     if phase == tree.nodes.len && n.kind == parse.Block then {
       if s.top == 0 then return "missing inline scope"
       s.top = s.top - 1
@@ -4136,6 +4137,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if child != 0 then {
           if s.path.current == 0 then return "unreachable runtime statement"
           if phase == 0 && entry == 0 then {
+            if n.c == step.node && imports.statements.len != 0 then depth = instance.save stack depth Step { step.node, tree.nodes.len + 1 }
             if n.d == step.node && imports.statements.len != 0 then {
               s.top = instance.save s.frames s.top Frame { inlined = true, index = int step.node, exit = locals, saved = s.path, depth = s.count, ty = ty }
               depth = instance.save stack depth Step { step.node, tree.nodes.len }

@@ -396,6 +396,9 @@ def qualify(model_dir, scanners):
         ("cap_copy", 'type Reply = rec m opt cap Memory, id int\n'
                      'fn main = { var r = Reply { Some (try memcreate 4096), 42 }; var p = Reply { r.m, r.id }; '
                      'if r.m then panic "wrong"; if let m = p.m then assert memsize m == 4096 && p.id == 42 }'),
+        ("cap_block", 'type Ports = rec tx wchan int, rx rchan int\n'
+                      'fn run body (fn ref Ports) = { let tx, rx = channel int 1; var p = Ports { tx, rx }; body p }\n'
+                      'fn main = run { p => try send p.tx 42; assert try recv p.rx == 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

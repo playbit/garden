@@ -182,6 +182,8 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
 -- fresh token when their lexical slot needs remapping.
 -- Placement has closed the channel graph. Reuse the source
 -- decision on each expanded occurrence of a channel constructor.
+-- After inlining, cleanup in the caller resumes at the
+-- invocation, even when the block was its last statement.
 fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, index int = {
   let step = e.work[index]
   let scope = step.scope
@@ -210,6 +212,7 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
         node.b = invoke e q t tree index node callee closure
         node.kind = parse.Block
         node.a = 0
+        node.c = step.dest
         target = 0
       } else {
         if callee != 0 then target = callee

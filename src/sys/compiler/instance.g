@@ -5159,6 +5159,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             } else if head.kind == parse.Name && token > 0x80000000 then {
               frame.mark = used
               local_call t tree frame n locals[0..count] facts[0..narrowed]
+              if t.parents.len != 0 && frame.call.vertex != 0 then routes.callback t tree frame.node graph[int frame.call.vertex - 1].site
             } else begin_call q t tree frame n context ordinals[0..26] calls
             depth = save stack depth frame
             value = 0

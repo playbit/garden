@@ -129,7 +129,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
       let lhs = tree.nodes[int p.a]
       let _ = join g id (if lhs.kind == parse.Name then name tree locals lhs else p.a)
     }
-    parse.Call => argument g tree frame.node id ty
+    parse.Call => if !frame.local_call || frame.call.vertex == 0 then argument g tree frame.node id ty
     parse.Construct => push g.projections Field { frame.node, frame.subject, id }
     parse.Return => { let _ = join g id def }
     parse.Block => if n.next == 0 then { let _ = join g id frame.node }
@@ -193,4 +193,21 @@ fn finish g ref types.Table, tree ref types.Source, fields slice u32 = {
     }
   }
   for i in 1..tree.nodes.len { let _ = root g (u32 i) }
+}
+
+-- A call through a block parameter stays in the same cell. Follow
+-- each actual to the literal's named (or implicit) parameter and
+-- the block result to the call, before expanding the body.
+fn callback g ref types.Table, tree ref types.Source, call u32, site u32 = {
+  let literal = tree.nodes[int site]
+  let _ = join g call site
+  var arg = tree.nodes[int call].b
+  var param = literal.a
+  while arg != 0 {
+    let token = if param == 0 then literal.token else tree.nodes[int param].token
+    let _ = join g arg (u32 tree.nodes.len + token)
+    if param == 0 then break
+    arg = tree.nodes[int arg].next
+    param = tree.nodes[int param].next
+  }
 }
