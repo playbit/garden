@@ -1577,9 +1577,10 @@ and clear position. Back and Forward follow the original cell number
 and incarnation. If another run takes that number, the old visit shows
 that it ended. Home verifies the slot again after reading capabilities
 because the gateway addresses that request by number alone.
-Refresh from the title or inspector reads the cell again. When a cell
-holds more than 64 capabilities, the inspector shows the first 64 and
-the total count.
+Refresh from the title or inspector reads the cell again. When the
+gateway returns more than 64 capabilities, the inspector shows the
+first 64 and the total count. If the reply exceeds the gateway's
+buffer, the inspector shows **Unavailable**.
 
 **Inspect Cell** in a scene client's caption selects that run in a
 browser. **Show Window** returns to its rail or fullscreen space, or
