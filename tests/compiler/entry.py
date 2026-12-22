@@ -827,6 +827,20 @@ def qualify(model_dir, scanners):
         ("selected_option", 'type Answer = rec id int\n'
                             'fn main = { let tx, rx = channel Answer 1; try send tx Answer { 42 }; '
                             'let answer = select { recv rx receipt => receipt }; assert (try answer).id == 42 }'),
+        ("choice_buffer", 'fn build -> buffer byte = { var b = buffer byte; push b 42; b }\n'
+                          'fn check empty bool = { let a = if empty then buffer byte else build (); let b = build (); '
+                          'assert b[0] == 42; if empty then assert a.len == 0 else assert a[0] == 42 }\n'
+                          'fn main = { check true; check false }'),
+        ("choice_array", 'fn make s str -> arr byte = copy s\n'
+                         'fn check choose bool = { let a = if choose then make "a" else make "bc"; let b = make "def"; '
+                         'assert b.len == 3; if choose then assert a[0] == 97 else assert a[1] == 99 }\n'
+                         'fn main = { check true; check false }'),
+        ("choice_name", 'fn check useit bool = { var a = buffer byte; push a 42; '
+                        'let b = if useit then a else buffer byte; trim a; '
+                        'if useit then assert b[0] == 42 else assert b.len == 0 }\nfn main = { check true; check false }'),
+        ("copied_argument", 'fn change a view byte -> byte = { a[0] = 99; 99 }\n'
+                            'fn check a str, c byte = { assert a[0] == 42 && c == 99 }\n'
+                            'fn main = { var a = arr 1 byte; a[0] = 42; check (copy a[0..1]) (change a) }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

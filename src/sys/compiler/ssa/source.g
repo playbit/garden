@@ -1481,6 +1481,28 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
   pending
 }
 
+-- Remember the destination of an assignment to a local or global
+-- before visiting the expression which initializes its storage.
+fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, initializer ref u32, n parse.Node, place parse.Node, rhs_type types.Type -> str = {
+  let rhs = (instance.outer t inferred[int n.b]).kind
+  let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
+  if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
+    let slot = tree.refs[int place.token]
+    if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
+    initializer = n.b
+    if through_ref then push writes Write { n.b, slot }
+  }
+  if stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
+  if rhs == types.Buffer || rhs == types.Array && (receive tree tree.nodes[int n.b] != 0 || returned_sequence tree t inferred n.b) then initializer = n.b
+  if optional_array t rhs_type && receive_port tree tree.nodes[int n.b] != 0 then initializer = n.b
+  if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
+    let source = tree.refs[tree.input.tokens.len + int n.token]
+    if source == 0 || int source >= tree.nodes.len then return "unsupported local assignment"
+    depth = instance.save stack (copy depth) (0 - int source)
+  }
+  ""
+}
+
 -- Compare stores and headers in evaluation order, since the index
 -- and slice bounds run before the base. Negative stack entries mark
 -- a position after an assignment RHS or after both for bounds.
@@ -1710,11 +1732,16 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         }
         if why.len != 0 then return why
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
-          if !projected && header == 0 then return "expected sequence binding"
           if initializing then return "unsupported buffer in initializer"
-          let home = take_stack scopes[0..open] TEMPORARY active need
-          if home == 0 then return "data stack capacity"
-          push writes Write { u32 id, home | header }
+          if pending != 0 && arms[pending - 1].node == u32 id then {
+            pending = pending - 1
+            push writes Write { u32 id, arms[pending].value | ADDRESS }
+          } else {
+            if !projected && header == 0 then return "expected sequence binding"
+            let home = take_stack scopes[0..open] TEMPORARY active need
+            if home == 0 then return "data stack capacity"
+            push writes Write { u32 id, home | header }
+          }
         }
         if symbols[target] == 0 then {
           push order target
@@ -1749,6 +1776,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b targets[id]
           }
           if encoding tree tree.nodes[int n.b] then push writes Write { n.b, targets[id] | ADDRESS }
+          if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree targets writes arms pending n.b targets[id]
+          if pending < 0 then return "unsupported sequence branch"
         }
         if n.kind == parse.Assign && (types.operand tree n.a).kind == parse.Field && (rhs_type.kind == types.Array && receive tree tree.nodes[int n.b] != 0 || stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Construct) then {
           initializer = n.b
@@ -1774,22 +1803,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if symbols.len > 1 then return "unsupported local assignment"
             continue
           }
-          let rhs = (instance.outer t inferred[int n.b]).kind
-          let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
-          if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
-            let slot = tree.refs[int place.token]
-            if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
-            initializer = n.b
-            if through_ref then push writes Write { n.b, slot }
-          }
-          if stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
-          if rhs == types.Buffer || rhs == types.Array && (receive tree tree.nodes[int n.b] != 0 || returned_sequence tree t inferred n.b) then initializer = n.b
-          if optional_array t rhs_type && receive_port tree tree.nodes[int n.b] != 0 then initializer = n.b
-          if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
-            let source = tree.refs[tree.input.tokens.len + int n.token]
-            if source == 0 || int source >= tree.nodes.len then return "unsupported local assignment"
-            depth = instance.save stack depth (0 - int source)
-          }
+          let why = assigned_name tree t inferred writes stack depth initializer n place rhs_type
+          if why.len != 0 then return why
         }
         let want = instance.outer t inferred[int n.a]
         let projection = n.kind == parse.Assign && (want.kind == types.Slice || want.kind == types.View) && returned_sequence tree t inferred n.b
@@ -1962,6 +1977,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- supplies the data and length separately.
 fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
+  if init.kind == parse.If || init.kind == parse.IfLet then return id, ""
   if init.kind == parse.Call && (tree.refs[int tree.nodes[int init.a].token] != 0 || encoding tree init) then return id, ""
   if init.kind == parse.Prefix then {
     let port = receive tree init
@@ -1985,7 +2001,7 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   let stride = stride_of t item
   if stride == 0 || n.kind == parse.Let && tree.nodes[int n.a].next != 0 then return "unsupported buffer initializer"
   if home == 0 && current == 0 || imports.stack == 0 then return "buffer capacity"
-  if n.kind == parse.Let && encoding tree init then return ""
+  if n.kind == parse.Let && (encoding tree init || init.kind == parse.If || init.kind == parse.IfLet) then return ""
   let port = receive tree init
   if port != 0 then { return receive_array f s pool imports tree t item home 0 }
   var source = 0
@@ -3004,6 +3020,12 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if input.scalar ty then put s (aggregate.read f s addr ty) else return inline_result f s imports targets tree stack t item addr false
       return ""
     }
+    if address && writes[int id] & ADDRESS - 1 != 0 && instance.stack_sequence item.kind then {
+      let header = s.path.slots[local]
+      let home = int (writes[int id] & ADDRESS - 1)
+      if home > input.STACKS || split_buffer t item then return "unsupported sequence choice"
+      return fill_stack f s imports (imports.base + home) (stride_of t item) header (aggregate.read f s header INT) false
+    }
     if (address || discarded && instance.stack_sequence (instance.through t value).kind) && counted (instance.through t value).kind then {
       put s s.path.slots[local]
     } else if instance.stack_sequence item.kind || sequence_ref t item then {
@@ -3699,7 +3721,7 @@ fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table
     return if n.kind == parse.Call then layout.FIRST else PTR
   }
   if n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match then {
-    if supported_ref imports tree t result then return PTR
+    if supported_ref imports tree t result || instance.stack_sequence result.kind then return PTR
   }
   if n.kind == parse.Call && supported_ref imports tree t result then return layout.FIRST
   representation t id
@@ -4128,6 +4150,10 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
     let length = if from_view then s.extra[s.count] else aggregate.read f s data INT
     let why = fill_stack f s imports (imports.base + int targets[int step.node]) (stride_of t item) data length from_view
     if why.len != 0 then return why
+    if flags == SEQUENCE_DATA then {
+      let base, nbytes = aggregate.counted f s (take s)
+      putwide s base nbytes
+    }
   } else {
     let item = instance.outer t inferred[int n.a]
     if item.kind == types.Optional && (owns_fields t (instance.outer t item.a) || handle_role (instance.outer t item.a) != 0 || optional_handle t (instance.outer t item.a)) && receive_port tree tree.nodes[int n.a] != 0 then {
@@ -6107,6 +6133,45 @@ fn makes_record tree ref types.Source, n parse.Node -> bool = {
 
 fn optional_record t ref types.Table, item types.Type -> bool = item.kind == types.Optional && owns_fields t (instance.outer t item.a)
 
+-- Collect the leaves of an if/else chain in reverse evaluation
+-- order. All of its calls copy to the same binding before leaving
+-- the arm, so later calls cannot overwrite the selected sequence.
+fn sequence_arms tree ref types.Source, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
+  var branch = id
+  var end = before
+  loop {
+    let n = tree.nodes[int branch]
+    if n.kind != parse.If && n.kind != parse.IfLet then {
+      if end == before then return before
+      end = instance.save arms end Write { branch, home }
+      break
+    }
+    end = instance.save arms end Write { n.b, home }
+    branch = n.c
+  }
+  for i in 0..(end - before) / 2 {
+    let saved = arms[before + i]
+    arms[before + i] = arms[end - i - 1]
+    arms[end - i - 1] = saved
+  }
+  var pending = before
+  for i in before..end {
+    let a = arms[i]
+    let leaf = tree.nodes[int a.node]
+    if leaf.kind == parse.Name then {
+      push writes Write { a.node, home | ADDRESS }
+      continue
+    }
+    if leaf.kind != parse.Call then return -1
+    let head = tree.nodes[int leaf.a]
+    if tree.refs[int head.token] != 0 then {
+      arms[pending] = a
+      pending = pending + 1
+    } else if lex.same (types.spelling tree head) "buffer" then targets[int a.node] = home else return -1
+  }
+  pending
+}
+
 -- A conditional can initialize its binding directly. Both arms
 -- own the same destination, including a copy from another local.
 fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, arms ref buffer Write, pending int, id u32, home u32 -> int = {
@@ -6200,6 +6265,9 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
         let operand = types.operand tree arg
         if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
           stack[index] = 0 - tree.nodes.len - int arg
+        } else if operand.kind == parse.Prefix && tree.input.tokens[int operand.token].kind == lex.Copy then {
+          if !sequence_source tree t inferred targets writes arg then return "unsupported copied argument"
+          push writes Write { arg, SEQUENCE_DATA }
         }
       }
     } else if instance.stack_sequence kind then {
