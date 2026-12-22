@@ -1,7 +1,7 @@
-/* bedrock/input_abi.h: what Bedrock needs of the kernel's event interface, evdev,
- * mirrored from <linux/input.h> and <linux/input-event-codes.h> as
+/* bedrock/input_abi.h: what Bedrock needs of the kernel's event interface,
+ * evdev, mirrored from <linux/input.h> and <linux/input-event-codes.h> as
  * bedrock/linux.h mirrors KVM (docs/m5.md 2). A device is /dev/input/eventN;
- * reading it gives struct input_event records, and three ioctls say what
+ * reading it gives struct input_event records, and ioctls say what
  * it is. Nothing else in Bedrock names evdev. */
 #ifndef BEDROCK_INPUT_ABI_H
 #define BEDROCK_INPUT_ABI_H
@@ -18,6 +18,8 @@
 #define EVIOCGNAME(len) EVIOC_READ(0x06, len)
 /* Which event types the device has: a bit per EV_* in len bytes; ev 0. */
 #define EVIOCGBIT(ev, len) EVIOC_READ(0x20 + (ev), len)
+/* The first word names the axis, followed by one signed value per slot. */
+#define EVIOCGMTSLOTS(len) EVIOC_READ(0x0a, len)
 /* An absolute axis's range and value: struct input_absinfo. */
 #define EVIOCGABS(abs) EVIOC_READ(0x40 + (abs), sizeof(struct input_absinfo))
 

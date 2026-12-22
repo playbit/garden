@@ -7,6 +7,7 @@
  * coalesces moves and queues the rest (docs/m5.md 3). */
 #include "bedrock/input.h"
 
+#include "bedrock/bedrock.h"
 #include "bedrock/cell.h"
 #include "bedrock/input_abi.h"
 #include "bedrock/linux.h"
@@ -14,7 +15,6 @@
 #include "bedrock/port.h"
 #include "bedrock/print.h"
 #include "bedrock/time.h"
-#include "bedrock/bedrock.h"
 
 #define NAME_MAX   64
 #define EVENTS_MAX 64 /* events read at a time: a report is a few */
@@ -36,7 +36,7 @@ struct contact {
 struct contacts {
     struct contact points[CONTACTS];
     uint32_t       slot, count;
-    int32_t        x, y;
+    int32_t        x, y, pointer_x, pointer_y;
     bool           enabled, pressed, scrolling, lifted, changed, dropped;
 };
 
@@ -184,6 +184,39 @@ static void say_device(uint32_t i, const char* name, const struct device* d) {
     }
 }
 
+/* Linux input/event-codes.rst, SYN_DROPPED, and linux/input.h,
+ * EVIOCGMTSLOTS. A slot retains its axes even across tracking IDs.
+ * Discard any gesture in progress until all contacts have lifted. */
+static void contacts_restore(struct device* d) {
+    struct contacts*     t = &d->contacts;
+    struct input_absinfo slots;
+    int32_t              x[CONTACTS + 1] = { ABS_MT_POSITION_X };
+    int32_t              y[CONTACTS + 1] = { ABS_MT_POSITION_Y };
+    int32_t              id[CONTACTS + 1] = { ABS_MT_TRACKING_ID };
+    int64_t              rc = linux_ioctl(d->fd, EVIOCGABS(ABS_MT_SLOT), &slots);
+    if (rc == -LINUX_ENODEV)
+        return;
+    if (rc < 0 || slots.minimum != 0 || slots.maximum < 2 || slots.maximum >= CONTACTS
+        || slots.value < 0 || slots.value > slots.maximum)
+        bedrock_die("input: invalid Goodix slots");
+    rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof x), x);
+    if (rc >= 0)
+        rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof y), y);
+    if (rc >= 0)
+        rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof id), id);
+    if (rc == -LINUX_ENODEV)
+        return;
+    if (rc < 0)
+        bedrock_die("input: EVIOCGMTSLOTS failed");
+    *t = (struct contacts){ .enabled = true, .slot = (uint32_t)slots.value };
+    for (int32_t i = 0; i <= slots.maximum; i++) {
+        t->points[i] = (struct contact){ .x = x[i + 1], .y = y[i + 1], .active = id[i + 1] >= 0 };
+        if (t->points[i].active)
+            t->count++;
+    }
+    t->lifted = t->count != 0;
+}
+
 /* Event node i, if it is there and is something a person presses: opened,
  * watched, said. */
 static void look(uint32_t i) {
@@ -230,13 +263,7 @@ static void look(uint32_t i) {
     if (d->has_abs
         && !memcmp(name, "Goodix Capacitive TouchScreen", sizeof "Goodix Capacitive TouchScreen"))
     {
-        struct input_absinfo slots;
-        if (linux_ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slots) >= 0 && slots.minimum == 0
-            && slots.maximum >= 2 && slots.maximum < CONTACTS)
-        {
-            d->contacts.enabled = true;
-            d->contacts.slot = (uint32_t)slots.value;
-        }
+        contacts_restore(d);
     }
     say_device(i, name, d);
     count++;
@@ -352,7 +379,8 @@ static void scan(void) {
 void input_open(const struct display_mode* mode) {
     width = mode->w;
     height = mode->h;
-    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says (docs/m5.md 3) */
+    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says
+                                         (docs/m5.md 3) */
     pointer_y = (int32_t)(height / 2);
     scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
     if (scan_fd < 0) {
@@ -503,10 +531,17 @@ static void contact_axis(struct contacts* t, uint16_t code, int32_t value) {
 }
 
 static void contact_event(
-    uint64_t now, uint32_t kind, uint32_t code, int32_t value, uint32_t phase) {
+    const struct contacts* t,
+    uint64_t               now,
+    uint32_t               kind,
+    uint32_t               code,
+    int32_t                value,
+    uint32_t               phase) {
     struct sys_input r = {
         .time_ns = now, .kind = kind, .code = code, .value = value, .wheel_phase = phase
     };
+    /* A KVM or paired input record can have moved the shared pointer. */
+    input_pointer_set(t->pointer_x, t->pointer_y);
     input_pointer(&r.x, &r.y);
     input_inject(&r);
 }
@@ -521,13 +556,14 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
     t->count = count;
     if (changed || count != old) {
         if (old == 1 && !count && !t->lifted && !t->pressed) {
-            contact_event(now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
             t->pressed = true;
         }
         if (t->pressed)
-            contact_event(now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
         if (t->scrolling)
             contact_event(
+                t,
                 now,
                 SYS_INPUT_WHEEL,
                 old == 3 ? SYS_WHEEL_PAN : 0,
@@ -539,8 +575,9 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
             return;
         t->x = x;
         t->y = y;
-        input_pointer_set(x, y);
-        contact_event(now, SYS_INPUT_MOVE, 0, 0, 0);
+        t->pointer_x = x;
+        t->pointer_y = y;
+        contact_event(t, now, SYS_INPUT_MOVE, 0, 0, 0);
         return;
     }
     if (!count || t->lifted)
@@ -556,16 +593,18 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
     t->y = y;
     if (count == 1) {
         if (!t->pressed)
-            contact_event(now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
         t->pressed = true;
-        input_pointer_set(x, y);
-        contact_event(now, SYS_INPUT_MOVE, 0, 0, 0);
+        t->pointer_x = x;
+        t->pointer_y = y;
+        contact_event(t, now, SYS_INPUT_MOVE, 0, 0, 0);
     } else {
         uint32_t phase = t->scrolling ? SYS_WHEEL_CHANGE : SYS_WHEEL_BEGIN;
         if (dy)
-            contact_event(now, SYS_INPUT_WHEEL, 0, dy, phase);
+            contact_event(t, now, SYS_INPUT_WHEEL, 0, dy, phase);
         if (dx)
             contact_event(
+                t,
                 now,
                 SYS_INPUT_WHEEL,
                 count == 3 ? SYS_WHEEL_PAN : 1,
@@ -596,9 +635,10 @@ static void contacts_sync(struct device* d, uint64_t now) {
  * Release any capture and wait for all fingers to leave the glass. */
 static void contacts_cancel(struct contacts* t, uint64_t now) {
     if (t->pressed)
-        contact_event(now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
+        contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
     if (t->scrolling)
-        contact_event(now, SYS_INPUT_WHEEL, t->count == 3 ? SYS_WHEEL_PAN : 0, 0, SYS_WHEEL_CANCEL);
+        contact_event(
+            t, now, SYS_INPUT_WHEEL, t->count == 3 ? SYS_WHEEL_PAN : 0, 0, SYS_WHEEL_CANCEL);
     memset(t, 0, sizeof *t);
     t->enabled = t->dropped = true;
 }
@@ -612,18 +652,18 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
             contacts_cancel(&d->contacts, now);
             return;
         }
-        if (e->type == EV_KEY && e->code == BTN_TOUCH) {
-            if (!e->value)
-                d->contacts.dropped = false;
+        if (d->contacts.dropped) {
+            if (e->type == EV_SYN && e->code == SYN_REPORT)
+                contacts_restore(d);
             return;
         }
+        if (e->type == EV_KEY && e->code == BTN_TOUCH)
+            return;
         if (e->type == EV_ABS || e->type == EV_SYN) {
-            if (!d->contacts.dropped) {
-                if (e->type == EV_ABS)
-                    contact_axis(&d->contacts, e->code, e->value);
-                else if (e->code == SYN_REPORT)
-                    contacts_sync(d, now);
-            }
+            if (e->type == EV_ABS)
+                contact_axis(&d->contacts, e->code, e->value);
+            else if (e->code == SYN_REPORT)
+                contacts_sync(d, now);
             return;
         }
     }
