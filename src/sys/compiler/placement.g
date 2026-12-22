@@ -901,6 +901,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- keep the first persistent one until a global replaces it.
 -- Trimming an inline global checks live references in this
 -- function. Only a resizable global propagates a stack bit.
+-- Distinct return statements join the same way as expression arms.
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
@@ -1048,6 +1049,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           q.functions[index].shrinking = item.shrinking
         }
       }
+      if prior.definition != 0 && item.definition != 0 && prior.definition != item.definition then q.functions[index].wide = true
       if item.wide then q.functions[index].wide = true
       if item.far then q.functions[index].far = true
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
