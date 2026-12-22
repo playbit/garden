@@ -15,6 +15,13 @@ static int64_t measured_call(
         print_str(2, "reaped KiB ");
         print_u64(2, usage[4]);
         print_str(2, "\n");
+        /* Include the supervisor's high water at the same boundary.
+         * arm64 asm-generic/unistd.h: getrusage(RUSAGE_SELF, &usage). */
+        if (linux_call6(165, 0, (intptr_t)usage, 0, 0, 0, 0) == 0) {
+            print_str(2, "supervisor KiB ");
+            print_u64(2, usage[4]);
+            print_str(2, "\n");
+        }
     }
     return r;
 }

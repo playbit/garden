@@ -1892,15 +1892,31 @@ source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
 once. Starting with the C-built G seed, use each output as the next
 compiler in a fresh VM. Compare stages two and three of each revision,
 check a changed MOVZ for 42, then restore the stock inputs and require
-the original bytes. The harness prints input and executable hashes,
-elapsed times and compiler cell RSS bounds. See the
-[build trace](measurements/native-selfhost.md) for the measurement scope.
+the original bytes. Run the instruction probes in separate VMs so they
+do not contribute to the compiler's peak resident set.
+
 After rollback, use stock stages two and three to compile the typed
 rebuild driver from frozen source. Require identical driver bytes and
 run that driver alongside the checked stages on the N8.0 jobs and linker
-cases. Run lexer, parser, snapshot and application comparisons on all six
-source compiler stages. Execute each revision's identical application outputs
-once per target profile. The test uses the Mac runner for both profiles.
+cases. Each of the six stages builds a raw frontend driver and runs
+the same frozen file and tree checks, including the project. Each also
+runs the lexer, parser, snapshot and application comparisons and compiles
+the full corpus above for both target profiles. The Noto and web build
+prerequisites apply here too.
+
+Require identical complete replies within a revision before sharing an
+execution. Run each revision's outputs once per profile on the Mac runner.
+Compare outcomes and deterministic observations across all four runs.
+Only the width bit of MOVZ for 42 may differ between revisions of a
+corpus binary. Stock reports use the paths above. Edited reports are in
+`_build/native/corpus/edited/{,web/}results.json`.
+
+To measure just the rebuild, run
+`python3 -Bu tests/compiler/selfhost.py --measure`. After rollback it
+alternates the seed and stage three for a warm-up and ten pairs per
+revision, verifying each result against the corresponding stage.
+See the [build trace](measurements/native-rebuild.md) for the input
+hashes, timing boundaries and resident memory bounds.
 
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
