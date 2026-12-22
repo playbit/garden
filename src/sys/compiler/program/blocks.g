@@ -112,6 +112,8 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
   0
 }
 
+-- Mark the synthetic let with its binding in c. A value parameter
+-- captures its argument even if the formal name is a blank.
 -- Inline parameters in argument order. A block argument occupies
 -- a lexical position but has no runtime value or stack slot.
 fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, index int, call parse.Node, target u32, closure Binding -> u32 = {
@@ -161,9 +163,9 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
         value = append e { kind = parse.Prefix, token = op, a = value } param.a 0
       }
       outer.locals = outer.locals + 1
-      let name = append e { kind = parse.Name, token = (if params == 0 then tree.nodes[int code].token else formal.token) } 0 0
+      let name = append e { kind = parse.Name, token = call.token } 0 0
       bind e scope name 0 0
-      let id = append e { kind = parse.Let, token = call.token, a = name, b = value } e.unit 0
+      let id = append e { kind = parse.Let, token = call.token, a = name, b = value, c = name } e.unit 0
       if last == 0 then head = id else e.nodes[int last].next = id
       last = id
     }

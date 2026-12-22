@@ -4033,6 +4033,13 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     depth = instance.save stack (copy depth) Step { n.b, 0 }
   } else {
     if optional_handle t item && writes[int (raw_operand tree n.b)] == BORROW_HANDLE && !move_field f s tree n.b then return "expected option owner"
+    if n.c == n.a && inline_value t item && item.kind != types.Tuple then {
+      let size = inline_size imports tree t item
+      if size == 0 then return "unsupported callback argument"
+      let snapshot = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s snapshot (take s) size imports.clear imports.move then return "callback argument capacity"
+      put s snapshot
+    }
     let why = bind_value f s imports tree t (instance.outer t inferred[int n.b]) n.a locals limit lastset writes
     if why.len != 0 then return why
     locals = locals + int (boot.count tree n.a)

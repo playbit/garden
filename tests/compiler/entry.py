@@ -514,6 +514,10 @@ def qualify(model_dir, scanners):
         ("arr_try", 'fn first a arr byte -> byte = a[0]\n'
                     'fn main = { let tx, rx = channel arr byte 1; try send tx (copy "a"); '
                     'select { recv rx msg => assert first (try msg) == 97 } }'),
+        ("unit_last", 'type P = rec id int\n'
+                      'global n int\n'
+                      'fn tap body (fn P) -> P = { let p = P { 42 }; body p; n = n + 1; p }\n'
+                      'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a.id == 42 && n == 3 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
