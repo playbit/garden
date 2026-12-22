@@ -2711,7 +2711,8 @@ fn split_port tree ref types.Source, n parse.Node -> u32 = {
   let id = tree.refs[int tree.nodes[int n.a].token]
   if id == 0 || id >= 0x80000000 then return 0
   let d = tree.definitions[types.member tree.definitions (id - 1)]
-  if tree.nodes[int d.node].c != 0 || !lex.same tree.input.source[d.name..d.end] "std.mailbox.split" then return 0
+  let name = tree.input.source[d.name..d.end]
+  if tree.nodes[int d.node].c != 0 || !lex.same name "std.mailbox.split" && !lex.same name "std.mailbox.packets" then return 0
   var arg = n.b
   while tree.nodes[int arg].next != 0 { arg = tree.nodes[int arg].next }
   arg

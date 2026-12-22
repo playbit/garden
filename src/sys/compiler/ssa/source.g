@@ -1591,7 +1591,11 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Block | parse.Call | parse.Construct | parse.Multi | parse.Await => {
         if n.kind == parse.Call then {
           if program_literal tree tree.nodes[int n.a] then continue
-          if instance.split_port tree n != 0 then continue
+          let port = instance.split_port tree n
+          if port != 0 then {
+            depth = instance.save stack depth (int port)
+            continue
+          }
           if tree.refs[int tree.nodes[int n.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "channel" then {
             let pair = t.items[int (instance.outer t inferred[id]).plain]
             if pair.kind != types.Tuple || pair.count != 2 then return "expected channel pair"
@@ -2268,6 +2272,31 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
   if count == 0 then 0 else direction
 }
 
+-- This adapter writes a fixed record, including a handle at a
+-- known offset. Check the declaration before binding either end.
+fn mailbox_packet tree ref types.Source, t ref types.Table, fields slice u32, item types.Type -> bool = {
+  if item.kind != types.Named || item.count != 3 || item.b != 0 then return false
+  let decl = tree.nodes[int item.a]
+  let d = tree.definitions[types.member tree.definitions decl.token]
+  if !lex.same tree.input.source[d.name..d.end] "std.mailbox.Packet" then return false
+  let body = tree.nodes[int decl.a]
+  if body.kind != parse.Record then return false
+  var field = body.a
+  for i in 0..3 {
+    if field == 0 then return false
+    let node = tree.nodes[int field]
+    let word = types.spelling tree node
+    let ty = instance.outer t fields[int item.first + i]
+    if i == 0 then {
+      if !lex.same word "size" || ty.kind != types.Int then return false
+    } else if i == 1 then {
+      if !lex.same word "gift" || ty.kind != types.Optional || !memory_handle (instance.outer t ty.a) then return false
+    } else if !lex.same word "bytes" || ty.kind != types.Fixed || ty.b != 4000 || (instance.outer t ty.a).kind != types.Byte then return false
+    field = node.next
+  }
+  field == 0 && int item.plain < t.layouts.len && t.layouts[int item.plain].size == 4024
+}
+
 -- The sending call consumes the attachments on either outcome.
 -- On receipt only a successful test transfers them to the caller.
 fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, op int -> str = {
@@ -2294,6 +2323,10 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   var length = 0
   if int item.plain >= t.layouts.len then return "missing payload layout"
   let row = t.layouts[int item.plain]
+  if !send_value && row.size > 4000 && mailbox_packet tree t imports.fields item then {
+    if !tasks.receive_packet f s imports.builtin[input.RECV_PACKET] (8 + int row.size) 8 then return "packet capacity"
+    return ""
+  }
   let packed = op == input.SEND_RECORD && item.kind == types.Named && row.shape == placement.HELD && row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) == 0
   if !owning && !packed then {
     let width, alignment = payload_layout t item
@@ -4358,12 +4391,17 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       }
       put s (aggregate.literal f s size)
     } else {
-      let name = tree.nodes[int port]
-      let slot = tree.refs[int name.token]
-      if name.kind != parse.Name || slot <= ADDRESS || slot > ADDRESS + u32 locals then return "expected local mailbox"
-      let local = int (slot - ADDRESS)
-      put s s.path.slots[local]
-      s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
+      if lex.same (types.spelling tree tree.nodes[int init.a]) "packets" then {
+        let pair = t.items[int item.plain]
+        if pair.kind != types.Tuple || pair.count != 2 then return "expected mailbox pair"
+        let reader = instance.outer t imports.fields[int pair.first + 1]
+        if reader.kind != types.Receive || !mailbox_packet tree t imports.fields (instance.outer t reader.a) then return "unsupported mailbox packet"
+      }
+      if phase == 0 then {
+        depth = instance.save stack (copy depth) Step { step.node, 1 }
+        depth = instance.save stack (copy depth) Step { port, 0 }
+        return ""
+      }
     }
     let why = pair_binding f s imports tree op width n.a locals limit
     if why.len != 0 then return why

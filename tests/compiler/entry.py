@@ -74,6 +74,10 @@ def qualify(model_dir, scanners):
                             'let _ = try recv rx; let _ = try recv rx; let m = try memcreate 4096; '
                             'try sendraw tx "ok" (Some (clone m)); assert memsize m == 4096; '
                             'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("split_saved", 'fn main p cap Mailbox = { let saved = Some p; let tx, rx = std.mailbox.split arr byte (try saved); '
+                        'let _ = try recv rx; let _ = try recv rx; let m = try memcreate 4096; '
+                        'try sendraw tx "ok" (Some (clone m)); assert memsize m == 4096; '
+                        'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
         ("split_share", 'type Reply = rec text str\n'
                         'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
                         'var out = tx; let first = try recv rx; let second = try recv rx; '
@@ -1766,7 +1770,7 @@ def qualify(model_dir, scanners):
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
     for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
-                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
+                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
     stored = ("counter", "settings", "user_old", "user_bad", "user")
@@ -2106,14 +2110,18 @@ def qualify(model_dir, scanners):
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
-        for name in ("split_share", "split_raw", "split_raw_clone", "split_raw_return", "compiler.counted"):
+        packets = home / "packets.bin"
+        packets.write_bytes(images["compiler.packets", profiles[0][0]])
+        del cases["compiler.packets"]
+        for name in ("split_share", "split_saved", "split_raw", "split_raw_clone", "split_raw_return", "compiler.counted"):
             sender = home / "share.bin"
             sender.write_bytes(images[name, profiles[0][0]])
-            log = subprocess.check_output(["./run.sh", "incognito=1", sender, "_build/tests/compiler/packets.g.bin"],
-                                          text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
-            if name == "compiler.counted":
-                assert "counted: 42" in log, log[-1800:]
+            for receiver in ("_build/tests/compiler/packets.g.bin", packets):
+                log = subprocess.check_output(["./run.sh", "incognito=1", sender, receiver],
+                                              text=True, stderr=subprocess.STDOUT, timeout=90)
+                assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+                if name == "compiler.counted":
+                    assert "counted: 42" in log, log[-1800:]
             del cases[name]
             print("shared Memory reply passed", name)
     # Byte entry points require a first message. Bind the native

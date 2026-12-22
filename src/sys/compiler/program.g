@@ -915,10 +915,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.RECV_ARRAY] = object.symbol obj "app_recv_array"
   imports.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   imports.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
+  imports.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   mail_symbols obj imports.builtin[0..imports.builtin.len]
   imports.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
   imports.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
   if t.parents.len != 0 then { imports.channels = t.parents[0..t.parents.len] }
+  imports.builtin[input.RECV_PACKET] = object.symbol obj "app_recv_packet"
   imports.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   imports.builtin[input.PACKED_CHANNEL] = object.symbol obj "app_packed_channel"
@@ -944,7 +946,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if direction != 0 then {
     imports.direction = direction
     imports.argument = object.symbol obj "app_argument"
-    if direction == 3 then imports.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   }
   imports.builtin[input.OUT] = object.symbol obj "app_write"
   imports.builtin[input.RANDOM] = object.symbol obj "app_random"

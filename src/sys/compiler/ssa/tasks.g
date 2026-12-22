@@ -500,6 +500,15 @@ fn mailbox f ref Func, s ref Builder, symbol int, unpack int, op int -> bool = {
   invoke f s symbol count (if op == input.MAIL_MANY then BOOL else INT)
 }
 
+fn receive_packet f ref Func, s ref Builder, symbol int, size int, offset int -> bool = {
+  let packet = aggregate.slot f s size
+  put s (aggregate.address f s packet offset)
+  if !invoke f s symbol 2 BOOL then return false
+  aggregate.store_value f s packet (take s)
+  put s packet
+  true
+}
+
 -- The first 64 bytes fit the task header. Larger results use
 -- the task stack, outside the -64-type range of held results.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
@@ -507,12 +516,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if input.mailbox_call op.id then return mailbox f s symbol p.unpack op.id
   if op.id == input.RECV_PACKET then {
     let result = p.table.types[op.ty]
-    let packet = aggregate.slot f s result.size
-    put s (aggregate.address f s packet p.table.fields[result.first + 1].offset)
-    if !invoke f s symbol 2 BOOL then return false
-    aggregate.store_value f s packet (take s)
-    put s packet
-    return true
+    return receive_packet f s symbol result.size p.table.fields[result.first + 1].offset
   }
   if op.id == input.WAIT_TASK && p.table.types[op.ty].shape >= 2 && op.imm >= input.TYPE_RADIX then {
     let ty = op.imm % input.TYPE_RADIX
