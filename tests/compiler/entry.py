@@ -64,6 +64,9 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
     page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
+    forward = ('fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+               'try send tx (Some out); drop tx; for v in rx { let tx2, rx2 = channel opt wchan int')
+    closed = '; drop rx2 }; select { recv input _ => {}; default => panic "open" } }'
     for name, body in [
         ("packed_projection", 'type R = rec key arr 2 byte\ntype H = rec items slice R\n'
                               'fn part h ref H -> str = h.items[0].key[1..2]\n'
@@ -873,6 +876,10 @@ def qualify(model_dir, scanners):
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
                           'if let _ = recv rx then panic "open" }'),
+        ("offer_loop", forward + ' 1; select { send tx2 v _ => {} }' + closed),
+        ("offer_default", forward + '; select { send tx2 v _ => panic "sent"; default => {} }' + closed),
+        ("offer_enabled", forward + '; let target = Some tx2; '
+                          'select { send target v _ => panic "sent"; default => {} }' + closed),
         ("discard_loop", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
                          'try send tx (Some out); drop tx; for _ in rx { }; '
                          'select { recv input _ => {}; default => panic "open" } }'),

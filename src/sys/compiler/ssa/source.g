@@ -2969,7 +2969,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
     let base = aggregate.slot f s (size - offset)
     if !aggregate.transfer_bytes f s base value (size - offset) imports.clear imports.move then return "binding capacity"
     s.path.slots[local] = base
-    if owns_fields t item || optional_handle t item then retain f s imports local item.plain
+    if message_owner t item then retain f s imports local item.plain
   }
   lastset[local] = 0
   ""
@@ -6439,7 +6439,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
           let item = instance.outer t head.a
           let why = record_message f s pool imports tree t item input.RECV_RECORD
           if why.len != 0 then return why
-          if owns_fields t item || optional_handle t item then {
+          if message_owner t item then {
             size = 8 + int t.layouts[int item.plain].size
           } else if handle_role item == 0 then {
             let width, alignment = payload_layout t item
@@ -6451,7 +6451,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
         s.path.slots[copy locals] = dst
         if reader != 0 then {
           let item = instance.outer t head.a
-          if handle_role item != 0 || owns_fields t item || optional_handle t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
+          if handle_role item != 0 || message_owner t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
         }
       }
     }
@@ -6468,7 +6468,7 @@ fn capture_offer f ref Func, s ref Builder, imports ref Imports, tree ref types.
   if (instance.outer t inferred[int n.a]).kind != types.Optional && n.b != 0 && tree.nodes[int n.b].kind != parse.Construct then {
     let held = aggregate.slot f s extent
     if !aggregate.transfer_bytes f s held (take s) extent imports.clear imports.move then return "select capacity"
-    if owns_fields t (instance.outer t head.a) then consume_owner f s tree tree.nodes[int n.b]
+    if message_owner t (instance.outer t head.a) then consume_owner f s tree tree.nodes[int n.b]
     put s held
   }
   let dst = aggregate.slot f s extent
@@ -6748,6 +6748,10 @@ fn consume_owner f ref Func, s ref Builder, tree ref types.Source, n parse.Node 
 
 fn optional_handle t ref types.Table, item types.Type -> bool = item.kind == types.Optional && handle_role (instance.outer t item.a) != 0
 
+-- A record or optional handle travels by address. Its live flag moves
+-- to the offer when captured, before any later select operand can exit.
+fn message_owner t ref types.Table, item types.Type -> bool = owns_fields t item || optional_handle t item
+
 fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, base int -> bool = {
   put s (aggregate.read f s base BOOL)
   s.top = instance.save s.frames s.top Frame { }
@@ -6785,7 +6789,7 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
       let arm = pending[count - j - 1]
       let payload = instance.outer t (select_port t inferred[int tree.nodes[arm].a]).a
       let value = int prepared[arm]
-      if owns_fields t payload then {
+      if message_owner t payload then {
         if !release_value f s imports tree t payload value then return false
       } else {
         put s value
@@ -6855,7 +6859,7 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
       let issue = capture_offer f s imports tree t inferred n
       if issue.len != 0 then return issue
     }
-    if handle_role payload != 0 || owns_fields t payload then writes[int step.node] = u32 s.stack[s.count - 1]
+    if handle_role payload != 0 || message_owner t payload then writes[int step.node] = u32 s.stack[s.count - 1]
   }
   ""
 }
@@ -6884,7 +6888,7 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.
       if !aggregate.transfer_bytes f s held (take s) size imports.clear imports.move then return false
       put s held
     }
-    if owns_fields t payload && s.path.current != 0 then consume_owner f s tree tree.nodes[int n.b]
+    if message_owner t payload && s.path.current != 0 then consume_owner f s tree tree.nodes[int n.b]
     other f s s.frames[s.top - 1]
     if home != 0 then {
       put s (aggregate.literal f s (imports.base + home - 1))
