@@ -880,6 +880,9 @@ def qualify(model_dir, scanners):
         ("optional_cell", 'type R = rec ok bool, child opt cell\n'
                           'fn main = { let tx, rx = channel R 1; try send tx R { true, None }; let r = try recv rx; '
                           'assert r.ok }'),
+        ("try_port", 'type R = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; var r = R { Some tx }; try send (try r.tx) 42; '
+                     'assert try recv rx == 42; try send (try r.tx) 1; assert try recv rx == 1 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

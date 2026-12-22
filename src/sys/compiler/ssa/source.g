@@ -1936,6 +1936,12 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if tree.nodes[int head].kind != parse.Name && tree.nodes[int head].kind != parse.Field then return "expected borrowed prepared program"
             push writes Write { head, BORROW_HANDLE }
           }
+          if call.b != 0 && (instance.outer t inferred[int call.b]).kind == types.Array then {
+            let value = tree.nodes[int call.b]
+            if value.kind == parse.IfLet && (instance.outer t inferred[int value.c]).kind == types.Never then {
+              if !sequence_source tree t inferred targets writes value.b then return "unsupported program bytes"
+            } else if !sequence_source tree t inferred targets writes call.b then return "unsupported program bytes"
+          }
           if call.b != 0 then depth = instance.save stack depth (int call.b)
           depth = instance.save stack depth (int head)
           continue
@@ -1944,6 +1950,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if port != 0 && u32 id == initializer && (array_message t (instance.outer t inferred[int port]) || stack_record t (instance.outer t inferred[id])) then {
           if !handle_place tree t inferred port then return "expected handle binding"
           push writes Write { port, BORROW_HANDLE }
+          if tree.nodes[int port].kind == parse.Prefix then push writes Write { tree.nodes[int port].a, BORROW_HANDLE }
           depth = instance.save stack depth (int port)
           continue
         }
@@ -3954,7 +3961,7 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
       direction = attachments imports tree t item.plain slots true checked
       if direction == 0 then return "unsupported program attachments"
     }
-  } else if item.kind != types.Unit then return "unsupported program argument"
+  } else if item.kind == types.Array && (instance.outer t item.a).kind == types.Byte then direction = 4 else if item.kind != types.Unit then return "unsupported program argument"
   let dst = aggregate.slot f s 16
   if direction == 0 then put s (aggregate.literal f s 0)
   if s.count < 3 then return "missing program argument"
@@ -3990,6 +3997,7 @@ fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
       types.Cap => if memory_handle item then 1 else if item.a == types.capability "Mailbox" then 2 else if item.a == types.capability "Space" then 3 else -1
       types.Named | types.Fixed => 15
       types.Cell => 7
+      types.Program => 13
       types.Send => 9
       types.Receive => 10
       types.Byte => 11
@@ -4340,7 +4348,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       }
       let pending = tree.nodes[int stack[next - 1].node]
       let assigning = pending.kind == parse.Assign && pending.b == id
-      if parent.kind != parse.IfLet && parent.kind != parse.Let && pending.kind != parse.Construct && !assigning && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option field"
+      if parent.kind != parse.IfLet && parent.kind != parse.Let && pending.kind != parse.Construct && pending.kind != parse.Call && !assigning && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option field"
       let extent = if optional_handle t field then 16 else option_size t field
       if extent == 0 then return "option field size"
       let saved = aggregate.slot f s extent
@@ -5735,7 +5743,7 @@ fn raw_operand tree ref types.Source, gift u32 -> u32 = {
 -- to one operation. The enclosing binding keeps cleanup responsibility.
 fn handle_place tree ref types.Source, t ref types.Table, inferred slice u32, id u32 -> bool = {
   let n = tree.nodes[int id]
-  if n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then return tree.nodes[int n.a].kind == parse.Name && optional_handle t (instance.outer t inferred[int n.a])
+  if n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then return (tree.nodes[int n.a].kind == parse.Name || tree.nodes[int n.a].kind == parse.Field) && optional_handle t (instance.outer t inferred[int n.a])
   n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index
 }
 
@@ -5749,6 +5757,7 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
     }
     if !handle_place tree t inferred handle then return "expected handle binding"
     push writes Write { handle, BORROW_HANDLE }
+    if tree.nodes[int handle].kind == parse.Prefix then push writes Write { tree.nodes[int handle].a, BORROW_HANDLE }
     if op == input.SEND_RAW then {
       let gift = raw_operand tree tree.nodes[int tree.nodes[int handle].next].next
       if tree.nodes[int gift].kind == parse.Name && memory_handle (instance.outer t inferred[int gift]) then push writes Write { gift, BORROW_HANDLE }

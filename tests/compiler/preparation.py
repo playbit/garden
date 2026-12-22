@@ -36,8 +36,37 @@ def launcher(runtime, build, toolchain):
             return path.relative_to(source.ROOT)
 
 
+def typed():
+    # programs.c supplies the same six prepared handles to each receiver.
+    sys.path.insert(0, str(source.ROOT / "tests/start"))
+    import programs
+    sys.path.pop(0)
+
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        tree = programs.prepare(directory)
+        profile = entry.inputs(test.BUILD)
+        images = {}
+
+        def compile_all(peer):
+            for name in ("typed", "editor", "quiet", "data", "model"):
+                request = entry.application(tree, name + ".main", profile)
+                image = test.exchange(peer, request, linker.PROGRAM_MAX)
+                control = (directory / (name + ".bin")).read_bytes()
+                assert image[-140:] == control[-140:], name
+                images[name] = {"C": control, "source": image}
+
+        test.session(compile_all, parent="_build/tests/compiler/scan.g.bin", batch=True)
+        for caller, workers in (("C", "source"), ("source", "C"), ("source", "source")):
+            print("typed starts", caller, "to", workers, flush=True)
+            for name, versions in images.items():
+                (directory / (name + ".bin")).write_bytes(versions[caller if name == "typed" else workers])
+            programs.run(directory, directory / f"{caller}-{workers}.img")
+
+
 def main():
     subprocess.run([*source.MAKE, test.BUILD / "snapshot"], check=True)
+    typed()
     with source.fixture() as (runtime, build):
         toolchain = source.image(build, source.MAC, "normal")
         native = launcher(runtime, build, toolchain)
