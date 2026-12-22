@@ -347,6 +347,28 @@ def qualify(model_dir, scanners):
         ("event_copy", 'type Msg = enum A data arr byte | B id int\n'
                        'fn main = { var x = A { copy "data" }; match x { A m => { x = B { 42 }; '
                        'assert m.len == 4 && m[1] == 97 }; _ => panic "wrong" } }'),
+        ("grant_some", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new tx wchan int -> int, opt S = 42, Some S { Some tx, false }\n'
+                       'fn main = { let tx, rx = channel int 1; let n, grant = new tx; assert n == 42; '
+                       'var s = try grant; if let w = s.tx then try send w n; assert try recv rx == 42 }'),
+        ("grant_none", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new -> int, opt S = 42, None\n'
+                       'fn main = { let n, grant = new (); assert n == 42; if let _ = grant then panic "wrong" }'),
+        ("grant_drop", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new tx wchan int -> int, opt S = 42, Some S { Some tx, false }\n'
+                       'fn main = { let tx, rx = channel int 1; { let n, _ = new tx; assert n == 42 }; '
+                       'if let _ = recv rx then panic "wrong" }'),
+        ("grant_direct", 'type S = rec tx wchan int\n'
+                         'fn new tx wchan int -> int, S = 42, S { tx }\n'
+                         'fn main = { let tx, rx = channel int 1; let n, s = new tx; try send s.tx n; '
+                         'assert try recv rx == 42 }'),
+        ("grant_pair", 'fn new tx wchan int -> int, wchan int = 42, tx\n'
+                       'fn main = { let tx, rx = channel int 1; let n, s = new tx; try send s n; '
+                       'assert try recv rx == 42 }'),
+        ("grant_option", 'type S = rec tx wchan int\n'
+                         'fn new tx wchan int -> opt S = Some S { tx }\n'
+                         'fn main = { let tx, rx = channel int 1; let grant = new tx; '
+                         'if let s = grant then try send s.tx 42; assert try recv rx == 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

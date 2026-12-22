@@ -1468,6 +1468,27 @@ def bad_bindings(peer):
   drop rx
 }""")
 
+    # Destructuring leaves an owner in each individual binding.
+    # A conditional move makes a later use invalid on the joined path.
+    compare_site(b"""fn main tx wchan int = {
+  let grant = Some @S { tx }
+  let first = try grant
+  let second = try grant
+  try send first.tx 1
+  try send second.tx 2
+}""", b"type S = rec tx wchan int\n")
+    compare_site(b"""fn main tx wchan int = {
+  let n, grant = 42, Some @S { tx }
+  if n == 42 then { let x = try grant; try send x.tx 1 }
+  if let y = grant then try send y.tx 2
+}""", b"type S = rec tx wchan int\n")
+    compare_site(b"""fn main tx wchan int = {
+  let x = @S { tx }
+  let y = x
+  try send x.tx 1
+  try send y.tx 2
+}""", b"type S = rec tx wchan int\n")
+
     # Moves join across alternatives. All select heads run before any
     # body, and the assignment value runs before the target index.
     compare_site(b"""fn main = {

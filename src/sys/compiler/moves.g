@@ -14,7 +14,7 @@ type Path = rec slot int, before Effect, after Effect
 fn owner t ref types.Table, ty u32 -> bool = {
   let item = instance.outer t ty
   let kind = if item.kind == types.Optional then (instance.outer t item.a).kind else item.kind
-  kind == types.Send || kind == types.Receive || kind == types.Cell || kind == types.Task || kind == types.Cap
+  kind == types.Named || kind == types.Send || kind == types.Receive || kind == types.Cell || kind == types.Task || kind == types.Cap
 }
 
 fn begin q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice instance.Local = {
@@ -54,6 +54,8 @@ fn finish q ref Trace, frame ref instance.Frame, locals view instance.Local, ski
   q.paths = frame.paths
 }
 
+-- Field traversal can instantiate a generic. Leave unused records
+-- to placement so its first diagnostic stays at the declaration.
 fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Frame, local ref instance.Local, slot int, id u32 = {
   if !owner t local.ty || stack.len == 0 then return
   let parent = tree.nodes[int stack[stack.len - 1].node]
@@ -76,6 +78,7 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     if local.effect.lent then types.reject t 27 "handle is lent"
   }
   if !drop_call && usage != instance.Move then return
+  if instance.payload_kind t local.ty == types.Named && !instance.contains t tree local.ty instance.Handles then return
   let enclosing = instance.loop_depth tree stack
   if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.reject t 27 "handle moved in a loop"
   if local.pending_move != 0 then {

@@ -308,18 +308,18 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       let field = t.layouts[id]
       let held = field.shape == placement.HELD && (kind == types.Named || inline_array kind) && stack_record t item && position != 0 && tag == 0
       if !input.scalar (scalar kind) && !held then {
-        if tag == 0 && item.kind == types.Named && (memory_handle t.items[id] || endpoint t.items[id] || kind == types.Ref && position != 0 && stack_record t item) then {
+        if tag == 0 && (memory_handle t.items[id] || endpoint t.items[id] || kind == types.Ref && position != 0 && stack_record t item) then {
           if t.layouts[id].size != 8 then return 0, 0, 0
         } else if tag == 0 && (kind == types.View || kind == types.Slice) then {
           if representation t (u32 id) != input.STR then return 0, 0, 0
         } else if tag != 0 then return 0, 0, 0 else if inline_array kind then {
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
-          if !optional_handle t t.items[id] && payload_offset t t.items[id] == 0 then return 0, 0, 0
+          if !optional_handle t t.items[id] && (plain.kind != types.Tuple && optional_record t t.items[id] || payload_offset t t.items[id] == 0) then return 0, 0, 0
         } else if kind != types.Named then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
-      if kind == types.Named && (field.flags & (placement.HANDLE | placement.LINK | placement.OBJECT) != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
+      if kind == types.Named && (field.flags & (placement.LINK | placement.OBJECT) != 0 || plain.kind != types.Tuple && field.flags & placement.HANDLE != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -404,7 +404,8 @@ fn payload_layout t ref types.Table, item types.Type -> int, int = {
   }
   if !inline_value t item || int item.plain >= t.layouts.len then return 0, 0
   let row = t.layouts[int item.plain]
-  if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 || row.flags & placement.NONPLAIN - 1 != 0 then return 0, 0
+  if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 then return 0, 0
+  if row.flags & placement.NONPLAIN - 1 != 0 && (!owns_fields t item || row.flags & (placement.REFERENCE | placement.SLICE | placement.LINK | placement.OBJECT) != 0) then return 0, 0
   int row.size, int row.alignment
 }
 
@@ -1781,8 +1782,9 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         let dst = aggregate.slot f s size
         if !aggregate.transfer_bytes f s dst addr size imports.clear imports.move then return "tuple field capacity"
         s.path.slots[locals] = dst
+        if owns_fields t part || optional_record t part || optional_handle t part then retain f s imports locals part.plain
       } else {
-        let scalar_value = aggregate.read f s addr (scalar part.kind)
+        let scalar_value = aggregate.read f s addr (representation t part.plain)
         s.path.slots[locals] = bind_scalar f s scalar_value writes[int binding]
       }
       lastset[locals] = int (writes[int binding] & ADDRESS - 1)
@@ -1794,7 +1796,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   locals = locals + 1
   lastset[locals] = if inline_value t item then 0 else int (writes[int head] & ADDRESS - 1)
   if inline_value t item then {
-    let owner = owns_fields t item || optional_handle t item || handle_buffer t item
+    let owner = owns_fields t item || optional_record t item || optional_handle t item || handle_buffer t item
     if tree.input.tokens[int tree.nodes[int head].token].kind == lex.Blank && !owner then return ""
     let bytes = if optional_handle t item then 16 else inline_size imports tree t item
     let base = aggregate.slot f s bytes
@@ -5390,3 +5392,5 @@ fn makes_record tree ref types.Source, n parse.Node -> bool = {
   let member = compiler.fold.declaration tree n
   member >= 0 && tree.nodes[int tree.definitions[member].node].kind == parse.Type
 }
+
+fn optional_record t ref types.Table, item types.Type -> bool = item.kind == types.Optional && owns_fields t (instance.outer t item.a)
