@@ -144,9 +144,19 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     s.definitions[i].roles = 0
     s.definitions[i].mark = 0
   }
-  s.definitions[s.root].roles = resolve.LIVE
-  push queue (u32 s.root)
-  if s.standalone then {
+  if r.all_text then {
+    for i in 0..s.definitions.len {
+      if s.standalone && s.definitions[i].text != 0 then break
+      let n = p.nodes[int s.definitions[i].node]
+      if n.kind == parse.Function && n.c == 0 then continue
+      s.definitions[i].roles = resolve.LIVE
+      push queue (u32 i)
+    }
+  } else {
+    s.definitions[s.root].roles = resolve.LIVE
+    push queue (u32 s.root)
+  }
+  if s.standalone && !r.collect then {
     for i in 0..s.definitions.len {
       let n = p.nodes[int s.definitions[i].node]
       if n.kind == parse.Global && n.b != 0 then {
@@ -243,9 +253,8 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     }
   }
   if r.exhausted then return "too many printer projections"
-  for i in 0..s.definitions.len {
-    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
-  }
+  let mask = resolve.LIVE | resolve.PROGRAM | resolve.BINARY | (if r.collect then resolve.CALLED else 0)
+  for i in 0..s.definitions.len { s.definitions[i].roles = s.definitions[i].roles & mask }
   ""
 }
 

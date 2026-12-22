@@ -97,6 +97,8 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Number, y Number -
       if op == lex.Caret then return number (a ^ b) 0
       let width = if kind == types.Byte then u64 8 else if kind == types.U16 then u64 16 else if kind == types.U32 then u64 32 else u64 64
       if b >= width then {
+        t.actual = types.intern t kind 0 0
+        t.subject = u32 (b & 0xffffffff)
         types.fail t "shift exceeds integer width"
         return Number { }
       }
@@ -459,7 +461,16 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             return
           }
           let index = types.member s.definitions n.token
-          if !nominal then check_alias t s n body
+          if !nominal then {
+            check_alias t s n body
+            if t.error.len != 0 && types.recovering t then {
+              t.member = u32 index
+              t.statement = 0
+              t.code = 8
+              t.subject = n.a
+              let _ = types.collect t
+            }
+          }
           t.values[index].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
@@ -613,6 +624,8 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           }
           parse.Constant => {
             if instance.byte_constant s n then {
+              t.member = u32 index
+              t.statement = 1
               require t s n.a depth
               let _ = instance.string_type t s n
             } else {

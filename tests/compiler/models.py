@@ -42,7 +42,7 @@ def model():
     return data + bytes(-len(data) % 32 + 16)
 
 
-def prepare(directory, out):
+def prepare(directory, out, listing=Path("_build/initramfs.list")):
     # Pin only the fixture model. Keep the original G programs and
     # tokenizer corpus. The test catalog is private to these boots.
     small = directory / "fixture.gguf"
@@ -58,7 +58,7 @@ def prepare(directory, out):
     subprocess.run([sys.executable, "tools/system-assets.py", catalog, "tools/system-ranges.txt",
                     small, "src/tests/llm_tok/corpus.txt"], check=True)
     manifest = directory / "initramfs.list"
-    records = Path("_build/initramfs.list").read_text().splitlines(True)
+    records = listing.read_text().splitlines(True)
     manifest.write_text("".join(line.replace("_build/system-assets", str(catalog))
                                 for line in records if not line.startswith(("file /cc/", "file /cc-service "))))
     image = out / "model.cpio"

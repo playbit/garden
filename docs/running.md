@@ -770,24 +770,34 @@ Hold Option and swipe vertically with two fingers to switch spaces.
 Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
 Control-Up/Down switches spaces. If macOS takes the shortcut, use
-Option-Control-Up/Down. The rail is at the top, with fullscreen
-windows below it in map order. A pull
+Option-Control-Up/Down. Each space holds a rail or a fullscreen
+window. Each rail remembers its active window and scroll position. A pull
 past either end stretches the space and springs back on release.
 
-Press Option-Space to zoom out to a live map of the rail and every
-fullscreen space. Left and Right select windows on the rail. Up and
-Down move between spaces and remember the last rail selection. Press
-Return or click a window to zoom into it, including one beyond the
-edge of the display. Escape or Option-Space restores the original
-window and scroll position.
+Press Option-Space to zoom out to Skyview, a live map of all spaces.
+Left and Right select windows on a rail. Up and Down move between
+spaces and remember the last selection on each rail. Press Return
+to enter the selection, or click or tap a window. Right-click a
+window or hold it for half a second to open its menu. Escape dismisses the menu.
+With the menu closed, Escape or Option-Space restores the original
+view. Scroll vertically or drag the background to see more than
+four spaces. Scroll horizontally over a long rail to see its other windows.
 
-Drag a window in the map to reorder it on the rail. Drop it below
-the rail to create a fullscreen space. Drag a fullscreen space up
-or down to reorder the spaces, or drop it on the rail to restore
-its window width. The blue line shows where it will go when crossing
-between the rail and fullscreen. Release to keep arranging, then
-press Return to enter the selected window. Escape during a drag
-leaves the map without committing that move.
+Drag a space's number or the names beside it up or down to move the
+whole space. Hold near the top or bottom to scroll while dragging.
+Click **+** to add an empty rail or drag a window onto the
+button to start a rail with that window. Drag a window along a rail
+to reorder it. Drag it onto another rail to place it at the blue
+insertion line. Drop between spaces or below the last space to create
+a fullscreen space.
+Drag a fullscreen window up or down to reorder its space, or onto
+any rail to restore its window width. Control-Escape from fullscreen
+returns the window to its original rail and slot.
+
+Release to keep arranging, then press Return to enter the selected
+window. Escape during a drag leaves the map without committing that
+move. The original rail can move but always exists. Remove an added
+empty rail with its cross once no fullscreen window needs its return slot.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press
@@ -1878,17 +1888,27 @@ Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
-of its initialized globals. A rebuilt G compiler checks and links each
-pack for the Mac and web targets. Run the Mac scenarios, including
-restart, migration, model admission and Home. Read the separate reports
-in `_build/native/corpus/{,web/}results.json`. A linked program can also
-be counted as executed. Web here means cross-linking on the Mac.
+of its initialized globals. The suite freezes installed programs for each
+target to capture its Bedrock, Source and C program identities. A rebuilt
+G compiler checks and links each pack. The suite checks every image's ISA
+and runtime page and compares all installed trailers using each target's
+program manifest. It runs the recorded scenarios on both profiles, including
+restarts, migrations, model admission and Home. It compares normalized
+benchmark and model output, panel checks, frame hashes and Sketch pixels
+across targets. See the separate reports in
+`_build/native/corpus/{,web/}results.json`. Executed cases also count as
+linked. Four build refusals compare complete diagnostics for a loan
+across cells, two persistent program launches and the 65th stack.
+The raw frontend comparison below covers check-only inputs.
+
+Both profiles use the Mac runner. The web runs use the private browser
+compiler image and a separate share with web binaries, launch fixtures
+and a disposable disk. They require the musl sysroot used by
+`tests/compiler/source.py browser`. Run the separate
+[Chromium test](web.md#compiling-in-the-browser) for the browser host.
 For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
-The same run checks the diagnostic code and site for a loan across
-cells, two persistent program launches and the 65th stack. Report these
-separately from links and executions. The full file and tree diagnostics
-and check-only reports in `suite.py` still use the C control.
+Include the full set to exercise scenarios that need several programs.
 
 Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
 source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
@@ -1909,10 +1929,25 @@ Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
 `lang/test` and `tests/compiler`. Skip `.binary.g` digest files. Follow
-tree edges and token positions and compare the first diagnostic and site
+tree edges and token positions and compare every diagnostic and site
 on malformed text and at the nesting and file limits. Compare the canonical
 text byte for byte and reparse changed renderings. The frozen reader
 separately checks that each definition reproduces its stored bytes.
+
+Run `python3 -Bu tests/compiler/frontend.py` for the raw frontend
+comparison. The host sends the files, namespace prefixes and requested
+root. The cell parses and checks them, returning a status and either a
+check report or diagnostics. For build inputs this test stops before code
+generation. The comparison fails on any difference, including diagnostic
+order or statement number. Use `--trees` for directory tests or pass case
+names such as `check.build_refs` and `lang.err_const_rec`. After the
+self-host rebuild, `--selfhost` builds the test driver with stock stage
+three before running the same cases. Add `--project` to compare the
+reports for Home and the frontend driver and the whole-tree summary
+for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
+
+The private checked input used to bootstrap the test compiler fits
+327,680 records of 16 bytes (5 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the

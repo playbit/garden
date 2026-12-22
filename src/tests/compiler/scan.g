@@ -71,6 +71,7 @@ fn instances out ref buffer byte, programs ref buffer sys.compiler.hash.Identity
   var schemas = buffer compiler.hash.Identity
   compiler.instance.check q t tree b s sites calls pins executable fields schemas postorder inferred
   if t.error.len != 0 || t.excess_store then return
+  if let errors = t.output then { if errors.len != 0 then return }
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
   if with_code then {
@@ -180,7 +181,7 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   if why.len == 0 then why = snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
     var source = parse.Input { data, u.tokens[0..u.tokens.len] }
-    let message = parse.diagnostic parser source
+    let message = parse.diagnostic parser source ""
     diagnostic direct (clone tx) message[0..message.len]
     return
   }
@@ -194,7 +195,8 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
     diagnostic direct (clone tx) "too many definitions"
     return
   }
-  var tree = compiler.types.Source { input = parse.Input { data, u.tokens[0..u.tokens.len] } }
+  var scope = compiler.resolve.create u.tokens.len
+  var tree = compiler.types.Source { input = parse.Input { data, u.tokens[0..u.tokens.len] }, nodes = parser.nodes[0..parser.nodes.len], refs = scope.refs[0..2 * u.tokens.len] }
   var bindings = bind.create count
   var issue = bind.read bindings s tree.input parser
   var args = buffer bind.Argument
@@ -211,11 +213,12 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   var operands = buffer instance.Operand
   var parents = buffer u32
   var projections = buffer compiler.routes.Field
+  var errors = buffer byte
   var types = compiler.types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  if application then types.output = Some (ref errors)
   push types.items compiler.types.Type { }
-  var scope = compiler.resolve.create u.tokens.len
   scope.with_children = application || op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
-  if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser tree.input
+  if issue.len == 0 then issue = compiler.resolve.stored types scope bindings args sites s parser tree.input
   if issue.len == 0 && (runtime || op == 0xffffffff) then {
     for d in s.definitions {
       if !d.unresolved then continue
@@ -229,11 +232,8 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
     diagnostic direct (clone tx) issue
     return
   }
-  let slots = 2 * u.tokens.len
   if runtime then {
-    tree.nodes = parser.nodes[0..parser.nodes.len]
     tree.definitions = s.definitions[0..s.definitions.len]
-    tree.refs = scope.refs[0..slots]
     var page = arr compiler.arm64.LIMIT byte
     let target = guest.descriptor input[input.len - 34..input.len]
     let size, error = ssa.source.runtime target tree types bindings s page
@@ -258,9 +258,7 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
       diagnostic direct (clone tx) issue
       return
     }
-    tree.nodes = parser.nodes[0..parser.nodes.len]
     tree.definitions = s.definitions[0..s.definitions.len]
-    tree.refs = scope.refs[0..slots]
     tree.program = order[0..order.len]
     let error = reach.read manifest tree calls
     if error.len != 0 then {
@@ -282,6 +280,10 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
         if types.error.len == 0 then boot = compiler.boot.digest types tree fields argument
         if types.error.len == 0 then signatures declared types tree
       }
+    }
+    if errors.len != 0 then {
+      diagnostic direct (clone tx) errors[0..errors.len]
+      return
     }
     if types.error.len == 0 && !calls then compiler.shape.collect types tree identities
     compiler.types.validate types tree
@@ -312,7 +314,6 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
       var pool = ssa.Pool { }
       if positions.len != 0 then {
         for slot in positions { scope.refs[int slot.token] = slot.position }
-        tree.refs = scope.refs[0..slots]
       }
       let failure = compiler.program.entry obj pool types tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
@@ -437,7 +438,7 @@ fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
 }
 
 fn syntax data str, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler.render sys.compiler.lex
+  use sys.compiler.render sys.compiler.parse sys.compiler.lex
   var u = lex.Unit { }
   let why = lex.scan u data
   var header = arr 4 byte
@@ -449,10 +450,10 @@ fn syntax data str, tx wchan arr byte = {
   }
   var p = parse.Parser { }
   var input = parse.Input { data, u.tokens[0..u.tokens.len] }
-  parse.file p input
-  if p.fault != parse.OK then {
-    let message = parse.diagnostic p input
-    sendbytes (clone tx) message[0..message.len]
+  var errors = buffer byte
+  parse.file p input "" (Some (ref errors))
+  if errors.len != 0 then {
+    sendbytes (clone tx) errors[0..errors.len]
     return
   }
   var src = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len] }
@@ -460,7 +461,7 @@ fn syntax data str, tx wchan arr byte = {
   var stack = render.Stack { }
   render.file out_text src stack p.first p.comments
   if out_text.overflow then {
-    sendbytes (clone tx) "source rendering too large"
+    sendbytes (clone tx) "source rendering too large\n"
     return
   }
   try send tx (copy header[0..4])

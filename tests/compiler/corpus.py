@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ import snapshot
 import source
 import suite
 import test
+import web_corpus
 
 DIR = test.BUILD / "corpus"
 
@@ -64,32 +66,35 @@ def fixtures(names):
                 continue
             assert case.name not in frozen, case
             frozen[case.name] = case, freeze(case, scratch)
-        if not names or any(n.startswith("src.") for n in names):
-            programs = [c for c in suite.programs() if not names or c.name in names]
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                for case, request in zip(programs, pool.map(lambda c: freeze(c, scratch), programs)):
-                    assert case.name not in frozen, case
-                    frozen[case.name] = case, request
-        assert not names - frozen.keys(), sorted(names - frozen.keys())
         return frozen
 
 
-def link(parent, frozen, profile, directory):
+def programs(names):
+    cases = [c for c in suite.programs() if not names or c.name in names]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return {case.name: (case, request)
+                for case, request in zip(cases, pool.map(lambda c: freeze(c, None), cases))}
+
+
+def link(parent, frozen, profile, directory, full):
     directory.mkdir(exist_ok=True)
     target, sdk, page = profile
     support = target + lex.unit(page) + sdk
+    descriptor = target[:4] + hashlib.sha256(page).digest()
+    controls = (test.BUILD if directory == DIR else linker.WEB).parent
+    manifest = (controls / "programs.mk.list").read_text().splitlines()
+    installed = {"src." + name: controls / path for name, path in map(str.split, manifest)}
+    if full:
+        assert installed.keys() <= frozen.keys(), installed.keys() - frozen.keys()
     rows = {}
 
     def build(peer):
         for name in batch:
             case, request = frozen[name]
             if case.code:
-                # Match the first diagnostic code and site. The G and C
-                # checkers have separate renderers for the explanation.
-                code, site, _ = case.error.split(maxsplit=2)
-                prefix = f"{code} {site} ".encode()
-                diagnostic = test.exchange(peer, request + support, 0, prefix)
-                assert diagnostic.startswith(prefix), (name, diagnostic)
+                expected = case.error.encode()
+                diagnostic = test.exchange(peer, request + support, 0, expected)
+                assert diagnostic == expected, (name, diagnostic, expected)
                 rows[name] = dict(status="diagnostic", reason=diagnostic.decode())
                 continue
             path = directory / (name + ".bin")
@@ -101,22 +106,19 @@ def link(parent, frozen, profile, directory):
                 rows[name] = dict(status="failed", reason=str(problem))
                 print("FAILED", name, problem, flush=True)
                 continue
-            row = rows[name] = dict(status="linked")
+            row = rows[name] = dict(status="linked", expected=case.output)
             if case.output and case.output[-1] == suite.PANIC:
                 row["entry"] = struct.unpack_from("<QQ", binary)
                 binary = binary[16:]
                 assert row["entry"][0] < row["entry"][1]
             assert 0 < len(binary) <= linker.PROGRAM_MAX
+            assert binary[20:56] == descriptor, (name, "target ISA or runtime page")
             # Compare the complete installed interface, including the
             # namespace flag and implicit word outside the two hashes.
             if name.startswith("src.") and name.endswith(".main"):
-                parts = name.split(".")[1:-1]
-                if parts[0] == "sys":
-                    parts[0] = "apps"
-                control = Path("_build", *parts).with_suffix(".g.bin")
-                if control.is_file():
-                    assert binary[-140:] == control.read_bytes()[-140:], (name, "program trailer")
-                    row["trailer"] = str(control)
+                control = installed[name]
+                assert binary[-140:] == control.read_bytes()[-140:], (name, "program trailer")
+                row["trailer"] = str(control)
             row["bytes"] = len(binary)
             path.write_bytes(binary)
 
@@ -129,26 +131,27 @@ def link(parent, frozen, profile, directory):
     return rows
 
 
-def exercise(frozen, rows):
-    for name, (case, _) in frozen.items():
-        row = rows[name]
+def exercise(rows):
+    suite.OUT = DIR
+    for name, row in rows.items():
         if row["status"] != "linked" or name in suite.MIGRATIONS or name in catalog.CASES:
             continue
+        expected = tuple(row["expected"])
         binary = DIR / (name + ".bin")
         try:
             if name.startswith("model.") or name.removeprefix("src.") in models.MAINS:
-                models.run(name, binary, DIR)
+                row["observation"] = models.run(name, binary, DIR)
                 if not name.startswith("model."):
                     row["admission"] = "refused without model"
                     continue
-            elif not case.output:
+            elif not expected:
                 continue
-            elif suite.restart(case.output):
-                suite.boots([binary] * 2, case.output)
+            elif suite.restart(expected):
+                suite.boots([binary] * 2, expected)
             else:
                 log = subprocess.check_output(["./run.sh", "incognito=1", binary],
                                               text=True, stderr=subprocess.STDOUT, timeout=90)
-                suite.output(log, case.output, row.get("entry"), source=True)
+                suite.output(log, expected, row.get("entry"), source=True)
             row["status"] = "ran"
         except (AssertionError, subprocess.SubprocessError) as problem:
             row.update(status="failed", reason=str(problem))
@@ -158,9 +161,8 @@ def exercise(frozen, rows):
     if suite.MIGRATIONS.keys() <= linked:
         suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
     if catalog.CASES <= linked:
-        # The catalog checks program dependencies against the C control.
-        subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
-        catalog.run(DIR)
+        for name, observation in catalog.run(DIR).items():
+            rows[name]["observation"] = observation
         for name in catalog.CASES:
             if name in models.SERVICES:
                 rows[name]["admission"] = "refused without model"
@@ -178,29 +180,50 @@ def main():
     if args.compiler:
         subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot"], check=True)
     parent = args.compiler or selfhost.rebuild()[0][-1]
-    subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
-    if not args.names:
-        catalog.prepare()
+    # The builds publish different sys.platform digests and C program
+    # identities in src. Freeze installed programs while each graph is live.
+    subprocess.run([*source.MAKE, "-j8", "src/sys/platform.g", "_build/c-entries.ok"], check=True)
+    names = set(args.names)
+    common = fixtures(names)
+    frozen = common | programs(names)
+    assert not names - frozen.keys(), sorted(names - frozen.keys())
+    web_corpus.prepare()
+    web_frozen = common | programs(names)
+    assert frozen.keys() == web_frozen.keys(), frozen.keys() ^ web_frozen.keys()
     profiles = [entry.inputs(directory) for directory in (test.BUILD, linker.WEB)]
-    frozen = fixtures(set(args.names))
+    if catalog.CASES <= frozen.keys():
+        catalog.prepare()
+        # The catalog checks program dependencies against the C control.
+        subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
     if not args.names:
         assert suite.MIGRATIONS.keys() <= frozen.keys()
         assert catalog.CASES <= frozen.keys()
         assert REFUSALS <= frozen.keys()
     print(len(frozen), "source cases frozen", flush=True)
-    failed = 0
-    for profile, directory in zip(profiles, (DIR, DIR / "web")):
-        rows = link(parent, frozen, profile, directory)
+
+    def qualify(profile, directory, requests):
+        rows = link(parent, requests, profile, directory, not names)
         report = directory / "results.json"
         report.write_text(json.dumps(rows, indent=2) + "\n")
         if directory == DIR:
-            exercise(frozen, rows)
-            report.write_text(json.dumps(rows, indent=2) + "\n")
+            exercise(rows)
+        else:
+            rows = web_corpus.run(directory, rows)
+        report.write_text(json.dumps(rows, indent=2) + "\n")
         counts = Counter(row["status"] for row in rows.values())
         linked = sum("bytes" in row for row in rows.values())
         print(directory, counts["diagnostic"], "diagnostics,", linked, "linked,",
               counts["ran"], "executed,", counts["failed"], "failed", flush=True)
-        failed += counts["failed"]
+        return rows
+
+    # Each profile has its own share and disk. Only the immutable
+    # requests, compiler and runner inputs are shared between the jobs.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        mac, web = pool.map(qualify, profiles, (DIR, DIR / "web"), (frozen, web_frozen))
+    for name in frozen:
+        for field in ("status", "admission", "scenario", "observation"):
+            assert mac[name].get(field) == web[name].get(field), (name, field)
+    failed = [name for name in frozen if mac[name]["status"] == "failed"]
     assert not failed, failed
 
 

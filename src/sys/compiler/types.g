@@ -4,9 +4,9 @@ type Kind = enum#byte Invalid#0 | Unit#1 | Never#2 | Int#3 | Byte#4 | Float#5 | 
 
 type Source = rec
   input parse.Input,
-  nodes slice parse.Node,
+  nodes view parse.Node,
   definitions slice snapshot.Definition,
-  refs slice u32,
+  refs view u32,
   program slice u32
 
 type Type = rec
@@ -14,12 +14,27 @@ type Type = rec
   variable bool,
   zero_height byte,
   global_height byte,
+  inst_depth byte,
   a u32,
   b u32,
   next u32,
   plain u32,
   first u32,
   count u32
+
+-- A raw unit can continue at the next independent declaration.
+-- Keep the type IDs and the current signature's type variable names
+-- until the driver renders the diagnostics.
+type Issue = rec
+  order u32,
+  code byte,
+  member u32,
+  statement u32,
+  subject u32,
+  expected u32,
+  actual u32,
+  variables buffer 8 u32,
+  message buffer 128 byte
 
 -- Owned object checks also cover fields queued by fold.require
 -- before validation has interned the fields of a nominal type.
@@ -28,7 +43,14 @@ type Table = rec
   values view fold.Entry in memory,
   buckets arr 4096 u32,
   error buffer 128 byte,
+  issues opt ref buffer Issue,
+  output opt ref buffer byte,
+  cycles opt ref buffer u32,
+  waits opt ref buffer u32,
   code byte,
+  subject u32,
+  actual u32,
+  expected u32,
   conflict bool,
   reads ref buffer u32,
   uses ref buffer instance.Use,
@@ -42,6 +64,7 @@ type Table = rec
   read_cursor u32,
   recording_body bool,
   in_callback bool,
+  check_only bool,
   scope u32,
   in_declaration bool,
   first_type u32,
@@ -67,6 +90,45 @@ fn reject t ref Table, code byte, message str = {
   if t.error.len != 0 then return
   t.code = code
   fail t message
+}
+
+fn recovering t ref Table -> bool = if let _ = t.issues then true else false
+
+-- A typed operation may fail before it has selected a more specific
+-- code. Recovery belongs at a declaration or statement boundary.
+fn collect_type t ref Table -> bool = {
+  if t.error.len != 0 && t.code == 0 && recovering t then t.code = 8
+  collect t
+}
+
+fn collect t ref Table -> bool = {
+  if t.error.len == 0 || t.code == 0 then return false
+  if let issues = t.issues then {
+    if issues.len >= 1024 then return false
+    push issues Issue { 0, t.code, t.member, t.statement, t.subject, t.expected, t.actual, t.variables, t.error }
+    t.error = buffer 128 byte
+    t.code = 0
+    t.expected = 0
+    t.actual = 0
+    t.subject = 0
+    return true
+  }
+  false
+}
+
+fn detail t ref Table, code byte, message str, subject u32, expected u32, actual u32 = {
+  if t.error.len != 0 then return
+  t.subject = subject
+  t.expected = expected
+  t.actual = actual
+  reject t code message
+}
+
+fn mismatch t ref Table, message str, expected u32, actual u32 = {
+  if t.error.len != 0 then return
+  t.expected = expected
+  t.actual = actual
+  reject t 8 message
 }
 
 const NO_MEMBER u32 = 0xffffffff
@@ -244,7 +306,7 @@ fn named t ref Table, s ref Source, frame ref Frame, reads Reads -> u32 = {
   let def = s.definitions[index].node
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
-    fail t "expected a type"
+    if s.nodes[int frame.node].kind == parse.Name then detail t 5 "unknown type operand" n.token 0 0 else fail t "expected a type"
     return 0
   }
   var arity = 0
@@ -258,6 +320,9 @@ fn named t ref Table, s ref Source, frame ref Frame, reads Reads -> u32 = {
   if reads != Reuse && !(reads == AliasBody && nominal) && (arity != 0 || frame.count == 0) then instance.read_index t index
   if arity != frame.count then {
     fail t "wrong number of type arguments"
+    t.subject = n.token
+    t.expected = u32 arity
+    t.actual = u32 frame.count
     type_error t s frame.node 9
     return 0
   }
@@ -279,6 +344,12 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
     fail t "expected a type"
     return n
   }
+  if !argument && !root && !call && lex.lower word[0] && !parse.primitive word && !parse.constructor word && atom.next != 0 then {
+    let next = s.nodes[int atom.next]
+    let index = fold.declaration s next
+    if index >= 0 && s.nodes[int s.definitions[index].node].kind == parse.Constant then detail t 5 "unknown type operand" n.token 0 0 else detail t 10 "invalid count" n.token 0 0
+    return n
+  }
   if !argument && !root && atom.next != 0 && atom.next != end && (call || !parse.constructor word) then fail t "extra type operand"
   if lex.upper word[0] then {
     n.kind = parse.NamedType
@@ -291,7 +362,7 @@ fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root boo
     return n
   }
   if !parse.constructor word || argument && !call || call && !argument && !root then {
-    reject t 8 "expected a type constructor"
+    if argument && !call && parse.constructor word then detail t 8 "type argument needs parentheses" n.token 0 0 else reject t 8 "expected a type constructor"
     return n
   }
   n.kind = parse.Constructor
@@ -318,6 +389,22 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = read_until t
 -- Written types belong to a declaration. A type read from
 -- expression words keeps the enclosing statement. A failing
 -- constant may already have supplied its own diagnostic site.
+fn count_error t ref Table, s ref Source, id u32 = {
+  if !recovering t then {
+    if t.code == 0 then t.code = 10
+    return
+  }
+  let n = s.nodes[int id]
+  let owner = fold.declaration s n
+  var generic = false
+  if owner >= 0 then {
+    let decl = s.nodes[int s.definitions[owner].node]
+    generic = decl.kind == parse.Type && decl.b != 0
+  }
+  t.error = buffer 128 byte
+  detail t 10 (if generic then "generic count" else if n.kind == parse.Integer && n.a != 0 then "unit in count" else "invalid count") n.token 0 0
+}
+
 fn type_error t ref Table, s ref Source, id u32, code byte = {
   if t.error.len == 0 || t.code != 0 then return
   let n = s.nodes[int id]
@@ -387,7 +474,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
                 if alias.size == result then {
                   t.member = u32 (member s.definitions (slot - 1))
                   t.statement = 0
-                  reject t 25 "type contains itself"
+                  detail t 25 "type contains itself" 0 0 result
                   return 0
                 }
                 parent = alias.count
@@ -451,6 +538,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
           if reads != Reuse && aliases == 0 && s.nodes[int n.a].kind == parse.Name then instance.read_data t s s.nodes[int n.a] true
           f.size = fold.count t s n.a (if t.pattern && aliases == 0 then 0 else 1)
           type_error t s f.node 10
+          if t.error.len != 0 && t.code == 10 then count_error t s n.a
           f.child = n.b
         }
         _ => fail t "expected a transferable type"
@@ -550,14 +638,14 @@ fn check_field t ref Table, s ref Source, head u32, bindings u32, record bool, i
   }
   if f.b != 0 then {
     if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
-      reject t 8 "in needs a view rooted in an earlier Memory field"
+      detail t 8 "in needs a view rooted in an earlier Memory field" id (if record then 1 else 0) ty
       return
     }
     let handle = read t s s.nodes[int owner].a bindings
     if t.items[int handle].plain == 0 then normalize_range t s (int handle) (int handle + 1)
     let cap_type = t.items[int t.items[int handle].plain]
     if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
-      reject t 8 "in needs a view rooted in an earlier Memory field"
+      detail t 8 "in needs a view rooted in an earlier Memory field" id (if record then 1 else 0) ty
       return
     }
   }
@@ -586,7 +674,7 @@ fn check_variant t ref Table, s ref Source, body parse.Node, id u32 = {
     }
     v = s.nodes[int v].next
   }
-  if duplicate then reject t 8 "duplicate enum tag"
+  if duplicate then detail t 8 "duplicate enum tag" s.nodes[int tag_node].token 0 0
 }
 
 -- Check the pattern once at first demand. Only the reads before
@@ -631,7 +719,7 @@ fn validate_node t ref Table, s ref Source, id u32 = {
   let body = s.nodes[int decl.a]
   if node.kind == parse.Fixed then {
     let _ = fold.count t s node.a 0
-    if t.error.len != 0 && t.code == 0 then t.code = 10
+    if t.error.len != 0 && t.code != 4 then count_error t s node.a
     return
   }
   if node.kind == parse.Variant then {
@@ -657,6 +745,7 @@ fn validate t ref Table, s ref Source = {
     let id = t.pending[t.checked]
     t.checked = t.checked + 1
     validate_node t s id
+    let _ = collect_type t
   }
 }
 
@@ -715,6 +804,16 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         let body = s.nodes[int s.nodes[int x.a].a]
         nominal_fields t s values limit body x.b
         normalize t s before
+        if x.b != 0 && !x.variable then {
+          for j in before..t.items.len {
+            if t.items[j].kind != Named || t.items[j].b == 0 then continue
+            if x.inst_depth >= 31 then {
+              detail t 4 "generic instance depth" s.nodes[int x.a].token 0 0
+              return
+            }
+            t.items[j].inst_depth = x.inst_depth + 1
+          }
+        }
         if t.error.len != 0 then return
         for j in first..values.len { values[j] = t.items[int values[j]].plain }
       }
@@ -745,6 +844,7 @@ fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
       return intern t Packed id 0
     }
   }
+  if t.error.len == 0 then t.actual = id
   fail t "packed needs an enum"
   0
 }

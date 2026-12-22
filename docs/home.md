@@ -73,11 +73,14 @@ slot. The active window has close and fullscreen controls above it.
 Click its caption for commands, including browser navigation, or **+**
 to open a window, switch windows or sign in. An empty rail still has **+**.
 
-**Option-Space** shows a live map. Drag a window along the rail or
-down to a fullscreen space. Drag a fullscreen space up or down to move
-it, or back into a gap on the rail to restore its width. Use the arrows
-to select a window and Return to enter it. Escape cancels an unfinished
-drag and returns to the previous view. See [rail controls](running.md#try-the-home-rail).
+**Option-Space** opens Skyview, a live map of the spaces. Drag the
+number or names on the left to move a whole rail or fullscreen space.
+Click **+** or drop a window on it to start a rail. Drag a window
+within a rail or onto another rail. Drop between spaces for fullscreen.
+Drag a fullscreen window onto any rail to restore its width. Use the
+arrows to select a window and Return to enter it. Escape cancels an
+unfinished drag and returns to the previous view. See
+[rail controls](running.md#try-the-home-rail).
 
 Closing an ordinary client hides its presentation. **Show Window** in
 the inspector or the **+** menu brings it back. Terminate is a separate
@@ -87,7 +90,7 @@ protocol.
 ```mermaid
 flowchart LR
   List["Cells snapshot"] -->|"slot and incarnation"| Rail["Home window order and widths"]
-  Rail -->|"drag Sketch down in map"| Space["Fullscreen Sketch"]
+  Rail -->|"drop Sketch between spaces in Skyview"| Space["Fullscreen Sketch"]
   Space -->|"drop between two windows"| Rail
   Rail -->|"frame and client rectangle"| Scene["Scene host"]
   Scene -->|"pointer in canvas"| Sketch

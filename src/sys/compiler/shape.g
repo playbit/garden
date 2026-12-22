@@ -239,7 +239,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
             frame.tag = if body.b == 0 then byte 1 else byte 4
             if frame.tag == 4 && types.scalar (types.spelling s s.nodes[int body.b]) != types.U32 then {
               w.failed = true
-              if required then types.reject t 33 "only u32 enum tags can persist"
+              if required then types.detail t 33 "only u32 enum tags can persist" s.nodes[int body.b].token 0 id
               return
             }
             put w (if frame.tag == 4 then 27 else 17)

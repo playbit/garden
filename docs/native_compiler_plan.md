@@ -34,12 +34,21 @@ from those packs. It compares complete Mac and web images with a
 checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
 can now rebuild its own frozen closure through the test port, including
 an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
-The [positive build suite](../tests/compiler/corpus.py) feeds the same
-compiler stored records for both target profiles and runs the Mac
-scenarios. The [N8 results](measurements/native-source.md) include the
+The [build suite](../tests/compiler/corpus.py) feeds the same compiler
+stored records for both target profiles, compares complete diagnostics
+for four build refusals and runs both profiles' recorded scenarios on
+the Mac runner. The web runs use the browser test image with web
+companion binaries. Chromium separately builds and runs Hello.
+See the [peak memory measurements](measurements/native-corpus.md). The
+[N8 results](measurements/native-source.md) include the
 rebuild trace, remaining prebuilt objects and diagnostic coverage.
-The host still imports the graph. Whole-file and tree checks outside
-the selected closure still use the C frontend.
+The host still imports the graph. The [raw frontend
+test](../tests/compiler/frontend.py) checks whole files, named roots and
+directory trees in a G cell. The pinned fixtures match 184 check reports,
+137 accepted build inputs and all 219 rejections, including diagnostic
+order and source locations. The project comparison also checks Home,
+the frontend driver and the full source tree. This test stops before
+emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app
@@ -656,7 +665,7 @@ source text as well as stored definitions so malformed edits reach the
 parser. Use the C implementation as the comparison for each increment.
 
 **Pass when** valid fixtures agree on syntax, source locations and
-canonical round trips. Syntax errors agree on the first diagnostic
+canonical round trips. Syntax errors agree on every diagnostic
 and site. Reject truncated snapshots and inputs beyond the existing
 size and nesting limits with a diagnostic and zero executable bytes.
 
