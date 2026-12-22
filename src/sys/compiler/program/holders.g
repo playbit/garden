@@ -105,18 +105,18 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     if item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional then {
       if id >= t.layouts.len then return false
       let info = t.layouts[id]
-      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple then return false
+      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple && item.kind != types.Optional then return false
       let option = item.kind == types.Optional
       if info.flags & placement.HANDLE != 0 then {
         if info.shape != placement.FIXED && item.kind != types.Named && !(option && info.shape == placement.HELD) then return false
-        row.optional = option && info.shape == placement.FIXED
+        row.optional = option && info.shape == placement.FIXED && info.parts == 0
       }
       let tag = if option then input.BOOL else source.enum_tag tree item
       let variant = !option && tag != 0
       let sized = variant && info.shape == placement.SIZED
       if variant && !sized && info.shape != placement.FIXED then return false
       row.kind = if variant then layout.VARIANT else layout.RECORD
-      if info.parts != 0 then row.pack = layout.PACK
+      if info.parts != 0 then row.pack = if option then layout.OPTIONAL_PACK else layout.PACK
       row.shape = int info.shape + 1
       row.count = if option then 1 else int item.count
       if tag != 0 then {
@@ -228,6 +228,10 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     let data = ssa.tasks.drop_data p.table pool plans[j].owned_result
     if data <= 0 then return false
     plans[j].drops = data
+  }
+  if catalog.tuples then {
+    imports.table = p.table
+    imports.tuple_part = arm64.object.symbol obj "app_tuple_part"
   }
   if !catalog.needed then return true
   p.builtin[input.SEND_SIZED] = imports.builtin[input.SEND_SIZED]

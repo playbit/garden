@@ -171,6 +171,8 @@ type TaskPlan = rec
 type Signature = rec ty u32, scrub bool
 
 type Imports = rec
+  table layout.Table,
+  tuple_part int,
   programs slice hash.Identity,
   spawnprog int,
   statements slice u32,
@@ -194,6 +196,8 @@ type Imports = rec
   taskarg int,
   taskrecord int,
   taskholder int,
+  taskpart int,
+  awaitparts int,
   task_bytes int,
   channels slice u32,
   grants int,
@@ -240,6 +244,7 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 -- Remember the erased types in expression order, then complete
 -- their fields once all reachable bodies have been discovered.
 type Catalog = rec
+  tuples bool,
   reads u32,
   initial u32,
   documents bool,
@@ -259,7 +264,7 @@ fn optional_array t ref types.Table, item types.Type -> bool = {
   instance.stack_sequence part.kind && !split_buffer t part && stride_of t part != 0
 }
 
-fn owns_fields t ref types.Table, item types.Type -> bool = item.kind == types.Named && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0
+fn owns_fields t ref types.Table, item types.Type -> bool = (item.kind == types.Named || item.kind == types.Tuple && int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0) && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0
 
 fn stack_record t ref types.Table, item types.Type -> bool = {
   if item.kind == types.Packed || optional_array t item || optional_record_stack t item then return true
@@ -385,7 +390,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
           if !optional_handle t t.items[id] && payload_offset t t.items[id] == 0 then return 0, 0, 0
-        } else if kind != types.Object && kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
+        } else if kind != types.Tuple && kind != types.Object && kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
       if kind == types.Named && !held && field.flags & placement.SLICE != 0 then return 0, 0, 0
@@ -501,6 +506,7 @@ fn payload_layout t ref types.Table, item types.Type -> int, int = {
 fn option_layout t ref types.Table, option types.Type -> int, int = {
   let part = instance.outer t option.a
   if handle_role part != 0 || part.kind == types.Task then return 8, 8
+  if part.kind == types.Tuple && int part.plain < t.layouts.len && t.layouts[int part.plain].parts != 0 then return int t.layouts[int part.plain].size, 8
   if owns_fields t part || optional_record t part then {
     let row = t.layouts[int part.plain]
     if row.state >= placement.COMPLETE && row.shape == placement.FIXED && row.alignment == 8 && row.flags & (placement.SLICE | placement.LINK | placement.OBJECT) == 0 then return int row.size, 8
@@ -1613,6 +1619,21 @@ fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, w
 
 -- Each destructured variable-sized part needs independent storage.
 -- Its callee can reuse all of the original parts on the next call.
+fn part_stacks scopes view Scope, count int, active ref u64, need ref int -> u32 = {
+  if count < 1 || count > input.STACKS || scopes.len == 0 then return 0
+  let mask = if count == input.STACKS then u64 0xffffffffffffffff else (u64 1 << u64 count) - 1
+  for first in 0..input.STACKS - count + 1 {
+    let slots = mask << u64 first
+    if copy active & slots != 0 then continue
+    active = copy active | slots
+    let scope = ref scopes[scopes.len - 1]
+    scope.owned = scope.owned | slots
+    if copy need < first + count then need = first + count
+    return u32 first + 1
+  }
+  0
+}
+
 fn tuple_homes tree ref types.Source, t ref types.Table, fields slice u32, targets view u32, scopes view Scope, active ref u64, need ref int, n parse.Node, rhs_type types.Type -> bool = {
   if n.kind == parse.Let && rhs_type.kind == types.Tuple && tree.nodes[int n.a].next != 0 && t.layouts[int rhs_type.plain].parts != 0 then {
     let plain = t.items[int rhs_type.plain]
@@ -1843,6 +1864,15 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     if n.kind == parse.Loop || n.kind == parse.While then push writes Write { u32 id, position }
     match n.kind {
       parse.Block | parse.Call | parse.Construct | parse.Multi | parse.Await => {
+        if n.kind == parse.Await && inferred[id] != 0 then {
+          let item = instance.outer t inferred[id]
+          if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
+            let count = int t.layouts[int item.plain].parts
+            let start = part_stacks scopes[0..open] count active need
+            if start == 0 then return "await stack capacity"
+            targets[id] = start
+          }
+        }
         if n.kind == parse.Await && stack_record t (instance.outer t inferred[id]) then {
           if remember catalog t inferred[id] == 0 then return "missing task destination"
         }
@@ -1968,6 +1998,12 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Let | parse.Assign => {
         let rhs_type = instance.outer t (binding_type t inferred n)
         if !tuple_homes tree t fields targets scopes[0..open] active need n rhs_type then return "tuple stack capacity"
+        if n.kind == parse.Let && tree.nodes[int n.a].next == 0 && int rhs_type.plain < t.layouts.len && t.layouts[int rhs_type.plain].parts != 0 then {
+          catalog.tuples = true
+          if remember catalog t rhs_type.plain == 0 then return "missing tuple descriptor"
+          targets[id] = part_stacks scopes[0..open] (int t.layouts[int rhs_type.plain].parts) active need
+          if targets[id] == 0 then return "tuple stack capacity"
+        }
         if optional_handle t rhs_type && (n.kind != parse.Assign || tree.nodes[int n.a].kind != parse.Index) then {
           let source = raw_operand tree n.b
           if tree.nodes[int source].kind == parse.Name && handle_role (instance.outer t inferred[int source]) != 0 then push writes Write { source, BORROW_HANDLE }
@@ -2863,7 +2899,7 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
         join f s s.frames[s.top - 1]
         s.top = s.top - 1
       }
-    } else if owner.kind == types.Named then {
+    } else if owner.kind == types.Named || owner.kind == types.Tuple then {
       while frame.field < owner.count {
         let id = imports.fields[int (owner.first + frame.field)]
         frame.field = frame.field + 1
@@ -3977,6 +4013,14 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     base = s.path.slots[local]
+    if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
+      let desc = int imports.descriptors[int item.plain]
+      put s value
+      if desc < layout.FIRST || !aggregate.copy_parts f s imports.table imports.tuple_part imports.clear imports.move 0 desc 0 base then return "tuple assignment capacity"
+      let copied = take s
+      if !aggregate.transfer_bytes f s base copied (int t.layouts[int item.plain].size) imports.clear imports.move then return "tuple assignment capacity"
+      return ""
+    }
   } else {
     let member = compiler.fold.declaration tree place
     if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
@@ -4499,7 +4543,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let result = instance.outer t (instance.result t signature)
   var width = 0
   var descriptor = 0
-  if stack_record t result then {
+  let parts = result.kind == types.Tuple && t.layouts[int result.plain].parts != 0
+  if parts then {
+    width = inline_size imports tree t result
+    if width == 0 || width > 64 then return "unsupported task tuple"
+  } else if result.kind == types.Array then {
+    if stride_of t result == 0 then return "unsupported task array"
+  } else if stack_record t result then {
     descriptor = int imports.descriptors[int result.plain]
     if descriptor < layout.FIRST then return "missing task result descriptor"
   } else if optional_record t result || optional_handle t result then {
@@ -4556,13 +4606,28 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     return ""
   }
   let direct = count == 1 && slots == 1 && widths[0] == 0 && records[0] == 0
-  let stride = if width == 0 then 0 else -1 - slots
+  let stride = if result.kind == types.Array then stride_of t result else if width == 0 then 0 else -1 - slots
   let owners = tasks.drops f s imports.plans[target].drops
   let first = if direct then take s else aggregate.literal f s 0
   let plan = imports.plans[target]
   var sig = input.Signature { stacks = plan.stacks, task_name = plan.name }
   let task = tasks.launch f s imports.newtask sig target first owners stride width imports.task_bytes
   if task == 0 then return "coroutine capacity"
+  if parts then {
+    let tuple = t.items[int result.plain]
+    for i in 0..int tuple.count {
+      let part = instance.outer t imports.fields[int tuple.first + i]
+      let row = t.layouts[int part.plain]
+      if row.parts != 0 then return "unsupported nested task tuple"
+      if row.shape == placement.FIXED then continue
+      let _, offset, _ = field_layout imports tree t tuple (u32 i + 1)
+      if !instance.stack_sequence part.kind || stride_of t part == 0 then return "unsupported task component"
+      put s task
+      put s (aggregate.literal f s (offset / 8))
+      put s (aggregate.literal f s (stride_of t part))
+      if !invoke f s imports.taskpart 3 input.UNIT then return "task part capacity"
+    }
+  }
   if descriptor != 0 then {
     put s task
     put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
@@ -4604,6 +4669,42 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         put s (aggregate.literal f s 0)
         put s (aggregate.literal f s 0)
         if !invoke f s symbol 3 BOOL then return "await capacity"
+      } else if result.kind == types.Tuple && t.layouts[int result.plain].parts != 0 then {
+        let width = inline_size imports tree t result
+        let count = int t.layouts[int result.plain].parts
+        let start = int targets[int step.node]
+        if start == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
+        let dst = aggregate.slot f s (8 + width)
+        if !aggregate.transfer_bytes f s dst 0 (8 + width) imports.clear imports.move then return "tuple clear capacity"
+        put s (aggregate.address f s dst 8)
+        put s (aggregate.literal f s (0 - width))
+        put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
+        put s (aggregate.literal f s (imports.base + start - 1))
+        if !invoke f s imports.awaitparts 5 BOOL then return "await tuple capacity"
+        aggregate.store_value f s dst (take s)
+        put s dst
+      } else if result.kind == types.Array then {
+        var start = home
+        if tree.nodes[int n.a].next != 0 then {
+          start = int targets[int step.node]
+          var cursor = n.a
+          while cursor != u32 step.phase {
+            let prev = instance.outer t inferred[int cursor]
+            if prev.kind == types.Task && (instance.outer t prev.a).kind == types.Array then start = start + 1
+            cursor = tree.nodes[int cursor].next
+          }
+        }
+        if start == 0 then return "missing task array stack"
+        put s (aggregate.literal f s (imports.base + start - 1))
+        put s (aggregate.literal f s 1)
+        if !invoke f s imports.stack 2 layout.FIRST then return "task stack capacity"
+        let dst = take s
+        aggregate.store_value f s (aggregate.address f s dst 8) (aggregate.literal f s 0)
+        put s (aggregate.address f s dst 8)
+        put s (aggregate.literal f s (stride_of t result))
+        if !invoke f s symbol 3 BOOL then return "array wait capacity"
+        aggregate.store_value f s dst (take s)
+        put s dst
       } else if stack_record t result then {
         let option = instance.outer t inferred[int step.node]
         if option.kind != types.Optional || !place_record f s imports option home 0 then return "missing task result storage"
@@ -5185,6 +5286,11 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       let snapshot = aggregate.slot f s size
       if !aggregate.transfer_bytes f s snapshot (take s) size imports.clear imports.move then return "callback argument capacity"
       put s snapshot
+    }
+    if tree.nodes[int n.a].next == 0 && int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
+      let start = int targets[int step.node]
+      let desc = int imports.descriptors[int item.plain]
+      if start == 0 || desc < layout.FIRST || !aggregate.copy_parts f s imports.table imports.tuple_part imports.clear imports.move (imports.base + start - 1) desc 0xffffffffffffffff 0 then return "tuple copy capacity"
     }
     let why = bind_value f s imports tree t item n.a locals limit lastset writes targets homes
     if why.len != 0 then return why

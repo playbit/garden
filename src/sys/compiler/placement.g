@@ -200,6 +200,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 
 -- Boot identity follows every type edge. Only inline containment
 -- needs a child's layout. A reference or link ends this walk.
+-- A tuple's variable-size components have independent stacks.
+-- Only the pointer to each such component lives in the header.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
@@ -228,15 +230,14 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
           let item = values[int entry]
           let count = int part.value.parts + (if item.shape != FIXED then 1 else int item.parts)
           part.value.parts = byte (if count > input.STACKS then input.STACKS + 1 else count)
-          if count == 0 then {
-            part.size = aligned part.size item.alignment + int item.size
-            if item.alignment > part.value.alignment then part.value.alignment = item.alignment
-          }
+          let width = if item.shape == FIXED then item.alignment else byte 8
+          part.size = aligned part.size width + (if item.shape == FIXED then int item.size else 8)
+          if width > part.value.alignment then part.value.alignment = width
           part.value.state = part.value.state | item.state & NESTED_LINKS
           part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
-        if child == 0 && part.value.parts == 0 then part.value.size = extent t (aligned part.size part.value.alignment)
+        if child == 0 then part.value.size = extent t (aligned part.size part.value.alignment)
       }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
         if values[int ty.a].state < COMPLETE then child = ty.a

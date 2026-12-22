@@ -864,6 +864,8 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
 
 -- A child needs a store name exactly when its reachable calls
 -- use private records or start a program. Keep siblings separate.
+-- A task may forward a synchronous helper's buffers. The scheduler
+-- needs a private stack per result part until the awaiter copies it.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -943,6 +945,11 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let previous = catalog.records
     catalog.records = false
     let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    let output = instance.outer t (instance.result t item.signature)
+    if output.kind == types.Tuple && int output.plain < t.layouts.len then {
+      let parts = int t.layouts[int output.plain].parts
+      if parts > templates[index + 1].need then templates[index + 1].need = parts
+    }
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
@@ -1003,14 +1010,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.MEM_WRITE] = object.symbol obj "app_mem_write"
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
-  imports.documents = catalog.documents
-  if imports.documents then {
-    imports.builtin[input.OBJ_NEW] = object.symbol obj "app_object_new"
-    imports.builtin[input.OBJ_OPEN] = object.symbol obj "app_object_open"
-    imports.builtin[input.OBJ_MOVE] = object.symbol obj "cell_obj_move"
-    imports.builtin[input.OBJ_REF] = object.symbol obj "cell_obj_ref"
-  }
-  imports.builtin[input.CAP_DROP] = object.symbol obj (if imports.documents then "app_owner_drop" else "app_cap_drop")
+  document_symbols obj imports catalog.documents
   imports.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   imports.builtin[input.SEND_ARRAY] = object.symbol obj "app_send_array"
   imports.builtin[input.RECV_ARRAY] = object.symbol obj "app_recv_array"
@@ -1174,7 +1174,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       }
       push plans plan
     }
-    imports.plans = plans[0..plans.len]
     imports.idle = object.symbol obj "app_stack_idle"
   }
   if tasks then {
@@ -1183,16 +1182,19 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskarg = object.symbol obj "app_coro_arg"
     imports.taskrecord = object.symbol obj "app_task_record"
     imports.taskholder = object.symbol obj "app_task_holder"
+    imports.taskpart = object.symbol obj "app_task_part"
+    imports.awaitparts = object.symbol obj "app_await_parts"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
     ssa.extend pool 8
     imports.task_bytes = pool.n
     pool.n = pool.n + 8
   }
-  if catalog.needed || task_owners then {
+  if catalog.needed || task_owners || catalog.tuples then {
     if !holders.from_source obj pool catalog t tree fields imports plans[0..plans.len] then return "unsupported record storage"
     imports.descriptors = catalog.ids[0..catalog.ids.len]
   }
+  if plans.len != 0 then imports.plans = plans[0..plans.len]
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer source.Signature
   for id in order {
@@ -1310,4 +1312,16 @@ fn mail_symbols obj ref arm64.object.File, builtin view int = {
   builtin[input.MAIL_MANY] = object.symbol obj "app_mail_many"
   builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
   builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
+}
+
+fn document_symbols obj ref arm64.object.File, imports ref ssa.source.Imports, documents bool = {
+  use arm64.object
+  imports.documents = documents
+  if imports.documents then {
+    imports.builtin[input.OBJ_NEW] = object.symbol obj "app_object_new"
+    imports.builtin[input.OBJ_OPEN] = object.symbol obj "app_object_open"
+    imports.builtin[input.OBJ_MOVE] = object.symbol obj "cell_obj_move"
+    imports.builtin[input.OBJ_REF] = object.symbol obj "cell_obj_ref"
+  }
+  imports.builtin[input.CAP_DROP] = object.symbol obj (if imports.documents then "app_owner_drop" else "app_cap_drop")
 }

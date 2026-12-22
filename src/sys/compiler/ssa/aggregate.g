@@ -330,21 +330,25 @@ fn mapped f ref Func, s ref Builder, p ref input.Program, dest int -> int = {
 -- pointer to each owned buffer or array. Copy the header before
 -- changing pointers so the original binding remains usable.
 fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64, old int -> bool = {
-  let dst = slot f s p.table.types[ty].size
+  copy_parts f s p.table p.tuple_part p.clear p.move s.private_base ty slots old
+}
+
+fn copy_parts f ref Func, s ref Builder, table ref layout.Table, symbol int, clear int, move int, base int, ty int, slots u64, old int -> bool = {
+  let dst = slot f s table.types[ty].size
   let src = take s
-  if !transfer f s p ty dst src then return false
+  if !transfer_bytes f s dst src table.types[ty].size clear move then return false
   var k = 0
-  for part in 0..p.table.types[ty].parts {
+  for part in 0..table.types[ty].parts {
     var parent = ty
     var offset = 0
     var index = part
     var tag = -1
     for _ in 0..layout.TYPES {
-      let item = p.table.types[parent]
+      let item = table.types[parent]
       if item.pack == layout.OPTIONAL_PACK then tag = offset
       for j in item.first..item.first + item.count {
-        let field = p.table.fields[j]
-        let count = if layout.dynamic p.table field.ty then 1 else p.table.types[field.ty].parts
+        let field = table.fields[j]
+        let count = if layout.dynamic table field.ty then 1 else table.types[field.ty].parts
         if index < count then {
           parent = field.ty
           offset = offset + field.offset
@@ -352,23 +356,23 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
         }
         index = index - count
       }
-      if layout.dynamic p.table parent then break
+      if layout.dynamic table parent then break
     }
-    if !layout.dynamic p.table parent then return false
+    if !layout.dynamic table parent then return false
     let field = address f s dst offset
     if old == 0 then {
       while k < input.STACKS && slots & u64 1 << u64 k == 0 { k = k + 1 }
       if k == input.STACKS then return false
     }
-    put s (literal f s (s.private_base + k))
+    put s (literal f s (base + k))
     put s (read f s field PTR)
-    let member = p.table.types[parent]
-    let stride = if layout.sequence p.table parent then p.table.types[layout.element p.table parent].size else member.stride
+    let member = table.types[parent]
+    let stride = if layout.sequence table parent then table.types[layout.element table parent].size else member.stride
     put s (literal f s stride)
     put s (literal f s member.size)
     put s (if tag < 0 then literal f s 1 else read f s (address f s dst tag) input.BOOL)
     put s (if old == 0 then literal f s 0 else read f s (address f s old offset) PTR)
-    if !invoke f s p.tuple_part 6 parent then return false
+    if !invoke f s symbol 6 parent then return false
     store_value f s field (take s)
     k = k + 1
   }

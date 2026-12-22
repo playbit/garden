@@ -19,8 +19,8 @@ import vault
 DIR = test.BUILD / "applications"
 STANDALONE = ("select_recv", "cell_wait", "room", "stacks_out", "slice_msg",
               "channel_admission", "compiler_replica", "co_tail", "home_source", "link",
-              "snap_roots", "spawn_bench", "vault_bench", "tree", "link_bench")
-MEASURED = ("lend_bench", "fs_resolver")
+              "snap_roots", "spawn_bench", "vault_bench", "tree", "link_bench", "fetch")
+MEASURED = ("lend_bench", "fs_resolver", "co_share")
 UPGRADES = ("slice_user", "slice_object", "user", "chain")
 RESTART = ("spawn_count", "sized")
 CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
