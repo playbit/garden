@@ -252,20 +252,21 @@ def adopt(out, capture):
     wait('"Try Blank Drawing"')
     click("Cypress Bay")
     click("Try Cypress Bay")
-    wait('"Radius 5"', timeout=155)
+    trial = wait(r'cell/(\d+)/node/\d+ glyph-run [^\n]*"Radius 5"', timeout=155)[1]
     # Mark the trial and the original separately. Move the branch again
     # without changing either open program.
-    pattern = r'cell/\d+/node/\d+ box at \S+ \S+ visible (\d+),(\d+) (\d+)x\3 image'
+    pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) (\d+)x\4 image'
     # The pen label can arrive before the compositor has both images.
     deadline = time.monotonic() + 20
     while True:
-        pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
-                       if int(side) > 500 and int(y) > 0)
-        if len(pages) == 2 and pages[0][1:] == pages[1][1:]:
+        pages = [(cell, int(x), int(y), int(side)) for cell, x, y, side in re.findall(pattern, garden("tree"))
+                 if int(side) > 500 and int(y) > 0]
+        if len(pages) == 2 and pages[0][2:] == pages[1][2:] and any(p[0] == trial for p in pages):
             break
         assert time.monotonic() < deadline, pages
         time.sleep(.1)
-    for (x, y, side), line in zip(pages, [380, 400]):
+    for cell, x, y, side in pages:
+        line = 380 if cell == trial else 400
         row = y + line * side // 512
         garden("input", f"move {x+110} {row}", "down left", f"move {x+210} {row}", "up left")
         time.sleep(.25)
@@ -288,8 +289,11 @@ def adopt(out, capture):
     wait('"Updated drawing"')
     assert garden("src", "status", tested).startswith("on-demand ")
     wait(r'"Radius 5"[\s\S]*"Radius 5"')
+    select_window(garden, "Cypress Bay   ·   Private Trial")
     click("Discard...")
     click("Discard")
+    wait(r'\A(?![\s\S]*cell/' + trial + r'/node/)')
+    select_window(garden, "Cypress Bay")
     canvas()
     expected = capture("updated")
     for line in [380, 400]:

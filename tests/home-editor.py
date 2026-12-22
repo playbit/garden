@@ -16,7 +16,7 @@ import time
 import uuid
 
 from portbench import DONE, record, send
-from desktop.recovery import HOME, caption_menu, cell_records, select_window, show_home, wait
+from desktop.recovery import HOME, caption_menu, cell_records, select_window, show_home, wait, wait_fullscreen
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -108,9 +108,10 @@ def exercise(profile, shots, home):
     def edit_frame():
         click("Source", column=(0, 256))
         click("sys")
-        # The sys.home row falls below the visible part of the top column.
+        # Use the namespace list below the columns. Both entries can
+        # fall below the clipped part of the top browser.
         click("home", column=(280, 630))
-        click("frame", column=(700, 920))
+        click("frame", column=(280, 630))
         click("Edit namespace...")
 
     def manager():
@@ -170,6 +171,7 @@ def exercise(profile, shots, home):
         wait(lambda: locate("The picture of Notes"), "sample window")
         garden("shot", "-f", home / "after.png")
         select_window(garden, "Home")
+        wait_fullscreen(garden)
         click("Source", column=(0, 256))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")
         assert cell_records(name) == after and garden("roots") == roots
@@ -333,10 +335,6 @@ def exercise(profile, shots, home):
                 wait(lambda: b"banner visits 1" in console.read_bytes()[offset:], "fresh client")
             else:
                 wait(lambda: expect in garden("tree"), "Home diagnostic")
-            seconds = time.monotonic() - start
-            count = console.read_bytes()[offset:].count(b"cc-service: build")
-            print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
-            assert count == (jobs or 0)
             after = cell_records(name)
             assert before.items() <= after.items()
             if jobs is None:
@@ -349,6 +347,11 @@ def exercise(profile, shots, home):
                 slot, _ = after[added]
                 pattern = rf'cell/{slot}/node/\d+ glyph-run [^\n]*"{re.escape(expect)}"'
                 wait(lambda: re.search(pattern, garden("tree")), expect)
+            seconds = time.monotonic() - start
+            count = console.read_bytes()[offset:].count(b"cc-service: build")
+            print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
+            assert count == (jobs or 0)
+            if jobs is not None:
                 assert "pin app/" + added not in garden("binaries")
                 return added
 

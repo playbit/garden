@@ -66,6 +66,10 @@ def show_home(garden):
     # window a full display so both the sidebar and composer fit.
     select_window(garden, "Home")
     garden("input", "key 125 down", "key 42 down", "key 33 down", "key 33 up", "key 42 up", "key 125 up")
+    wait_fullscreen(garden)
+
+
+def wait_fullscreen(garden):
     wait(lambda: re.search(r'box at 0,0 (\d+x\d+) visible 0,0 \1 color 3c003c003c003c00 radius 4 \[input\]', garden("tree")),
          "fullscreen Home")
 
