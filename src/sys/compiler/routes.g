@@ -144,7 +144,21 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
-    parse.Multi | parse.Index | parse.If | parse.Match => { let _ = join g id frame.node }
+    parse.Match => if id == p.a then {
+      var arm = p.b
+      while arm != 0 {
+        var binding = tree.nodes[int arm].a
+        while binding != 0 {
+          let b = tree.nodes[int binding]
+          let _ = join g id (u32 tree.nodes.len + b.token)
+          binding = b.next
+        }
+        arm = tree.nodes[int arm].next
+      }
+    } else {
+      let _ = join g id frame.node
+    }
+    parse.Multi | parse.Index | parse.If => { let _ = join g id frame.node }
     _ => { }
   }
 }
