@@ -50,6 +50,7 @@ def qualify(model_dir, scanners):
     long_name = "k" * 64
     cases = {}
     peers = [("ask", "answer"), ("route", "reply"), ("sender", "receiver"), ("mailbox", "mailbox"),
+             ("split_bound", "split_bound"),
              ("split_return", "split_scope"), ("split_branch", "split_assign"),
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
@@ -369,6 +370,32 @@ def qualify(model_dir, scanners):
                          'fn new tx wchan int -> opt S = Some S { tx }\n'
                          'fn main = { let tx, rx = channel int 1; let grant = new tx; '
                          'if let s = grant then try send s.tx 42; assert try recv rx == 42 }'),
+        ("split_bound", 'fn main p cap Mailbox = { let local = p; let tx, rx = std.mailbox.split int local; drop tx; '
+                        'drop rx }'),
+        ("cap_space", 'type Reply = rec space opt cap Space, data int\n'
+                      'fn main = { let tx, rx = channel Reply 1; try send tx Reply { None, 42 }; let v = try recv rx; '
+                      'assert v.data == 42; if v.space then panic "wrong" }'),
+        ("cap_test", 'type Reply = rec m opt cap Memory\n'
+                     'fn main = { let v = Reply { Some (try memcreate 4096) }; assert v.m; let b = try map v.m; '
+                     'assert b.len == 4096 }'),
+        ("cap_assign", 'type Reply = rec tx opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; var a = Reply { Some tx }; var b = Reply { None }; '
+                       'b.tx = a.tx; if a.tx then panic "wrong"; if let w = b.tx then try send w 42; '
+                       'assert try recv rx == 42 }'),
+        ("cap_drop", 'type Reply = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; let a = Reply { Some tx }; drop a; '
+                     'if let _ = recv rx then panic "wrong" }'),
+        ("cap_fixed", 'type Id = rec id int\n'
+                      'type P = enum Kind value buffer 5 byte | Alias to opt Id\n'
+                      'fn main = { let p = Alias { Some Id { 42 } }; match p { Alias to => assert (try to).id == 42; '
+                      '_ => panic "wrong" } }'),
+        ("cap_kind", 'type R = rec data str\n'
+                     'type P = enum Kind value buffer 5 byte | Other\n'
+                     'fn main = { var b = buffer 5 byte; push b 42; let p = Kind { b }; '
+                     'match p { Kind v => { let r = R { v }; assert r.data[0] == 42 }; _ => panic "wrong" } }'),
+        ("cap_copy", 'type Reply = rec m opt cap Memory, id int\n'
+                     'fn main = { var r = Reply { Some (try memcreate 4096), 42 }; var p = Reply { r.m, r.id }; '
+                     'if r.m then panic "wrong"; if let m = p.m then assert memsize m == 4096 && p.id == 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
