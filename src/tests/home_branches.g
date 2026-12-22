@@ -134,6 +134,7 @@ fn sourcebrowser = {
 
 -- The editor writes only what was read. A reviewed merge is addressed
 -- by commit, and a new draft after the merge keeps the thread open.
+-- Another session committed the same tree from a different base.
 fn editing = {
   use sys.home.branch sys.home sys.home.data std.gateway sys.home.real
   let a = home.files.bywindow home.frame.FILES
@@ -204,10 +205,17 @@ fn editing = {
   p.step = branch.Review
   branch.confirm p
   branch.answer a.window 0 info ""
-  assert p.step == branch.CleanDiff && branch.sendone (ref g) a.window
-  let diff = try recv g.inbox
-  assert load u32 diff 8 == u32 gateway.SourceDiff && load u32 diff 12 == gateway.SOURCE_IF_SESSION
-  branch.answer a.window 0 "" ""
+  assert p.step == branch.CleanTree && branch.sendone (ref g) a.window
+  let tree = try recv g.inbox
+  assert load u32 tree 8 == u32 gateway.SourceHash && data.same tree[128..192] pin
+  let changed = "2020304050607080900010203040506070809000102030405060708090000000\n"
+  branch.answer a.window 0 changed ""
+  assert p.step == branch.Failed && !data.concluded t
+  info[(data.refname t).len + 1] = 50
+  p.step = branch.Review
+  branch.confirm p
+  branch.answer a.window 0 info ""
+  branch.answer a.window 0 head ""
   branch.answer a.window 0 head ""
   assert p.step == branch.Integrate && branch.sendone (ref g) a.window
   let merge = try recv g.inbox
@@ -215,7 +223,7 @@ fn editing = {
   assert data.same merge[128..132] "main" && data.same merge[792..856] pin
   branch.answer a.window 0 "" ""
   branch.answer a.window 0 info ""
-  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  branch.answer a.window 0 changed ""
   assert p.step == branch.Failed && !data.concluded t
   p.step = branch.VerifyDraft
   branch.answer a.window gateway.SOURCE_CHANGED "" ""

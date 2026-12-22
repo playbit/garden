@@ -2,7 +2,7 @@
 -- a thread at a time. Other windows can still read it or work elsewhere.
 type Action = enum#u32 New#0 | Edit#1 | Commit#2 | Merge#3 | Discard#4
 
-type Step = enum#u32 Idle#0 | Naming#1 | Probe#2 | Fork#3 | Session#4 | Opening#5 | Read#6 | Editing#7 | Save#8 | DraftDiff#9 | Head#10 | Compare#11 | Review#12 | Recheck#13 | Clean#14 | Publish#15 | Integrate#16 | Verify#17 | VerifyDraft#18 | Failed#19 | Done#20 | CleanDiff#21 | VerifyDiff#22
+type Step = enum#u32 Idle#0 | Naming#1 | Probe#2 | Fork#3 | Session#4 | Opening#5 | Read#6 | Editing#7 | Save#8 | DraftDiff#9 | Head#10 | Compare#11 | Review#12 | Recheck#13 | Clean#14 | Publish#15 | Integrate#16 | Verify#17 | VerifyDraft#18 | Failed#19 | Done#20 | CleanTree#21 | VerifyTree#22
 
 type Page = rec
   step Step,
@@ -126,7 +126,8 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
     Opening => real.Query { op = gateway.SourceOpen, flags = gateway.SOURCE_RESUME, session = s, where = r }
     Read => real.Query { op = gateway.SourceShow, flags = definition, session = s, where = r, name = p.name }
     Save => real.Query { op = gateway.SourcePut, flags = definition, session = s, where = r, name = p.name }
-    DraftDiff | CleanDiff | VerifyDiff => real.Query { op = gateway.SourceDiff, flags = check, session = s, where = r }
+    CleanTree | VerifyTree => real.Query { op = gateway.SourceHash, where = p.head }
+    DraftDiff => real.Query { op = gateway.SourceDiff, flags = check, session = s, where = r }
     Compare => real.Query { op = gateway.SourceDiff, where = main, other = p.head }
     Publish => real.Query { op = gateway.SourceCommit, flags = check, session = s, where = r }
     Integrate => real.Query { op = gateway.SourceMerge, where = main, other = p.head }
@@ -195,22 +196,26 @@ fn pending p ref Page = {
   data.addtext (ref p.note) ". Resolve and commit it before continuing."
 }
 
--- A tree diff alone misses a pending merge whose conflicts kept our
--- definitions. Check the session and its guarded diff, then the ref.
+-- A diff can omit a comment-only namespace, and a conflict can keep
+-- our tree. Reject pending merges and compare the session root directly
+-- with the immutable commit's root before the final ref check.
 fn check p ref Page, result int, text str = {
-  let verifying = p.step == Verify || p.step == VerifyDraft || p.step == VerifyDiff
+  let verifying = p.step == Verify || p.step == VerifyDraft || p.step == VerifyTree
   let diagnostic = if verifying then "The reviewed commit was merged. Home could not verify that the branch is still clean, so it remains open." else "The branch changed. Review its latest changes before merging."
   if real.cut || p.changed || busy p.thread then return fail p diagnostic
   if p.step == Clean || p.step == VerifyDraft then {
     if result == std.gateway.SOURCE_CHANGED then return ask p (if verifying then Verify else Recheck)
-    if result != 0 || !snapshot p text || !data.same p.draft.base (look.unhex p.head) then return fail p diagnostic
-    return ask p (if verifying then VerifyDiff else CleanDiff)
-  }
-  if p.step == CleanDiff || p.step == VerifyDiff then {
-    if result != 0 || text.len != 0 then return fail p diagnostic
-    return ask p (if verifying then Verify else Recheck)
+    if result != 0 || !snapshot p text then return fail p diagnostic
+    return ask p (if verifying then VerifyTree else CleanTree)
   }
   if result != 0 || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return fail p diagnostic
+  if p.step == CleanTree || p.step == VerifyTree then {
+    if !data.same p.draft.root (look.unhex text[0..64]) then {
+      if verifying then return fail p diagnostic
+      return fail p "The saved draft differs from this commit. Review the whole draft in Source before merging."
+    }
+    return ask p (if verifying then Verify else Recheck)
+  }
   if p.step == Head then {
     p.head = look.words text[0..64]
     ask p Compare
@@ -235,7 +240,7 @@ fn answer window int, result int, text str, err str = {
   }
   if data.concluded t then return fail p "This branch is closed."
   if step == Publish && result == 3 then return pending p
-  if step == Head || step == Recheck || step == Clean || step == CleanDiff || step == Verify || step == VerifyDraft || step == VerifyDiff then return check p result text
+  if step == Head || step == Recheck || step == Clean || step == CleanTree || step == Verify || step == VerifyDraft || step == VerifyTree then return check p result text
   if result != 0 || real.cut then {
     if result == std.gateway.SOURCE_CHANGED then return fail p "The draft changed elsewhere. Copy your edits before reopening it."
     if real.cut then return fail p "This Source reply is too large to show in full."
@@ -284,7 +289,7 @@ fn answer window int, result int, text str, err str = {
     ask p VerifyDraft
     return
   }
-  if step == DraftDiff && text.len == 0 then return fail p "No draft edits to commit. Go back to review the current branch."
+  if step == DraftDiff && text.len == 0 then return fail p "No definition changes to review. Go back to check the current branch."
   summary p text
   p.step = Review
   p.focus = p.action == Commit

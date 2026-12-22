@@ -1646,11 +1646,12 @@ text. **Changes** also opens the editor for a changed definition.
 the branch. Source checks the session's ref, base and tree on read,
 save and commit. **Merge** shows the branch commit and the differences
 from main. Home rechecks the branch and merges the reviewed commit by
-ID. A pending merge blocks this operation even when both trees look
-identical. If Source reports a new head or draft during the merge,
-Home leaves the thread open for review. The automatic merge applies
-to the current main. It does not replace a running application or
-update existing drawings.
+ID. A working session must match the reviewed commit’s entire tree,
+even if its base differs. A pending merge blocks this operation.
+If Source reports a new head or draft during the merge, Home leaves
+the thread open for review. The automatic merge applies to the current
+main. It does not replace a running application or update existing
+drawings.
 
 **Discard** ends the conversation and archives the branch without
 merging. The ref, saved draft and messages remain available. Neither
