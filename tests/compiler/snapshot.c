@@ -129,7 +129,42 @@ static void instances(struct checker* ck, const struct hasher* h) {
     putchar(0);
 }
 
-enum mode { PACK, INSTANCES, HASHES, REQUIREMENTS };
+enum mode { PACK, INSTANCES, HASHES, REQUIREMENTS, SOURCE, STANDALONE };
+
+/* A standalone unit runs every initializer, including those with no
+ * ordinary path from main. Capture the additional roots in file order
+ * before reading the corresponding closures. The receiver
+ * deduplicates shared records. No checked manifest accompanies the pack. */
+static int source(struct graph* g, const uint8_t root[32], int standalone) {
+    static uint8_t roots[DEFS_MAX][32];
+    uint32_t       count = 1;
+    memcpy(roots[0], root, 32);
+    if (standalone) {
+        for (uint32_t i = 1; i < g->ck->def_count; i++) {
+            const struct def* d = &g->ck->defs[i];
+            if (d->kind == D_GLOBAL && g->u.nodes[d->node].b)
+                memcpy(roots[count++], graph_source_id(g, i), 32);
+        }
+    }
+    if (fwrite(&count, sizeof count, 1, stdout) != 1 || fwrite(roots, 32, count, stdout) != count)
+        return 1;
+    if (!graph_begin(g))
+        return 1;
+    for (uint32_t i = 0; i < count; i++) {
+        struct share_inventory inv;
+        if (share_source(g, roots[i], &inv) != SHARE_OK)
+            return graph_end(g, 1);
+        for (uint32_t j = 0; j < inv.count; j++) {
+            const struct share_entry* e = &inv.entries[j];
+            const uint8_t*            data;
+            if (share_lookup(g, e->hash, &data) != (int)e->size
+                || fwrite(&e->size, sizeof e->size, 1, stdout) != 1
+                || fwrite(data, 1, e->size, stdout) != e->size)
+                return graph_end(g, 1);
+        }
+    }
+    return graph_end(g, 0);
+}
 
 static int pack(struct graph* g, const char* name, enum mode mode) {
     uint8_t root[32];
@@ -139,6 +174,8 @@ static int pack(struct graph* g, const char* name, enum mode mode) {
     if (!hash)
         return 1;
     memcpy(root, hash, sizeof root);
+    if (mode == SOURCE || mode == STANDALONE)
+        return source(g, root, mode == STANDALONE);
     char                   entry[DEF_STR_MAX];
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
@@ -200,6 +237,10 @@ int main(int argc, char** argv) {
         mode = INSTANCES;
     else if (argc == 4 && !strcmp(argv[3], "--requirements"))
         mode = REQUIREMENTS;
+    else if (argc == 4 && !strcmp(argv[3], "--source"))
+        mode = SOURCE;
+    else if (argc == 4 && !strcmp(argv[3], "--standalone"))
+        mode = STANDALONE;
     else if (argc != 3)
         return 2;
     static struct kv    store;

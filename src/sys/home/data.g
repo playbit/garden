@@ -502,7 +502,11 @@ fn refname t int -> buffer 64 byte = if t == MAIN then look.words "main" else if
 -- the ref's with "-work" after it.
 fn sessionname t int -> buffer 64 byte = {
   if t == MAIN || t == STABLE then return buffer 64 byte
-  var s = look.num "thread-" t
+  workname (refname t)
+}
+
+fn workname name str -> buffer 64 byte = {
+  var s = look.words name
   add (ref s) "-work"
   s
 }
@@ -526,6 +530,7 @@ fn wantchanges t int = if live && t != MAIN && t >= 0 && t < threads.len && diff
 }
 
 fn rediff t int = if t >= 0 && t < THREADS_MAX then {
+  work.changed t
   diffs[t] = Unasked
   compared[t] = Unasked
 }
@@ -560,7 +565,10 @@ fn landable t int -> bool = !live || diffs[t] == Filled && (!hassession[t] || co
 -- and the first must not be lost for the second.
 fn touched where str = {
   for t in 0..threads.len {
-    if where.len == 0 || same where "main" || same where (refname t) || same where (sessionname t) then rediff t
+    if where.len == 0 || same where (refname t) || same where (sessionname t) then {
+      home.branch.changed t
+      rediff t
+    } else if same where "main" then rediff t
   }
   let other = stale && !same stalewhere where
   stalewhere = buffer 64 byte

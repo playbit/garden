@@ -1,11 +1,15 @@
 -- Small slices stay in two words through phis, calls and returns. Give
 -- operations needing a pointer a private snapshot in the current frame.
 fn unpack f ref Func, s ref Builder, p ref input.Program, i int -> bool = {
-  if p.unpack == 0 then return true
+  unpack_with f s p.unpack i
+}
+
+fn unpack_with f ref Func, s ref Builder, symbol int, i int -> bool = {
+  if symbol == 0 then return true
   if i < 0 || i >= s.count || s.extra[i] == 0 then return false
   putwide s s.stack[i] s.extra[i]
   put s (aggregate.slot f s 16)
-  if !invoke f s p.unpack 2 input.STR then return false
+  if !invoke f s symbol 2 input.STR then return false
   let ptr = take s
   s.stack[i] = ptr
   s.extra[i] = s.extra[s.count]
@@ -26,25 +30,39 @@ fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src i
     put s ptr
     return true
   }
-  descriptor f s p ty
-  put s (aggregate.literal f s (s.private_base + dest - 1))
+  local f s p.desc p.place ty (s.private_base + dest - 1) src
+}
+
+fn local f ref Func, s ref Builder, desc int, symbol int, ty int, slot int, src int -> bool = {
+  put s (emit f s { op = DATA, ty = PTR, imm = desc })
+  put s (aggregate.literal f s ty)
+  put s (aggregate.literal f s slot)
   put s (if src == 0 then aggregate.literal f s 0 else src)
-  invoke f s p.place 4 ty
+  invoke f s symbol 4 ty
+}
+
+-- Assignment through a reference preserves the destination stack.
+fn assign_with f ref Func, s ref Builder, desc int, symbol int, ty int, addr int, src int -> bool = {
+  put s (emit f s { op = DATA, ty = PTR, imm = desc })
+  put s (aggregate.literal f s ty)
+  put s addr
+  put s src
+  invoke f s symbol 4 input.UNIT
+}
+
+fn keep_slice f ref Func, s ref Builder, symbol int, addr int, first int, second int, stride int -> bool = {
+  if second == 0 || stride == 0 then return false
+  put s addr
+  putwide s first second
+  put s (aggregate.literal f s stride)
+  invoke f s symbol 3 input.UNIT
 }
 
 fn store_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int, first int, second int -> bool = {
   if layout.slice p.table ty then {
-    put s addr
-    putwide s first second
-    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
-    return invoke f s p.keep 3 input.UNIT
+    return keep_slice f s p.keep addr first second p.table.types[layout.element p.table ty].size
   }
-  if layout.dynamic p.table ty then {
-    descriptor f s p ty
-    put s addr
-    put s first
-    return invoke f s p.assign 4 input.UNIT
-  }
+  if layout.dynamic p.table ty then { return assign_with f s p.desc p.assign ty addr first }
   aggregate.assign f s p addr ty first second
 }
 
@@ -101,22 +119,26 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
 }
 
 fn copy_slice f ref Func, s ref Builder, p ref input.Program, addr int, ty int -> bool = {
-  if !unpack f s p (s.count - 1) then return false
+  copy_tail f s p.unpack p.stackcopy addr p.table.types[layout.element p.table ty].size
+}
+
+fn copy_tail f ref Func, s ref Builder, unpack_symbol int, stackcopy int, addr int, stride int -> bool = {
+  if stride <= 0 || !unpack_with f s unpack_symbol (s.count - 1) then return false
   let src = take s
   let n = s.extra[s.count]
   put s addr
   put s src
   put s n
-  put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+  put s (aggregate.literal f s stride)
   put s (aggregate.literal f s 0)
-  return invoke f s p.stackcopy 5 input.UNIT
+  invoke f s stackcopy 5 input.UNIT
 }
 
-fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, stride int -> bool = {
+fn room f ref Func, s ref Builder, split int, header int, n int, stride int -> bool = {
   put s header
   put s n
   put s (aggregate.literal f s stride)
-  if !invoke f s p.split 3 BOOL then return false
+  if !invoke f s split 3 BOOL then return false
   let ok = take s
   guard f s ok true 48
   true
@@ -126,15 +148,7 @@ fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, strid
 -- nested call may grow the buffer, in which case the outer push fails.
 fn push_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if op.op == input.BEGIN_PUSH then {
-    let header = take s
-    let n = aggregate.read f s header INT
-    let stride = p.table.types[op.ty].size
-    if !room f s p header n stride then return false
-    let base = aggregate.address f s header 8
-    let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
-    if !clear f s p slot op.ty then return false
-    putwide s header n
-    put s slot
+    if !begin_push f s p.split p.clear p.table.types[op.ty].size (layout.zero_size p.table op.ty) then return false
     s.pending[s.count - 1] = op.ty
     return true
   }
@@ -143,10 +157,29 @@ fn push_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   let header = take s
   let old = s.extra[s.count]
   if src != 0 && !store_part f s p slot (layout.element p.table op.imm) src 0 then return false
+  end_push f s header slot old
+  true
+}
+
+fn begin_push f ref Func, s ref Builder, split int, clear_symbol int, stride int, size int -> bool = {
+  let header = take s
+  let n = aggregate.read f s header INT
+  if !room f s split header n stride then return false
+  let base = aggregate.address f s header 8
+  let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
+  put s slot
+  put s (aggregate.literal f s 0)
+  put s (aggregate.literal f s size)
+  if !invoke f s clear_symbol 3 input.UNIT then return false
+  putwide s header n
+  put s slot
+  true
+}
+
+fn end_push f ref Func, s ref Builder, header int, slot int, old int = {
   let n = aggregate.read f s header INT
   guard f s (emit f s { op = EQ, ty = BOOL, a = old, b = n }) true 47
   let next = sum f s n (aggregate.literal f s 1)
   aggregate.store_value f s header next
   put s slot
-  true
 }

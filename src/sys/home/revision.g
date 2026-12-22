@@ -9,6 +9,7 @@ type Page = rec
   id int,
   pin arr 32 byte,
   file int,
+  space int,
   branch buffer 64 byte,
   session buffer 64 byte,
   draft real.Draft,
@@ -80,6 +81,7 @@ fn begin id int, hash arr 32 byte, file int, branch str -> ref Page = {
   p.id = id
   p.pin = hash
   p.file = file
+  p.space = 0
   p.branch = look.words branch
   p.session = look.words ""
   if branch.len > 0 then {
@@ -103,18 +105,27 @@ fn begin id int, hash arr 32 byte, file int, branch str -> ref Page = {
   p
 }
 
-fn show hash arr 32 byte, file int = {
+fn show hash arr 32 byte, file int = inspect hash file 0
+
+-- The branch is only a way back. Every source read still uses the
+-- program hash of the running window, even after the next draft save.
+fn inspect hash arr 32 byte, file int, space int = {
   for i in 0..WINDOWS {
     let p = ref pages[i]
     if p.id != 0 && frame.index p.id >= 0 && p.branch.len == 0 && std.ap.equal p.pin hash then {
       p.file = file
+      p.space = space
       frame.open p.id
       if p.step == Idle then ask p Entry
       return
     }
   }
   let id = slot ()
-  if id != 0 then ask (begin id hash file "") Entry
+  if id != 0 then {
+    let p = begin id hash file ""
+    p.space = space
+    ask p Entry
+  }
 }
 
 fn raise branch str -> bool = {
@@ -207,10 +218,7 @@ fn answer id int, result int, text str, err str = {
       let app = ref launch.windows[i]
       if app.scene != 0 && data.same app.branch p.branch && std.ap.equal app.hash hash then return frame.open (frame.APP - i)
     }
-    finder.owner = id
-    sharing.start sharing.Window
-    data.add (ref sharing.root) (fs.shared.hex hash)
-    sharing.submit ()
+    finder.prepare id sharing.Window hash
     return
   }
   if step == Creating || step == Saving then {
@@ -436,7 +444,7 @@ fn sidebar p ref Page, width int, h int = {
     }
     ui.box { w = ui.FILL, pad = 6 } {
       if saved then {
-        if row 41 "Saved program" icons.Lock 0 p.overview active then ask p Entry
+        if row 41 (if p.space != 0 then "Draft revision" else "Saved program") icons.Lock 0 p.overview active then ask p Entry
       } else if row 42 "Private branch" icons.Branch 0 false active && !p.editing then ask p Reading
       if row 43 "Code" icons.Binary 0 false active then request p Listing ""
       var s = 0
@@ -480,51 +488,59 @@ fn sidebar p ref Page, width int, h int = {
 -- Page by fragments of at most 256 bytes, keeping real line numbers.
 -- Use the renderer's decoder. It consumes a raw byte on its own
 -- and keeps an adjacent valid character whole.
-fn definition p ref Page, width int = {
+fn lines code str, first int, limit int, width int -> bool = snippet code first limit width look.LIGHTGREY
+
+fn snippet code str, first int, limit int, width int, color u64 -> bool = {
   use std.ui
-  ui.box { w = ui.FILL, pad = 14, gap = 3, color = look.LIGHTGREY, radius = 4, border = 0.5, bordercolor = look.RULE } {
-    var start = 0
+  var start = 0
+  ui.box { w = ui.FILL, pad = 14, gap = 3, color = color, radius = 4, border = 0.5, bordercolor = look.RULE } {
     var line = 0
     var part = 0
     var comment = false
-    let limit = if p.overview then 9 else 24
-    while start < p.field.len && part < p.first + limit {
+    while start < code.len && part < first + limit {
       var end = start
-      while end < p.field.len && p.code[end] != 10 {
-        let _, size = std.text.codepoint p.code[0..p.field.len] end
+      while end < code.len && code[end] != 10 {
+        let _, size = std.text.codepoint code[0..code.len] end
         if end + size > start + 256 then break
         end = end + size
       }
-      let continued = start > 0 && p.code[start - 1] != 10
-      if !continued then comment = real.starts p.code[start..end] "--"
-      if part >= p.first then {
+      let continued = start > 0 && code[start - 1] != 10
+      if !continued then comment = real.starts code[start..end] "--"
+      if part >= first then {
         ui.box { w = ui.FILL, row = true, gap = 12 } {
           ui.box { w = 25 } {
             if continued then ui.label "..." look.MUTED 11 false else ui.label (look.num "" (line + 1)) look.MUTED 11 false
           }
-          let text = p.code[start..end]
+          let text = code[start..end]
           let _ = ui.latin.line text (if comment then look.GREY else look.BLACK) (look.max 30 (width - 68)) (std.text.variation.coord 430)
         }
       }
       part = part + 1
       start = end
-      if start < p.field.len && p.code[start] == 10 then {
+      if start < code.len && code[start] == 10 then {
         start = start + 1
         line = line + 1
       }
     }
-    if start < p.field.len || p.first > 0 then ui.box { row = true, w = ui.FILL, gap = 8, pady = 5 } {
-      if p.overview then {
-        if look.button 72 "Show Full Definition" false then request p Showing p.entry
-      } else {
-        if p.first > 0 && look.button 73 "Previous" false then {
-          p.first = look.max 0 (p.first - limit)
-          ui.again ()
-        }
-        if start < p.field.len && look.button 74 "Next" false then {
-          p.first = p.first + limit
-          ui.again ()
-        }
+  }
+  start < code.len
+}
+
+fn definition p ref Page, width int = {
+  use std.ui
+  let limit = if p.overview then 9 else 24
+  let more = lines p.code[0..p.field.len] p.first limit width
+  if more || p.first > 0 then ui.box { row = true, w = ui.FILL, gap = 8, pady = 5 } {
+    if p.overview then {
+      if look.button 72 "Show Full Definition" false then request p Showing p.entry
+    } else {
+      if p.first > 0 && look.button 73 "Previous" false then {
+        p.first = look.max 0 (p.first - limit)
+        ui.again ()
+      }
+      if more && look.button 74 "Next" false then {
+        p.first = p.first + limit
+        ui.again ()
       }
     }
   }
@@ -558,9 +574,10 @@ fn view p ref Page, w int, h int = {
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
       ui.box { w = ui.FILL, row = true, h = 40, padx = 16, gap = 8, across = ui.Center } {
         ui.icon (if saved then ui.icons.Lock else ui.icons.Branch) false
-        ui.cuttitle (if saved then "Saved program" else "Private branch") look.BLACK ui.Start
+        ui.cuttitle (if p.space != 0 then "Draft revision" else if saved then "Saved program" else "Private branch") look.BLACK ui.Start
         if p.step != Idle then ui.text (if p.step == Saving then "Saving..." else if p.step == Testing then "Checking draft..." else "Loading...") look.GREY else if saved && p.field.len > 0 then {
-          if look.button 5 "Customize..." true then customize p
+          if (p.space == 0 || w - side >= 358) && look.button 5 "Customize..." (p.space == 0) then customize p
+          if p.space != 0 && look.button 19 "Show Branch" true then sources.returnto p.space
         } else if p.editing then {
           if look.button 6 "Cancel" false then {
             p.editing = false
@@ -634,7 +651,12 @@ fn view p ref Page, w int, h int = {
             if p.overview && std.ap.equal p.pin files.source then {
               if row 13 "sketch.client.radius" ui.icons.Fn 0 false false then request p Showing "sketch.client.radius"
             }
-            if p.overview then {
+            if p.overview && p.space != 0 then {
+              files.rule ()
+              let t = (sources.node (sources.node p.space).root).thread
+              ui.title data.threads[t].name look.BLACK
+              ui.para "This is the revision the window opened. Later edits stay on the branch." look.GREY
+            } else if p.overview then {
               files.rule ()
               ui.title "Project history" look.BLACK
               ui.para "This saved program includes its code and dependencies. Customize starts a private branch here. Editing the original requires its project and write access." look.GREY

@@ -137,7 +137,7 @@ static int operation(struct graph* g, int argc, char** argv) {
     } else if (strcmp(op, "hash") == 0 && (argc == 2 || argc == 3)) {
         return graph_hash(g, argv[1], argc == 3 ? argv[2] : "");
     } else if (strcmp(op, "log") == 0 && argc == 2) {
-        return graph_log(g, argv[1]);
+        return graph_log(g, argv[1], false);
     } else if (strcmp(op, "diff") == 0 && argc == 3) {
         return graph_diff(g, argv[1], argv[2]);
     } else if (

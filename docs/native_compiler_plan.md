@@ -23,11 +23,23 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
-**Implemented through N8.0 in a test image.** The [standalone backend
+**Test image progress.** The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
-The C frontend still reads and checks source. The installed compiler
-still uses C and LLVM.
+The installed compiler still uses C and LLVM. In a test image the
+[G source reader and checker](../tests/compiler/snapshot.py) compare
+frozen snapshots for all Garden programs. The [source entry
+suite](../tests/compiler/entry.py) builds and runs a subset directly
+from those packs. It compares complete Mac and web images with a
+checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
+can now rebuild its own frozen closure through the test port, including
+an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
+The [positive build suite](../tests/compiler/corpus.py) feeds the same
+compiler stored records for both target profiles and runs the Mac
+scenarios. The [N8 results](measurements/native-source.md) include the
+rebuild trace, remaining prebuilt objects and diagnostic coverage.
+The host still imports the graph. Whole-file and tree checks outside
+the selected closure still use the C frontend.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app
@@ -43,9 +55,16 @@ The [disposable Source test](../tests/compiler/source.py) rebuilds a private
 image with a distinct toolchain identity. Source checks the input and
 starts a G compiler child for each miss. The child receives a read-only
 request and a reply channel. The Linux worker still performs its startup
-handshake. The image omits the LLVM tools. The test uses the installed
-admission checks with a separate manifest for the test binaries. Production
-Source continues to send jobs to the existing worker. See the
+handshake. The image omits the LLVM tools. The frozen-source variant
+builds Home and the compiler from stored records. Source still computes
+admission data independently in C and supplies checked runtime input.
+The runner can restore an earlier compiler and reader after a failed
+launch, then reopen the edit and saved state. The test uses the installed
+admission checks with a separate manifest for the test binaries.
+Production Source continues to send jobs to the existing worker.
+Switching requires the remaining cost checks and separate integration
+review. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
+and D6. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and
 [N6 and N7 results](measurements/native-qualification.md) for coverage,

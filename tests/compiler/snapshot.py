@@ -22,6 +22,20 @@ def freeze(tree, name):
     return unpack(subprocess.check_output([test.BUILD / "snapshot", tree, name]))
 
 
+def source(tree, name, standalone=False):
+    """Read the frozen closure without requesting a checked manifest."""
+    mode = "--standalone" if standalone else "--source"
+    data = subprocess.check_output([test.BUILD / "snapshot", tree, name, mode])
+    count, = struct.unpack_from("<I", data)
+    end = 4 + 32 * count
+    assert 0 < count and end < len(data) and (standalone or count == 1)
+    pack = data[end:]
+    if count > 1:
+        # Overlapping initializer closures can carry the same record.
+        pack = lex.unit(*dict.fromkeys(record for _, record in records(pack)))
+    return data[4:36], pack, data[36:end]
+
+
 def unpack(data):
     boot, data = data[:32], data[32:]
     count, = struct.unpack_from("<I", data)
@@ -1382,6 +1396,185 @@ def bad_bindings(peer):
         packet = struct.pack("<I", 0xfffffffc) + digest(root) + data
         actual = test.exchange(peer, packet, 0, reason.encode() if reason else site)
         assert actual.startswith(site), (helper, source, actual, control.stderr)
+
+    # A loan belongs to a send and stays outstanding on any path
+    # that can skip the wait. Check loop exits as well as back edges.
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  let _ = lend m
+}""")
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  await m
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  await m
+  await m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  let p = try map u32 m
+  try send tx (lend m)
+  p[0] = 0
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  let _ = clone m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  try send tx m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  if true then await m
+  let _ = map m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  try send tx (lend m)
+  let _ = true && {
+    await m
+    true
+  }
+  let _ = map m
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  for _ in 0..2 { try send tx (lend m) }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  loop {
+    try send tx (lend m)
+    break
+    await m
+  }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 4096
+  select {
+    send tx (lend m) _ => 1
+    default => 0
+  }
+  drop rx
+}""")
+
+    # Destructuring leaves an owner in each individual binding.
+    # A conditional move makes a later use invalid on the joined path.
+    compare_site(b"""fn main tx wchan int = {
+  let grant = Some @S { tx }
+  let first = try grant
+  let second = try grant
+  try send first.tx 1
+  try send second.tx 2
+}""", b"type S = rec tx wchan int\n")
+    compare_site(b"""fn main tx wchan int = {
+  let n, grant = 42, Some @S { tx }
+  if n == 42 then { let x = try grant; try send x.tx 1 }
+  if let y = grant then try send y.tx 2
+}""", b"type S = rec tx wchan int\n")
+    compare_site(b"""fn main tx wchan int = {
+  let x = @S { tx }
+  let y = x
+  try send x.tx 1
+  try send y.tx 2
+}""", b"type S = rec tx wchan int\n")
+
+    # Moves join across alternatives. All select heads run before any
+    # body, and the assignment value runs before the target index.
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  drop tx
+  drop tx
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let other = tx
+  drop tx
+  drop rx
+  drop other
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  if true then drop tx
+  drop tx
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  for _ in 0..2 { drop tx }
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    default => drop tx
+    send out tx _ => { }
+  }
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    send out tx _ => { }
+    default => drop tx
+  }
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let tx, rx = channel int
+  let out, input = channel wchan int
+  select {
+    send out tx _ => { }
+    default => { }
+  }
+  drop tx
+  drop input
+  drop rx
+}""")
+    compare_site(b"""fn main = {
+  let m = try memcreate 4096
+  drop m
+  assert memsize m == 4096
+}""")
+    compare_site(b"""fn main = {
+  var m = try memcreate 4096
+  var a = arr 1 opt cap Memory
+  a[{
+    assert memsize m == 4096
+    0
+  }] = {
+    m
+  }
+}""")
 
     compare_site(b"fn main = { if let y = Some (@make ())[0..1] then { let _ = y.len } }",
                  b"fn make -> arr 2 int = arr 2 int\n")
@@ -3475,6 +3668,31 @@ def bad_bindings(peer):
     compare_site(b"fn main = {\n  var a = buffer int\n  push a 1\n  match (@Full { ref a[0] }) {\n"
                  b"    @Full r => {\n      trim a\n      let _ = r\n    }\n    @Empty => { }\n  }\n}",
                  b"type Row = enum Full v ref int | Empty\n")
+    # A shrink summary follows the first field through record and
+    # buffer parameters. Neither call may invalidate the live view.
+    pair = b"type Pair = rec a buffer 8 int, b buffer 8 int"
+    live = b"fn main = {\n  var r = @Pair { }\n  let v = r.a[0..0]\n  "
+    compare_order(pair, b"fn reset p ref @Pair = { trim p.a }", b"fn relay p ref @Pair = @reset p",
+                  live + b"@relay r\n  assert v.len == 0\n}")
+    compare_order(pair, b"fn clear x ref buffer 8 int = { trim x }",
+                  live + b"@clear r.a\n  assert v.len == 0\n}")
+    tail = b"type Stage = rec bytes buffer byte"
+    compare_order(tail, b"fn clear s ref @Stage = {\n  let v = s.bytes[0..1]\n  trim s.bytes\n  assert v[0] == 1\n}",
+                  b"fn main = {\n  var s = @Stage { }\n  push s.bytes 1\n  @clear s\n}")
+    compare_order(tail, b"fn clear s ref @Stage = { trim s.bytes }",
+                  b"fn main = {\n  var s = @Stage { }\n  push s.bytes 1\n  let v = s.bytes[0..1]\n"
+                  b"  @clear s\n  assert v[0] == 1\n}")
+    chunk = b"type Chunk = rec data buffer 8 int"
+    store = b"global chunks arr 2 @Chunk"
+    page = b"fn page i int -> ref @Chunk = ref @chunks[i]"
+    compare_order(chunk, store, page,
+                  b"fn main = {\n  let p = @page 0\n  let v = p.data[0..0]\n  trim p.data\n  assert v.len == 0\n}")
+    compare_order(chunk, store,
+                  b"fn main = {\n  let v = @chunks[0].data[0..0]\n  trim @chunks[0].data\n  assert v.len == 0\n}")
+    compare_order(chunk, b"type Outer = rec inner @Chunk",
+                  b"fn main = {\n  var a = @Outer { }\n  let v = a.inner.data[0..0]\n  trim a.inner.data\n  assert v.len == 0\n}")
+    compare_order(b"global bins arr 2 buffer 4 int",
+                  b"fn main = {\n  let p = ref @bins[0]\n  let v = p[0..0]\n  trim p\n  assert v.len == 0\n}")
     # Placement checks the selected loan after the callee's result
     # is known. A joined view can protect either earlier local.
     compare_site(b"fn main = {\n  var a = buffer int\n  let v = @keep a[0..0]\n  trim a\n  assert v.len == 0\n}",
@@ -3495,6 +3713,10 @@ def bad_bindings(peer):
                   b"global g int = {\n  var a = arr 1 byte\n  var b = arr 1 byte\n"
                   b"  var v = @relay a\n  v = @relay b\n  v.len\n}",
                   b"fn main = { assert @g == 1 }")
+    compare_order(b"global g buffer 4 int",
+                  b"fn main = {\n  let v = @g[0..0]\n  trim @g\n  assert v.len == 0\n}")
+    compare_order(b"global g buffer 4 int", b"fn clear b ref buffer 4 int = { trim b }",
+                  b"fn main = {\n  let v = @g[0..0]\n  @clear @g\n  assert v.len == 0\n}")
     compare_order(b"global g buffer int", b"fn relay -> view int = @g[0..0]",
                   b"global gv view int = @relay ()", b"fn main = { let _ = @gv }")
     compare_order(b"global g buffer int", b"type H = rec r view int",
@@ -4090,7 +4312,7 @@ def bad_bindings(peer):
             (b" = rec x int", b"y = 1", "unknown field"),
             (b" = rec x int deprecated", b"1", "deprecated field"),
             (b" = rec x byte", b"256", "integer literal out of range"),
-            (b" = rec x cap prog0", b"", "missing field without a zero value"),
+            (b" = rec x cap prog0", b"", "E009 main:1 "),
             (b" A = rec x A, y A", b"1, true", "incompatible field"),
             (b" A = rec x A", b"", "unbound type variable")):
         record = b"\x01type Box" + decl + b"\n"
@@ -4197,7 +4419,7 @@ def bad_bindings(peer):
     deep_group = group(member(b"Deep", deep, (b"Leaf", digest(leaf_group))))
     for fields in (b"warm @Leaf, deep @Deep", b"deep @Deep, warm @Leaf"):
         omitted(fields, [(b"Deep", deep_group, deep), (b"Leaf", leaf_group, leaf)],
-                "missing field without a zero value")
+                "E009 main:1 ")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -5904,6 +6126,36 @@ fn pick -> str = if true then "abc" else g[0..2]
 fn relay x str, y str -> str = if true then x else pick ()
 fn take x str -> str = { var a = arr 2 byte; relay x a }
 fn main = { let _ = take "x" }"""),
+                ("trim_places", """type Chunk = rec data buffer 8 int
+type Outer = rec inner Chunk
+global chunks arr 2 Chunk
+global bins arr 2 buffer 4 int
+fn page i int -> ref Chunk = ref chunks[i]
+fn main = {
+  var other = buffer 4 int
+  let v = other[0..0]
+  var a = Outer { }
+  trim a.inner.data
+  trim chunks[0].data
+  let p = page 1
+  trim p.data
+  let bin = ref bins[1]
+  trim bin
+  push bin 1
+  var base = a.inner.data
+  trim base
+  var label = base
+  label = base
+  assert v.len == 0 && label.len == 0 && bin[0] == 1
+}"""),
+                ("borrow_other_field", """type Pair = rec a buffer 8 int, b buffer 8 int
+fn reset p ref Pair = { trim p.a }
+fn main = {
+  var r = Pair { }
+  let v = r.b[0..0]
+  reset r
+  assert v.len == 0
+}"""),
                 ("borrow_separate_global", """global g arr 2 int
 fn relay x view int, y view int -> view int = { if true then return x; g[0..2] }
 fn take x view int -> view int = { var a = arr 2 int; relay x a }
@@ -6525,4 +6777,4 @@ if __name__ == "__main__":
                 root, data, expected, manifest = snapshot
                 compare(peer, root, data, path.name, expected, manifest)
 
-        lex.main(run)
+        lex.main(run, batch=args.programs)

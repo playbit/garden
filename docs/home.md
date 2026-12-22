@@ -1430,7 +1430,7 @@ sequenceDiagram
 
 Home stores the original hash and entry name in its own persistent
 table, keyed by branch name. Source owns the editable definitions.
-Reopen the draft in **Sources → My private branches** in the same Home.
+Reopen the draft in **Sources → Private branches** in the same Home.
 Trying the same revision again raises its window. A changed
 revision opens separately. **Show Branch** returns to the editable copy,
 while **Show Source** always shows the revision running in that window.
@@ -1584,7 +1584,155 @@ a file operation receives its result even if focus changes in the
 meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
-and Sources lead to the existing cell inspector and source browser.
+leads to the existing cell inspector.
+
+**Go → Sources** opens the source graph in the same two-pane browser.
+Choose **Garden → Refs → main → tide_clock → next_high**. Open the
+definition in another window, select `caption` there and use Up to widen
+the root. Each window keeps its own selection, code page and navigation
+history. **Reveal in Home** selects the same node in the first browser.
+
+Home checks the project's known refs (`main`, `stable` and `upstream`)
+and lists those with a commit. It reads namespaces on demand. Refresh
+checks for new heads. Visiting an earlier selection still shows the
+commit from that visit. Private branches return to their editable
+Source windows. **History** under a ref lists commits from the selected
+snapshot. Open any commit to browse the code at that point.
+
+Select **tide_clock** or **tide_clock.main** and choose **Run Snapshot**
+to open a window at the displayed commit. The browser uses the entry
+hash from the namespace listing. It offers Run for a direct `main` taking
+`std.start.Grants`. The Programs launch path checks that type before
+preparation. To run a later commit, open it in History first. Saving a
+draft does not change which snapshot runs.
+
+Pressing a definition starts reading its body before the click completes.
+Browsers share recent short definitions from the same immutable snapshot.
+Selection and pagination stay local to the window. Refresh requests a
+fresh read of the selected definition. For namespace or definition reads
+taking at least 100 ms, Home logs its queue time and the gateway round trip.
+
+**Sources → Agent Branches → New Conversation** starts a thread from
+`main` on the first Send. The message stays in Home while disconnected.
+An agent can read it when it connects. Each conversation keeps its own
+unsent reply in memory while switching branches and windows. Only sent
+messages survive a restart. A private trial is a separate Source session.
+Starting a conversation does not grant an agent that trial.
+
+Each Agent branch has four views.
+
+- **Agent** shows the conversation, activity and an inline preview when
+  a single definition differs from main.
+- **Changes** compares the working session with main while the session
+  is open, then the branch ref with main. Select a changed definition
+  to compare the text between the common leading and trailing lines.
+- **Code** opens a read-only snapshot pinned on first access. Use
+  **History** to open a later commit without changing that snapshot.
+- **History** follows first parents. A commit opens its own tree in the
+  browser. The conversation link returns to the same draft.
+
+**Sources → Agent Branches → New Branch** starts a branch from main
+without sending a message. The branch can be edited with no agent
+connected. **Project Tools** still opens the older project editor.
+
+Choose **Code → tide_clock → caption → Edit Draft**. The editor reads
+the working session. Edit and Commit resume it at the current branch
+head when clean and preserve saved edits and pending merges. Its contents
+can differ from the pinned Code snapshot. **Save Draft** updates just
+that definition. If the session changed, the editor keeps the unsaved
+text. **Changes** also opens the editor for a changed definition.
+
+**Run Draft** opens the saved branch version in a separate window.
+Choose it after saving an edit started in **Code**. From **Changes**,
+return to Code and select the program’s namespace or one of its
+definitions to run the saved draft. The namespace in the snapshot
+must have a window entry. Home checks the saved session before resolving
+that entry, then uses its exact program hash for preparation. This uses
+the existing session and leaves both branch and main commits alone.
+Cancel stops the launch. Running the same revision again raises its
+window. A different revision gets another window.
+
+The **Running draft** row follows the frontmost preview of that program
+on this branch. **Show Source** there or in the preview's application
+menu opens its read-only revision, including after another edit.
+**Show Branch** returns to the editable work. The short revision in the
+window title distinguishes previews in the Window menu.
+
+```mermaid
+sequenceDiagram
+  participant B as Home browser
+  participant S as Source
+  participant L as Window launcher
+  B->>S: Read thread-2-work or use the last save receipt
+  B->>S: Resolve tide_clock.main if the session still matches
+  S-->>B: Program hash H
+  B->>L: Prepare H and open a new window
+  B->>S: Save a later edit to thread-2-work
+  L->>B: Show Source for H
+  B->>S: Read the program pinned by H
+```
+
+**Commit** reviews the working session and commits all its edits to
+the branch. Source checks the session's ref, base and tree on read,
+save and commit. **Merge** shows the branch commit and the differences
+from main. Home rechecks the branch and merges the reviewed commit by
+ID. A working session must match the reviewed commit’s entire tree,
+even if its base differs. A pending merge blocks this operation.
+If Source reports a new head or draft during the merge, Home leaves
+the thread open for review. The automatic merge applies to the current
+main. It does not replace a running application or update existing
+drawings.
+
+**Discard** ends the conversation and archives the branch without
+merging. The ref, saved draft and messages remain available. Neither
+closing the editor nor cancelling a review discards the branch.
+
+```mermaid
+sequenceDiagram
+  participant B as Home browser
+  participant S as Source
+  B->>S: Read thread-2-work on thread-2
+  S-->>B: Base and draft tree
+  B->>S: Save tide_clock.caption if the draft still matches
+  S-->>B: Updated tree
+  B->>S: Review and commit that draft on thread-2
+  S-->>B: Branch commit C
+  B->>S: Compare main with C
+  B->>S: After confirmation, recheck head and working tree
+  B->>S: Merge C into main
+  B->>S: Check for concurrent work before closing the conversation
+```
+
+```mermaid
+sequenceDiagram
+  participant H as Home browser
+  participant T as Home thread store
+  participant S as Source
+  H->>T: Send first message from main
+  T-->>H: South Pier, thread 2
+  H->>S: Compare main with thread-2-work
+  S-->>H: Modified tide_clock.caption
+  H->>S: Read both definitions
+  S-->>H: North Beach and South Pier
+  H->>S: Read history after commit
+  S-->>H: Commit IDs and messages
+  H->>S: Browse the selected commit by ID
+```
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Source
+  B->>S: Resolve main
+  S-->>B: Commit A
+  B->>S: List tide_clock at A
+  S-->>B: Names and kinds
+  B->>S: Read tide_clock.next_high at A
+  S-->>B: Definition
+  B->>S: Refresh main
+  S-->>B: Commit B
+  B->>B: Keep open visits at A and offer B under Refs
+```
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

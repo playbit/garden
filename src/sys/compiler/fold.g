@@ -545,7 +545,7 @@ fn store_error t ref types.Table, s ref types.Source, member u32 = {
 -- A replacement printer may call the same declaration with
 -- another type. Only a repeated forwarding site along the
 -- continuous argument path closes the cycle.
-fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call, defer_errors bool = {
+fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, args slice bind.Argument, sites slice bind.Call, defer_errors bool = {
   var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
   var applications = buffer u32
@@ -579,7 +579,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           for a in int site.first..int site.end {
             let arg = args[a]
             if arg.sources == 0 then continue
-            if reach.observe snapshot_data b p r input args arg path[0..path.len] seen_args applications then replay = true
+            if reach.observe snapshot_data b p r s.input args arg path[0..path.len] seen_args applications then replay = true
             if r.exhausted || seen_args.len > lex.MAX || applications.len > lex.MAX then {
               types.fail t "too many deferred arguments"
               return
@@ -685,13 +685,13 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           var target = call.target
           if call.expression != 0 then {
             trace path bodies[0..bodies.len] sites caller
-            let name = resolve.printer (resolve.value_kind r b snapshot_data p input { value = call.expression } args path[0..path.len] false 0)
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p s.input { value = call.expression } args path[0..path.len] false 0)
             if r.exhausted then {
               types.fail t "too many printer projections"
               return
             }
             if name.len == 0 then continue
-            let sym = bind.lookup b snapshot_data input name
+            let sym = bind.lookup b snapshot_data s.input name
             if sym.owner == 0 then continue
             target = sym.owner - 1
           } else if again then {

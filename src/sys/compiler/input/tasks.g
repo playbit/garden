@@ -1,3 +1,6 @@
+-- The scheduler reserves FN_PARAMS_MAX offers per task.
+const SELECT_LIMIT int = 32
+
 -- A task's stored tuple result has one complete register per field.
 -- The scheduler must know which words point to private stack storage
 -- and which words own a handle if the task is discarded.
@@ -421,7 +424,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
     if i < 2 || s.offers != 0 then return false
     let n = read data (i - 2)
     let d = read data (i - 1)
-    if n.op != LITERAL || n.ty != INT || n.imm < 0 || n.imm > 32 || d.op != LITERAL || d.ty != BOOL || n.imm == 0 && d.imm == 0 then return false
+    if n.op != LITERAL || n.ty != INT || n.imm < 0 || n.imm > SELECT_LIMIT || d.op != LITERAL || d.ty != BOOL || n.imm == 0 && d.imm == 0 then return false
     s.offers = n.imm + 1
     s.level = s.depth
     s.selected = false

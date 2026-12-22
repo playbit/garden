@@ -1503,10 +1503,24 @@ python3 -Bu tests/source-runtime.py
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
+The Mac `source.py` test also signs a disposable Source image with
+`tests.compiler.guest.frozen`. On an application miss, Source independently
+checks the admission data. The child gets the source root, stored records
+and link inputs. It checks the pack and returns a read-only executable.
+The selected runtime still uses the checked stream. Change the compiler
+on one store, repeat the selection and roll back. Verify a miss on change
+and zero jobs on hits. Build Home and the source compiler with the full
+graph resident and verify both images after reboot. Exercise runtime
+edits and rollback with both application compilers. Pair the new reader
+with an incompatible compiler, require a failed launch, then restore
+the previous image on the same disk. The edited app must rebuild and
+increment its saved counter.
+
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
-[explicit preparation](system.md#preparing-and-starting-software) with all four
-C/native launcher and editor combinations. Source builds each editor and
-its worker together. Each pairing gets a fresh store and checks cold builds,
+all four C and source-compiled [typed starts](../tests/start/typed.g)
+and all nine [explicit preparation](system.md#preparing-and-starting-software)
+pairings of C, checked-stream and frozen-source builds. Source builds
+each editor and its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.
@@ -1589,9 +1603,9 @@ if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
-Run `python3 -Bu tests/compiler/entry.py` to compile argument-free
-application entries and their scalar call graphs from frozen Source
-packs on both builds of the G scanner. Compare the complete flat images,
+Run `python3 -Bu tests/compiler/entry.py` to compile application entries
+from frozen Source packs on both builds of the G scanner. Include entries
+with a record, byte array or mailbox argument. Compare the complete flat images,
 including program identity, with the checked-stream control for Mac and
 web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
@@ -1604,10 +1618,78 @@ a block result. Check console output, literal-only print, panic and exit.
 Check that a nested print finishes before the outer print starts writing,
 that all 32 arguments retain their order and that an edited printer is
 refused. Compile and run `tests.hello.main` from its frozen pack and check
-the greeting, timings and counter frequency.
+the greeting, timings and counter frequency. Check that a pushed array
+retains its value when the destination expression writes to the original.
+Exercise optional records, arrays, references and views, nested options,
+tuple returns and fixed-size encode/decode round trips. Copy records with
+counted tails through calls and returns. Check both replacement through
+a reference and byte access through the tail. Transfer Memory to a callee
+131,072 times, alternating early and normal returns. Check loop exits,
+clones, mapping failures, mapped atomics and an array returned from a
+mapping whose owner leaves scope. Check that records retain their own
+copies of byte and integer slices. Run `tests.memory.main` through the
+last mapping refusal. Exercise queued integers across a yield, byte
+messages and faults on closed channels. On Mac, pair boot peers to send
+through a cloned endpoint, transfer a reader to a helper and echo bytes
+over a split mailbox. Keep two optional messages alive at once, replace
+one and check for closure. Exchange encoded records with
+`tests.compiler.messages.main`, including a receive inside a decoder.
+Receive into the counted tail of a record through a reference. Check
+mapping through a Memory field and alternate transferring an endpoint
+pair to a callee with retiring it at the end of a branch. Return a fixed
+record containing a Memory and its mapped view, read the view and check
+replacement of a live owner before passing its successor to a helper.
+Start the source-built compiler job worker with Memory and a reply
+channel in its first message. Check the mapping, reply and both exits.
+Compare the complete `tests.compiler.guest.main` executable on both
+profiles. Exercise a mailbox reply with a short record string and a
+read-only Memory clone against the packet receiver on Mac.
+In `tests.entry.worker`, receive a record with two endpoints. Drop
+the input in a helper, then reply and wait on the transferred endpoints.
+Construct nested records containing strings in their enclosing storage,
+check the order of fixed and nested operands, replace a field and iterate
+a buffer through a reference stored in a record.
+In `tests.math.main`, collect
+the bytes of 4,000 floating-point results in a bounded global buffer and
+check the printed hash. In `tests.compiler.ssa.main`, run the source-built
+SSA evaluator and check 30,000 comparisons across 10,000 generated programs.
+For the GGUF and tokenizer programs, compare the stock and fixture builds
+on both profiles. On Mac, check that an absent model prevents startup and
+run the same programs against the offline model in a private image.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
+
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+[pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
+programs. The host imports the trees and freezes stored records without
+requesting a checked manifest. A standalone file also supplies the roots
+of its initialized globals. A rebuilt G compiler checks and links each
+pack for the Mac and web targets. Run the Mac scenarios, including
+restart, migration, model admission and Home. Read the separate reports
+in `_build/native/corpus/{,web/}results.json`. A linked program can also
+be counted as executed. Web here means cross-linking on the Mac.
+For a focused rerun with an existing compiler use
+`python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
+The same run checks the diagnostic code and site for a loan across
+cells, two persistent program launches and the 65th stack. Report these
+separately from links and executions. The full file and tree diagnostics
+and check-only reports in `suite.py` still use the C control.
+
+Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
+source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
+once. Starting with the C-built G seed, use each output as the next
+compiler in a fresh VM. Compare stages two and three of each revision,
+check a changed MOVZ for 42, then restore the stock inputs and require
+the original bytes. The harness prints input and executable hashes,
+elapsed times and compiler cell RSS bounds. See the
+[build trace](measurements/native-selfhost.md) for the measurement scope.
+After rollback, use stock stages two and three to compile the typed
+rebuild driver from frozen source. Require identical driver bytes and
+run that driver alongside the checked stages on the N8.0 jobs and linker
+cases. Run lexer, parser, snapshot and application comparisons on all six
+source compiler stages. Execute each revision's identical application outputs
+once per target profile. The test uses the Mac runner for both profiles.
 
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
@@ -1619,9 +1701,18 @@ text byte for byte and reparse changed renderings. The frozen reader
 separately checks that each definition reproduces its stored bytes.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
-compares Hello, Home startup and opening Sketch. Both scripts alternate
-the order and print ten pairs after warm-up. Use
+verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
+installed and frozen-source compilers on the same Hello and Home
+snapshots. Sample zero warms the two images and seeds their separate
+authenticated caches. Each compiler gets ten cold builds, ten first
+hits after reboot and ten immediate repeats per program. Keep the
+profile outside the shared checkout for the installed runner.
+
+After the program suite, `python3 -Bu tests/compiler/execution.py`
+compares Hello, Home startup and opening Sketch. After the source
+corpus, use `python3 -Bu tests/compiler/execution.py --source` to
+compare its prebuilt images with the ones from `gmake`. The execution
+test alternates the order and prints ten pairs after warm-up. Use
 `python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 
 ### Sketch

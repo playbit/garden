@@ -82,7 +82,7 @@ once and that the cell printed its greeting and exited successfully.
 To run the same import and start against the experimental G compiler,
 use the web build and local server above together with the guest musl
 sysroot. The test serves a separate image from `_build/web/native/guest`.
-It requires one native build and zero jobs sent to the Linux worker.
+It requires one application build from frozen source and zero jobs sent to the Linux worker.
 
 ```sh
 python3 -B tests/compiler/source.py browser

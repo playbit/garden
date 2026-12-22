@@ -94,6 +94,7 @@ fn close id int = {
     return
   }
   if iscode id && !revision.canclose id then return
+  if isbrowser id && !branch.leave (files.bywindow id) then return
   if id <= SHEET then {
     if trial.owns (SHEET - id) then return trial.discard ()
     if !files.busy then {
@@ -577,7 +578,8 @@ fn commands which int, id int = {
     if files.available () then if command 2 "Drawings" then open FILES
     if isapp id then {
       let app = ref launch.windows[APP - id]
-      if command 5 "Show Source" then revision.show app.hash 0
+      if command 5 "Show Source" then revision.inspect app.hash 0 app.space
+      if app.space != 0 && command 6 "Show Branch" then sources.returnto app.space
       if app.branch.len > 0 && command 6 "Show Branch" then revision.reopen app.branch
       programs.load ()
       if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash
@@ -604,8 +606,8 @@ fn commands which int, id int = {
     if command 3 "Close View" then close id
   } else if which == 3 then {
     if files.ready () && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
-    if files.ready () && pane.editing == files.Browse then {
-      if (files.folder pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
+    if (files.ready () || sources.here pane.place.id) && pane.editing == files.Browse then {
+      if (files.folder pane.place.id || sources.dynamic pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
       if command 7 "Open in New Window" then files.separate pane
       if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
     }
@@ -628,10 +630,13 @@ fn commands which int, id int = {
     if command 7 "Devices" then files.reveal pane files.DEVICES
     if command 8 "Programs" then files.reveal pane files.PROGRAMS
     if command 9 "Find a Program..." then files.reveal pane files.FIND
+    if command 10 "Sources" then files.reveal pane files.SOURCES
   } else if which == 1 then {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
-      if pane.editing == files.Browse && command 2 "Refresh" then files.ask pane files.Browse
+      if pane.editing == files.Browse && command 2 "Refresh" then {
+        if sources.here pane.place.id then sources.refresh pane else files.ask pane files.Browse
+      }
     }
     if id == HOME then {
       if sidefits && command 1 (if sideopen then "Hide Sidebar" else "Show Sidebar") then flipside ()

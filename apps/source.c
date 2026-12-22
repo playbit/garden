@@ -787,6 +787,16 @@ static int compile_program(
         out_put(g->err, "source: graph workspace is too small for emitted C\n");
         return 2;
     }
+#ifdef NATIVE_FROZEN
+    /* build_files can reuse the graph model as output space. */
+    uint8_t root[32];
+    if (name) {
+        const uint8_t* id = graph_model_source(g, name);
+        if (!id)
+            return 2;
+        memcpy(root, id, sizeof root);
+    }
+#endif
     status = build_files(g);
     if (private_build && lookup_expired())
         goto expired;
@@ -797,7 +807,12 @@ static int compile_program(
 #ifdef NATIVE_GUEST
     bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
-    status = native_checked(g, &sink, runtime, name, &request);
+    #ifdef NATIVE_FROZEN
+    if (!runtime)
+        status = native_frozen(g, name, root, &request);
+    else
+    #endif
+        status = native_checked(g, &sink, runtime, name, &request);
     if (runtime && !status)
         goto submit;
 #else
@@ -2358,16 +2373,7 @@ static int64_t run(const struct source_request* q) {
             if (q->flags == SOURCE_BUILD_PINNED)
                 return shared_source(q);
             return graph_hash(g, read_at, q->name);
-        case SOURCE_LOG: {
-            if (!(q->flags & SOURCE_HEAD))
-                return graph_log(g, q->where);
-            struct where w;
-            if (!graph_begin(g) || !graph_where_get(g, q->where, &w))
-                return graph_end(g, 2);
-            if (!zero(w.commit, 32))
-                graph_print_hash(g, w.commit);
-            return graph_end(g, 0);
-        }
+        case SOURCE_LOG:    return graph_log(g, q->where, (q->flags & SOURCE_HEAD) != 0);
         case SOURCE_DIFF:   return graph_diff(g, q->where, q->other);
         case SOURCE_EXPORT: {
             uint8_t                base[32];
@@ -2710,6 +2716,18 @@ void cell_main(const struct sys_boot_info* boot) {
         if (e->kind == SYS_EVENT_COMMITTED || e->kind == SYS_EVENT_REVISION) {
             cell_event_done();
             continue;
+        }
+        /* The last gateway pull can complete before init halts the instance.
+         * A nonzero sequence would instead mean a discarded reply. */
+        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(uint64_t) && !e->ncaps)
+        {
+            uint64_t seq;
+            memcpy(&seq, e->payload, sizeof seq);
+            if (!seq) {
+                cell_event_done();
+                continue;
+            }
         }
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)gateway) {
             fail("an event the source cell does not expect");

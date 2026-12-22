@@ -1754,9 +1754,8 @@ static int readers_begin(struct graph* g) {
     return 1;
 }
 
-/* Every operation but show, find, list and hash begins here, which drops
- * the tree they keep in the work memory; they open their readers with
- * readers_begin. */
+/* Drop the kept tree before using its work memory. Browse operations and
+ * metadata reads (log, session lookup and listing) use readers_begin. */
 int graph_begin(struct graph* g) {
     g->read_kept = false;
     return readers_begin(g);
@@ -1953,7 +1952,7 @@ static void session_print(struct graph* g, const struct session* s) {
 }
 
 int graph_sessions(struct graph* g) {
-    if (!graph_begin(g)) {
+    if (!readers_begin(g)) {
         return graph_end(g, 2);
     }
     return graph_end(g, sessions_each(g, session_print) < 0 ? 2 : 0);
@@ -2973,10 +2972,15 @@ static void clock_str(uint64_t clock, char* out, size_t max) {
         (unsigned)(in_day / 1000u % 60u));
 }
 
-int graph_log(struct graph* g, const char* where) {
+int graph_log(struct graph* g, const char* where, bool head_only) {
     struct where w;
-    if (!graph_begin(g) || !graph_where_get(g, where, &w)) {
+    if (!readers_begin(g) || !graph_where_get(g, where, &w)) {
         return graph_end(g, 2);
+    }
+    if (head_only) {
+        if (memcmp(w.commit, graph_zero_hash, 32) != 0)
+            graph_print_hash(g, w.commit);
+        return graph_end(g, 0);
     }
     uint8_t at[32];
     memcpy(at, w.commit, 32);

@@ -1,5 +1,5 @@
 /* Included only by the disposable Source test variant. Build input is
- * the checked stream, the stock runtime (if selected), and the pinned
+ * a checked stream or frozen closure, the optional runtime and pinned
  * support objects. The child has no endpoint to init or the service. */
 extern const uint8_t sdk[], sdk_end[], page[], page_end[], target[];
 
@@ -27,13 +27,7 @@ _Static_assert(sizeof(struct native_request) == 104, "tests.compiler.guest reque
 
 int export_program(struct checker*, char*, struct out*, struct out*, bool, bool, const char*);
 
-static int native_checked(
-    struct graph* g, struct out* sink, bool runtime, const char* name, struct native_request* r) {
-    struct checker* ck = g->ck;
-    SAY("native: checking\n");
-    int status = export_program(ck, g->passes, sink, NULL, false, !runtime, name);
-    if (status || runtime)
-        return status;
+static void native_interface(struct checker* ck, struct native_request* r) {
     /* The checked program carries its own boot type, program key,
      * access rows and asset list. The G driver checks and links them.
      * A raw store has a separate writer grant from persistent roots. */
@@ -44,8 +38,48 @@ static int native_checked(
             if (ck->defs[ck->prog[i]].kind == D_PERSIST)
                 r->writer = 1;
     }
+}
+
+static int native_checked(
+    struct graph* g, struct out* sink, bool runtime, const char* name, struct native_request* r) {
+    struct checker* ck = g->ck;
+    SAY("native: checking\n");
+    int status = export_program(ck, g->passes, sink, NULL, false, !runtime, name);
+    if (status || runtime)
+        return status;
+    native_interface(ck, r);
     return 0;
 }
+
+#ifdef NATIVE_FROZEN
+/* Source independently derives the admission data and direct requirements.
+ * The candidate receives only the root and immutable, length-prefixed records. */
+static int native_frozen(
+    struct graph* g, const char* name, const uint8_t root[32], struct native_request* r) {
+    int status = prepare_program(g->ck, g->passes, name);
+    if (status)
+        return status;
+    struct checker* ck = g->ck;
+    uint32_t        d = ck->root;
+    if (!ck->executable && hash_code((void*)g->passes, ck, d, ck->program_hash[d]) != HASH_OK)
+        return 2;
+    native_interface(ck, r);
+    struct share_inventory inv;
+    if (share_source(g, root, &inv) != SHARE_OK)
+        return 2;
+    SAY("native: checking frozen application\n");
+    emit_bytes(NULL, (const char*)root, 32);
+    for (uint32_t i = 0; i < inv.count; i++) {
+        const struct share_entry* e = &inv.entries[i];
+        const uint8_t*            data;
+        if (share_lookup(g, e->hash, &data) != (int)e->size)
+            return 2;
+        emit_bytes(NULL, (const char*)&e->size, sizeof e->size);
+        emit_bytes(NULL, (const char*)data, e->size);
+    }
+    return 0;
+}
+#endif
 
 static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
     /* Wait for the writer to end before reading the returned Memory. READY

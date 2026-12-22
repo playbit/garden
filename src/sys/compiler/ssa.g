@@ -510,23 +510,23 @@ fn extend pool ref Pool, n int = {
 -- Pack borrowed arguments above the runtime's scrub boundary. The body
 -- receives the pack in x0. Its frame and every transitive callee are
 -- scrubbed by the runtime, then we erase the pack in the caller's frame.
-fn scrub_call f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let first = s.count - op.imm
+fn scrub_call f ref Func, s ref Builder, wrapper int, erase int, target int, count int -> bool = {
+  let first = s.count - count
   if first < 0 then return false
-  let size = op.imm * 16
+  let size = count * 16
   let frame = aggregate.slot f s size
-  for j in 0..op.imm {
+  for j in 0..count {
     let i = first + j
     aggregate.store_value f s (aggregate.address f s frame (j * 16)) s.stack[i]
     if s.extra[i] != 0 then aggregate.store_value f s (aggregate.address f s frame (j * 16 + 8)) s.extra[i]
   }
   s.count = first
-  put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
+  put s (emit f s { op = ENTRY, ty = PTR, imm = target })
   put s frame
-  if !invoke f s p.scrub_call 2 input.BOOL then return false
+  if !invoke f s wrapper 2 input.BOOL then return false
   put s frame
   put s (aggregate.literal f s size)
-  invoke f s p.builtin[input.ERASE] 2 input.UNIT
+  invoke f s erase 2 input.UNIT
 }
 
 -- CALL uses an argument range (a,b), a symbol (c) and incoming memory
@@ -613,34 +613,18 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     return true
   }
   if id >= input.MAIL_VALID && id <= input.MAIL_SHARE then return tasks.lower f s p op
-  if id == input.INSTANCE_IDENTITY then {
-    let dst = aggregate.slot f s 16
-    put s dst
-    if !invoke f s p.builtin[id] 1 input.UNIT then return false
-    put s dst
-    return true
-  }
-  if id >= input.KVTS_RESET && id <= input.KVTS_FEED || id >= input.KVTS_CANCEL && id <= input.INSTANCE_CHANGES then return record.session f s p op
+  if memory.management id then return memory.manage f s p.builtin[id] id p.unpack
+  if id >= input.KVTS_RESET && id <= input.KVTS_FEED || id >= input.KVTS_CANCEL && id < input.INSTANCE_CHANGES then return record.session f s p op
   if id >= input.OBJ_NEW && id <= input.OBJ_REF then return memory.child f s p op
   if id == input.CACHE_READ then return record.lower f s p op
-  if id == input.SPACE_WRITE && !holder.unpack f s p (s.count - 1) then return false
-  if id == input.SPACE_READ || id == input.SPACE_WRITE || id == input.CACHE_ASSETS then return invoke f s p.builtin[id] op.imm INT
+  if id == input.CACHE_ASSETS then return invoke f s p.builtin[id] op.imm INT
   if id == input.INSTANCE_OPEN_BOOT then {
     if !holder.unpack f s p (s.count - 3) then return false
     return invoke f s p.builtin[id] op.imm INT
   }
   if id == input.INSTANCE_START || id == input.INSTANCE_START_PROGRAM then return tasks.admit f s p op
-  if id == input.INSTANCE_SPACES then {
-    if !holder.unpack f s p (s.count - 1) then return false
-    let dst = aggregate.slot f s p.table.types[op.ty].size
-    put s dst
-    if !invoke f s p.builtin[id] 3 input.UNIT then return false
-    put s dst
-    return true
-  }
-  if id == input.INPUT_WRITE || id == input.INSTANCE_INSPECT || id == input.INSTANCE_STOP then return invoke f s p.builtin[id] op.imm INT
   if id >= input.RECORD_MOUNT && id <= input.MAIL_OFFER then return record.lower f s p op
-  if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p op
+  if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p.builtin[id] id op.imm p.unpack
   if id == input.GET_BLOB then {
     put s (aggregate.literal f s op.imm)
     return invoke f s p.builtin[id] 1 input.STR
@@ -651,9 +635,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if id == input.POST_RECORD || id == input.SELECT_RECORD || id == input.SEND_RECORD || id == input.RECV_RECORD || id >= input.RECV_FLAT && id <= input.SEND_PACKED then return tasks.message f s p op
   if id >= input.SELECT_CELL && id <= input.SELECT_CAP || id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_TYPED then return tasks.lower f s p op
   if p.unpack != 0 then {
-    let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
+    let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false
-    if id == input.AES && !holder.unpack f s p (s.count - 2) then return false
   }
   if id == input.CHECK_LINKS then {
     let payload = s.stack[s.count - 2]
@@ -804,15 +787,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if layout.wide p.table sig.params[j] then s.path.slots[j + 1 + input.LOCALS] = aggregate.read f s (aggregate.address f s borrowed (16 * j + 8)) INT
     }
   }
-  if boot != 0 then for id in input.DISPLAY_FRAMES..input.INPUT_EVENTS + 1 {
-    if p.builtin[id] != 0 then {
-      put s (aggregate.literal f s 1)
-      if !invoke f s p.builtin[id] 1 input.UNIT then return "device startup"
-    }
-  }
-  if boot != 0 && p.builtin[input.INSTANCE_CHANGES] != 0 then {
-    put s (aggregate.literal f s 1)
-    if !invoke f s p.builtin[input.INSTANCE_CHANGES] 1 input.UNIT then return "instance changes startup"
+  if boot != 0 then {
+    let issue = memory.startup f s p.builtin
+    if issue.len != 0 then return issue
   }
   if boot != 0 && p.assets != 0 then {
     put s boot
@@ -900,7 +877,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let ty = p.table.fields[p.table.types[op.imm].first].ty
       if p.table.types[ty].parts != 0 && !aggregate.tuple_copy f s p ty 0 dstaddr then return "tuple assignment"
       let value = take s
-      if !holder.store_part f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
+      if p.table.types[ty].kind == layout.GROW && !layout.held p.table ty then {
+        let stride = p.table.types[layout.element p.table ty].size
+        if !aggregate.replace_buffer f s p.stackcopy dstaddr value (aggregate.read f s value INT) stride false then return "buffer assignment"
+      } else if !holder.store_part f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
     } else if k == input.STACK_IDLE then {
@@ -963,7 +943,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.SPAWN then {
       if !tasks.start f s p pool op then return "coroutine spawn"
     } else if k == input.CALL && p.functions[op.id].scrub then {
-      if !scrub_call f s p op then return "scrub call capacity"
+      if !scrub_call f s p.scrub_call p.builtin[input.ERASE] op.id op.imm then return "scrub call capacity"
     } else if k == input.CALL then {
       var args = op.imm
       if layout.aggregate p.table op.ty then {

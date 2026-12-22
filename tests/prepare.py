@@ -91,6 +91,7 @@ def launch(tmp, disk, env, choices, collect, launcher, native_source):
             print(console, flush=True)
     assert f"bedrock: cell 0: /garden/{launcher}," in console
     assert "prepare passed" in console and ": fault:" not in console
+    assert "source: FAILED:" not in console
     if collect:
         assert "collected 6 before first launch" in console
     # Cancelled and retried first, second, abandoned and warm first, revised.

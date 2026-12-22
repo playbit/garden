@@ -49,7 +49,7 @@ def check(peer):
     print("truncated and over-limit units refused")
 
 
-def main(action=check):
+def main(action=check, *, batch=False):
     subprocess.run([*source.MAKE, "guest-input", BUILD / "export", BUILD / "lex"], check=True)
     checked = BUILD / "scan.in"
     native = BUILD / "scan.bin"
@@ -60,7 +60,7 @@ def main(action=check):
     test.session(lambda peer: native.write_bytes(linker.link(peer, target, checked.read_bytes(), sdk, page)))
     for scanner in (Path("_build/tests/compiler/scan.g.bin"), native):
         print(scanner)
-        test.session(action, parent=scanner)
+        test.session(action, parent=scanner, batch=batch)
 
 
 if __name__ == "__main__":

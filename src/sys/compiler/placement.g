@@ -200,6 +200,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 
 -- Boot identity follows every type edge. Only inline containment
 -- needs a child's layout. A reference or link ends this walk.
+-- A tuple's variable-size components have independent stacks.
+-- Only the pointer to each such component lives in the header.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
@@ -218,7 +220,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       types.Named => child = aggregate t tree ty fields[0..fields.len] values[0..values.len] stack[depth - 1]
       types.Tuple => {
         let part = ref stack[depth - 1]
-        part.value.alignment = 1
+        if part.cursor == 0 then part.value.alignment = 1
         while part.cursor < ty.count {
           let entry = fields[int (ty.first + part.cursor)]
           if values[int entry].state < COMPLETE then {
@@ -228,10 +230,14 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
           let item = values[int entry]
           let count = int part.value.parts + (if item.shape != FIXED then 1 else int item.parts)
           part.value.parts = byte (if count > input.STACKS then input.STACKS + 1 else count)
+          let width = if item.shape == FIXED then item.alignment else byte 8
+          part.size = aligned part.size width + (if item.shape == FIXED then int item.size else 8)
+          if width > part.value.alignment then part.value.alignment = width
           part.value.state = part.value.state | item.state & NESTED_LINKS
           part.value.flags = part.value.flags | item.flags & (HANDLE | CAPABILITY | OBJECT | ADDRESS | LINK)
           part.cursor = part.cursor + 1
         }
+        if child == 0 then part.value.size = extent t (aligned part.size part.value.alignment)
       }
       types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer | types.Slice | types.Object => {
         if values[int ty.a].state < COMPLETE then child = ty.a
@@ -359,6 +365,43 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
   if item.flags & CAPABILITY != 0 then attachments t tree fields[0..fields.len] values[0..values.len] message
 }
 
+-- A mailbox carries messages across cells. Follow channel payloads as
+-- well as inline fields. Recursive channel types can revisit the root.
+fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
+  var pending = buffer u32
+  var visited = buffer byte
+  push pending root
+  var next = 0
+  while next < pending.len && t.error.len == 0 {
+    let id = pending[next]
+    next = next + 1
+    while visited.len <= int id { push visited 0 }
+    if visited[int id] != 0 then continue
+    visited[int id] = 1
+    layout t tree fields values id
+    if t.error.len != 0 then return
+    let item = values[int id]
+    let ty = t.items[int id]
+    if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
+    if item.shape >= SIZED then {
+      types.reject t 29 "variable-size mailbox message"
+      return
+    }
+    if item.flags & HANDLE == 0 then continue
+    match ty.kind {
+      types.Cap => {
+        if ty.a == types.capability "Any" || ty.a == types.capability "Channel" then types.reject t 25 "capability stays in its cell"
+      }
+      types.Program | types.Cell => { }
+      types.Named | types.Tuple => {
+        for i in 0..int ty.count { push pending fields[int ty.first + i] }
+      }
+      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
+      _ => types.reject t 25 "handle stays in its cell"
+    }
+  }
+}
+
 -- Each concrete record or enum gets the site of its first use.
 -- A reference ends inline layout but still names its target. A type
 -- argument can itself be an instance even if no field uses it.
@@ -460,7 +503,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 -- Subtract the KVT header and root header from KV_VALUE_MAX.
 const ROOT_BYTES int = 1048576 - 41 - 40
 
-fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer shape.Root = {
+fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer hash.Identity = {
   if item.flags & (REFERENCE | HANDLE) != 0 then {
     types.reject t 24 "persistent root holds a reference or handle"
     return
@@ -474,7 +517,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
     if item.shape >= SIZED then {
       if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
     } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
-    push schemas shape.Root { t.member, digest }
+    push schemas hash.Identity { t.member, digest }
   }
 }
 
@@ -486,7 +529,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- declaration, even if its callee receives the same type.
 -- Signatures and declarations have first claim. Substitution
 -- can also make a field concrete for the first time at a call.
-fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
+fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer hash.Identity, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
   var queued = buffer byte
   var pending = buffer Concrete
@@ -531,7 +574,10 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
         if item.shape >= SIZED then objects = objects + 1 else if item.flags & SLICE != 0 then q.globals = q.globals + 1
         t.values[int member].placement = u16 schemas.len
       } else if n.kind == parse.Global then {
-        if values[int id].shape != FIXED then q.globals = q.globals + 1
+        if values[int id].shape != FIXED then {
+          q.globals = q.globals + 1
+          if t.items[int id].kind == types.Buffer then t.values[int member].placement = u16 q.globals
+        }
         channels t tree fields values seen id
       }
     }
@@ -569,7 +615,7 @@ fn key tree ref types.Source, prefix str, member u32 -> str, str = {
 
 -- The table is at most half full. Report the second declaration
 -- in executable order after all shapes and message types are known.
-fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.Root = {
+fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice hash.Identity = {
   var slots = buffer u16
   for _ in 0..roots.len {
     push slots 0
@@ -656,6 +702,27 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
+-- Each global buffer has one of the program's 64 data stacks.
+fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = {
+  if definition == 0 || tree.nodes[int tree.definitions[int definition - 1].node].kind != parse.Global then return 0
+  let slot = t.values[int definition - 1].placement
+  if slot == 0 || int slot > input.STACKS then return 0
+  u64 1 << u64 (slot - 1)
+}
+
+fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition u32, head u32, own u32, receiver u16 -> bool = {
+  var id = head
+  while id != 0 {
+    let item = t.loans[int id - 1]
+    if id != own && (receiver == 0 || receiver != item.receiver) then {
+      if definition != 0 && item.definition == definition then return true
+      if item.shrinking && mask & global_bit t tree item.definition != 0 then return true
+    }
+    id = item.live
+  }
+  false
+}
+
 fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
   var id = head
   while id != 0 {
@@ -666,7 +733,9 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> bool = {
       id = item.alternatives
       continue
     }
-    if id != check.source && item.receiver != check.receiver then {
+    let same_field = item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
+    if same_field && id != check.source && item.receiver != check.receiver then {
+      if item.holds_root then return true
       if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then return true
       } else if item.local == check.shrink || item.wide && item.last_local > check.outer_count then return true
@@ -746,7 +815,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.stored then {
           if loan.shrinking then types.reject t 21 "stored borrow of a shrinkable global"
         } else if loan.shrink != 0 then {
-          if overlaps t loan loan.live || overlaps t loan loan.held then types.reject t 22 "shrink under live reference"
+          let conflict = if loan.shrink == instance.STATIC then loan.invalidated else overlaps t loan loan.live || overlaps t loan loan.held
+          if conflict then types.reject t 22 "shrink under live reference"
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
           if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.reject t 21 "reference outlives its block"
@@ -784,7 +854,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         let element = if ty.kind == types.Slice then ty.a else id
         if values[int element].flags & NONPLAIN != 0 then types.reject t 25 "map requires plain elements" else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
-      instance.Message => check_message t tree fields values seen id
+      instance.Message | instance.MailboxMessage => {
+        check_message t tree fields values seen id
+        if t.error.len == 0 && site.kind == instance.MailboxMessage then mailbox_message t tree fields values id
+      }
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len != 0 then return
@@ -821,18 +894,60 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- Retargeting needs the chosen root. A binding must also
 -- outlive every other local that contributed to the join.
 -- Initializers also call functions but have no callers of their own.
+-- Allocate one summary word per parameter only for functions
+-- that shrink through a parameter. Bit zero denotes the whole
+-- binding, bits 1 through 63 denote top-level record fields.
 -- A shrinkable root takes precedence. Among fixed roots,
 -- keep the first persistent one until a global replaces it.
-fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int = {
+-- Trimming an inline global checks live references in this
+-- function. Only a resizable global propagates a stack bit.
+-- Distinct return statements join the same way as expression arms.
+fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
+    if item.shrink == instance.STATIC then {
+      let definition = if item.shrink_root == 0 then u32 0 else t.loans[int item.shrink_root - 1].definition
+      if item.global_only then {
+        let root = t.loans[int item.shrink_root - 1]
+        if root.wide || root.far then t.loans[i].invalidated = true else if definition == 0 then q.unchecked_trim = true
+      }
+      var mask = global_bit t tree definition
+      if item.when_called != 0 then {
+        let callee = q.functions[int item.when_called - 1]
+        if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
+      }
+      if mask != 0 || definition != 0 then {
+        if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
+        t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || global_overlap t tree mask definition item.live 0 item.receiver || global_overlap t tree mask definition item.held item.source 0
+      }
+      continue
+    }
     if item.shrink != 0 then {
-      if item.when_called != 0 && q.functions[int item.when_called - 1].shrinks & u32 1 << u32 item.argument == 0 then {
+      var mask = u64 1 << u64 item.field
+      if item.when_called != 0 then {
+        let start = q.functions[int item.when_called - 1].shrinks
+        let effect = if start == 0 then u64 0 else effects[int start - 1 + int item.argument]
+        if item.field == 0 || effect == 0 then mask = effect
+      }
+      if mask != 0 && item.wide then mask = 1
+      t.loans[i].affected = mask
+      if mask == 0 then {
         t.loans[i].live = 0
         t.loans[i].held = 0
-        continue
+      } else if item.through_parameter && index >= 0 then {
+        let fnc = ref q.functions[index]
+        if fnc.shrinks == 0 then {
+          let count = int (types.count t t.items[int fnc.signature].a)
+          if effects.len + count > 16384 then {
+            types.reject t 4 "more than 16384 parameters of functions that shrink"
+            return
+          }
+          fnc.shrinks = u32 effects.len + 1
+          for _ in 0..count { push effects 0 }
+        }
+        let offset = int fnc.shrinks - 1 + int item.shrink - 1
+        effects[offset] = effects[offset] | mask
       }
-      if item.through_parameter && index >= 0 then q.functions[index].shrinks = q.functions[index].shrinks | u32 1 << u32 (item.shrink - 1)
       continue
     }
     if item.callee != 0 then {
@@ -860,6 +975,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
       item.far = item.far || source.far
       item.sources = source.sources
+      if item.field == 0 && !item.far then item.field = source.field
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
@@ -868,6 +984,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     }
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
+      if prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
@@ -932,6 +1049,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           q.functions[index].shrinking = item.shrinking
         }
       }
+      if prior.definition != 0 && item.definition != 0 && prior.definition != item.definition then q.functions[index].wide = true
       if item.wide then q.functions[index].wide = true
       if item.far then q.functions[index].far = true
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
@@ -945,7 +1063,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
 -- callee order. A channel shares its message slot with fields
 -- and globals that carry the same erased type. Implicit printer
 -- parameters can stay symbolic and have no storage of their own.
-fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body = {
+fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body, effects ref buffer u64 = {
   for index in order {
     let f = q.functions[int index]
     t.member = f.member
@@ -964,7 +1082,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     }
     if index == 0 then q.entry_stacks = peak
     let body = bodies[int f.body - 1]
-    results q t tree body (int index)
+    results q t tree body (int index) effects
     if body.first_use != 0 then uses t tree fields values seen f.member body.first_use peak
     q.functions[int index].stacks = peak
     if t.error.len != 0 then return
@@ -984,6 +1102,7 @@ fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, g
     let index = int order[order.len - 1 - i]
     let f = q.functions[index]
     let v = graph[int f.vertex - 1]
+    q.functions[index].suspends = v.effects & instance.SUSPENDS != 0
     if f.started || v.effects & instance.SUSPENDS != 0 then continue
     let base = if v.initializer != 0 && f.base < initial then initial else f.base
     let top = base + f.stacks

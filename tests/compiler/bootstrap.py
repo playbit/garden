@@ -39,7 +39,7 @@ def image():
     return DIR / "image.cpio"
 
 
-def main():
+def main(source_driver=None):
     DIR.mkdir(exist_ok=True, parents=True)
     subprocess.run([*source.MAKE, "guest-input", "_build/native/export",
                     "_build/native/measure-bedrock"], check=True)
@@ -74,8 +74,12 @@ def main():
     reference = {}
     fixtures = []
 
+    stages = [SEED, *(DIR / f"{i}.bin" for i in range(1, 4))]
+    if source_driver is not None:
+        stages.append(source_driver)
+
     def exercise(i, sample=None):
-        stage = SEED if i == 0 else DIR / f"{i}.bin"
+        stage = stages[i]
         print("stage", i, stage, stage.stat().st_size, source.digest(stage.read_bytes()).hex())
         results = []
 
@@ -112,7 +116,7 @@ def main():
             print("sample", sample, i, name, int(ns), "ns", int(kib), "KiB")
         print("parent", int(rss[-2]), "KiB")
 
-    for i in range(4):
+    for i in range(len(stages)):
         exercise(i)
     assert (DIR / "2.bin").read_bytes() == (DIR / "3.bin").read_bytes()
     assert reference["stock"] != reference["edited"]
