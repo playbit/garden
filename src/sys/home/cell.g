@@ -238,6 +238,11 @@ fn capabilities p ref Page, compact bool = {
     if p.state != data.Filled || p.ncaps == 0 then {
       ui.text (if p.state == data.Filled then "None" else if p.state == data.Refused then "Unavailable" else "Reading capabilities…") look.GREY
     } else {
+      if p.total > p.ncaps then {
+        var count = look.num "Showing the first " p.ncaps
+        data.add (ref count) (look.num " of " p.total)
+        ui.text count look.GREY
+      }
       if !compact then tablerow "Handle" "Kind" "Rights" look.GREY
       for k in 0..p.ncaps {
         let cap = p.caps[k]
@@ -274,6 +279,8 @@ const LIVE int = 256
 
 type Line = rec stamp u64, start int, end int
 
+const CAPS int = 64
+
 -- Page zero belongs to the original Home inspector. Each browser
 -- keeps its own log cursor, clear boundary and pending confirmation.
 type Page = rec
@@ -285,7 +292,8 @@ type Page = rec
   state data.LoadState,
   checking bool,
   ncaps int,
-  caps arr 64 data.Capability,
+  total int,
+  caps arr CAPS data.Capability,
   status int,
   loaded bool,
   unavailable bool,
@@ -307,6 +315,7 @@ fn selectpage p ref Page, id int, inc u64 = {
   p.state = data.Unasked
   p.checking = false
   p.ncaps = 0
+  p.total = 0
   if data.live && (!p.loaded || p.status == LIVE) then p.nextread = Some (monotime ())
 }
 
@@ -330,6 +339,7 @@ fn capabilitiesread id int, inc u64, result int = {
       p.state = data.Refused
       continue
     }
+    p.total = result
     p.ncaps = real.nfreshcaps
     for k in 0..p.ncaps { p.caps[k] = real.freshcaps[k] }
     p.checking = true

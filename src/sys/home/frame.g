@@ -315,7 +315,7 @@ fn commands which int, id int = {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
       if pane.editing == files.Browse && command 2 "Refresh" then {
-        if sources.here pane.place.id then sources.refresh pane else files.ask pane files.Browse
+        if sources.here pane.place.id then sources.refresh pane else if files.depth pane.place.id files.INSTANCES >= 0 then running.refresh pane else files.ask pane files.Browse
       }
     }
     if id == HOME then {

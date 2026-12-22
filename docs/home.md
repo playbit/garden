@@ -1577,6 +1577,9 @@ and clear position. Back and Forward follow the original cell number
 and incarnation. If another run takes that number, the old visit shows
 that it ended. Home verifies the slot again after reading capabilities
 because the gateway addresses that request by number alone.
+Refresh from the title or inspector reads the cell again. When a cell
+holds more than 64 capabilities, the inspector shows the first 64 and
+the total count.
 
 **Inspect Cell** in a scene client's caption selects that run in a
 browser. **Show Window** returns to its rail or fullscreen space, or
@@ -1588,8 +1591,10 @@ exact source.
 
 The installed desktop can inspect cells. The packaged Drawings browser
 also offers **Pause** and **Resume** for cells the gateway allows it
-to manage. Pause first, then choose **Stop...** and confirm to end the
-cell and its children. Closing an inspector leaves the cell running.
+to manage. Children sharing Home's memory budget, including the Personal
+file service, stay view-only. Pause first, then choose **Stop...** and
+confirm to end the cell and its children. Closing an inspector leaves
+the cell running.
 
 **Caption → Sources** opens the source graph in the same two-pane browser.
 Choose **Garden → Refs → main → tide_clock → next_high**. Open the

@@ -48,6 +48,16 @@ fn name c int -> buffer 64 byte = {
 
 fn page pane ref files.Browser -> ref cell.Page = ref cell.pages[1 + frame.FILES - pane.window]
 
+-- Home's own children share its memory budget. Pausing its volume
+-- service could block the browser that would have to resume it.
+fn controllable c int -> bool = manage && !data.cells[c].role && data.cells[c].share != std.ui.mycell
+
+fn refresh pane ref files.Browser = {
+  data.cellsagain ()
+  if item pane.place.id then selectcell pane
+  std.ui.again ()
+}
+
 -- Widening a root or revealing an ended cell keeps its original log.
 fn selectcell pane ref files.Browser = {
   let id = pane.place.id
@@ -142,10 +152,7 @@ fn view pane ref files.Browser, w int = {
       if c >= 0 && data.cells[c].client && !data.cells[c].home then {
         if look.button 73 "Show Window" false then frame.open t.id
       } else if w >= 356 && pane.window != frame.FILES && look.button 74 (files.homecommand ()) false then files.home pane.place.id
-      if c >= 0 && look.button 83 "Refresh" false then {
-        cell.selectpage p t.id t.inc
-        ui.again ()
-      }
+      if c >= 0 && look.button 83 "Refresh" false then refresh pane
     }
     ui.box { w = ui.FILL, h = ui.FILL, scroll = true, clip = true, color = look.WHITE } {
       if c < 0 then {
@@ -170,12 +177,12 @@ fn properties p ref cell.Page, c int, w int = {
   let r = ref data.cells[c]
   let busy = data.acting == r.id && data.actinginc == r.incarnation
   let paused = r.state == data.Paused
-  let controls = manage && !r.role && r.state != data.Stopped && data.acting < 0
+  let controls = controllable c && r.state != data.Stopped && data.acting < 0
   if !controls || !paused then p.confirm = false
   ui.box { row = true, w = ui.FILL, h = 48, padx = 16, gap = 8, across = ui.Center } {
     ui.rect { w = 7, h = 7, radius = 4, color = (if paused then 0x3C000000341439AB else 0x3C00305733A1201C) }
     ui.cuttitle (cell.state r.state busy) look.BLACK ui.Start
-    if !manage && !r.role then ui.label "View only" look.GREY 11 false
+    if !controllable c && !r.role then ui.label "View only" look.GREY 11 false
     ui.label (look.num (if w >= 400 then "This instance   /   Cell " else "Cell ") r.id) look.GREY 12 false
   }
   files.rule ()
@@ -228,7 +235,7 @@ fn footer pane ref files.Browser, p ref cell.Page, c int, w int = {
       if look.button 72 "Show Source" false then editor.inspect preview
     } else if r.pin.len > 0 && look.button 72 "Show Source" false then revision.show (look.unhex r.pin) 0
     ui.rect { w = ui.FILL }
-    if !manage || r.role || r.state == data.Stopped || data.acting >= 0 || p.confirm then return
+    if !controllable c || r.state == data.Stopped || data.acting >= 0 || p.confirm then return
     if r.state == data.Paused then {
       if look.button 93 "Resume" true then data.resume r.id
       if look.button 92 "Stop..." false then {

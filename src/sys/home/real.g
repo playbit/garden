@@ -239,7 +239,7 @@ global fresh arr 64 data.Cell = arr 64 data.Cell
 
 global nfresh int = 0
 global stillrunning bool
-global freshcaps arr 64 data.Capability = arr 64 data.Capability
+global freshcaps arr home.cell.CAPS data.Capability
 global nfreshcaps int = 0
 global text buffer 65536 byte = buffer 65536 byte
 global cut bool = false
@@ -671,7 +671,7 @@ fn arrived first bool = {
 
 -- A CAP: a row of the capabilities, its kind and rights in words.
 fn capability c std.gateway.Cap = {
-  if nfreshcaps == 64 then return
+  if nfreshcaps == freshcaps.len then return
   var row = data.Capability { handle = int c.slot }
   data.add (ref row.kind) (objectkind c.kind)
   rights (ref row.rights) c.rights

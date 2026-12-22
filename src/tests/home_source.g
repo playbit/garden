@@ -4,6 +4,7 @@
 -- run: home_source: program selection and cancelled requests keep their revisions separate
 -- run: home_source: startup failures and pending scenes preserve other windows
 -- run: home_source: private window trials follow the exact entry and draft
+-- run: home_source: inspector history and late replies respect cell incarnations
 -- run: home_source: old and current AP source links resolved
 
 -- Show Source for an installed cell across old and current source graphs.
@@ -581,13 +582,18 @@ fn windowtrial = {
 -- A slot is reusable before the inspector's log and capability replies
 -- arrive. Neither Back nor a late reply may select the new occupant.
 fn inspectors = {
-  use sys.home sys.home.data sys.home.real sys.home.files sys.home.frame sys.home.running
-  use sys.home.cell std.gateway
+  use sys.home sys.home.data sys.home.real sys.home.running sys.home.files sys.home.cell
+  use sys.home.frame std.gateway
   data.live = true
   real.nfresh = 0
-  real.cell { index = 5, state = gateway.Waiting, incarnation = 11 }
-  real.cell { index = 8, state = gateway.Waiting, incarnation = 15 }
+  real.cell { index = 5, state = gateway.Waiting, incarnation = 11, share = 3 }
+  real.cell { index = 8, state = gateway.Waiting, incarnation = 15, share = 8 }
   real.cells 2
+  std.ui.mycell = 3
+  running.manage = true
+  assert !running.controllable 0 && running.controllable 1
+  running.manage = false
+  assert !running.controllable 1
   let first = files.bywindow frame.FILES
   let other = files.bywindow (frame.FILES - 1)
   let old = data.cells[0].key
@@ -601,7 +607,9 @@ fn inspectors = {
   b.state = data.Asked
   real.nfreshcaps = 1
   cell.capabilitiesread 5 11 1
-  cell.capabilitiesread 8 15 1
+  real.nfreshcaps = 0
+  for i in 0..cell.CAPS + 1 { real.capability { slot = u32 i } }
+  cell.capabilitiesread 8 15 (cell.CAPS + 1)
   assert a.state == data.Asked && a.checking
   a.confirm = true
   frame.started = true
@@ -615,6 +623,7 @@ fn inspectors = {
   assert frame.index 5 < 0
   cell.verify 2
   assert a.state == data.Refused && b.state == data.Filled
+  assert b.ncaps == cell.CAPS && b.total == cell.CAPS + 1
   assert running.row old == -1 && running.row other.place.id == 1
   files.reveal first data.cells[0].key
   assert a.inc == 12 && !a.confirm && a.ncaps == 0
@@ -623,5 +632,9 @@ fn inspectors = {
   assert first.place.id == old && a.inc == 11 && running.row old == -1
   assert cell.readlog 5 11 (-1) "" && a.unavailable && !b.unavailable
   assert b.id == 8 && b.inc == 15 && b.state == data.Filled
+  data.cellsowed = false
+  running.refresh other
+  assert b.state == data.Unasked && b.ncaps == 0 && data.cellsowed
+  assert a.inc == 11 && a.unavailable
   print "home_source: inspector history and late replies respect cell incarnations\n"
 }
