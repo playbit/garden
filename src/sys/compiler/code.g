@@ -720,20 +720,26 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 -- The runtime checks the argument independently of the target.
 -- Retain its structural hash while the graph is still available.
 -- Definition indices fit below NAMED. Key interfaces by type above it.
+-- A typed start already named this structural type in the
+-- function graph. A nullary start uses the unit interface.
 fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, programs ref buffer hash.Identity, application bool, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice hash.Identity -> arr 32 byte = {
   var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
   for i in 0..q.buckets.len { q.buckets[i] = 0 }
   for i in 0..q.functions.len { instance.index_plain q t i }
   bodies g q t tree b s sites calls fields schemas
   if t.error.len != 0 then return arr 32 byte
+  if application then types.expand t tree fields (types.intern t types.Unit 0 0)
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte
   let result, issue = hash.compute g tree (FUNCTIONS + 1)
   if issue.len != 0 then types.fail t issue else {
     requirements deps programs application pins g t tree s
     if application && t.error.len == 0 then for ty in t.items {
-      if ty.kind != types.Prog && ty.kind != types.Program || ty.variable then continue
-      let arg = t.items[int ty.a].plain
+      if ty.variable then continue
+      var arg = ty.plain
+      if ty.kind == types.Prog || ty.kind == types.Program then arg = t.items[int ty.a].plain else {
+        if ty.kind != types.Unit && (arg == 0 || g.nodes[int arg].index == 0 || !boot.transferable ty.kind) then continue
+      }
       if arg == 0 || g.nodes[int arg].end == 0 then continue
       if g.nodes[int arg].index == 0 then {
         let _, why = hash.compute g tree arg

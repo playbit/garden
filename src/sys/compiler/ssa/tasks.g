@@ -281,10 +281,22 @@ fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int
 fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let prepared = op.id == input.INSTANCE_START_PROGRAM
   let n = if prepared then 7 else if op.imm == 0 then 8 else 9
+  let ty = op.imm % input.TYPE_RADIX
+  let item = p.table.types[ty]
+  var size = 0
+  var slots = arr input.MESSAGE_FIELDS int
+  if item.kind == layout.SIZED then size = -1 else if ty != 0 then {
+    size = item.size
+    if !input.tasks.fields p.table { id = (if item.shape == 2 then input.SEND_PACKED else input.SEND_RECORD), imm = op.imm } slots then return false
+  }
+  admission f s p.builtin[op.id] p.unpack prepared n size slots p.desc (if item.shape == 2 then ty else 0)
+}
+
+fn admission f ref Func, s ref Builder, symbol int, unpack int, prepared bool, n int, size int, slots ref arr input.MESSAGE_FIELDS int, desc int, ty int -> bool = {
   let hash = take s
   let bytes = s.extra[s.count]
   let base = s.count - n
-  if !holder.unpack f s p (base + 1) then return false
+  if !holder.unpack_with f s unpack (base + 1) then return false
   let args = aggregate.slot f s 96
   aggregate.store_value f s args s.stack[base]
   aggregate.store_value f s (aggregate.address f s args 8) s.stack[base + 1]
@@ -303,24 +315,19 @@ fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   aggregate.store_value f s (aggregate.address f s args 80) hash
   aggregate.store_value f s (aggregate.address f s args 88) bytes
   s.count = base
-  let ty = op.imm % input.TYPE_RADIX
-  let item = p.table.types[ty]
-  var size = 0
-  var slots = arr input.MESSAGE_FIELDS int
-  if item.kind == layout.SIZED then size = -1 else if ty != 0 then {
-    size = item.size
-    if !input.tasks.fields p.table { id = (if item.shape == 2 then input.SEND_PACKED else input.SEND_RECORD), imm = op.imm } slots then return false
-  }
   let dst = aggregate.slot f s 32
   put s args
   put s dst
   put s (aggregate.literal f s size)
   attachments f s slots
-  if item.shape == 2 then holder.descriptor f s p ty else {
+  if ty != 0 then {
+    put s (emit f s { op = DATA, ty = PTR, imm = desc })
+    put s (aggregate.literal f s ty)
+  } else {
     put s zero
     put s zero
   }
-  if !invoke f s p.builtin[op.id] 7 input.UNIT then return false
+  if !invoke f s symbol 7 input.UNIT then return false
   put s dst
   true
 }

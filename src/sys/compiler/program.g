@@ -68,6 +68,9 @@ fn device_symbols obj ref arm64.object.File, builtin view int = {
   if builtin[input.INSTANCE_INSPECT] != 0 then builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
   if builtin[input.INSTANCE_IDENTITY] != 0 then builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
   if builtin[input.CLIPBOARD_OPEN] != 0 then builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
+  if builtin[input.INSTANCE_OPEN_BOOT] != 0 then builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
+  if builtin[input.INSTANCE_START] != 0 then builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
+  if builtin[input.INSTANCE_START_PROGRAM] != 0 then builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
   if builtin[input.INSTANCE_STOP] != 0 then builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
   if builtin[input.INSTANCE_SPACES] != 0 then builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
   if builtin[input.INSTANCE_CHANGES] != 0 then builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
@@ -102,9 +105,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
-  if p.builtin[input.INSTANCE_OPEN_BOOT] != 0 then p.builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
-  if p.builtin[input.INSTANCE_START] != 0 then p.builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
-  if p.builtin[input.INSTANCE_START_PROGRAM] != 0 then p.builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
   device_symbols obj p.builtin[0..p.builtin.len]
   inventory_symbols obj p.builtin[0..p.builtin.len]
   if p.records then record_symbols obj p.builtin[0..p.builtin.len]
@@ -903,7 +903,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   push ordered 1
-  let count, issue_stacks = stack_ranges q.globals (message && record == 0) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
+  let count, issue_stacks = stack_ranges q.globals (message && (record == 0 || t.layouts[int record].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
   if issue_stacks.len != 0 then return issue_stacks
   for path in paths {
     if path.task then tasks = true
@@ -1017,8 +1017,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   }
   if record != 0 then {
     let row = t.layouts[int record]
-    if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.size == 0 || row.size > 4000 then return "unsupported application entry"
-    if row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return "unsupported application entry"
+    if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
+    if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
+    if row.shape == placement.HELD then {
+      imports.message_type = source.remember catalog t record
+      if imports.message_type < layout.FIRST then return "missing entry descriptor"
+    }
     if row.flags & placement.HANDLE != 0 then {
       var slots = arr input.MESSAGE_FIELDS int
       var checked = false
@@ -1044,7 +1048,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.start = object.symbol obj "app_child"
     imports.forkcell = object.symbol obj "app_cell_spawn"
   }
-  if children || catalog.launcher != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  if children || catalog.launcher != 0 || imports.builtin[input.INSTANCE_START] != 0 || imports.builtin[input.INSTANCE_START_PROGRAM] != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   if children && (catalog.records || catalog.launcher != 0) then child_names templates[0..templates.len] calls[0..calls.len]
   if tasks || children then {
     push plans source.TaskPlan { }
