@@ -924,6 +924,12 @@ def qualify(model_dir, scanners):
         ("enum_wire_tags", 'type Op = enum#u16 A#1 | B#260\n'
                            'fn main = { let buf = encode B; let op = try decode Op buf; assert op == B; '
                            'if decode Op "xx" then panic "bad" }'),
+        ("mem_local", 'fn main = { let m = memcreate 4096; '
+                      'if let p = m then assert memsize p == 4096 else panic "no memory" }'),
+        ("tail_reset", 'type Stage = rec start int, bytes buffer byte\n'
+                       'fn clear s ref Stage = { s.bytes = buffer byte }\n'
+                       'fn main = { var s = Stage { start = 1 }; push s.bytes 42; clear s; '
+                       'assert s.start == 1 && s.bytes.len == 0 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

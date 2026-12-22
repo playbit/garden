@@ -357,7 +357,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
           if stride_of t t.items[id] == 0 then return 0, 0, 0
         } else if kind == types.Optional then {
           if !optional_handle t t.items[id] && payload_offset t t.items[id] == 0 then return 0, 0, 0
-        } else if kind != types.Named then return 0, 0, 0
+        } else if kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
       if kind == types.Named && (field.flags & (placement.LINK | placement.OBJECT) != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
@@ -3267,7 +3267,7 @@ fn memory_call f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     if op == input.MEM_CREATE then {
       if copy depth == 0 then return "expected memory binding"
       let parent = tree.nodes[int stack[copy depth - 1].node]
-      if parent.kind != parse.IfLet && parent.kind != parse.Prefix then return "expected memory binding"
+      if parent.kind != parse.IfLet && parent.kind != parse.Prefix && parent.kind != parse.Let then return "expected memory binding"
     }
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     depth = instance.save stack (copy depth) Step { arg, 0 }
@@ -4571,6 +4571,8 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       let port = receive tree rhs
       if port != 0 && array_message t (instance.outer t inferred[int port]) && (instance.outer t target.a).kind == types.Byte then {
         depth = instance.save stack (copy depth) Step { port, 0 }
+      } else if target.kind == types.Buffer && rhs.kind == parse.Call && tree.refs[int tree.nodes[int rhs.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int rhs.a]) "buffer" then {
+        return ""
       } else if rhs.kind == parse.Name && !owned_array t target && (instance.outer t inferred[int n.b]).plain == target.plain then {
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else {
@@ -4604,6 +4606,10 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
         put s addr
         if !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack 0 0 then return "receive capacity"
         let _ = take s
+      } else if tree.nodes[int n.b].kind == parse.Call then {
+        put s addr
+        put s (aggregate.literal f s 1)
+        if !invoke f s (if split_buffer t part then imports.reset else imports.trim) 2 input.UNIT then return "tail reset capacity"
       } else if tree.nodes[int n.b].kind == parse.Name then {
         let ty = int imports.descriptors[int part.plain]
         if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty addr (take s) then return "array field capacity"
