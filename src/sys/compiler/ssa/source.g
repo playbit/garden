@@ -3045,7 +3045,11 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         let header = aggregate.read f s base PTR
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
       } else if optional_handle t item then {
-        if writes[int id] != BORROW_HANDLE then return "unsupported global handle use"
+        if writes[int id] != BORROW_HANDLE then {
+          if stack.len == 0 then return "unsupported global handle use"
+          let parent = tree.nodes[int stack[stack.len - 1].node]
+          if parent.a != id || parent.kind != parse.If && parent.kind != parse.Assert then return "unsupported global handle use"
+        }
         put s base
       } else if inline_array item.kind && address then put s base else if inline_value t item then {
         let why = inline_result f s imports targets tree stack t item base false
@@ -5642,7 +5646,11 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     return ""
   }
   let sequence = (instance.through t inferred[int n.a]).kind
-  if sequence == types.Array && (lhs.kind == types.Ref || receive tree tree.nodes[int n.b] == 0 && !returned_sequence tree t inferred n.b) then return "unsupported array assignment"
+  if sequence == types.Array then {
+    let rhs = tree.nodes[int n.b]
+    let copying = rhs.kind == parse.Prefix && tree.input.tokens[int rhs.token].kind == lex.Copy
+    if lhs.kind == types.Ref || !copying && receive tree rhs == 0 && !returned_sequence tree t inferred n.b then return "unsupported array assignment"
+  }
   if instance.stack_sequence sequence && (instance.outer t inferred[int n.b]).kind == sequence then {
     if phase == 0 then {
       let operand, error = sequence_operand tree t inferred targets n.b sequence

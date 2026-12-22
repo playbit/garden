@@ -802,6 +802,12 @@ def qualify(model_dir, scanners):
                               'fn main = { let tx, rx = channel int; let ans, reply = channel int; let input = Some rx; '
                               'let t = spawn coro work (Some R { ans }) input; try send tx 42; assert try recv reply == 42; '
                               'assert await t }'),
+        ("global_present", 'global pending opt wchan int\n'
+                           'fn enabled -> bool = if pending then true else false\n'
+                           'fn main = { assert !enabled (); let tx, rx = channel int; pending = Some tx; assert enabled (); '
+                           'pending = None; if let _ = recv rx then panic "open" }'),
+        ("replace_array", 'fn main = { var a = copy "abc"; a = copy a[1..3]; assert a.len == 2 && a[0] == 98 && a[1] == 99; '
+                          'a = copy "x"; assert a[0] == 120 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
