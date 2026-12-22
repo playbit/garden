@@ -5,13 +5,15 @@ fn run startup cap Mailbox = {
   drive boot out None None
 }
 
-type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7 | RestoreActive#8
+type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7 | RestoreActive#8 | SkyVertical#9 | SkyHorizontal#10 | SkyMenu#11
 
 type Pick = rec
   scene u32,
   kind PickKind,
   delta f32,
-  speed f32
+  speed f32,
+  x f32,
+  y f32
 
 type Local = rec
   replies wchan std.scene.Msg,
@@ -1453,6 +1455,13 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Button then {
     finishswipe c true
     panned = arr 2 u64
+    if r.code == BUTTON_RIGHT && rail.overview () && buttonsheld == 0 then {
+      if r.value != 0 then select {
+        send c.picked Pick { kind = SkyMenu, x = pointerx, y = pointery } _ => { }
+        default => { }
+      }
+      return
+    }
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
       let frame = ref host.snapshots[host.visible]
@@ -1526,6 +1535,10 @@ fn input c ref Caps, r InputRecord = {
     let moved = wheelunits r.value
     if rail.overview () then {
       if swiping then finishswipe c true
+      if moved != 0 then select {
+        send c.picked Pick { kind = (if r.code == 0 then SkyVertical else SkyHorizontal), x = pointerx, y = pointery, delta = moved } _ => { }
+        default => { }
+      }
       return
     }
     if host.own >= 0 && swipe c r moved then return
