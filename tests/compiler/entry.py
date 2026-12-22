@@ -486,6 +486,10 @@ def qualify(model_dir, scanners):
         ("set_literal", 'type R = rec name str\nglobal r R\nfn main = { r = R { "yes" }; assert r.name[1] == 101 }'),
         ("set_copy", 'type R = rec name str\n'
                      'global r R\nfn main = { var a = R { "yes" }; r = a; a = R { "no" }; assert r.name[1] == 101 }'),
+        ("scrub", Path("lang/test/scrub.g").read_text()),
+        ("scrub_task", Path("tests/compiler/scrub_task.g").read_text()),
+        ("scrub_ref", "scrub fn run x ref int -> bool = { x = 42; true }\n"
+                      "fn main = { var x = 0; assert run x; assert x == 42 }"),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
@@ -1552,7 +1556,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -1566,7 +1570,7 @@ def qualify(model_dir, scanners):
             if name in ("memory_atomic", "bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
-            text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
+            text = body if body.startswith(("-- ", "type ", "fn ", "scrub fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -2009,6 +2013,7 @@ def qualify(model_dir, scanners):
                           "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
+                          "scrub": b"scrubbed calls passed\n", "scrub_task": b"scrub tasks: ok\n",
                           "compiler.assets": b"native assets ready\n",
                           "math": b"math: the bits of 4000 results hash to e78e842f60d4827d\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",

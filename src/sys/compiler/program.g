@@ -793,7 +793,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let member = item.member
     var body = tree.nodes[int tree.definitions[int member].node]
     if roots.len != 0 && roots[original[index]] != 0 then body.c = roots[original[index]]
-    if body.flags != 0 || body.c == 0 then return "unsupported application function"
+    if body.flags != 0 && body.flags != 2 || body.c == 0 then return "unsupported application function"
     push templates Usage { cursor = calls.len, first_write = changes.len }
     let _ = source.remember catalog t (instance.result t item.signature)
     var param = t.items[int item.signature].a
@@ -998,8 +998,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.descriptors = catalog.ids[0..catalog.ids.len]
   }
   imports.offsets = offsets[0..offsets.len]
-  var signatures = buffer u32
-  for id in order { push signatures functions[id].signature }
+  var signatures = buffer source.Signature
+  for id in order {
+    let scrub = tree.nodes[int tree.definitions[int functions[id].member].node].flags == 2
+    push signatures source.Signature { functions[id].signature, scrub }
+    if scrub && imports.scrub_call == 0 then imports.scrub_call = object.symbol obj (if tasks then "app_scrub_call" else "cell_scrub_call")
+  }
   imports.signatures = signatures[0..signatures.len]
   var writes = buffer u32
   for _ in tree.nodes { push writes 0 }
@@ -1033,7 +1037,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     swap_operands t item inferred
     if why.len != 0 then return why
     if !object.add obj f (i + 1) then return "app encoding failed"
-    paths[i + 1].frame = obj.frame
+    paths[i + 1].frame = obj.frame + (if signatures[i].scrub then 64 else 0)
   }
   var task_bytes = 64 * 1024
   for id in ordered {

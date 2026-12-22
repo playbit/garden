@@ -147,6 +147,7 @@ const SPAWNED int = 0x4000
 const CHILD int = 0x8000
 
 type TaskPlan = rec stacks int, name int, child int
+type Signature = rec ty u32, scrub bool
 
 type Imports = rec
   statements slice u32,
@@ -195,7 +196,8 @@ type Imports = rec
   printers arr 15 int,
   source_print bool,
   local_printers arr resolve.PRINTERS int,
-  signatures slice u32,
+  signatures slice Signature,
+  scrub_call int,
   fields slice u32,
   offsets slice Global
 
@@ -802,7 +804,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
       if target < 2 || target > imports.signatures.len then return "missing array callee"
-      let signature = imports.signatures[target - 1]
+      let signature = imports.signatures[target - 1].ty
       var param = t.items[int signature].a
       let index = int (types.count t param) - later - 1
       if index < 0 then return "missing array parameter"
@@ -876,7 +878,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
       if index < 0 then return "unsupported print argument"
       dest = imports.local_printers[index]
       if dest <= 1 || dest > imports.signatures.len then return "missing prelude printer"
-      let signature = t.items[int imports.signatures[dest - 1]]
+      let signature = t.items[int imports.signatures[dest - 1].ty]
       let param = signature.a
       if param == 0 || t.items[int param].b != 0 || signature.b != 0 then return "unsupported printer signature"
       let formal = instance.outer t t.items[int param].a
@@ -893,7 +895,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   let flush = if imports.source_print then imports.local_printers[resolve.PRINTERS - 1] else imports.builtin[input.ENDPRINT]
   if imports.source_print then {
     if flush <= 1 || flush > imports.signatures.len then return "missing prelude printer"
-    let signature = t.items[int imports.signatures[flush - 1]]
+    let signature = t.items[int imports.signatures[flush - 1].ty]
     if signature.a != 0 || signature.b != 0 then return "unsupported printer signature"
   }
   if flush == 0 || !invoke f s flush 0 input.UNIT then return "call capacity"
@@ -2965,7 +2967,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       var interrupted = direct && target == 0
       var args = arr 32 u32
       var wants = arr 32 u32
-      var param = if interrupted || printing then u32 0 else t.items[int imports.signatures[target - 1]].a
+      var param = if interrupted || printing then u32 0 else t.items[int imports.signatures[target - 1].ty].a
       var count = 0
       var id = n.b
       while id != 0 {
@@ -2990,6 +2992,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if printing then {
       let why = print_values f s imports tree t inferred n.b
       if why.len != 0 then return why
+    } else if imports.scrub_call != 0 && imports.signatures[target - 1].scrub then {
+      if !scrub_call f s imports.scrub_call imports.builtin[input.ERASE] target (int (boot.count tree n.b)) then return "scrub call capacity"
     } else if stack_record t item then {
       if !invoke f s target (int (boot.count tree n.b)) layout.FIRST then return "call capacity"
       if home != 0 && !place_record f s imports item home (take s) then return "record call capacity"
@@ -3483,7 +3487,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let target = int targets[int step.node]
   if n.flags != 1 || target <= 1 || target > imports.signatures.len || imports.newtask == 0 then return "unsupported spawn target"
   let call = resolve.invocation tree.nodes n
-  let signature = imports.signatures[target - 1]
+  let signature = imports.signatures[target - 1].ty
   let result = instance.outer t (instance.result t signature)
   var width = 0
   if result.kind != types.Unit && !input.scalar (scalar result.kind) then {
@@ -4093,6 +4097,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var result_size = 0
   var locals = 0
   var limit = input.LOCALS
+  var borrowed = 0
   if entry != 0 then {
     locals = 2
     size = runtime_args f s entry
@@ -4101,10 +4106,24 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   } else {
     let issue = function_result f imports tree t signature result_size
     if issue.len != 0 then return issue
-    let error = parameters f s imports tree t signature locals result_size result_addr
-    if error.len != 0 then return error
+    if decl.flags == 2 then borrowed = emit f s { op = ARG, ty = PTR, imm = 0 } else {
+      let error = parameters f s imports tree t signature locals result_size result_addr
+      if error.len != 0 then return error
+    }
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if borrowed != 0 then {
+    var param = t.items[int signature].a
+    while param != 0 {
+      if locals == input.PARAMETERS then return "scrub parameter capacity"
+      let ty = t.items[int param]
+      let offset = locals * 16
+      locals = locals + 1
+      s.path.slots[locals] = aggregate.read f s (aggregate.address f s borrowed offset) PTR
+      if (instance.outer t ty.a).kind != types.Ref then s.path.slots[locals + input.LOCALS] = aggregate.read f s (aggregate.address f s borrowed (offset + 8)) INT
+      param = ty.b
+    }
+  }
   var captures = arr SLOTS bool
   var homes = arr input.BINDINGS byte
   if ready == 0 && entry == 0 then {

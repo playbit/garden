@@ -510,23 +510,23 @@ fn extend pool ref Pool, n int = {
 -- Pack borrowed arguments above the runtime's scrub boundary. The body
 -- receives the pack in x0. Its frame and every transitive callee are
 -- scrubbed by the runtime, then we erase the pack in the caller's frame.
-fn scrub_call f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let first = s.count - op.imm
+fn scrub_call f ref Func, s ref Builder, wrapper int, erase int, target int, count int -> bool = {
+  let first = s.count - count
   if first < 0 then return false
-  let size = op.imm * 16
+  let size = count * 16
   let frame = aggregate.slot f s size
-  for j in 0..op.imm {
+  for j in 0..count {
     let i = first + j
     aggregate.store_value f s (aggregate.address f s frame (j * 16)) s.stack[i]
     if s.extra[i] != 0 then aggregate.store_value f s (aggregate.address f s frame (j * 16 + 8)) s.extra[i]
   }
   s.count = first
-  put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
+  put s (emit f s { op = ENTRY, ty = PTR, imm = target })
   put s frame
-  if !invoke f s p.scrub_call 2 input.BOOL then return false
+  if !invoke f s wrapper 2 input.BOOL then return false
   put s frame
   put s (aggregate.literal f s size)
-  invoke f s p.builtin[input.ERASE] 2 input.UNIT
+  invoke f s erase 2 input.UNIT
 }
 
 -- CALL uses an argument range (a,b), a symbol (c) and incoming memory
@@ -965,7 +965,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.SPAWN then {
       if !tasks.start f s p pool op then return "coroutine spawn"
     } else if k == input.CALL && p.functions[op.id].scrub then {
-      if !scrub_call f s p op then return "scrub call capacity"
+      if !scrub_call f s p.scrub_call p.builtin[input.ERASE] op.id op.imm then return "scrub call capacity"
     } else if k == input.CALL then {
       var args = op.imm
       if layout.aggregate p.table op.ty then {
