@@ -1896,10 +1896,25 @@ Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
 `lang/test` and `tests/compiler`. Skip `.binary.g` digest files. Follow
-tree edges and token positions and compare the first diagnostic and site
+tree edges and token positions and compare every diagnostic and site
 on malformed text and at the nesting and file limits. Compare the canonical
 text byte for byte and reparse changed renderings. The frozen reader
 separately checks that each definition reproduces its stored bytes.
+
+Run `python3 -Bu tests/compiler/frontend.py` for the raw frontend
+comparison. The host sends the files, namespace prefixes and requested
+root. The cell parses and checks them, returning a status and either a
+check report or diagnostics. For build inputs this test stops before code
+generation. The comparison fails on any difference, including diagnostic
+order or statement number. Use `--trees` for directory tests or pass case
+names such as `check.build_refs` and `lang.err_const_rec`. After the
+self-host rebuild, `--selfhost` builds the test driver with stock stage
+three before running the same cases. Add `--project` to compare the
+reports for Home and the frontend driver and the whole-tree summary
+for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
+
+The private checked input used to bootstrap the test compiler fits
+327,680 records of 16 bytes (5 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the

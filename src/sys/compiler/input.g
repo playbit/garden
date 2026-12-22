@@ -14,7 +14,9 @@ type Op = rec
   id int,
   imm int
 
-const MAX int = 262144
+-- The standalone test compiler now exceeds four MiB of checked records.
+const MAX int = 5 * 65536
+
 const FUNCTIONS int = 4096
 const PARAMETERS int = 16
 const LOCALS int = 1024

@@ -5,6 +5,7 @@ type Trace = rec paths int, owners buffer Path
 
 type Effect = rec
   moved bool,
+  consumed u32,
   read bool,
   replaced bool,
   lent bool
@@ -30,7 +31,7 @@ fn begin q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice 
   }
 }
 
-fn join a Effect, b Effect -> Effect = Effect { a.moved || b.moved, a.read || b.read, a.replaced && b.replaced, a.lent || b.lent }
+fn join a Effect, b Effect -> Effect = Effect { a.moved || b.moved, (if a.moved then a.consumed else b.consumed), a.read || b.read, a.replaced && b.replaced, a.lent || b.lent }
 
 fn arm q ref Trace, frame ref instance.Frame, locals view instance.Local = {
   for i in frame.paths..q.paths {
@@ -46,7 +47,7 @@ fn arm q ref Trace, frame ref instance.Frame, locals view instance.Local = {
 fn body q ref Trace, frame ref instance.Frame, locals view instance.Local = {
   for i in frame.paths..q.paths {
     let path = ref q.owners[i]
-    path.before = locals[path.slot].effect
+    path.before = if frame.optional_send then join path.before locals[path.slot].effect else locals[path.slot].effect
     locals[path.slot].effect = Effect { lent = path.before.lent }
   }
 }
@@ -61,11 +62,70 @@ fn finish q ref Trace, frame ref instance.Frame, locals view instance.Local, ski
 
 -- Field traversal can instantiate a generic. Leave unused records
 -- to placement so its first diagnostic stays at the declaration.
+fn overwrite t ref types.Table, tree ref types.Source, stack slice instance.Frame, local instance.Local = {
+  for frame in stack {
+    let n = tree.nodes[int frame.node]
+    if n.kind == parse.Prefix && n.flags == 3 && frame.param != 0 && frame.access.token == local.token then {
+      types.detail t 27 "assignment drops handle" local.token 0 0
+      let _ = types.collect t
+    }
+  }
+}
+
+-- A nested subscript evaluates the outer index before the inner
+-- range. Its bounds may still need a handle after the index runs.
+fn uses_bound tree ref types.Source, node u32, name str -> bool = {
+  var work = buffer u32
+  push work node
+  var top = 1
+  while top > 0 {
+    top = top - 1
+    let n = tree.nodes[int work[top]]
+    if n.kind == parse.Name && lex.same name (types.spelling tree n) then return true
+    if n.kind == parse.Field || n.kind == parse.Prefix then top = instance.save work top n.a
+    if n.kind == parse.Binary || n.kind == parse.Range || n.kind == parse.Index then {
+      top = instance.save work top n.a
+      top = instance.save work top n.b
+    }
+  }
+  false
+}
+
+fn check_held t ref types.Table, tree ref types.Source, stack slice instance.Frame, local ref instance.Local, slot int, moving bool = {
+  if !instance.contains t tree local.ty instance.Handles then return
+  for i in 0..stack.len {
+    let frame = stack[i]
+    let n = tree.nodes[int frame.node]
+    if n.kind == parse.Prefix && n.flags == 3 && frame.param != 0 && frame.access.token == local.token && moving then {
+      types.detail t 27 "form needs handle" local.token 0 0
+      return
+    }
+    if n.kind == parse.Index && moving && (frame.access.token == local.token || tree.nodes[int n.a].kind == parse.Index && uses_bound tree tree.nodes[int n.a].b (instance.local_name tree local.token)) then {
+      types.detail t 27 "handle already moved or dropped" local.token 0 t.statement
+      return
+    }
+    if n.kind == parse.Assign && frame.mark == slot && frame.param != 0 && (instance.contains t tree local.ty instance.VariableSize || instance.contains t tree local.ty instance.InlineSlice) then {
+      let rhs = tree.nodes[int n.b]
+      if rhs.kind == parse.Construct && i + 2 == stack.len && tree.nodes[int stack[i + 1].node].kind == parse.Construct then continue
+      if rhs.kind == parse.Construct && i + 3 == stack.len && tree.nodes[int stack[i + 2].node].kind == parse.Field then continue
+      types.detail t 27 "old handle in initializer" local.token 0 0
+      return
+    }
+  }
+}
+
+-- A failed expression may have consumed a handle before its argument
+-- type was checked. Leave subsequent ownership checks to a clean pass.
 fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Frame, local ref instance.Local, slot int, id u32 = {
   if !owner t local.ty || stack.len == 0 then return
+  if let issues = t.issues then {
+    if issues.len > 0 && issues[issues.len - 1].member == t.member && issues[issues.len - 1].code == 8 then return
+  }
   let parent = tree.nodes[int stack[stack.len - 1].node]
   if parent.kind == parse.Assign && parent.a == id then return
   if local.effect.moved then {
+    t.subject = local.token
+    t.actual = local.effect.consumed
     types.reject t 27 "handle already moved or dropped"
     return
   }
@@ -80,13 +140,14 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
       return
     }
     if drop_call && local.offered == 0 then local.effect.lent = false
-    if local.effect.lent then types.reject t 27 "handle is lent"
+    if local.effect.lent then types.detail t 27 "handle is lent" local.token 0 0
   }
+  if types.recovering t then check_held t tree stack local (slot + 1) (drop_call || usage == instance.Move)
   if !drop_call && usage != instance.Move then return
   if !instance.contains t tree local.ty instance.Handles then return
   let enclosing = instance.loop_depth tree stack
-  if enclosing < 0 && slot < stack[-enclosing - 1].outer_locals then types.reject t 27 "handle moved in a block"
-  if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.reject t 27 "handle moved in a loop"
+  if enclosing < 0 && slot < stack[-enclosing - 1].outer_locals then types.detail t 27 "handle moved in a block" local.token 0 (if drop_call then 1 else 0)
+  if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.detail t 27 "handle moved in a loop" local.token 0 (if drop_call then 1 else 0)
   if local.pending_move != 0 then {
     types.reject t 27 "handle already supplied to constructor"
     return
@@ -97,12 +158,14 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     let n = tree.nodes[int stack[depth].node]
     if n.kind == parse.Construct then {
       local.pending_move = stack[depth].node
+      local.effect.consumed = t.statement
       return
     }
     if n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then continue
     if n.kind != parse.Call || tree.refs[int tree.nodes[int n.a].token] != 0 || !lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then break
   }
   local.effect.moved = true
+  local.effect.consumed = t.statement | (if drop_call then u32 0x80000000 else 0)
 }
 
 -- Type checking needs the target first. At runtime the right hand
@@ -131,9 +194,9 @@ fn apply q ref Trace, t ref types.Table, frame ref instance.Frame, locals view i
     let left = path.after
     let right = locals[path.slot].effect
     if left.read && right.moved then types.reject t 27 "use of moved handle after evaluation"
-    if left.read && right.lent && !path.before.lent then types.reject t 27 "handle is lent"
+    if left.read && right.lent && !path.before.lent then types.detail t 27 "handle is lent" locals[path.slot].token 0 0
     let lent = if left.read || left.replaced then left.lent else right.lent
-    locals[path.slot].effect = Effect { left.moved || !left.replaced && right.moved, right.read || !right.replaced && left.read, right.replaced || left.replaced, lent }
+    locals[path.slot].effect = Effect { left.moved || !left.replaced && right.moved, (if left.moved then left.consumed else right.consumed), right.read || !right.replaced && left.read, right.replaced || left.replaced, lent }
   }
   q.paths = frame.paths
 }
@@ -163,7 +226,7 @@ fn offer t ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     if n.kind == parse.Construct then continue
     if n.kind != parse.Call then break
     if frame.send && !frame.device then {
-      if t.recording_body then push t.uses instance.Use { t.statement, u16 frame.call.bindings[0], instance.MailboxMessage, false }
+      if t.recording_body then push t.uses (instance.use_site t.statement frame.call.bindings[0] instance.MailboxMessage)
       instance.shrink t tree locals (slot + 1) 0 0 held 0 0
       locals[slot].effect.lent = true
       locals[slot].offered = frame.node
@@ -182,7 +245,7 @@ fn sent node u32, locals view instance.Local = {
 fn loop_exit q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice instance.Local, done bool = {
   for i in frame.paths..frame.end_paths {
     let path = q.owners[i]
-    if locals[path.slot].effect.lent != path.before.lent then types.reject t 27 "handle changes loan state in a loop"
+    if locals[path.slot].effect.lent != path.before.lent then types.detail t 27 "handle changes loan state in a loop" locals[path.slot].token 0 0
   }
   if done then q.paths = frame.paths
 }

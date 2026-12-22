@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22 | RestoreBlock#23
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22 | RestoreBlock#23 | RestoreImports#24
 
 type Task = rec op Op, id u32
 type Work = rec top int, tasks buffer Task
@@ -57,6 +57,10 @@ type Scope = rec
   remaining int,
   applications arr 64 u32,
   levels int,
+  collect bool,
+  all_text bool,
+  imports int,
+  last u32,
   origins buffer Origin
 
 fn create tokens int -> Scope = {
@@ -66,7 +70,7 @@ fn create tokens int -> Scope = {
 }
 
 fn push_task w ref Work, op Op, id u32 = {
-  if id == 0 && op != Restore && op != RestoreOperand && op != RestoreBlock then return
+  if id == 0 && op != Restore && op != RestoreOperand && op != RestoreBlock && op != RestoreImports then return
   if w.top == w.tasks.len then push w.tasks Task { op, id } else w.tasks[w.top] = Task { op, id }
   w.top = w.top + 1
 }
@@ -86,6 +90,10 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   let i = int owner - 1
   if s.definitions[i].mark != r.current then {
     s.definitions[i].mark = r.current
+    if r.collect then {
+      s.definitions[i].reverse = r.last
+      r.last = owner
+    }
     r.reached = r.reached + 1
     s.definitions[i].roles = 0
   }
@@ -1466,7 +1474,14 @@ fn type_run w ref Work, r ref Scope, b ref bind.Bindings, s ref snapshot.Snapsho
       id = n.next
       continue
     }
-    if n.a != 0 || !parse.constructor word || visible r b s p input word false != 0 then {
+    let found = visible r b s p input word false
+    if count && r.collect && found != 0 && p.nodes[int s.definitions[types.member s.definitions[0..s.definitions.len] (found - 1)].node].kind == parse.Constant then {
+      push_task w Visit id
+      count = false
+      id = n.next
+      continue
+    }
+    if n.a != 0 || !parse.constructor word || found != 0 then {
       push_task w TypeWord id
       return n.next
     }
@@ -1486,6 +1501,7 @@ fn type_run w ref Work, r ref Scope, b ref bind.Bindings, s ref snapshot.Snapsho
 
 -- Full names in signatures can be read before visiting the callee.
 fn declaration b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, node parse.Node -> u32 = {
+  if let owners = b.owners then return owners[int node.token]
   var base = node
   while base.kind == parse.Field { base = p.nodes[int base.a] }
   if base.kind != parse.Name && base.kind != parse.NamedType && base.kind != parse.Construct then return 0
@@ -1765,6 +1781,71 @@ fn expect_fields r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p re
 -- exactly the bindings introduced inside one lexical scope.
 -- An ordinary argument block reserves the implicit it position
 -- for hashing. Its values still come from the enclosing scope.
+fn call_arguments w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, id u32, n parse.Node, head parse.Node = {
+  let start = w.top
+  let first = arguments w r b s p input head n.b
+  let callee = declaration b s p input head
+  if head.kind == parse.Name then {
+    let target = r.refs[int head.token]
+    if target == 0 then expect_builtin r p input t id (parse.spelling input (int head.token)) first else if target > 0x80000000 then {
+      let binding_id = r.values[int (target & 0x7fffffff) - 1]
+      let local_decl = p.nodes[int binding_id]
+      var ty = if local_decl.kind == parse.Parameter then local_decl.a else u32 0
+      var context = Expected { }
+      if local_decl.kind == parse.Block || local_decl.kind == parse.Name then {
+        let tag = r.refs[input.tokens.len + int local_decl.token]
+        if tag >= 0x80000000 then {
+          let block = r.origins[int (tag & 0x7fffffff)]
+          ty = callback_input p block binding_id
+          context.site = block.site
+          context.stop = block.literal
+        }
+      }
+      var param = (callback b s p input ty).a
+      var arg = first
+      while arg != 0 && param != 0 {
+        context.ty = param
+        expect r p input arg context
+        arg = p.nodes[int arg].next
+        param = p.nodes[int param].next
+      }
+    }
+  }
+  if callee != 0 && p.nodes[int s.definitions[int callee - 1].node].kind == parse.Function then {
+    var param = p.nodes[int s.definitions[int callee - 1].node].a
+    var arg = first
+    while arg != 0 && param != 0 {
+      let block = p.nodes[int arg]
+      if block.kind == parse.Block then {
+        let fn_type = callback b s p input p.nodes[int param].a
+        let output = fn_type.b
+        expect r p input arg { ty = output, site = id, stop = arg }
+        let tag = u32 r.origins.len | 0x80000000
+        push r.origins Origin { site = id, literal = arg, inputs = fn_type.a, output = output }
+        r.refs[input.tokens.len + int block.token] = tag
+        var name = block.a
+        while name != 0 {
+          r.refs[input.tokens.len + int p.nodes[int name].token] = tag
+          name = p.nodes[int name].next
+        }
+      } else {
+        let ty = p.nodes[int param].a
+        expect r p input arg { ty = ty, site = id, stop = arg }
+      }
+      arg = block.next
+      param = p.nodes[int param].next
+    }
+    push_task w Arguments first
+    push_task w Blocks first
+  } else push_task w Values first
+  ordered w start
+  if head.kind != parse.Name then {
+    var base = head
+    while base.kind == parse.Field { base = p.nodes[int base.a] }
+    if !r.collect || base.kind != parse.Name then push_task w Head n.a
+  }
+}
+
 -- A local in type position hides a declaration during reach. The
 -- type word clears that local binding without adding a global edge.
 -- Retain the subject and field position for uses after
@@ -1774,7 +1855,7 @@ fn expect_fields r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p re
 -- Tag the origin of each block binding with its call site.
 -- Keep the binding for loop writes. Tuple components can
 -- have the same value origin but independent assignments.
-fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, visit (fn parse.Node, Op, bool -> bool) -> str = {
   var active = u32 0
   let current_index = int r.current - 1
   let current_decl = p.nodes[int s.definitions[current_index].node]
@@ -1784,6 +1865,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
     let id = task.id
     if task.op == Visit && current_decl.kind == parse.Function && id == current_decl.c then {
       s.definitions[current_index].unresolved_signature = s.definitions[current_index].unresolved
+    }
+    if task.op == RestoreImports then {
+      r.imports = int id
+      continue
     }
     if task.op == RestoreBlock then {
       active = id
@@ -1852,7 +1937,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         continue
       }
       Kind => {
-        if n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then return "qualified capability kind"
+        if n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then {
+          if !r.collect then return "qualified capability kind"
+          if !visit n task.op false then return "invalid source reference"
+        }
         continue
       }
       TypeWord => {
@@ -1903,6 +1991,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         var item = if split then components r p input n.b else u32 0
         while name != 0 {
           if r.count == r.locals.len then return "too many visible bindings"
+          if r.collect && !visit p.nodes[int name] BindValue false then return "invalid binding"
           r.locals[r.count] = name
           if item != 0 then {
             r.values[r.count] = origin r p input item
@@ -1925,7 +2014,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           source = r.refs[input.tokens.len + int n.token]
           if source >= 0x80000000 then {
             let params = r.origins[int (source & 0x7fffffff)].inputs
-            if params != 0 && p.nodes[int params].next == 0 then source = id else {
+            if params != 0 && p.nodes[int params].next == 0 then {
+              if r.collect && !visit n Local false then return "invalid binding"
+              source = id
+            } else {
               let outer = local r p input "it"
               source = if outer == 0 then u32 0 else r.values[int (outer & 0x7fffffff) - 1]
             }
@@ -1960,8 +2052,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
       }
       parse.Name | parse.NamedType | parse.Construct => {
         if n.kind != parse.Construct || n.flags == 0 then {
-          let issue = reference r b s p input n task.op false
-          if issue.len != 0 then return issue
+          if !visit n task.op false then return "invalid source reference"
         }
         if n.kind == parse.NamedType then {
           if r.refs[int n.token] == 0 then s.definitions[int r.current - 1].deferred = true
@@ -1979,13 +2070,12 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           let decl = p.nodes[int target]
           let named = decl.kind == parse.Function && decl.c != 0
           if named && r.with_children && r.operand == Visit then push_task w Actuals id
-          push_task w (if named then ProgramOperand else Visit) n.b
+          push_task w (if named || r.collect then ProgramOperand else Visit) n.b
         } else {
           let head = p.nodes[int n.a]
           if r.operand == Visit then push_task w Actuals id
           if head.kind == parse.Name then {
-            let issue = reference r b s p input head Head false
-            if issue.len != 0 then return issue
+            if !visit head Head false then return "invalid source reference"
             if r.refs[int head.token] == 0 && lex.same (parse.spelling input (int head.token)) "print" then push_task w Print id
             if r.refs[int head.token] == 0 && n.b != 0 then {
               let word = parse.spelling input (int head.token)
@@ -2002,65 +2092,13 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
               }
             }
           }
-          if missing_type b s p input head written_args then return "expected an explicit construction type"
-          let start = w.top
-          let first = arguments w r b s p input head n.b
-          let callee = declaration b s p input head
-          if head.kind == parse.Name then {
-            let target = r.refs[int head.token]
-            if target == 0 then expect_builtin r p input t id (parse.spelling input (int head.token)) first else if target > 0x80000000 then {
-              let binding_id = r.values[int (target & 0x7fffffff) - 1]
-              let local_decl = p.nodes[int binding_id]
-              var ty = if local_decl.kind == parse.Parameter then local_decl.a else u32 0
-              var context = Expected { }
-              if local_decl.kind == parse.Block || local_decl.kind == parse.Name then {
-                let tag = r.refs[input.tokens.len + int local_decl.token]
-                if tag >= 0x80000000 then {
-                  let block = r.origins[int (tag & 0x7fffffff)]
-                  ty = callback_input p block binding_id
-                  context.site = block.site
-                  context.stop = block.literal
-                }
-              }
-              var param = (callback b s p input ty).a
-              var arg = first
-              while arg != 0 && param != 0 {
-                context.ty = param
-                expect r p input arg context
-                arg = p.nodes[int arg].next
-                param = p.nodes[int param].next
-              }
-            }
+          if r.collect && head.kind == parse.Field then {
+            var base = head
+            while base.kind == parse.Field { base = p.nodes[int base.a] }
+            if base.kind == parse.Name && !visit base Head true then return "invalid source reference"
           }
-          if callee != 0 && p.nodes[int s.definitions[int callee - 1].node].kind == parse.Function then {
-            var param = p.nodes[int s.definitions[int callee - 1].node].a
-            var arg = first
-            while arg != 0 && param != 0 {
-              let block = p.nodes[int arg]
-              if block.kind == parse.Block then {
-                let fn_type = callback b s p input p.nodes[int param].a
-                let output = fn_type.b
-                expect r p input arg { ty = output, site = id, stop = arg }
-                let tag = u32 r.origins.len | 0x80000000
-                push r.origins Origin { site = id, literal = arg, inputs = fn_type.a, output = output }
-                r.refs[input.tokens.len + int block.token] = tag
-                var name = block.a
-                while name != 0 {
-                  r.refs[input.tokens.len + int p.nodes[int name].token] = tag
-                  name = p.nodes[int name].next
-                }
-              } else {
-                let ty = p.nodes[int param].a
-                expect r p input arg { ty = ty, site = id, stop = arg }
-              }
-              arg = block.next
-              param = p.nodes[int param].next
-            }
-            push_task w Arguments first
-            push_task w Blocks first
-          } else push_task w Values first
-          ordered w start
-          if head.kind != parse.Name then push_task w Head n.a
+          if !r.collect && missing_type b s p input head written_args then return "expected an explicit construction type"
+          call_arguments w t r b s p input id n head
         }
       }
       parse.Block => {
@@ -2068,6 +2106,19 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if task.op == Callback && tag >= 0x80000000 then {
           push_task w RestoreBlock active
           active = tag
+        }
+        if r.collect then {
+          push_task w RestoreImports (u32 r.imports)
+          var directive = n.c
+          while directive != 0 {
+            var path = p.nodes[int directive].a
+            while path != 0 {
+              let item = p.nodes[int path]
+              if !visit item Visit false then return "invalid source reference"
+              path = item.next
+            }
+            directive = p.nodes[int directive].next
+          }
         }
         push_task w Restore mark
         push_task w List n.b
@@ -2175,15 +2226,14 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if n.a != 0 then {
           let unit = p.nodes[int n.a]
           let start = if unit.a == 0 then unit.token else p.nodes[int unit.a].token
-          if start == 0 || input.tokens[int start - 1].kind != lex.Full then return "expected an absolute unit name"
+          if !r.collect && (start == 0 || input.tokens[int start - 1].kind != lex.Full) then return "expected an absolute unit name"
           push_task w Visit n.a
         }
       }
       parse.Field => {
         let base = p.nodes[int n.a]
         if base.kind == parse.Name then {
-          let issue = reference r b s p input base task.op true
-          if issue.len != 0 then return issue
+          if !visit base task.op true then return "invalid source reference"
         } else push_task w task.op n.a
       }
       parse.Return => {
@@ -2268,10 +2318,10 @@ fn printer_inputs r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p r
   }
 }
 
-fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, visit (fn parse.Node, Op, bool -> bool) -> str = {
   var w = Work { }
   for i in 0..s.definitions.len {
-    let d = s.definitions[i]
+    var d = s.definitions[i]
     r.count = 0
     r.current = u32 (i + 1)
     r.reached = 0
@@ -2280,12 +2330,23 @@ fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bi
     s.definitions[i].first_call = u32 sites.len
     s.definitions[i].first_arg = u32 args.len
     push_task w Visit d.node
-    let issue = walk w t r b args sites s p input
+    let issue = walk w t r b args sites s p input { node op field => visit node op field }
     if issue.len != 0 then return issue
     s.definitions[i].projection_limit = r.exhausted
     r.exhausted = false
     s.definitions[i].end_call = u32 sites.len
     s.definitions[i].end_arg = u32 args.len
+    if r.collect then {
+      d.count = r.reached
+      d.edge = u32 b.edges.len
+      s.definitions[i].count = d.count
+      s.definitions[i].edge = d.edge
+      for _ in 0..d.count {
+        let target = r.last - 1
+        push b.edges bind.Edge { target = target, source = u16 i }
+        r.last = s.definitions[int target].reverse
+      }
+    }
     if r.reached != d.count then return "wrong source edge count"
     for j in 0..d.count {
       let target = int b.edges[int d.edge + j].target
@@ -2304,4 +2365,13 @@ fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bi
   }
   printer_inputs r b s p input args
   ""
+}
+
+fn stored t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input -> str = {
+  var issue = ""
+  let resolved = check t r b args sites s p input { n action field =>
+    issue = reference r b s p input n action field
+    issue.len == 0
+  }
+  if issue.len == 0 then resolved else issue
 }
