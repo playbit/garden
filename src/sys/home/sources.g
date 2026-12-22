@@ -395,7 +395,9 @@ fn view pane ref files.Browser, w int = {
   }
   files.rule ()
   let program = finder.page pane.window
-  if program.message.len > 0 && runnable id != 0 then ui.box { w = ui.FILL, pad = 12 } {
+  let space = runnable id
+  if space != 0 && root.kind == Code then running space w
+  if program.message.len > 0 && space != 0 then ui.box { w = ui.FILL, pad = 12 } {
     ui.para program.message look.BLACK
   }
   if n.kind == Binary then {
@@ -441,12 +443,64 @@ fn view pane ref files.Browser, w int = {
   }
 }
 
--- Return the owning namespace for either its row or its main function.
+-- Use the frontmost preview of this entry. Its program stays pinned
+-- even if the branch changes again.
+fn running space int, w int = {
+  for i in 0..frame.count {
+    use std.ui
+    let id = frame.stack[frame.count - i - 1].id
+    if !frame.isapp id then continue
+    let app = ref launch.windows[frame.APP - id]
+    if app.space != space || app.scene == 0 then continue
+    ui.box { w = ui.FILL, row = true, h = 40, padx = 16, gap = 8, across = ui.Center } {
+      ui.icon ui.icons.Window false
+      ui.cuttitle "Running draft" look.BLACK ui.Start
+      if w >= 380 then ui.label (look.short (std.base58.encode app.hash)) look.GREY 11 false
+      if w >= 300 && look.button 82 "Show Window" false then frame.open id
+      if look.button 83 "Show Source" false then revision.inspect app.hash 0 app.space
+    }
+    files.rule ()
+    return
+  }
+}
+
+-- Raise the branch without resetting its selection, draft or history.
+-- The original browser may have moved on since the program started.
+fn returnto space int = {
+  let root = (node (node space).root).parent
+  var program = frame.NONE
+  var fallback = frame.NONE
+  for i in 0..frame.count {
+    let id = frame.stack[frame.count - 1 - i].id
+    if !frame.isbrowser id then continue
+    let selected = (files.bywindow id).place.id
+    if files.depth selected root < 0 then continue
+    let p = branch.page id
+    if p.step == branch.Editing || p.step == branch.Save then return frame.open id
+    if program == frame.NONE && runnable selected == space then program = id
+    if fallback == frame.NONE then fallback = id
+  }
+  if program != frame.NONE then return frame.open program
+  if fallback != frame.NONE then return frame.open fallback
+  let slot = files.freewindow ()
+  if slot < 0 then {
+    trim revision.warning
+    data.add128 (ref revision.warning) "Close a browser window to return to this branch."
+    return
+  }
+  let id = frame.FILES - slot
+  files.windows[slot] = files.Browser { window = id }
+  files.showplace (files.bywindow id) files.Place { root, space }
+  frame.open id
+}
+
+-- A branch definition can run its namespace's draft. Other snapshots
+-- offer Run Snapshot only on the namespace and its main function.
 fn runnable id int -> int = {
   if !dynamic id then return 0
   let item = node id
   var owner = id
-  if item.kind == Definition && data.same item.name "main" then owner = item.parent
+  if item.kind == Definition && (data.same item.name "main" || (node item.root).kind == Code) then owner = item.parent
   let ns = node owner
   if ns.kind == Namespace && ns.state == data.Filled && ns.tag.len == 64 then owner else 0
 }
@@ -460,19 +514,23 @@ fn footer pane ref files.Browser, w int = {
     if entry != 0 then {
       let window = pane.window
       let root = node (node entry).root
+      let draft = root.kind == Code && !data.concluded root.thread
+      let definition = id != entry
+      let snapshot = !definition || data.same (node id).name "main"
       if root.kind == Code then {
-        if w >= 337 && look.button 56 "Changes" false then files.reveal pane (work.roots[root.thread] - 2)
+        if w >= (if draft && snapshot && definition then 390 else 320) && look.button 56 "Changes" false then files.reveal pane (work.roots[root.thread] - 2)
       } else if w >= 337 && look.button 52 "Open in New Window" false then files.separate pane
       ui.rect { w = ui.FILL }
       if sharing.receiving () then sharing.progress () else if launch.owner != 0 then {
-        ui.cut "Preparing..." look.GREY ui.End
+        ui.cut (if launch.pending != 0 then "Preparing draft..." else "Preparing...") look.GREY ui.End
         if look.button 57 "Cancel" false then launch.cancel ()
       } else {
-        if root.kind == Code && entry != id && !data.concluded root.thread && look.button 55 "Edit Draft..." false then branch.begin pane branch.Edit root.thread (path id)
-        if look.button 58 "Run Snapshot" true then {
+        if draft && definition && look.button 55 "Edit Draft..." (!snapshot) then branch.begin pane branch.Edit root.thread (path id)
+        if snapshot && (!draft || !definition || w >= 285) && look.button 58 "Run Snapshot" true then {
           finder.note window ""
           finder.prepare window sharing.Window (look.unhex (node entry).tag)
         }
+        if draft && look.button 59 "Run Draft" false then sharing.rundraft window entry ""
       }
       return
     }

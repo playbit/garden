@@ -138,11 +138,11 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
   gateway.sourceat g q.op q.flags q.session q.where q.name q.other text 0 guard
 }
 
-fn snapshot p ref Page, text str -> bool = {
-  let r = data.refname p.thread
+fn snapshot draft ref real.Draft, r str, text str -> bool = {
   let n = r.len
   if text.len != n + 196 || !data.same text[0..n] r || !look.ishex text[n + 1..n + 65] || !look.ishex text[n + 66..n + 130] || !data.same text[n + 131..n + 195] real.ZERO_HASH then return false
-  p.draft = real.Draft { look.unhex text[n + 1..n + 65], look.unhex text[n + 66..n + 130] }
+  draft.base = look.unhex text[n + 1..n + 65]
+  draft.root = look.unhex text[n + 66..n + 130]
   true
 }
 
@@ -205,7 +205,7 @@ fn check p ref Page, result int, text str = {
   if real.cut || p.changed || busy p.thread then return fail p diagnostic
   if p.step == Clean || p.step == VerifyDraft then {
     if result == std.gateway.SOURCE_CHANGED then return ask p (if verifying then Verify else Recheck)
-    if result != 0 || !snapshot p text then return fail p diagnostic
+    if result != 0 || !snapshot (ref p.draft) (data.refname p.thread) text then return fail p diagnostic
     return ask p (if verifying then VerifyTree else CleanTree)
   }
   if result != 0 || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return fail p diagnostic
@@ -261,7 +261,7 @@ fn answer window int, result int, text str, err str = {
     return ask p Session
   }
   if step == Session then {
-    if !snapshot p text then return fail p "This session belongs to another branch or has unresolved conflicts."
+    if !snapshot (ref p.draft) (data.refname p.thread) text then return fail p "This session belongs to another branch or has unresolved conflicts."
     ask p (if p.action == Edit then Read else DraftDiff)
     return
   }
@@ -274,6 +274,11 @@ fn answer window int, result int, text str, err str = {
   }
   if step == Save then {
     data.touched (data.sessionname t)
+    if text.len != 65 || !look.ishex text[0..64] then {
+      p.step = Failed
+      return tell p "Draft saved. Review Changes to verify the new revision."
+    }
+    p.draft.root = look.unhex text[0..64]
     finish p "Draft saved on this branch. Review the changes before committing."
     return
   }
@@ -374,7 +379,7 @@ fn form p ref Page, h int -> bool = {
   false
 }
 
-fn view pane ref files.Browser = {
+fn view pane ref files.Browser, width int = {
   use std.ui
   let p = page pane.window
   let t = p.thread
@@ -414,6 +419,18 @@ fn view pane ref files.Browser = {
     if form p pane.height then confirm p
     if p.step == Done && p.action == Merge then files.heading "Merged into main"
     if p.note.len > 0 then ui.para p.note look.BLACK else if !editing && !naming && !reviewing then ui.para (if p.step == Save then "Saving draft..." else if p.step == Publish then "Committing..." else if p.step == Integrate then "Merging..." else "Checking branch...") look.GREY
+    if p.step == Done && p.action == Edit then {
+      files.rule ()
+      ui.title p.name look.BLACK
+      let more = revision.lines p.code[0..p.field.len] 0 12 (width - 36)
+      if more then ui.text "More in Review Changes" look.GREY
+      let entry = sources.runnable pane.place.id
+      if entry != 0 then {
+        files.rule ()
+        ui.title (sources.path entry) look.BLACK
+        ui.para "Run Draft opens a separate window. The snapshot and other windows keep their revisions." look.GREY
+      }
+    }
     if p.step == Done && p.action != Edit then {
       if p.head.len > 0 then {
         ui.title "Branch commit" look.BLACK
@@ -432,11 +449,16 @@ fn view pane ref files.Browser = {
       if look.button 1 "Back" false then { let _ = leave pane }
     } else if p.step == Done then {
       let changes = p.action == Edit || p.action == Commit
-      if look.button 2 (if changes then "Review Changes" else "Done") true then {
+      let entry = if p.action == Edit then sources.runnable pane.place.id else 0
+      let run = entry != 0 && !data.concluded t && sharing.phase == sharing.Closed && launch.owner == 0
+      if look.button 2 (if changes then "Review Changes" else "Done") (!run) then {
         p.step = Idle
         let root = work.ensure t
         files.reveal pane (if changes then root - 2 else root)
         ui.again ()
+      } else if run && look.button 8 "Run Draft" true then {
+        p.step = Idle
+        sharing.rundraft pane.window entry (fs.shared.hex (sha256 (encode p.draft)))
       }
     } else if editing || naming || reviewing then {
       if look.button 1 "Cancel" false then {

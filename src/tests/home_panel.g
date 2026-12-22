@@ -291,6 +291,10 @@ fn nestedtrial = {
   use sys.home.launch sys.home std.ui
   ui.winw = 1280
   ui.winh = 800
+  let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
+  let a1 = launch.drafttitle long (sha256 "First") "Pier"
+  let a2 = launch.drafttitle long (sha256 "Second") "Pier"
+  assert !home.data.same a1[0..12] a2[0..12]
   launch.base = sha256 "South Pier"
   launch.windows[1].scene = 2
   launch.windows[1].hash = launch.base

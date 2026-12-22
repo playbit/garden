@@ -497,7 +497,8 @@ fn browser pane ref Browser, w int, h int = {
     }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
       if !show then navigation pane
-      if branch.active pane then branch.view pane else detail pane (if show then w - width - 1 else w)
+      let right = if show then w - width - 1 else w
+      if branch.active pane then branch.view pane right else detail pane right
       if pane.editing != Browse && !busy then editor pane
       feedback pane
     }

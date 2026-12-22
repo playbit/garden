@@ -51,6 +51,7 @@ fn main = {
   let kept = work.composer a
   assert data.same kept.text[0..kept.field.len] "Keep UTC"
   editing ()
+  preview ()
   print "home_source: branch drafts and late comparisons stay separate\n"
 }
 
@@ -232,4 +233,73 @@ fn editing = {
   branch.answer a.window 0 head ""
   assert p.step == branch.Failed && !data.concluded t
   print "home_branches: stale draft, exact merge and concurrent changes\n"
+}
+
+-- Run Draft uses this session revision, never the snapshot or a later
+-- edit. Cancelling a request also retires its queued gateway replies.
+fn preview = {
+  use sys.home sys.home.real sys.home.data sys.home.sources sys.home.sharing sys.home.frame
+  use sys.home.files sys.home.branch std.gateway
+  let t = data.start "North pier" "main"
+  let code = home.work.ensure t - 3
+  let pin = "1020304050607080900010203040506070809000102030405060708090000000"
+  let tree = "2020304050607080900010203040506070809000102030405060708090000000"
+  let entry = "3020304050607080900010203040506070809000102030405060708090000000"
+  sources.listed code 0 "namespace tide_clock\n"
+  let space = sources.key (sources.node code).first
+  sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn main startup std.start.Grants\n1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n"
+  assert sources.runnable (sources.key (sources.node space).first - 1) == space
+  let window = frame.FILES
+  real.nasks = 0
+  real.nsent = 0
+  sharing.rundraft window space ""
+  assert real.asks[0].kind == real.AskDraft && sharing.receiving ()
+  var state = buffer 512 byte
+  data.addtext (ref state) (data.refname t)
+  push state 32
+  data.addtext (ref state) pin
+  push state 32
+  data.addtext (ref state) tree
+  push state 32
+  data.addtext (ref state) real.ZERO_HASH
+  push state 10
+  sharing.answer real.asks[0] 0 state ""
+  let lookup = real.asks[1]
+  assert lookup.kind == real.AskDraftHash && data.same lookup.name "tide_clock.main"
+  let tx, rx = channel std.scene.Msg 2
+  var g = gateway.Gateway { out = tx, inbox = rx }
+  assert real.sendone (ref g) 1
+  let msg = try recv g.inbox
+  let draft = real.Draft { home.look.unhex pin, home.look.unhex tree }
+  assert load u32 msg 8 == u32 gateway.SourceHash && load u32 msg 12 == gateway.SOURCE_IF_SESSION
+  assert data.same msg[24..56] (sha256 (encode draft))
+  let session = data.sessionname t
+  assert data.same msg[56..56 + session.len] session
+  home.finder.leave window
+  let answer = "3020304050607080900010203040506070809000102030405060708090000000 - tide_clock.main"
+  sharing.rundraft window space lookup.other
+  sharing.answer lookup 0 answer ""
+  assert real.nasks == 3 && sharing.root.len == 0
+  sharing.answer real.asks[2] gateway.SOURCE_CHANGED "" ""
+  assert sharing.phase == sharing.Closed && real.has (home.finder.page window).message "changed"
+  sharing.rundraft window space lookup.other
+  sharing.answer real.asks[3] 0 answer ""
+  assert real.asks[4].kind == real.AskStatus && data.same real.asks[4].where entry
+  assert data.same (sources.node space).tag pin
+  home.finder.leave window
+  let editor = window - 1
+  let root = (sources.node code).parent
+  (files.bywindow window).place = files.Place { root, root - 1 }
+  (files.bywindow editor).place = files.Place { root, space }
+  frame.count = 2
+  frame.stack[0].id = editor
+  frame.stack[1].id = window
+  sources.returnto space
+  assert frame.opening == editor
+  (files.bywindow window).place.id = space
+  sources.returnto space
+  assert frame.opening == window
+  (branch.page editor).step = branch.Editing
+  sources.returnto space
+  assert frame.opening == editor && (branch.page editor).step == branch.Editing
 }
