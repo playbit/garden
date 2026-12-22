@@ -967,7 +967,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return "unsupported application entry"
     if row.flags & placement.HANDLE != 0 then {
       var slots = arr input.MESSAGE_FIELDS int
-      let roles = source.attachments imports tree t record slots true
+      var checked = false
+      let roles = source.attachments imports tree t record slots true checked
       if roles == 0 then return "unsupported entry attachments"
       imports.slots = slots
       imports.direction = roles

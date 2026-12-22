@@ -695,6 +695,23 @@ def qualify(model_dir, scanners):
                              'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; let _ = try recv rx; '
                              'let _ = try recv rx; let m = try memcreate 4096; try sendraw tx (msg ()) (Some m); '
                              'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("nested_mail", 'type A = rec m opt cap Memory\n'
+                        'type B = rec n int, a A\n'
+                        'fn main = { let tx, rx = channel B 1; try send tx B { 7, A { Some (try memcreate 4096) } }; '
+                        'var b = try recv rx; assert b.n == 7; assert b.a.m }'),
+        ("nested_chan", 'type A = rec tx opt wchan int\n'
+                        'type B = rec n int, a A\n'
+                        'fn main = { let tx, rx = channel B 1; let first, second = channel int 1; '
+                        'try send tx B { 7, A { Some first } }; var b = try recv rx; assert b.n == 7; drop b; '
+                        'if let _ = recv second then panic "leak" }'),
+        ("opt_chan_arg", 'fn pass p opt wchan int = { if let tx = p then try send tx 42 }\n'
+                         'fn main = { let tx, rx = channel int 1; let p = Some tx; pass p; assert try recv rx == 42; '
+                         'if let _ = recv rx then panic "open" }'),
+        ("opt_chan_drop", 'fn close p opt wchan int = { assert p }\n'
+                          'fn main = { let tx, rx = channel int 1; close (Some tx); if let _ = recv rx then panic "open" }'),
+        ("opt_array_chan", 'fn main = { var a = arr 1 opt wchan int; let tx, rx = channel int 1; a[0] = Some tx; '
+                           'if let t = a[0] then try send t 42; assert try recv rx == 42; '
+                           'if let _ = recv rx then panic "leak" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

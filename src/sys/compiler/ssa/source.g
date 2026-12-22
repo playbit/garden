@@ -333,7 +333,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
         } else if kind != types.Named then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
-      if kind == types.Named && (field.flags & (placement.LINK | placement.OBJECT) != 0 || plain.kind != types.Tuple && field.flags & placement.HANDLE != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
+      if kind == types.Named && (field.flags & (placement.LINK | placement.OBJECT) != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -388,7 +388,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   if owned_array t seq then {
     let info = t.layouts[int item.plain]
     if info.shape != placement.FIXED || info.flags & (placement.OBJECT | placement.SLICE | placement.LINK) != 0 then return 0
-    if !owned_array t item && !optional_record t item && !owns_fields t item then return 0
+    if !owned_array t item && !optional_record t item && !owns_fields t item && !optional_handle t item && !(item.kind == types.Optional && (instance.outer t item.a).kind == types.Task) then return 0
     return int info.size
   }
   if handle_buffer t seq then {
@@ -441,6 +441,7 @@ fn payload_layout t ref types.Table, item types.Type -> int, int = {
 -- this internal representation separate from a wire payload.
 fn option_layout t ref types.Table, option types.Type -> int, int = {
   let part = instance.outer t option.a
+  if handle_role part != 0 || part.kind == types.Task then return 8, 8
   if owns_fields t part then {
     let row = t.layouts[int part.plain]
     if row.state >= placement.COMPLETE && row.shape == placement.FIXED && row.alignment == 8 && row.flags & (placement.SLICE | placement.LINK | placement.OBJECT) == 0 then return int row.size, 8
@@ -493,10 +494,12 @@ fn some f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item 
   let tag = take s
   aggregate.store_value f s dst tag
   let addr = aggregate.address f s dst offset
-  if handle || input.scalar (scalar (instance.outer t item.a).kind) then aggregate.store_value f s addr value else {
+  if handle || (instance.outer t item.a).kind == types.Task || input.scalar (scalar (instance.outer t item.a).kind) then aggregate.store_value f s addr value else {
     if !aggregate.transfer_bytes f s addr value (size - offset) imports.clear imports.move then return false
   }
-  if origin < 0 then s.path.slots[input.LOCALS - origin] = emit f s { op = CONST, ty = BOOL }
+  if origin < 0 then {
+    if handle then s.path.slots[-origin] = emit f s { op = CONST, ty = input.CAP } else s.path.slots[input.LOCALS - origin] = emit f s { op = CONST, ty = BOOL }
+  }
   put s dst
   s.failed == 0
 }
@@ -655,13 +658,17 @@ fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type,
   descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (slot - 1) src
 }
 
+-- A captured option keeps its address. Its live flag already
+-- records the move. Only raw handles use a null value for cleanup.
 fn move_field f ref Func, s ref Builder, tree ref types.Source, arg u32 -> bool = {
   let field = tree.nodes[int arg]
   let value = tree.nodes[int (raw_operand tree (if field.kind == parse.Named then field.a else arg))]
   if value.kind != parse.Name || lex.same (types.spelling tree value) "None" then return true
   let slot = tree.refs[int value.token]
   if slot <= ADDRESS || slot > ADDRESS + u32 input.LOCALS then return false
-  s.path.slots[int (slot - ADDRESS)] = emit f s { op = CONST, ty = input.CAP }
+  let local = int (slot - ADDRESS)
+  let flag = s.path.slots[local + input.LOCALS]
+  if flag == 0 || f.values[flag].ty != BOOL then s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
   true
 }
 
@@ -1677,7 +1684,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Let | parse.Assign => {
         let rhs_type = instance.outer t (binding_type t inferred n)
-        if optional_handle t rhs_type then {
+        if optional_handle t rhs_type && (n.kind != parse.Assign || tree.nodes[int n.a].kind != parse.Index) then {
           let source = raw_operand tree n.b
           if tree.nodes[int source].kind == parse.Name && handle_role (instance.outer t inferred[int source]) != 0 then push writes Write { source, BORROW_HANDLE }
         }
@@ -2012,7 +2019,7 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
       if why.len != 0 then return why
       s.path.slots[local] = take s
     }
-    if owns_fields t ty then retain f s imports local ty.plain
+    if owns_fields t ty || optional_record t ty || optional_handle t ty then retain f s imports local ty.plain
     local = local + 1
     param = item.b
   }
@@ -2189,26 +2196,45 @@ fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
 
 -- Each field names one aligned word. The low two bits select a
 -- writer, reader or Memory. Reject owners we cannot release here.
-fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32, slots ref arr input.MESSAGE_FIELDS int, boot bool -> int = {
-  let item = t.items[int record]
+-- Walk in declaration order. Each nested offset is relative to
+-- its parent, while the wire table addresses the entire message.
+fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32, slots ref arr input.MESSAGE_FIELDS int, boot bool, checked ref bool -> int = {
+  var path = arr 64 Cleanup
+  var depth = 1
+  path[0].ty = record
   var count = 0
   var scale = 16
   var direction = 4
-  for i in 0..int item.count {
-    let id = int imports.fields[int item.first + i]
+  while depth > 0 {
+    let frame = ref path[depth - 1]
+    let item = t.items[int frame.ty]
+    if frame.field == item.count then {
+      depth = depth - 1
+      continue
+    }
+    let id = int imports.fields[int (item.first + frame.field)]
+    frame.field = frame.field + 1
     if t.layouts[id].flags & placement.HANDLE == 0 then {
+      if t.layouts[id].flags & placement.NONPLAIN != 0 then checked = true
       if !boot && t.layouts[id].flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return 0
       continue
     }
     let part = t.items[id]
+    let size, start, _ = field_layout imports tree t item frame.field
+    if size == 0 then return 0
+    if part.kind == types.Named && enum_tag tree part == 0 then {
+      if depth == path.len || int t.layouts[id].size > size - start then return 0
+      path[depth] = Cleanup { part.plain, frame.base + start, 0 }
+      depth = depth + 1
+      continue
+    }
     let optional = optional_handle t part
     let field = if optional then instance.outer t part.a else part
     let role = handle_role field
     if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field then return 0
-    let size, start, _ = field_layout imports tree t item (u32 i + 1)
     let offset = start + (if optional then 8 else 0)
     if offset % 8 != 0 || offset + 8 > size then return 0
-    slots[count] = offset + role + (if optional then 4 else 0)
+    slots[count] = frame.base + offset + role + (if optional then 4 else 0)
     direction = direction + scale * role
     scale = scale * 4
     count = count + 1
@@ -2256,17 +2282,13 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   }
   if !packed && row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
-  if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
-  if !send_value && owns_fields t item then {
-    for i in 0..int item.count {
-      let flags = t.layouts[int imports.fields[int item.first + i]].flags
-      if flags & (placement.HANDLE | placement.NONPLAIN) != placement.NONPLAIN then continue
-      let why = schema_literal f s pool tree t item.plain true
-      if why.len != 0 then return why
-      schema = take s
-      length = s.extra[s.count]
-      break
-    }
+  var checked = false
+  if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
+  if !send_value && checked then {
+    let why = schema_literal f s pool tree t item.plain true
+    if why.len != 0 then return why
+    schema = take s
+    length = s.extra[s.count]
   }
   let size = int row.size
   if send_value then {
@@ -2423,7 +2445,7 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
       }
     } else if owner.kind == types.Optional then {
       if frame.field == 0 then {
-        if !optional_handle t owner && !optional_record t owner then return false
+        if !optional_handle t owner && !optional_record t owner && (instance.outer t owner.a).kind != types.Task then return false
         put s (aggregate.read f s frame.base BOOL)
         s.top = instance.save s.frames s.top Frame { }
         branch f s s.frames[s.top - 1] input.UNIT
@@ -2808,6 +2830,16 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
+    if stack.len > 0 && writes[int id] != BORROW_HANDLE && (handle_role item != 0 || owns_fields t item) && targets[int id] != instance.NARROWED then {
+      let finish = stack[stack.len - 1]
+      let next = -3 - finish.phase
+      if finish.node == 0 && next > 0 && next < t.items.len && (optional_handle t (instance.outer t (u32 next)) || optional_record t (instance.outer t (u32 next))) then {
+        put s s.path.slots[local]
+        if s.failed != 0 then return "option argument capacity"
+        s.origin[s.count - 1] = 0 - local
+        return ""
+      }
+    }
     if item.kind == types.Cap || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
       if item.kind == types.Cap && !cap_handle item then return "unsupported peer use"
       if address || targets[int id] == instance.NARROWED then return "unsupported handle reference"
@@ -2821,7 +2853,8 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       var consumer = stack.len - 1
       while consumer > 0 && stack[consumer].phase == 0 { consumer = consumer - 1 }
       let store = tree.nodes[int stack[consumer].node]
-      if store.kind == parse.Assign && store.b == id && optional_record t item then {
+      let argument = store.kind == parse.Call && tree.refs[int tree.nodes[int store.a].token] != 0 && writes[int id] != BORROW_HANDLE
+      if store.kind == parse.Construct || argument || store.kind == parse.Assign && store.b == id && optional_record t item then {
         let bytes = option_size t item
         if bytes == 0 then return "missing option size"
         let saved = aggregate.slot f s bytes
@@ -2843,16 +2876,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         if writes[int id] != BORROW_HANDLE then return "unsupported narrowed owner"
         put s (aggregate.address f s s.path.slots[local] 8)
         return ""
-      }
-      if stack.len > 0 && writes[int id] != BORROW_HANDLE then {
-        let finish = stack[stack.len - 1]
-        let next = -3 - finish.phase
-        if finish.node == 0 && next > 0 && next < t.items.len && optional_record t (instance.outer t (u32 next)) then {
-          put s s.path.slots[local]
-          if s.failed != 0 then return "option argument capacity"
-          s.origin[s.count - 1] = 0 - local
-          return ""
-        }
       }
       if stack_record t item then put s s.path.slots[local] else {
         let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
@@ -4158,7 +4181,8 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       } else if payload.kind == types.Int || handle_role payload != 0 then op = input.CHANNEL_PAIR else if owns_fields t payload then {
         let row = t.layouts[int payload.plain]
         var slots = arr input.MESSAGE_FIELDS int
-        if row.shape != placement.FIXED || row.size > 4000 || attachments imports tree t payload.plain slots false == 0 then return "unsupported private message"
+        var checked = false
+        if row.shape != placement.FIXED || row.size > 4000 || attachments imports tree t payload.plain slots false checked == 0 then return "unsupported private message"
         width = int row.size
         op = input.FIXED_CHANNEL
       } else {
@@ -5519,7 +5543,8 @@ fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   let row = t.layouts[int item.plain]
   if item.kind != types.Named || row.shape != placement.HELD || row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return "unsupported packed receive"
   var slots = arr input.MESSAGE_FIELDS int
-  if owns_fields t item && attachments imports tree t item.plain slots false == 0 then return "unsupported packed attachments"
+  var checked = false
+  if owns_fields t item && attachments imports tree t item.plain slots false checked == 0 then return "unsupported packed attachments"
   let why = schema_literal f s pool tree t item.plain (owns_fields t item)
   if why.len != 0 then return why
   let schema = take s
@@ -5880,7 +5905,7 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
     put s ptr
     return ""
   }
-  if !optional_record t part || parent.kind != parse.IfLet && parent.kind != parse.If && parent.kind != parse.Let then return "unsupported owning element"
+  if !optional_record t part && !optional_handle t part || parent.kind != parse.IfLet && parent.kind != parse.If && parent.kind != parse.Let then return "unsupported owning element"
   let kept = aggregate.slot f s stride
   if !aggregate.transfer_bytes f s kept ptr stride imports.clear imports.move then return "element move capacity"
   let empty = aggregate.slot f s stride
