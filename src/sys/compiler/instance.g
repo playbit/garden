@@ -1728,6 +1728,58 @@ fn program_head tree ref types.Source, target parse.Node -> u32 = {
   name
 }
 
+-- Only a direct program target exposes its declarations. Follow its
+-- ordinary edges without crossing another prog boundary. A caller
+-- cannot supply a missing namespace after moving the argument.
+fn program_storage t ref types.Table, tree ref types.Source, b ref bind.Bindings, spawn_node parse.Node, target parse.Node = {
+  let entry = fold.declaration tree tree.nodes[int tree.nodes[int target.a].b]
+  if entry < 0 then return
+  var seen = buffer bool
+  for _ in tree.definitions { push seen false }
+  var pending = buffer int
+  push pending entry
+  seen[entry] = true
+  var named = tree.nodes[int spawn_node.a].b != target.b
+  var next = 0
+  while next < pending.len {
+    let member = tree.definitions[pending[next]]
+    next = next + 1
+    let decl = tree.nodes[int member.node]
+    if decl.kind == parse.Persist then {
+      if !named then {
+        let d = tree.definitions[entry]
+        var end = d.end
+        while end > d.name && tree.input.source[end - 1] != 46 { end = end - 1 }
+        var start = end - 1
+        while start > d.name && tree.input.source[start - 1] != 46 { start = start - 1 }
+        if end == d.name || end - 1 - start > 63 then {
+          types.reject t 30 "program needs an explicit cell name"
+          return
+        }
+        named = true
+      }
+      if decl.b != 0 then {
+        let name = parse.spelling tree.input (int decl.b)
+        var binding = spawn_node.b
+        while binding != 0 && !lex.same name (types.spelling tree tree.nodes[int binding]) {
+          binding = tree.nodes[int binding].next
+        }
+        if binding == 0 then {
+          types.reject t 30 "missing program binding"
+          return
+        }
+      }
+    }
+    for i in 0..member.count {
+      let edge = b.edges[int member.edge + i]
+      let id = int edge.target
+      if edge.roles & resolve.LIVE == 0 || seen[id] then continue
+      seen[id] = true
+      push pending id
+    }
+  }
+}
+
 -- A bare function starts with no arguments. A leading string
 -- names a cell and is never passed to its entry function.
 fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
@@ -5323,6 +5375,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.param == 0 then {
             frame.param = program_argument t tree value frame.arg
             if t.error.len != 0 then return
+            if let _ = inferred then {
+              let target = resolve.invocation tree.nodes n
+              if program_head tree target == target.a then program_storage t tree b n target
+              if t.error.len != 0 then return
+            }
             selection q t tree calls frame.node frame.param
             if frame.arg != 0 then {
               depth = save stack depth frame

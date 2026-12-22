@@ -1,4 +1,4 @@
-"""N8.5. Freeze positive fixtures, then link them from source in Garden."""
+"""N8.5. Freeze source fixtures, then compile them in Garden."""
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +42,12 @@ def freeze(case, scratch):
     return struct.pack("<I", op) + root + lex.unit(pack)
 
 
+# Build errors with a reachable main. The file checker can also diagnose
+# unrelated declarations outside the closure supplied to this compiler.
+REFUSALS = {"lang.build_lend_local", "lang.build_persist_prog", "lang.build_prog_bind",
+            "layout.limit65"}
+
+
 def fixtures(names):
     with tempfile.TemporaryDirectory(dir=DIR) as tmp:
         scratch = Path(tmp)
@@ -54,7 +60,7 @@ def fixtures(names):
                       suite.model_cases() if not names or any(n.startswith("model.") for n in names) else ())
         frozen = {}
         for case in cases:
-            if case.code or case.check_only or names and case.name not in names:
+            if (case.code and case.name not in REFUSALS) or case.check_only or names and case.name not in names:
                 continue
             assert case.name not in frozen, case
             frozen[case.name] = case, freeze(case, scratch)
@@ -77,6 +83,15 @@ def link(parent, frozen, profile, directory):
     def build(peer):
         for name in batch:
             case, request = frozen[name]
+            if case.code:
+                # Match the first diagnostic code and site. The G and C
+                # checkers have separate renderers for the explanation.
+                code, site, _ = case.error.split(maxsplit=2)
+                prefix = f"{code} {site} ".encode()
+                diagnostic = test.exchange(peer, request + support, 0, prefix)
+                assert diagnostic.startswith(prefix), (name, diagnostic)
+                rows[name] = dict(status="diagnostic", reason=diagnostic.decode())
+                continue
             path = directory / (name + ".bin")
             try:
                 binary = test.exchange(peer, request + support, linker.PROGRAM_MAX + 16)
@@ -154,7 +169,7 @@ def exercise(frozen, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, help="use an already rebuilt compiler")
-    parser.add_argument("names", nargs="*", help="restrict to named positive build cases")
+    parser.add_argument("names", nargs="*", help="restrict to named source cases")
     args = parser.parse_args()
     suite.OUT = DIR
     DIR.mkdir(parents=True, exist_ok=True)
@@ -169,7 +184,8 @@ def main():
     if not args.names:
         assert suite.MIGRATIONS.keys() <= frozen.keys()
         assert catalog.CASES <= frozen.keys()
-    print(len(frozen), "positive programs frozen", flush=True)
+        assert REFUSALS <= frozen.keys()
+    print(len(frozen), "source cases frozen", flush=True)
     failed = 0
     for profile, directory in zip(profiles, (DIR, DIR / "web")):
         rows = link(parent, frozen, profile, directory)
@@ -180,7 +196,8 @@ def main():
             report.write_text(json.dumps(rows, indent=2) + "\n")
         counts = Counter(row["status"] for row in rows.values())
         linked = sum("bytes" in row for row in rows.values())
-        print(directory, linked, "linked,", counts["ran"], "executed,", counts["failed"], "failed", flush=True)
+        print(directory, counts["diagnostic"], "diagnostics,", linked, "linked,",
+              counts["ran"], "executed,", counts["failed"], "failed", flush=True)
         failed += counts["failed"]
     assert not failed, failed
 

@@ -1619,7 +1619,10 @@ in `_build/native/corpus/{,web/}results.json`. A linked program can also
 be counted as executed. Web here means cross-linking on the Mac.
 For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
-The check-only and rejection fixtures in `suite.py` are outside these counts.
+The same run checks the diagnostic code and site for a loan across
+cells, two persistent program launches and the 65th stack. Report these
+separately from links and executions. The full file and tree diagnostics
+and check-only reports in `suite.py` still use the C control.
 
 Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
 source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
