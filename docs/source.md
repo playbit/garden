@@ -438,10 +438,11 @@ flowchart LR
   which passed when the tree was read. A function's selection in Home,
   `find`, `hash` and `show`, reads no tree whole after the listing it
   was selected from (docs/measurements/source-function-click.md).
-  Every other operation
-  that reads or edits a tree begins with `graph_begin`, `diff` and
-  `check` among them, and so do most others, `sessions` and `log`
-  among them: one of those between two lists costs the second a read.
+  Reading history, a commit ID or the list of sessions opens fresh
+  store readers without using the compiler's work memory. The next
+  definition or listing can reuse the resolved tree if its root still
+  matches. Operations such as `diff` and `check` begin with `graph_begin`
+  and drop the kept tree.
   A `drop` of a pin does not begin with it, touches no tree and leaves
   the kept one.
 - **Every write is that tree edited and read again.** A put splices its
