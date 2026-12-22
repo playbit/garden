@@ -146,7 +146,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
   }
   if r.all_text then {
     for i in 0..s.definitions.len {
-      if s.definitions[i].text != 0 then break
+      if s.standalone && s.definitions[i].text != 0 then break
       let n = p.nodes[int s.definitions[i].node]
       if n.kind == parse.Function && n.c == 0 then continue
       s.definitions[i].roles = resolve.LIVE

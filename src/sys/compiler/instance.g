@@ -5692,21 +5692,27 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 
 -- Only an outer statement boundary can discard all the unfinished
 -- expression frames. Never resume a partially checked expression.
-fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals slice Local -> bool = {
+fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
-  if t.error.len == 0 then {
-    if tree.nodes[int stack[0].arg].next == 0 then {
-      let _ = close_bindings t locals[stack[0].mark..stack[0].outer_locals] "unused binding" (-1) 0 0
-    }
-    return true
-  }
-  let message = t.error[0..t.error.len]
-  let statement = lex.same message "commit is a statement" || lex.same message "print is a statement"
-  if !types.collect_type t then return false
   let n = tree.nodes[int stack[0].arg]
-  if statement && n.kind == parse.Let then {
-    types.detail t 8 "binding has no value" tree.nodes[int n.a].token 0 0
-    return types.collect t
+  if t.error.len != 0 then {
+    let message = t.error[0..t.error.len]
+    let statement = lex.same message "commit is a statement" || lex.same message "print is a statement"
+    if !types.collect_type t then return false
+    if statement && n.kind == parse.Let then {
+      types.detail t 8 "binding has no value" tree.nodes[int n.a].token 0 0
+      if !types.collect t then return false
+    }
+  }
+  let d = tree.definitions[int t.member]
+  let end = if int t.member + 1 < tree.definitions.len then tree.definitions[int t.member + 1].token else tree.input.tokens.len
+  for token in d.token..end {
+    if tree.refs[token] <= 0x80000000 || unit.statement tree.input d token != int t.statement then continue
+    let slot = local_slot tree locals { token = u32 token }
+    if slot >= 0 then locals[slot].unused = 0
+  }
+  if n.next == 0 then {
+    let _ = close_bindings t locals[stack[0].mark..stack[0].outer_locals] "unused binding" (-1) 0 0
   }
   true
 }

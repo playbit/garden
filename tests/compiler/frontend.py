@@ -57,6 +57,12 @@ def regressions():
         ("size", "fn main x buffer int = {}", None, True),
         ("globals", "".join(f"global buf{i} buffer int\n" for i in range(65)), None, False),
         ("called", "fn bad x T = { missing () }\nfn main = { bad 1 }", None, False),
+        ("called_tree", "fn bad x T = { missing () }\nfn main = { bad 1 }", "", False),
+        ("used", "fn main = { let x = 1; print x missing }", None, False),
+        ("used_after", "fn main = { let x = 1; print missing x }", None, True),
+        ("unused_named", "fn main = { let x = 1; print missing }", "app.main", False),
+        ("unused_tree", "fn main = { let x = 1; print missing }", "", False),
+        ("trailing", "fn main = { let x = 1; print missing; assert 3 }", None, False),
         ("local", "fn main = { let x = 1; print missing }", None, False),
         ("suspend", "global gxs buffer int\nfn worker = yield ()\nfn test = { let r = ref gxs[0]; "
                     "let t = spawn coro worker (); let _ = await t; print r }", "", False),

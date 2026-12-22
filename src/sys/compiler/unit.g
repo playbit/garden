@@ -1744,20 +1744,20 @@ fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> boo
   }
   let a = if prior.order != 0 then prior.order else prior.member
   let b = if item.order != 0 then item.order else item.member
-  if a == b && prior.code == 38 && item.code == 0 && outer_binding tree prior then return true
-  if a == b && prior.code == 0 && item.code == 38 && outer_binding tree item then return false
+  if a == b && prior.code == 38 && item.code != 38 && outer_binding tree prior then return true
+  if a == b && prior.code != 38 && item.code == 38 && outer_binding tree item then return false
   if a == b then return prior.statement > item.statement
   a > b
 }
 
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order.
-fn emit out ref buffer byte, mode Mode, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
+fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
   var merge = false
   for diagnostic in diagnostics {
     if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || diagnostic.code == 21 || diagnostic.code == 22 || diagnostic.code == 27 then merge = true
   }
-  if (mode == Whole || mode == Text) && merge then {
+  if merge then {
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
       var j = i
@@ -1798,7 +1798,7 @@ fn emit out ref buffer byte, mode Mode, diagnostics ref buffer types.Issue, name
       var repeated = false
       for j in 0..i {
         let prior = diagnostics[j]
-        if prior.member == item.member && prior.code != 0 && (prior.code != 38 || prior.subject == item.subject) then repeated = true
+        if prior.member == item.member && (prior.code == 38 && prior.subject == item.subject || prior.code == 8 && prior.statement == item.statement) then repeated = true
       }
       if repeated then continue
     }
@@ -1863,11 +1863,16 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     return 1
   }
   if mode == Declarations then {
+    if names.issues.len != 0 then {
+      scope.all_text = true
+      var queue = buffer u32
+      let _ = reach.walk s b p scope tree.input args[0..args.len] false queue
+    }
     for i in 0..s.definitions.len {
       let d = s.definitions[i]
       let n = p.nodes[int d.node]
       if d.ns == 1 && n.kind == parse.Function && n.c == 0 then continue
-      s.definitions[i].roles = resolve.LIVE
+      s.definitions[i].roles = resolve.LIVE | s.definitions[i].roles & resolve.CALLED
       push order (u32 i)
       programs[i] = n.kind == parse.Function && lex.same (types.spelling tree n) "main"
     }
@@ -1875,7 +1880,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let i = int edge.target
       if edge.roles & resolve.PROGRAM != 0 && p.nodes[int s.definitions[i].node].kind == parse.Function then {
         programs[i] = true
-        s.definitions[i].roles = resolve.LIVE | resolve.PROGRAM
+        s.definitions[i].roles = s.definitions[i].roles | resolve.PROGRAM
       }
     }
   } else {
@@ -1890,6 +1895,13 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   tree.definitions = s.definitions[0..s.definitions.len]
   tree.program = order[0..order.len]
   let previous_errors = out.len
+  let standalone = mode == Whole || mode == Text
+  var recover = true
+  if !standalone then {
+    for item in names.issues {
+      if item.start != item.end && !item.bare && s.definitions[item.member].roles & resolve.LIVE != 0 then recover = false
+    }
+  }
   if !s.standalone then prelude_signatures out names b s tree t (mode == Declarations)
   if out.len == 0 && (mode == Named || mode == Text || mode == Whole || mode == Declarations) then {
     validate.names out tree s.standalone
@@ -1916,8 +1928,8 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
         let next = parse.spelling input (parse.after input item.token)
         if parse.primitive next || parse.constructor next then continue
       }
-      if (mode == Whole || mode == Text) && (out.len == previous_errors || previous_errors == 0) then {
-        let number = statement input d item.token
+      let number = statement input d item.token
+      if recover && (standalone || number != 0 && decl.kind == parse.Function && p.nodes[int decl.c].kind == parse.Block) && (out.len == previous_errors || previous_errors == 0) then {
         if number == 0 || decl.kind != parse.Function || p.nodes[int decl.c].kind != parse.Block then {
           if covered[i] then unused_arms tree t i d
           covered[i] = false
@@ -1927,7 +1939,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     }
   }
   var valid = buffer u32
-  if (mode == Whole || mode == Text) && (diagnostics.len != 0 || out.len != 0) then {
+  if standalone && (diagnostics.len != 0 || out.len != 0) then {
     for member in order { if covered[int member] then push valid member }
     tree.program = valid[0..valid.len]
   }
@@ -2006,7 +2018,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   if diagnostics.len != 0 then {
     let _ = types.collect_type t
-    emit out mode diagnostics names cycles[0..cycles.len] s tree t
+    emit out diagnostics names cycles[0..cycles.len] s tree t
     return 1
   }
   if t.error.len != 0 then {
