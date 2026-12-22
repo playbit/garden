@@ -220,6 +220,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     plans[j].drops = data
   }
   if !catalog.needed then return true
+  p.builtin[input.SEND_SIZED] = imports.builtin[input.SEND_SIZED]
   if !prepare obj p pool then return false
   imports.desc = p.desc
   imports.place = p.place

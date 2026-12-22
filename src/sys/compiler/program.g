@@ -1058,7 +1058,9 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       var plan = source.TaskPlan { }
       if paths[i + 1].task then {
         let result = instance.outer t (instance.result t functions[order[i]].signature)
-        if source.handle_role result != 0 || source.owns_fields t result || source.optional_handle t result || source.optional_record t result then {
+        if source.stack_record t result then {
+          if source.owns_fields t result || source.optional_record t result || source.remember catalog t result.plain == 0 then return "unsupported dynamic task result"
+        } else if source.handle_role result != 0 || source.owns_fields t result || source.optional_handle t result || source.optional_record t result then {
           plan.owned_result = source.remember catalog t result.plain
           if plan.owned_result == 0 then return "unsupported task result"
           task_owners = true
@@ -1097,6 +1099,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.newtask = object.symbol obj "app_coro_spawn"
     imports.taskarg = object.symbol obj "app_coro_arg"
     imports.taskrecord = object.symbol obj "app_task_record"
+    imports.taskholder = object.symbol obj "app_task_holder"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
     ssa.extend pool 8

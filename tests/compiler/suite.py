@@ -407,7 +407,7 @@ def observe(elf, expected):
     return output(log, expected, bounds, control=elf.stem.endswith(".control"))
 
 
-def output(log, expected, main_bounds=None, *, control=False):
+def output(log, expected, main_bounds=None, *, control=False, source=False):
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
@@ -439,7 +439,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "selected ends: 19 23": (3,),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
-            (54, 54, 17, 17, 51, 51) + (71,) * 22 + (40,),
+            (54, 54, 17, 17, 51, 51) + ((70 if source else 71),) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "typed_memory: ok": (2,),

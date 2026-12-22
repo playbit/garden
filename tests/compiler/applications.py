@@ -18,13 +18,13 @@ import vault
 
 DIR = test.BUILD / "applications"
 STANDALONE = ("select_recv", "cell_wait", "room", "stacks_out", "slice_msg",
-              "channel_admission", "compiler_replica")
-MEASURED = ("lend_bench",)
+              "channel_admission", "compiler_replica", "co_tail", "home_source", "link")
+MEASURED = ("lend_bench", "fs_resolver")
 CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
     "src.sys.home.drawings.main", catalog.BURST, catalog.REPLICATOR,
     catalog.FILESYSTEM, *catalog.FILES, "src.tests.fs_moves.main", "src.tests.fs_cross.main",
     catalog.FUNDED, "src.tests.funded_parent.main", "src.tests.funded_counter.main",
-    *catalog.ENTRY, "src.tests.entry.main", "src.sketch.window.main", catalog.MAIL_GRANTS,
+    catalog.DIRECT_LINK, *catalog.ENTRY, "src.tests.entry.main", "src.sketch.window.main", catalog.MAIL_GRANTS,
     "src.tests.channel_home.main", "src.tests.channel_boot.main", "src.tests.fs_training.main",
     "src.tests.fs_trainer.main", "src.tests.compiler.job.worker", "src.tests.compiler.job.main",
     "src.tests.compiler.open_file.main",
@@ -57,10 +57,10 @@ def exercise():
         binary = DIR / f"src.tests.{name}.main.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", binary],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
-        suite.output(log, suite.markers(Path(f"src/tests/{name}.g"), "run"))
+        suite.output(log, suite.markers(Path(f"src/tests/{name}.g"), "run"), source=True)
         print(name, "passed")
     catalog.measured(DIR, ("",), MEASURED)
-    for scenario in (catalog.entries, catalog.grants, catalog.funded, catalog.files,
+    for scenario in (catalog.direct, catalog.entries, catalog.grants, catalog.funded, catalog.files,
                      catalog.backpressure, vault.run, desktop_case.run, gateway_case.run):
         scenario(DIR, ("",))
         print(scenario.__module__, scenario.__name__, "passed")
