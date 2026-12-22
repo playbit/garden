@@ -16,7 +16,7 @@ import time
 import uuid
 
 from portbench import DONE, record, send
-from desktop.recovery import HOME, cell_records, show_home, wait
+from desktop.recovery import HOME, caption_menu, cell_records, select_window, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -146,7 +146,7 @@ def exercise(profile, shots, home):
         start = time.monotonic()
         click("Run")
         # Allow the compiler's 120-second job limit plus the usual UI wait.
-        wait(lambda: locate("Anne's Garden"), "inner Home", timeout=150)
+        wait(lambda: cell_records(name).keys() - before.keys(), "inner Home", timeout=150)
         jobs = console.read_bytes()[offset:].count(b"cc-service: build")
         print(f"Confirmed {root}, preview in {time.monotonic() - start:.3f} s, compiler jobs {jobs}", flush=True)
         assert jobs == 1
@@ -157,24 +157,25 @@ def exercise(profile, shots, home):
         caps = garden("caps", str(slot))
         assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
         assert caps.count(": Channel ") == 2, caps  # scene writer and reader
-        # The real menu bar stays at 24 while the preview draws its own at 36.
+        # The preview gets its own caption and controls, inside a rail tile.
         outer = before[HOME][0]
-        scene = garden("tree")
-        assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
-        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
-        click("Window", first=True)
+
+        def preview():
+            return re.search(rf"cell/{slot}/node/\d+ box at (\d+),(\d+) 44x36 visible", garden("tree"))
+
+        x, y = map(int, wait(preview, "inner + button").groups())
+        assert re.search(rf"cell/{outer}/node/\d+ box at \S+ 24x32 visible", garden("tree"))
+        garden("input", f"move {x + 20} {y + 18}", "down left", "up left")
         click("Notes")
-        note = wait(lambda: locate("The picture of Notes"), "sample window")
-        x, y = locate("Notes", first=True)  # title in front of the menu bar in tree order
-        garden("input", f"move {x} {y}", "down left", f"move {x + 24} {y + 12}", "up left")
-        wait(lambda: locate("The picture of Notes") == (note[0] + 24, note[1] + 12), "drag inside preview")
+        wait(lambda: locate("The picture of Notes"), "sample window")
         garden("shot", "-f", home / "after.png")
+        select_window(garden, "Home")
         click("Source", column=(0, 280))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")
         assert cell_records(name) == after and garden("roots") == roots
         # Only the operator can retire a cell on this desktop.
         garden("stop", str(slot), str(incarnation))
-        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
+        wait(lambda: cell_records(name) == before and not preview(), "preview retirement")
         assert locate("Edit prelude...")
 
         # Commit the previewed draft through Home. The operator resolves
@@ -231,7 +232,7 @@ def exercise(profile, shots, home):
             assert f"{digest} in slot current" in log and "cc-service:" not in log, log
             assert garden("blob", "read", artwork).strip() == "irises"
             slot = cell_records(name)[HOME][0]
-            bar = rf"cell/{slot}/node/\d+ box at 0,0 1280x{height} visible 0,0 1280x{height} color 3c00000000000000"
+            bar = rf"cell/{slot}/node/\d+ box at \d+,0 {height}x{height + 8} visible"
             assert re.search(bar, garden("tree"))
             garden("shot", "-f", home / f"installed-{height}.png")
 
@@ -279,8 +280,7 @@ def exercise(profile, shots, home):
             garden("shot", "-f", shots / (label + ".png"))
 
         def front_home():
-            garden("input", "move 26 12", "down left", "up left")
-            click("Show Home")
+            select_window(garden, "Home")
 
         def select_banner():
             click("Source", first=True)
@@ -350,7 +350,6 @@ def exercise(profile, shots, home):
 
         print(garden("run", "banner.main", "main", "client"), flush=True)
         wait(lambda: locate("Morning sky"), "original")
-        garden("input", "move 850 55", "down left", "move 405 55", "up left")
         front_home()
         garden("src", "open", "main", "peer")
         garden("src", "put", "peer", "banner", stdin=APP.replace("Morning sky", "Other branch"))
@@ -363,12 +362,11 @@ def exercise(profile, shots, home):
         assert "Sunset" in garden("src", "show", "home-main", "banner.main")
         assert "pin app/banner.main@main:" in garden("binaries")
         # Raise the original, then the preview. Both are managed windows.
-        click("Window")
-        click("banner")
+        select_window(garden, "banner")
         garden("input", "move 945 62", "down left", "up left")
         wait(lambda: locate("Sunset") and locate("Morning sky"), "both windows")
         shot("alongside")
-        garden("input", "move 26 12", "down left", "up left")
+        caption_menu(garden)
         click("Inspect Cell")
         wait(lambda: locate("Show Source"), "preview inspector")
         edit()

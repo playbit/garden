@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 sys.path.insert(0, str(ROOT / "tools/sharing"))
 from home_clipboard import Clipboard
+from desktop.recovery import caption_menu, select_window, show_home
 
 NAME = "draw" + uuid.uuid4().hex[:8]
 CONSOLE = BUILD / (NAME + ".console")
@@ -69,15 +70,16 @@ def click(label, *before, first=False):
     pattern = (r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                + re.escape(label) + '"')
     match = wait(pattern)
-    x, y, w, h = map(float, re.findall(pattern, match.string)[0 if first else -1])
+    surface = match.string.partition(" surface at ")[2]
+    hits = re.findall(pattern, surface) or re.findall(pattern, match.string)
+    x, y, w, h = map(float, hits[0 if first else -1])
     tap(round(x+w/2), round(y+h/2), *before)
 
 
 def inspect(label):
-    tap(150, 56)  # Raise the browser before selecting an outline row.
-    # Hit a file row in the outline or the directory listing, skipping
-    # title bars behind My Garden with the same label.
-    pattern = r'glyph-run at [^\n]*? visible (135|324),(\d+) [^\n]*? "' + re.escape(label) + '"'
+    select_window(garden, "My Garden")
+    # The outline comes before the file list and any other tile.
+    pattern = r'glyph-run at [^\n]*? visible (\d+),(\d{2,}) [^\n]*? "' + re.escape(label) + '"'
     x, y = map(int, wait(pattern).groups())
     tap(x + 6, y + 8)
     wait('"Session"')
@@ -88,15 +90,15 @@ def separate_browser():
     # The second browser starts with the same file in a narrower root.
     # Changing its root and selection leaves My Garden's history alone.
     def title(label):
-        wait(r'glyph-run at \d+,48 .*"' + label + '"')
+        wait(r'glyph-run at \d+,8 .*"' + label + '"')
 
     def selected(label):
-        return len(re.findall(r'glyph-run at \d+,80 .*"' + label + '"', garden("tree")))
+        return len(re.findall(r'glyph-run at -?\d+,44 .*"' + label + '"', garden("tree")))
 
     click("Open in New Window")
     title("Drawings")
     assert selected("Cypress Cove") == 2
-    click("File")
+    caption_menu(garden)
     click("Open in New Window")
     wait(r'"Drawings \(2\)"')
     # Swap physical W and Z. Only logical Command-W closes the window.
@@ -106,26 +108,27 @@ def separate_browser():
     garden("input", "key 125 down", "key 44 down 119", "key 44 up 119", "key 125 up")
     time.sleep(.2)
     assert '"Drawings (2)"' not in garden("tree") and selected("Cypress Cove") == 2
+    select_window(garden, "Drawings")
     click("Summer House")
     click("Up")
     title("Personal")
     assert selected("Cypress Cove") == selected("Summer House") == 1
-    click("Go")
+    caption_menu(garden)
     click("Back")
     title("Drawings")
-    click("Go")
+    caption_menu(garden)
     click("Forward")
     title("Personal")
     click("Reveal in Home")
     assert selected("Summer House") == 2
-    click("Go")
+    caption_menu(garden)
     click("Back")
     assert selected("Cypress Cove") == selected("Summer House") == 1
-    click("Window")
-    click("Personal")
-    click("File")
+    select_window(garden, "Personal")
+    caption_menu(garden)
     click("Close Window")
     assert selected("Cypress Cove") == 1 and selected("Summer House") == 0
+    select_window(garden, "My Garden")
 
 
 def open_drawing(label):
@@ -135,13 +138,18 @@ def open_drawing(label):
 
 
 def tools():
-    tap(22, 12)
-    click("Show Home")
+    show_home(garden)
+
+
+def leave_home():
+    garden("input", "key 29 down", "key 1 down", "key 1 up", "key 29 up")
+    time.sleep(.4)
+    select_window(garden, "My Garden")
 
 
 def name(action, text):
     if action == "New Drawing":
-        click("File")
+        caption_menu(garden)
     click(action + "...")
     wait('"Cancel"')
     codes = {c: n for n, c in enumerate("qwertyuiop", 16)}
@@ -161,7 +169,7 @@ def name(action, text):
 
 
 def customize(pin, out):
-    click("Drawing")
+    caption_menu(garden)
     click("Show Source")
     wait('"Read only"')
     click("sketch.client.radius")
@@ -184,10 +192,8 @@ def customize(pin, out):
         board.close()
     wait(r'then 5 else drawing.THICK')
     saved = wait(r'"(Sketch   ·   [A-Za-z0-9]+)"').group(1)
-    click("Window")
-    click(saved)
-    click("Window")
-    click("Pen width")
+    select_window(garden, saved)
+    select_window(garden, "Pen width")
     click("Save Draft")
     wait('"Draft saved."')
     assert text in garden("src", "show", session, "sketch.client.radius")
@@ -206,34 +212,35 @@ def customize(pin, out):
     click("Discard...")
     click("Cancel")
     wait('"Trial controls"')
-    click("Drawing")
+    caption_menu(garden)
     click("Close View")
     click("Discard")
     wait('"Try Privately..."')
     assert '"Trial controls"' not in garden("tree")
-    # The comparison raised the drawing above its read-only source.
-    tap(22, 12)
+    # Return to the drawing after closing the two source tiles.
+    select_window(garden, "Pen width")
+    caption_menu(garden)
     click("Close Window")
-    click("Window")
-    click(saved)
-    tap(22, 12)
+    select_window(garden, saved)
+    caption_menu(garden)
     click("Close Window")
-    wait('"Drawing"')
+    select_window(garden, "Cypress Bay")
+    canvas()
 
 
 def adopt(out, capture):
     # Bring the original opener back after the availability test.
-    click("Window")
-    click("Private Study")
+    select_window(garden, "Private Study")
     close_drawing()
-    tap(150, 56)
+    select_window(garden, "My Garden")
     name("New Drawing", "Winter")
     wait('"Radius 3"')
     close_drawing()
+    select_window(garden, "My Garden")
     click("Drawings", first=True)
     open_drawing("Cypress Bay")
-    wait('"Drawing"')
-    tap(150, 56)
+    canvas()
+    select_window(garden, "My Garden")
     click("Sources", first=True)
     click("Pen width")
     click("sketch")
@@ -281,14 +288,13 @@ def adopt(out, capture):
     wait(r'"Radius 5"[\s\S]*"Radius 5"')
     click("Discard...")
     click("Discard")
-    wait('"Drawing"')
+    canvas()
     expected = capture("updated")
     for line in [380, 400]:
         offset = 3 * (line * 512 + 140)
         assert (expected[offset:offset+3] == b"\xff" * 3) == (line == 380)
     close_drawing()
-    click("Window")
-    click("My Garden")
+    select_window(garden, "My Garden")
     click("Desktop", first=True)
     open_drawing("Cove shortcut")
     wait('"Radius 5"')
@@ -301,7 +307,7 @@ def defaults(out):
     # The tested pen is 5, the draft has moved to 6, main to 4 and
     # the launcher still starts a new, uncustomized drawing with 3.
     live = canvases()
-    click("Drawing")
+    caption_menu(garden)
     click("Programs and Defaults...")
     click("Make Default for New Drawings...")
     wait('"Make Default"')
@@ -332,13 +338,12 @@ def defaults(out):
     close_drawing()
     open_drawing("Summer House")
     wait('"Radius 3"')
-    click("Drawing")
+    caption_menu(garden)
     click("Programs and Defaults...")
     click("Revert Default...", first=True)
     click("Revert Default")
     wait('"Set Default..."')
-    click("Window")
-    click("Summer House")
+    select_window(garden, "Summer House")
     close_drawing()
     name("New Drawing", "Rain")
     wait('"Radius 3"')
@@ -363,7 +368,7 @@ def review_existing(out, capture):
     name("New Drawing", "Ash")
     wait('"Radius 3"')
     live = canvases()
-    click("Drawing")
+    caption_menu(garden)
     click("Programs and Defaults...")
     click("Pen width", first=True)
     click("Review Existing Drawings...")
@@ -382,8 +387,7 @@ def review_existing(out, capture):
     wait('"Updated 2 of 2 selected."', timeout=155)
     assert canvases() == live
     click("Done")
-    click("Window")
-    click("Ash")
+    select_window(garden, "Ash")
     close_drawing()
     open_drawing("Alder")
     wait('"Radius 5"')
@@ -412,17 +416,28 @@ def review_existing(out, capture):
 
 
 def canvases():
-    pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image'
-    return [tuple(map(int, m)) for m in re.findall(pattern, wait(pattern).string)]
+    # A change of focus keeps rail order. Include clipped sheets.
+    pattern = r'cell/(\d+)/node/\d+ box at \S+ 512x512 [^\n]* image'
+    return {int(v) for v in re.findall(pattern, wait(pattern).string)}
 
 
 def canvas():
-    return canvases()[-1]
+    # The leading control identifies the active tile even with two papers visible.
+    pattern = (r'box at (\d+),0 24x32 visible [^\n]+\[input\][\s\S]*?'
+               r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image')
+    until = time.monotonic() + 20
+    while time.monotonic() < until:
+        if m := re.search(pattern, garden("tree")):
+            left, cell, x, y = map(int, m.groups())
+            if left + 16 == x:
+                return cell, x, y
+        time.sleep(.08)
+    raise AssertionError("No active drawing")
 
 
 def close_drawing(*before):
-    cell, x, y = canvas()
-    tap(x-4, y-29, *before)
+    cell, _, _ = canvas()
+    garden("input", *before, "key 125 down", "key 17 down", "key 17 up", "key 125 up")
     wait(r"\A(?![\s\S]*cell/" + str(cell) + "/node/)")
 
 
@@ -503,7 +518,7 @@ fn main = {{
     shutil.copyfile(ROOT / HOME, home)
     boot(label, volume, "prog1=/garden/" + str(probe.relative_to(ROOT)))
     wait('"My Garden"')
-    click("Go")
+    caption_menu(garden)
     click("Devices")
     wait('"1 of 2 available offline"')
     click("Offline Drawings")
@@ -521,9 +536,9 @@ fn main = {{
 
 def run(out, tree, origin):
     def capture(label):
-        _, x, y = canvas()
         garden("input", "move 5 5")
         time.sleep(.25)
+        _, x, y = canvas()
         path = out / (label + ".png")
         garden("shot", "-f", path)
         pixel = png(path)
@@ -554,16 +569,16 @@ def run(out, tree, origin):
     assert '"File Systems"' not in garden("tree")
     click("Drawings", first=True)
     click("Personal")
-    wait(r'glyph-run at \d+,48 .*"Personal"')
+    wait(r'glyph-run at \d+,8 .*"Personal"')
     wait('"0 items"')  # Widen the root without changing the selection.
-    click("Go")
+    caption_menu(garden)
     click("Back")
     wait('"0 items"')
-    click("Go")
+    caption_menu(garden)
     click("Forward")
-    wait(r'glyph-run at \d+,48 .*"Personal"')
+    wait(r'glyph-run at \d+,8 .*"Personal"')
     wait('"0 items"')
-    click("Go")
+    caption_menu(garden)
     click("My Garden")
     wait('"Your first drawing"')
     # Leave a name field open under Home. Typing must go to the
@@ -573,9 +588,9 @@ def run(out, tree, origin):
     tools()
     wait("Let's make something")
     garden("input", "key 16 down", "key 16 up")
-    wait(r'glyph-run at [^\n]* visible 98[0-9],\d+ [^\n]*"q"')
+    wait(r'glyph-run at [^\n]* visible [^\n]*"q"')
     garden("input", "key 14 down", "key 14 up")
-    click("Drawings")
+    leave_home()
     click("Cancel")
     name("New Drawing", "Cypress Cove")
     wait_console(f"/garden/{HOME}#")  # The opener is Home's first unnamed child.
@@ -587,68 +602,52 @@ def run(out, tree, origin):
     stroke((30, 250), (143, 127), (226, 195), (301, 149), (468, 245))
     cove = capture("first")
     assert cove != blank
-    # Zoom and restore the same client without detaching its scene.
+    # Fullscreen keeps the same scene, drawing and rail width on return.
     live = canvas()
-    tap(live[1]+516, live[2]-29)
-    zoomed = wait(rf'cell/{live[0]}/node/\d+ box at \S+ \S+ visible \d+,\d+ (\d+)x\1 image')
-    assert int(zoomed[1]) > 512
-    tap(1268, 36)
+    garden("input", "key 125 down", "key 42 down", "key 33 down", "key 33 up", "key 42 up", "key 125 up")
+    time.sleep(.4)
+    wait(rf'cell/{live[0]}/node/\d+ box at \S+ \S+ visible \d+,\d+ 729x729 image')
+    garden("input", "key 29 down", "key 1 down", "key 1 up", "key 29 up")
+    time.sleep(.4)
     assert canvas() == live and capture("restored") == cove
-    # Alt-click while Sketch has the keys. Keep its scene, hide its input.
-    cell, x, y = live
-    hidden = rf'cell/{cell}/node/\d+ box at \S+ 512x512 not shown image'
-    garden("input", "key 56 down", f"move {x+516} {y-29}", "down left", "up left", "key 56 up")
-    assert "radius 7 blur 13.5" in wait(hidden).string
-    tap(x+516, y-29)
-    assert canvas() == live and capture("expanded") == cove
-    # The blank strip just right of the close button belongs to the title.
-    # The next pair at the same spot must restore without a timeout.
-    double = ("down left", "up left", "down left", "up left")
-    garden("input", f"move {x+10} {y-29}", *double)
-    wait(hidden)
-    garden("input", *double)
-    assert canvas() == live
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
-    # The expanded browser comes forward on title-bar down, before release.
-    garden("input", "move 150 56", "down left")
-    wait(r'buttons 2,[\s\S]*"Go"')
-    garden("input", "up left")
+    select_window(garden, "My Garden")
     name("New Drawing", "Summer House")
     wait('"Summer House"')
     assert garden("src", "status", pin).startswith("on-demand ")
-    wait(r'cell/(?!' + str(live[0]) + r'/)\d+/node/\d+ box at \S+ \S+ visible \d+,\d+ 512x512 image')
+    assert canvas()[0] != live[0]
     assert capture("empty") == blank
     stroke((60, 215), (250, 90), (440, 215), (440, 420), (60, 420), (60, 215))
     summer = capture("summer")
     assert summer not in (blank, cove)
     house = canvas()
-    assert canvases() == [live, house] and live[0] != house[0]
-    # Bring both drawings in front of My Garden.
-    click("Window")
-    click("Cypress Cove")
-    tap(house[1]+210, house[2]-29)
-    assert canvases() == [live, house]
+    assert canvases() == {live[0], house[0]} and live[0] != house[0]
+    # Reveal the neighboring sheets, then activate Summer House in place.
+    select_window(garden, "Cypress Cove")
+    live = canvas()
+    select_window(garden, "Summer House")
+    house = canvas()
+    assert canvases() == {live[0], house[0]}
     # Click the other sheet's radius control. Focus follows that
     # press, and each view keeps its own pen when switched by menu.
     tap(live[1]+13, live[2]+539)
     wait(rf'cell/{live[0]}/node/\d+ glyph-run [^\n]*"Radius 1"')
-    assert canvases() == [house, live]
-    click("Window")
-    click("Summer House")
+    assert canvases() == {live[0], house[0]}
+    select_window(garden, "Summer House")
     wait(rf'cell/{house[0]}/node/\d+ glyph-run [^\n]*"Radius 3"')
-    assert canvases() == [live, house]
+    assert canvases() == {live[0], house[0]}
     # Selecting a file must leave both drawings attached.
     inspect("Cypress Cove")
-    assert canvases() == [live, house]
+    assert canvases() == {live[0], house[0]}
     wait('"Revision"')
     garden("shot", "-f", out / "inspect.png")
     separate_browser()
-    assert canvases() == [live, house]
+    assert canvases() == {live[0], house[0]}
     click("Open")
-    assert capture("back") == cove and canvases() == [house, live]
-    tap(150, 56)
+    assert capture("back") == cove and canvases() == {live[0], house[0]}
+    select_window(garden, "My Garden")
     name("Make Alias", "Cove shortcut")
     wait('"Cove shortcut"')
     name("Rename", "Summer House")
@@ -656,22 +655,21 @@ def run(out, tree, origin):
     click("Cancel")
     name("Rename", "Cypress Bay")
     wait('"Cypress Bay"')
-    wait('"Drawing"')
     live = canvas()
-    assert canvases() == [house, live]
+    assert canvases() == {live[0], house[0]}
     open_drawing("Cove shortcut")
     wait('"Alias of"')
-    wait('"Drawing"')
-    assert canvases() == [house, live]
+    canvas()
+    assert canvases() == {live[0], house[0]}
     stroke((100, 310), (306, 310))
     saved = capture("cove")
     assert saved != cove
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
-    tap(150, 56)
+    select_window(garden, "My Garden")
     name("Duplicate", "Private Study")
     wait('"Private Study"')
-    wait('"Drawing"')
+    canvas()
     assert len(canvases()) == 3 and capture("copy") == saved
     assert garden("src", "status", pin).startswith("on-demand ")
     stroke((292, 55), (345, 89), (403, 48))
@@ -681,23 +679,20 @@ def run(out, tree, origin):
     inspect("Private Study")
     click("Rename...")
     wait('"Cancel"')
-    click("Window")
-    click("Cypress Bay")
+    select_window(garden, "Cypress Bay")
     close_drawing()
     wait('"Cancel"')
-    click("Window")
-    click("Private Study")
+    select_window(garden, "Private Study")
     close_drawing()
     wait('"Closed"')
     assert '"Cancel"' not in garden("tree")
     open_drawing("Summer House")
     assert capture("reopened") == summer
     reopened = canvas()[0]
-    tap(150, 56)
+    select_window(garden, "My Garden")
     tools()
-    click("Drawings")
-    click("Window")
-    click("Summer House")
+    leave_home()
+    select_window(garden, "Summer House")
     assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
@@ -777,7 +772,7 @@ def run(out, tree, origin):
     # should neither launch the target nor replace the current view.
     live = canvases()
     latest = garden("src", "status", moved).split()[0]
-    tap(150, 56)
+    select_window(garden, "My Garden")
     click("Desktop", first=True)
     inspect("Cove shortcut")
     wait('"On demand"')
@@ -793,7 +788,7 @@ def run(out, tree, origin):
         assert garden("src", "status", pin).startswith("installed ")
     assert garden("src", "status", moved).split()[0] == latest
     assert canvases() == live
-    click("Go")
+    caption_menu(garden)
     click("Devices")
     wait('"4 of 4 available offline"' if origin else '"0 of 4 available offline"')
     garden("shot", "-f", out / "devices.png")

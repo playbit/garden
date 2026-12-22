@@ -246,8 +246,8 @@ then uses the operator port to stop only the preview. In Home it commits
 the draft and chooses **Use this system on…** and **This instance**.
 The operator [approves preparation and selection](#boot-home-from-a-local-g-root)
 separately. Save a new draft at 37 while the original desktop runs.
-The next boot shows the 36-pixel bar and reopens the draft at 37.
-Returning offline to the 24-pixel bar keeps a new conversation, the
+The next boot shows the 36-unit caption buttons and reopens the draft at 37.
+Returning offline to the 24-unit buttons keeps a new conversation, the
 commit and an unfinished edit to 38. Both boots run with the compiler
 port disabled.
 [Window manager measurements](measurements/home-frame.md) · [Installed Run](measurements/installed-home-preview.md)
@@ -1878,8 +1878,8 @@ when it is an alias. **Make Alias...** puts a shortcut in Desktop.
 navigates to the Sketch entry in the current source browser. The revision
 printed in the inspector is the one saved with the drawing.
 
-The square zooms the window. Click it again to restore its size.
-Drag the title to move or the lower right corner to resize. The cross
+The square moves the window to a fullscreen space. Control-Escape
+returns it to the rail. Drag the caption to move or the side grip to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
 Use **+** to switch between Home, browsers and open drawings,
