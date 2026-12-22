@@ -4616,7 +4616,11 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
         return
       }
       let head = tree.nodes[int n.a]
-      if tree.refs[int head.token] == 0 && lex.same (types.spelling tree head) "print" then return
+      if tree.refs[int head.token] == 0 then {
+        let name = types.spelling tree head
+        if lex.same name "print" || lex.same name "sha256" then return
+        if lex.same name "push" && n.b != operand && parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range && numeric (outer t seq.a).kind then return
+      }
       break
     }
     if n.a != operand then break
@@ -4845,6 +4849,14 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
     }
     if (through t value).kind == types.Bound && trim_place t tree dst access locals frame.held then return types.intern t types.Unit 0 0
+    if dst.kind == parse.Field && (through t value).kind == types.Buffer then {
+      let base = local_slot tree locals tree.nodes[int dst.a]
+      if base >= 0 && base < inputs && reference t locals[base].ty && access.loan != 0 then {
+        let field = t.loans[int access.loan - 1].field
+        shrink t tree locals (base + 1) 0 0 frame.held 0 field
+        return types.intern t types.Unit 0 0
+      }
+    }
     let slot = receiver tree dst access
     let direct_global = fold.declaration tree dst >= 0
     if access.loan != 0 && (direct_global || (through t value).kind == types.Buffer) then {

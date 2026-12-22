@@ -3662,6 +3662,12 @@ def bad_bindings(peer):
                   live + b"@relay r\n  assert v.len == 0\n}")
     compare_order(pair, b"fn clear x ref buffer 8 int = { trim x }",
                   live + b"@clear r.a\n  assert v.len == 0\n}")
+    tail = b"type Stage = rec bytes buffer byte"
+    compare_order(tail, b"fn clear s ref @Stage = {\n  let v = s.bytes[0..1]\n  trim s.bytes\n  assert v[0] == 1\n}",
+                  b"fn main = {\n  var s = @Stage { }\n  push s.bytes 1\n  @clear s\n}")
+    compare_order(tail, b"fn clear s ref @Stage = { trim s.bytes }",
+                  b"fn main = {\n  var s = @Stage { }\n  push s.bytes 1\n  let v = s.bytes[0..1]\n"
+                  b"  @clear s\n  assert v[0] == 1\n}")
     chunk = b"type Chunk = rec data buffer 8 int"
     store = b"global chunks arr 2 @Chunk"
     page = b"fn page i int -> ref @Chunk = ref @chunks[i]"
