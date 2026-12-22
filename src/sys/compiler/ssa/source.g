@@ -3204,6 +3204,12 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
     let addr, _ = global_place f s imports.offsets[member] false
     base = addr
+    if target.kind == types.View then {
+      if item.kind != types.View || s.extra[s.count] == 0 || !global_view tree t inferred n.b then return "unsupported global view assignment"
+      aggregate.store_value f s base value
+      aggregate.store_value f s (aggregate.address f s base 8) s.extra[s.count]
+      return ""
+    }
     if target.kind == types.Slice then {
       if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string assignment"
       return ""
@@ -5485,4 +5491,27 @@ fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, wri
   }
   push writes Write { id, home }
   depth
+}
+
+-- Both sides of a choice must keep the selected range alive
+-- even after the function assigning it returns.
+fn global_view tree ref types.Source, t ref types.Table, inferred slice u32, node u32 -> bool = {
+  var pending = buffer u32
+  push pending node
+  var index = 0
+  while index < pending.len {
+    let id = pending[index]
+    index = index + 1
+    let n = tree.nodes[int id]
+    if n.kind == parse.If then {
+      push pending n.b
+      push pending n.c
+    } else {
+      if n.kind != parse.Index || tree.nodes[int n.b].kind != parse.Range then return false
+      let base = types.operand tree n.a
+      let member = compiler.fold.declaration tree base
+      if (instance.outer t inferred[int n.a]).kind != types.Fixed || base.kind != parse.Name || member < 0 || tree.nodes[int tree.definitions[member].node].kind != parse.Global then return false
+    }
+  }
+  true
 }

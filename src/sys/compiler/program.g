@@ -305,7 +305,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         let bytes, _, width = source.field_layout imports tree t item 0
         alignment = width
         size = bytes
-      } else if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then {
+      } else if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte || item.kind == types.View && source.stride_of t item != 0 && decl.b == 0 && decl.kind == parse.Global then {
         alignment = 8
         size = 16
       } else {

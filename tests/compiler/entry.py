@@ -420,7 +420,7 @@ def qualify(model_dir, scanners):
         ("held_choose", 'type R = rec name str\n'
                         'fn main = { let a = R { "yes" }; let b = R { "no" }; let c = if a.name.len == 3 then a else b; '
                         'assert c.name[2] == 115 }'),
-        ("asset_global", 'type A = rec id int, obj cap Memory\n'
+        ("asset_buffer", 'type A = rec id int, obj cap Memory\n'
                          'global assets buffer 2 A\n'
                          'fn main = { let a = A { 42, try memcreate 4096 }; push assets a; let m = clone assets[0].obj; '
                          'assert memsize m == 4096 && assets[0].id == 42; trim assets; assert assets.len == 0 }'),
@@ -431,6 +431,14 @@ def qualify(model_dir, scanners):
                        'global a buffer 1 A\n'
                        'fn main = { let tx, rx = channel int 1; push a A { tx, 42 }; trim a; '
                        'if let _ = recv rx then panic "leak" }'),
+        ("view_global", 'global a arr 8 int\n'
+                        'global rows view int\n'
+                        'fn set = { rows = a[1..3] }\nfn main = { set (); rows[1] = 42; assert a[2] == 42 && rows.len == 2 }'),
+        ("view_choice", 'global a arr 4 int\n'
+                        'global b arr 8 int\n'
+                        'global rows view int\n'
+                        'fn set pick bool = { rows = if pick then a[2..3] else b[1..3] }\n'
+                        'fn main = { set false; rows[1] = 41; set true; rows[0] = 42; assert a[2] == 42 && b[2] == 41 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
