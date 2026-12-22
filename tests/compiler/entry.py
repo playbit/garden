@@ -772,6 +772,12 @@ def qualify(model_dir, scanners):
                         'assert r.a.len == 3 && a[2] == 42 }'),
         ("assign_slice", 'type R = rec a str\n'
                          'fn main = { var a = copy "abc"; var r = R { }; r.a = a; assert r.a.len == 3 && r.a[2] == 99 }'),
+        ("bound_rows", 'global a buffer 3 buffer 4 byte\n'
+                       'fn main = { var b = buffer 4 byte; push b 42; push a b; '
+                       'assert a.len == 1 && a[0].len == 1 && a[0][0] == 42 }'),
+        ("array_option", 'global options arr 3 opt u32\n'
+                         'fn main = { options[1] = Some (u32 42); assert try options[1] == u32 42; options[1] = None; '
+                         'if options[1] then panic "present" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

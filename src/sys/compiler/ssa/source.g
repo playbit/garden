@@ -416,7 +416,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   }
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
-  if item.kind != types.Named && item.kind != types.Fixed && !(item.kind == types.Bound && seq.kind == types.Fixed) then return 0
+  if item.kind != types.Named && item.kind != types.Fixed && item.kind != types.Optional && item.kind != types.Bound then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
@@ -3629,13 +3629,10 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
             let ty = int imports.descriptors[int part.plain]
             if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty ptr (take s) then return "element assignment capacity"
           } else put s ptr
-        } else if part.kind == types.Bound then {
-          if storing || writes[int step.node] & ADDRESS == 0 then return "expected bounded buffer reference"
-          put s ptr
-        } else if part.kind == types.Named || part.kind == types.Fixed then {
+        } else if part.kind == types.Named || inline_array part.kind || part.kind == types.Optional then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
-          } else if part.kind == types.Fixed && writes[int step.node] & ADDRESS != 0 then put s ptr else {
+          } else if inline_array part.kind && writes[int step.node] & ADDRESS != 0 then put s ptr else {
             let why = inline_result f s imports targets tree stack[0..copy depth] t part ptr false
             if why.len != 0 then return why
             return projected f s imports tree t part stack[0..copy depth] original
