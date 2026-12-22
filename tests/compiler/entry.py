@@ -2216,7 +2216,24 @@ fn main = {
     # The source and checked paths number the Packet and Event
     # descriptors differently. Compare whole images across stages.
     root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
-    sized = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    # Match lowers the channel placement differently and the checked
+    # exporter cannot describe a byte enum in a packed record.
+    for name, text in [
+        ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
+                       'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
+                       'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
+                        'type Reply = rec data str, mode Flag, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
+                        'try send r.out r.data.len; assert try recv input == 3 }'),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2245,8 +2262,9 @@ fn main = {
             actual = test.exchange(peer, data, linker.PROGRAM_MAX)
             first = images.setdefault(("large", target), actual)
             assert len(actual) > 2**21 and actual == first
-            actual = test.exchange(peer, sized + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
-            assert actual and images.setdefault(("compiler.sized", target), actual) == actual
+            for name, request in source_cases.items():
+                actual = test.exchange(peer, request + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
+                assert actual and images.setdefault((name, target), actual) == actual
         for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
                 why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -2460,7 +2478,8 @@ fn main = {
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
-                for name in [*cases, "large", "compiler.sized"]:
+                runs = [*cases, "large", *source_cases]
+                for name in runs:
                     start = console.stat().st_size
                     # These cases have no persistent state. Reuse one label to stay within 64 pins.
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
@@ -2485,7 +2504,7 @@ fn main = {
                         if name == "hello":
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)
-                print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
+                print(len(runs) - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
 

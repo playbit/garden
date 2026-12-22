@@ -76,7 +76,7 @@ separately. This rebuild does not replace any of those components.
 Each of the six source-built stages matched 1,532 application images
 under the revision's instruction rule, 450 program hashes, 1,059
 function hashes and 65 first diagnostics and sites. For each revision
-the execution suite checked 677 normal exits and 36 fault sites on
+the execution suite checked 678 normal exits and 36 fault sites on
 each profile. The stages also ran the lexer, parser, malformed record
 and binding tests.
 
