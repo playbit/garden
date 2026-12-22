@@ -614,10 +614,13 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
   ""
 }
 
+-- Local stacks are relative to this function. A negative home names
+-- the absolute stack of a global, shared by every caller.
 fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type, home int, src int -> bool = {
-  if home <= 0 || imports.base % input.STACKS + home > input.STACKS || int item.plain >= imports.descriptors.len then return false
+  if home == 0 || imports.base % input.STACKS + home > input.STACKS || int item.plain >= imports.descriptors.len then return false
   let descriptor = int imports.descriptors[int item.plain]
-  descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (imports.base + home - 1) src
+  let slot = if home < 0 then 0 - home else imports.base + home
+  descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (slot - 1) src
 }
 
 fn move_field f ref Func, s ref Builder, tree ref types.Source, arg u32 -> bool = {
@@ -1642,7 +1645,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           if encoding tree tree.nodes[int n.b] then push writes Write { n.b, targets[id] | ADDRESS }
         }
-        if n.kind == parse.Assign && tree.nodes[int n.a].kind == parse.Field && (rhs_type.kind == types.Array && receive tree tree.nodes[int n.b] != 0 || stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Construct) then {
+        if n.kind == parse.Assign && (types.operand tree n.a).kind == parse.Field && (rhs_type.kind == types.Array && receive tree tree.nodes[int n.b] != 0 || stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Construct) then {
           initializer = n.b
           if tree.nodes[int n.b].kind == parse.Construct then push writes Write { n.b, ADDRESS }
           let before = t.items.len
@@ -1667,10 +1670,11 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
           if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
             let slot = tree.refs[int place.token]
-            if slot <= ADDRESS || slot > ADDRESS + u32 input.LOCALS then return "expected local record reference"
+            if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
             initializer = n.b
             if through_ref then push writes Write { n.b, slot }
           }
+          if stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
           if rhs == types.Buffer || rhs == types.Array && receive tree tree.nodes[int n.b] != 0 then initializer = n.b
           if optional_array t rhs_type && receive_port tree tree.nodes[int n.b] != 0 then initializer = n.b
           if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
@@ -3836,9 +3840,16 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
       if copy depth == 0 then return "missing record destination"
       let parent = tree.nodes[int stack[copy depth - 1].node]
       if parent.kind != parse.Assign || parent.b != step.node then return "missing record destination"
-      let slot = tree.refs[int tree.nodes[int parent.a].token]
-      if slot <= ADDRESS || slot >= ADDRESS + u32 homes.len then return "missing record local"
-      home = int homes[int (slot - ADDRESS)]
+      let place = types.operand tree parent.a
+      let slot = tree.refs[int place.token]
+      if slot <= ADDRESS then {
+        let member = compiler.fold.declaration tree place
+        if member < 0 || imports.offsets[member].stack == 0 then return "missing record global"
+        home = 0 - int imports.offsets[member].stack
+      } else {
+        if slot >= ADDRESS + u32 homes.len then return "missing record local"
+        home = int homes[int (slot - ADDRESS)]
+      }
     }
     if dynamic && t.layouts[int item.plain].shape == placement.HELD then {
       return nested f s imports tree t item inferred targets stack depth step home
@@ -5036,8 +5047,22 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   if stack_record t lhs then {
     if owns_fields t lhs then return "unsupported owner assignment"
     let slot = tree.refs[int place.token]
-    if slot <= 0x80000000 || slot > 0x80000000 + u32 locals then return "expected local record"
-    let local = int (slot - 0x80000000)
+    if slot <= ADDRESS then {
+      let member = compiler.fold.declaration tree place
+      if member < 0 || imports.offsets[member].stack == 0 then return "expected global record"
+      if phase == 0 then {
+        depth = instance.save stack (copy depth) Step { step.node, 1 }
+        depth = instance.save stack (copy depth) Step { n.b, 0 }
+      } else {
+        let g = imports.offsets[member]
+        if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
+        let base, _ = global_place f s g false
+        aggregate.store_value f s base (take s)
+      }
+      return ""
+    }
+    if slot > ADDRESS + u32 locals then return "expected local record"
+    let local = int (slot - ADDRESS)
     let port = receive_port tree tree.nodes[int n.b]
     if phase == 0 then {
       depth = instance.save stack (copy depth) Step { step.node, 1 }

@@ -481,6 +481,11 @@ def qualify(model_dir, scanners):
                         'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a == 42 && n == 3 }'),
         ("unit_record", 'type P = rec id int\n'
                         'fn run body (fn) = { body (); assert true }\nfn num -> P = P { 42 }\nfn main = run { num () }'),
+        ("set_record", 'type R = rec name str\n'
+                       'global r R\nfn make s str -> R = R { s }\nfn main = { r = make "word"; assert r.name.len == 4 }'),
+        ("set_literal", 'type R = rec name str\nglobal r R\nfn main = { r = R { "yes" }; assert r.name[1] == 101 }'),
+        ("set_copy", 'type R = rec name str\n'
+                     'global r R\nfn main = { var a = R { "yes" }; r = a; a = R { "no" }; assert r.name[1] == 101 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
