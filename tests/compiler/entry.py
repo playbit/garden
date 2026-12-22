@@ -712,6 +712,19 @@ def qualify(model_dir, scanners):
         ("opt_array_chan", 'fn main = { var a = arr 1 opt wchan int; let tx, rx = channel int 1; a[0] = Some tx; '
                            'if let t = a[0] then try send t 42; assert try recv rx == 42; '
                            'if let _ = recv rx then panic "leak" }'),
+        ("child_fixed", 'fn work a arr 16 byte = { assert a[4] == 42 }\n'
+                        'fn main = { var a = arr 16 byte; a[4] = 42; let c = try spawn cell work a; '
+                        'assert try await c == 0 }'),
+        ("child_value", 'type Msg = rec a int, b int\n'
+                        'fn change m ref Msg -> int = { m.a = 0; 12 }\n'
+                        'fn work x Msg, c int = { assert x.a + x.b + c == 42 }\n'
+                        'fn main = { var m = Msg { 10, 20 }; let c = try spawn cell work m (change m); '
+                        'assert try await c == 0 }'),
+        ("child_grant", 'type Session = rec tx opt wchan int, busy bool\n'
+                        'fn work x Session, n int = { assert !x.busy; var copyx = x; '
+                        'if let tx = copyx.tx then try send tx n }\n'
+                        'fn main = { let tx, rx = channel int 1; let s = Session { Some tx, false }; '
+                        'let c = try spawn cell work s 42; assert try recv rx == 42; assert try await c == 0 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

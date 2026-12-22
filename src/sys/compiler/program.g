@@ -766,6 +766,28 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   emit_entry obj pool t tree root q sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
 }
 
+-- A child can receive one inline aggregate in addition to its words.
+-- Its schema and endpoint offsets must agree at spawn and dispatch.
+fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, plan ref ssa.source.TaskPlan -> str = {
+  let owned = t.layouts[int plan.payload].flags & placement.HANDLE != 0
+  if owned then {
+    var checked = false
+    if ssa.source.attachments imports tree t plan.payload plan.slots false checked == 0 then return "unsupported child attachments"
+    for j in 0..plan.slots.len { if plan.slots[j] % 4 == 3 then return "unsupported child handle" }
+  }
+  var schema = shape.Writer { message = owned }
+  shape.write schema t tree plan.payload false
+  if schema.failed || schema.invalid || t.error.len != 0 || schema.bytes.len == 0 then return "invalid child schema"
+  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "child schema capacity"
+  if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
+  plan.schema = pool.n
+  plan.length = schema.bytes.len
+  ssa.extend pool plan.length
+  std.blit pool.bytes[pool.n..pool.n + plan.length] schema.bytes[0..plan.length]
+  pool.n = pool.n + plan.length
+  ""
+}
+
 -- A global owns its storage before the first expression runs.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
@@ -998,8 +1020,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       var plan = source.TaskPlan { }
       if paths[i + 1].child then {
         if paths[i + 1].task then return "mixed coroutine and child entry"
-        plan.child = source.child_shape t functions[order[i]].signature
+        plan.child = source.child_shape t functions[order[i]].signature plan
         if plan.child == 0 then return "unsupported child parameters"
+        if plan.payload != 0 then {
+          let failure = child_layout obj pool imports tree t plan
+          if failure.len != 0 then return failure
+        }
       }
       if height != 0 || plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]

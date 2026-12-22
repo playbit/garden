@@ -146,7 +146,16 @@ const SPAWNED int = 0x4000
 
 const CHILD int = 0x8000
 
-type TaskPlan = rec stacks int, name int, child int
+type TaskPlan = rec
+  stacks int,
+  name int,
+  child int,
+  payload u32,
+  width int,
+  schema int,
+  length int,
+  slots arr input.MESSAGE_FIELDS int
+
 type Signature = rec ty u32, scrub bool
 
 type Imports = rec
@@ -785,6 +794,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- A push evaluates its fixed element before the destination.
 -- Spawn copies its last argument immediately into the new
 -- context. Earlier operands must survive later side effects.
+-- The child schema check runs immediately after this value.
+-- Count the remaining arguments beyond it for capture.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -802,6 +813,8 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       next = next - 3
       later = later + 1
     } else if pending.node == 0 && pending.phase <= -3 then {
+      next = next - 1
+    } else if pending.phase == 2 && tree.nodes[int pending.node].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int pending.node].token].kind == lex.Spawn then {
       next = next - 1
     } else if pending.node == 0 && pending.phase >= 0 then {
       next = next - 1
@@ -3602,7 +3615,7 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
 -- SYS_ENTRY kinds occupy four bits per word after the count.
 -- Zero marks a plain integer. Add one to distinguish a child
 -- taking no arguments from an ordinary function.
-fn child_shape t ref types.Table, signature u32 -> int = {
+fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
   var param = t.items[int signature].a
   var shape = 0
   var scale = 16
@@ -3613,7 +3626,8 @@ fn child_shape t ref types.Table, signature u32 -> int = {
     let item = instance.outer t formal.a
     let kind = match item.kind {
       types.Int => 0
-      types.Cap => if memory_handle item then 1 else -1
+      types.Cap => if memory_handle item then 1 else if item.a == types.capability "Mailbox" then 2 else if item.a == types.capability "Space" then 3 else -1
+      types.Named | types.Fixed => 15
       types.Cell => 7
       types.Send => 9
       types.Receive => 10
@@ -3623,10 +3637,20 @@ fn child_shape t ref types.Table, signature u32 -> int = {
       _ => -1
     }
     if kind < 0 then return 0
+    if kind == 15 then {
+      if plan.payload != 0 || item.kind == types.Fixed && (instance.outer t item.a).kind != types.Byte then return 0
+      plan.payload = item.plain
+    }
     shape = shape + kind * scale
     count = count + 1
     scale = scale * 16
     param = formal.b
+  }
+  if plan.payload != 0 then {
+    let row = t.layouts[int plan.payload]
+    if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return 0
+    plan.width = int row.size
+    if plan.width == 0 || plan.width > 4000 - (count - 1) * 8 then return 0
   }
   shape + count + 1
 }
@@ -3635,15 +3659,15 @@ fn children f ref Func, s ref Builder, imports ref Imports, boot int -> bool = {
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
-    var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child }
-    var slots = arr input.MESSAGE_FIELDS int
-    if !tasks.dispatch f s imports.start boot id sig 0 slots then return false
+    var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
+    var slots = plan.slots
+    if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
     let _ = take s
   }
   true
 }
 
-fn spawn_child f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
   let target = int targets[int step.node]
   if target <= 1 || target >= imports.plans.len then return "unsupported child target"
   let plan = imports.plans[target]
@@ -3655,18 +3679,36 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     var args = arr 8 u32
     let count = (plan.child - 1) % 16
     var arg = call.b
+    var kinds = (plan.child - 1) / 16
+    var payload = -1
     for i in 0..count {
+      if kinds % 16 == 15 then payload = i
+      kinds = kinds / 16
       args[i] = arg
       arg = tree.nodes[int arg].next
     }
     depth = instance.save stack (copy depth) Step { step.node, 1 }
-    for i in 0..count { depth = instance.save stack (copy depth) Step { args[count - 1 - i], 0 } }
+    for i in 0..count {
+      let index = count - 1 - i
+      if index == payload then depth = instance.save stack (copy depth) Step { step.node, 2 }
+      depth = instance.save stack (copy depth) Step { args[index], 0 }
+    }
+    return ""
+  }
+  if step.phase == 2 then {
+    let value = s.stack[s.count - 1]
+    let issue = schema_literal f s pool tree t plan.payload (plan.slots[0] != 0)
+    if issue.len != 0 then return issue
+    put s (aggregate.literal f s plan.width)
+    if !invoke f s imports.builtin[input.CHECK_LINKS] 3 BOOL then return "child argument check capacity"
+    guard f s (take s) true 104
+    put s value
     return ""
   }
   let dst = aggregate.slot f s 16
   var sig = input.Signature { task_name = plan.name }
-  var slots = arr input.MESSAGE_FIELDS int
-  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig 0 slots then return "cell spawn capacity"
+  var slots = plan.slots
+  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
   ""
 }
 
@@ -3774,11 +3816,11 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
-fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, header bool -> str = {
+fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, header bool -> str = {
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n
-  if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports tree targets stack depth step n
+  if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t targets stack depth step n
   if token.kind == lex.Spawn then return spawn_task f s imports tree t targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {
     depth = instance.save stack (copy depth) Step { n.a, 0 }
@@ -4500,7 +4542,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Prefix | parse.Await => {
         if entry != 0 then return "unsupported application prefix"
-        let why = lower_prefix f s imports tree t inferred targets stack depth step n ty (writes[int step.node] & ADDRESS != 0)
+        let why = lower_prefix f s imports pool tree t inferred targets stack depth step n ty (writes[int step.node] & ADDRESS != 0)
         if why.len != 0 then return why
       }
       parse.Name => {
