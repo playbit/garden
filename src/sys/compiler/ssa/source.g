@@ -2315,13 +2315,38 @@ fn schema_literal f ref Func, s ref Builder, pool ref Pool, tree ref types.Sourc
 -- Decode fills the aligned payload of a cleared optional.
 -- Encode writes to a fresh byte array. A fixed value needs
 -- its schema and size but no dynamic field-walk table.
+-- Transient numeric enums use the explicit tag width and permitted
+-- values. This schema is never used to describe a persistent root.
 fn fixed_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, home int -> str = {
   let item = instance.outer t id
   let primitive = input.scalar (scalar item.kind)
   let width, offset = payload_layout t item
   if width == 0 then return "unsupported codec layout"
-  let why = schema_literal f s pool tree t item.plain false
-  if why.len != 0 then return why
+  let tag = enum_tag tree item
+  if tag != 0 && tag != input.U32 && tree.nodes[int tree.nodes[int item.a].a].b != 0 then {
+    for i in 0..int item.count {
+      if !instance.numeric (instance.outer t imports.fields[int item.first + i]).kind then return "unsupported codec payload"
+    }
+    let body = tree.nodes[int tree.nodes[int item.a].a]
+    let size = 2 + 8 * int (boot.count tree body.a)
+    if size > 4096 || pool.n > linker.PROGRAM_MAX - size then return "enum schema capacity"
+    extend pool size
+    pool.bytes[pool.n] = 0xff
+    pool.bytes[pool.n + 1] = byte (input.width tag / 8)
+    var arm = body.a
+    var cursor = pool.n + 2
+    while arm != 0 {
+      let v = tree.nodes[int arm]
+      store pool.bytes cursor (variant_tag tree v)
+      arm = v.next
+      cursor = cursor + 8
+    }
+    putwide s (emit f s { op = DATA, ty = PTR, imm = pool.n }) (aggregate.literal f s size)
+    pool.n = pool.n + size
+  } else {
+    let why = schema_literal f s pool tree t item.plain false
+    if why.len != 0 then return why
+  }
   let schema = take s
   let schema_length = s.extra[s.count]
   let decode = home == 0

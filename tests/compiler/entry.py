@@ -920,6 +920,10 @@ def qualify(model_dir, scanners):
                      'kept[0].text.len }\n'
                      'fn main = { var src = buffer R; push src R { "abcdefghijklmnopqrstuvwx" }; '
                      'assert collect src == 24 }'),
+        ("enum_encode", 'type Op = enum#byte A#1 | B#2\nfn main = { let buf = encode A; assert buf[0] == 1 }'),
+        ("enum_wire_tags", 'type Op = enum#u16 A#1 | B#260\n'
+                           'fn main = { let buf = encode B; let op = try decode Op buf; assert op == B; '
+                           'if decode Op "xx" then panic "bad" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
