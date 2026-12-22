@@ -236,6 +236,29 @@ def qualify(model_dir, scanners):
         ("array_receive_loop", 'fn main = { let tx, rx = channel arr int 1; var a = arr 2 int; a[1] = 42; '
                        'try send tx (copy a[0..2]); drop tx; var sum = 0; for data in rx { sum = sum + data[1] }; '
                        'assert sum == 42 }'),
+        ("opt_array", 'fn main = { let tx, rx = channel arr u32 1; let active = Some tx; var a = arr 2 u32; a[1] = 42; '
+                      'select { send active (copy a[0..2]) ok => assert ok }; let data = try recv rx; '
+                      'assert data[1] == 42 }'),
+        ("opt_bytes", 'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; '
+                      'select { send active (copy "hi") ok => assert ok }; let data = try recv rx; assert data.len == 2 }'),
+        ("opt_encode", 'type H = rec tx opt wchan arr byte\n'
+                       'global calls int\n'
+                       'fn pick -> int = { calls = calls + 1; 42 }\n'
+                       'fn main = { let h = H {}; select { send h.tx (encode (pick ())) _ => panic "sent"; '
+                       'default => {} }; assert calls == 0 }'),
+        ("opt_struct", 'type Pair = rec a int, b int\n'
+                       'fn main = { let tx, rx = channel Pair 1; let active = Some tx; '
+                       'select { send active Pair { 3, 42 } ok => assert ok }; let data = try recv rx; '
+                       'assert data.b == 42 }'),
+        ("opt_bound", 'type Pair = rec a int, b int\n'
+                      'fn main = { let tx, rx = channel Pair 1; let active = Some tx; let pair = Pair { 3, 42 }; '
+                      'select { send active pair ok => assert ok }; let data = try recv rx; assert data.b == 42 }'),
+        ("opt_action", 'type Action = enum#u32 Read#1 | Write#2\n'
+                       'fn main = { let tx, rx = channel Action 1; let active = Some tx; '
+                       'select { send active Write ok => assert ok }; assert try recv rx == Write }'),
+        ("opt_call", 'fn packet -> arr byte = copy "test"\n'
+                     'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; '
+                     'select { send active (packet ()) ok => assert ok }; let data = try recv rx; assert data.len == 4 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

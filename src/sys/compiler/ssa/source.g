@@ -4167,7 +4167,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         }
       }
       parse.Case => {
-        let why = select_operand f s imports tree t inferred writes step n
+        let why = select_operand f s imports tree t inferred targets writes step n
         if why.len != 0 then return why
       }
       parse.Select => {
@@ -4510,7 +4510,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         if head.kind != types.Cell then {
           if !endpoint head then return "unsupported select handle"
           let payload = instance.outer t head.a
-          if arm.b != 0 && optional_handle t (instance.outer t inferred[int arm.a]) && !input.scalar (scalar payload.kind) then return "unsupported optional offer"
+          if arm.b != 0 && optional_handle t (instance.outer t inferred[int arm.a]) && (handle_role payload != 0 || owns_fields t payload) then return "unsupported optional offer"
           if array_message t head then {
             if arm.b != 0 then {
               let operand = tree.nodes[int arm.b]
@@ -4732,9 +4732,9 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
 -- An offer captures the message before a later operand can mutate
 -- it. The binding is independent even for a single case.
 fn capture_offer f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node -> str = {
-  let head = instance.outer t inferred[int n.a]
+  let head = select_port t inferred[int n.a]
   let extent = int t.layouts[int (instance.outer t head.a).plain].size
-  if n.b != 0 && tree.nodes[int n.b].kind != parse.Construct then {
+  if (instance.outer t inferred[int n.a]).kind != types.Optional && n.b != 0 && tree.nodes[int n.b].kind != parse.Construct then {
     let held = aggregate.slot f s extent
     if !aggregate.transfer_bytes f s held (take s) extent imports.clear imports.move then return "select capacity"
     if owns_fields t (instance.outer t head.a) then consume_owner f s tree tree.nodes[int n.b]
@@ -5007,10 +5007,20 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   "missing inline target"
 }
 
-fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, writes view u32, step Step, n parse.Node -> str = {
+fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, step Step, n parse.Node -> str = {
   let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a
   if step.phase != 0 then {
-    if !optional_head f s imports n step.phase (scalar payload.kind) then return "optional select capacity"
+    var home = 0
+    if n.b != 0 && payload.kind == types.Array then {
+      let arg = tree.nodes[int n.b]
+      home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
+      if home == 0 || home > input.STACKS then return "missing optional array slot"
+    }
+    let operand = tree.nodes[int n.b]
+    let member = if operand.kind == parse.Name then compiler.fold.declaration tree operand else -1
+    let fresh = operand.kind == parse.Construct || member >= 0 && tree.nodes[int tree.definitions[member].node].kind == parse.Type
+    let copy_value = n.b != 0 && !fresh
+    if !optional_head f s imports n step.phase t payload home copy_value then return "optional select capacity"
   } else {
     if handle_role payload == 0 then {
       let issue = capture_offer f s imports tree t inferred n
@@ -5023,7 +5033,9 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
 
 -- Save the tag and payload together while later heads run. A
 -- disabled send must skip all effects of computing its message.
-fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, phase int, ty int -> bool = {
+fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, phase int, t ref types.Table, payload types.Type, home int, copy_value bool -> bool = {
+  let word = scalar payload.kind
+  let ty = if input.scalar word then word else PTR
   if phase == 1 then {
     let dst = aggregate.slot f s 16
     if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return false
@@ -5034,8 +5046,23 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, p
       branch f s s.frames[s.top - 1] ty
     }
   } else {
+    let size = int t.layouts[int payload.plain].size
+    if copy_value && ty == PTR && home == 0 && s.path.current != 0 then {
+      let held = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s held (take s) size imports.clear imports.move then return false
+      put s held
+    }
     other f s s.frames[s.top - 1]
-    put s (emit f s { op = CONST, ty = ty })
+    if home != 0 then {
+      put s (aggregate.literal f s (imports.base + home - 1))
+      put s (aggregate.literal f s 0)
+      if !invoke f s imports.stack 2 layout.FIRST then return false
+      aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
+    } else if ty == PTR then {
+      let empty = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s empty 0 size imports.clear imports.move then return false
+      put s empty
+    } else put s (emit f s { op = CONST, ty = ty })
     join f s s.frames[s.top - 1]
     s.top = s.top - 1
   }
