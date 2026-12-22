@@ -1594,6 +1594,19 @@ fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- A returned record is copied straight into the reserved slot.
 -- The channel payload is a type expression. A generic
 -- application here has no runtime arguments to evaluate.
+fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, n parse.Node, rhs_type types.Type, home u32 -> int = {
+  var pending = before
+  if stack_record t rhs_type then {
+    let rhs = tree.nodes[int n.b]
+    if rhs.kind == parse.Name && owns_fields t rhs_type then push writes Write { n.b, BORROW_HANDLE }
+    if makes_record tree rhs || receive_port tree rhs != 0 then push writes Write { n.b, home }
+    if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b home
+  }
+  if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
+  if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree targets writes arms pending n.b home
+  pending
+}
+
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -1833,14 +1846,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
-          if stack_record t rhs_type then {
-            let rhs = tree.nodes[int n.b]
-            if rhs.kind == parse.Name && owns_fields t rhs_type then push writes Write { n.b, BORROW_HANDLE }
-            if makes_record tree rhs || receive_port tree rhs != 0 then push writes Write { n.b, targets[id] }
-            if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b targets[id]
-          }
-          if encoding tree tree.nodes[int n.b] then push writes Write { n.b, targets[id] | ADDRESS }
-          if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree targets writes arms pending n.b targets[id]
+          pending = binding_arms tree t inferred targets writes arms pending n rhs_type targets[id]
           if pending < 0 then return "unsupported sequence branch"
         }
         if n.kind == parse.Assign && (types.operand tree n.a).kind == parse.Field && (rhs_type.kind == types.Array && receive tree tree.nodes[int n.b] != 0 || stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Construct) then {
@@ -3404,9 +3410,15 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     let empty = instance.outer t inferred[int step.node]
     if split_buffer t empty then {
       if !place_record f s imports empty (int targets[int step.node]) 0 then return "empty record buffer capacity"
-      return ""
+    } else {
+      let issue = fill_stack f s imports (imports.base + int targets[int step.node]) 0 0 0 false
+      if issue.len != 0 then return issue
     }
-    return fill_stack f s imports (imports.base + int targets[int step.node]) 0 0 0 false
+    if home == int SEQUENCE_DATA then {
+      let base, length = aggregate.counted f s (take s)
+      putwide s base length
+    }
+    return ""
   }
   if !direct && lex.same (types.spelling tree head) "Some" then {
     if nullable t (instance.outer t inferred[int step.node]) then {
@@ -5202,7 +5214,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.top = s.top - 1
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
-            if writes[int step.node] != 0 && stack_record t (instance.outer t inferred[int step.node]) then continue
+            if stack_record t (instance.outer t inferred[int step.node]) then continue
             let base = take s
             let why = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
             if why.len != 0 then return why
@@ -6446,6 +6458,9 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
         let operand = types.operand tree arg
         if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
           stack[index] = 0 - tree.nodes.len - int arg
+        } else if operand.kind == parse.Call && tree.refs[int tree.nodes[int operand.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int operand.a]) "buffer" then {
+          targets[int arg] = TEMPORARY
+          push writes Write { arg, SEQUENCE_DATA }
         } else if operand.kind == parse.Prefix && tree.input.tokens[int operand.token].kind == lex.Copy then {
           if !sequence_source tree t inferred targets writes arg then return "unsupported copied argument"
           push writes Write { arg, SEQUENCE_DATA }
