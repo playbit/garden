@@ -105,8 +105,8 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple || info.flags & (placement.LINK | placement.OBJECT) != 0 then return false
       let option = item.kind == types.Optional
       if info.flags & placement.HANDLE != 0 then {
-        if info.shape != placement.FIXED && item.kind != types.Named then return false
-        row.optional = option
+        if info.shape != placement.FIXED && item.kind != types.Named && !(option && info.shape == placement.HELD) then return false
+        row.optional = option && info.shape == placement.FIXED
       }
       let tag = if option then input.BOOL else source.enum_tag tree item
       let variant = !option && tag != 0

@@ -883,6 +883,14 @@ def qualify(model_dir, scanners):
         ("try_port", 'type R = rec tx opt wchan int\n'
                      'fn main = { let tx, rx = channel int 1; var r = R { Some tx }; try send (try r.tx) 42; '
                      'assert try recv rx == 42; try send (try r.tx) 1; assert try recv rx == 1 }'),
+        ("packed_for", 'type Reply = rec data str, out wchan int\n'
+                       'fn main = { let tx, rx = channel Reply 2; let out, input = channel int 2; '
+                       'try send tx Reply { "abc", clone out }; try send tx Reply { "d", out }; drop tx; '
+                       'for r in rx { try send r.out r.data.len }; assert try recv input == 3 && try recv input == 1; '
+                       'if let _ = recv input then panic "open" }'),
+        ("large_fixed", 'type Frame = rec data arr 4096 byte\n'
+                        'fn main = { let tx, rx = channel Frame 1; var f = Frame { }; f.data[4095] = 42; try send tx f; '
+                        'let v = try recv rx; assert v.data[4095] == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

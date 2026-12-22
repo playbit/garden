@@ -1903,7 +1903,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           let port = instance.outer t inferred[int n.a]
           let kind = port.kind
           if kind == types.Receive then push writes Write { n.a, BORROW_HANDLE }
-          if kind == types.Receive && array_message t port then {
+          if kind == types.Receive && (array_message t port || stack_record t (instance.outer t port.a)) then {
             let _ = remember catalog t (types.intern t types.Optional port.a 0)
             targets[id] = take_stack scopes[0..open] TEMPORARY active need
             if targets[id] == 0 then return "data stack capacity"
@@ -2456,14 +2456,14 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     let width, alignment = payload_layout t item
     if width == 0 then return "unsupported channel payload"
     offset = alignment
-    if !send_value then {
+    if !send_value && row.size <= 4000 then {
       let why = schema_literal f s pool tree t item.plain false
       if why.len != 0 then return why
       schema = take s
       length = s.extra[s.count]
     }
   }
-  if !packed && row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
+  if !packed && row.shape != placement.FIXED || row.size == 0 || row.size > 65536 - 8 || (packed || owning || op != input.SEND_RECORD && op != input.RECV_RECORD) && row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   var checked = false
   if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
@@ -2501,7 +2501,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if !aggregate.transfer_bytes f s dst 0 (size + offset) imports.clear imports.move then return "receive capacity"
   put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s size)
-  if owning then {
+  if owning || size > 4000 then {
     tasks.attachments f s slots
     if schema != 0 then {
       putwide s schema length
@@ -2520,13 +2520,14 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
 -- belongs to one turn and must be released on each exit edge.
 fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, local int, home int, lastset ref arr input.BINDINGS int -> str = {
   let item = instance.outer t port.a
-  if array_message t port then {
+  if array_message t port || stack_record t item then {
     if home == 0 then return "missing receive destination"
-    let issue = receive_array f s pool imports tree t item (imports.base + home) 8
+    let issue = if array_message t port then receive_array f s pool imports tree t item (imports.base + home) 8 else if sized_message t item then receive_sized f s imports tree t item home 8 else receive_packed f s pool imports tree t item home true
     if issue.len != 0 then return issue
     let base = take s
     looptest f s s.frames[s.top - 1] (aggregate.read f s base BOOL)
     s.path.slots[local] = aggregate.address f s base 8
+    if owns_fields t item then retain f s imports local item.plain
     lastset[local] = 0
     return ""
   }
@@ -4631,7 +4632,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       } else if sized_message t payload then {
         if imports.channels[int n.b] == 0 || size > 64 then return "invalid sized channel"
         op = input.SIZED_CHANNEL
-      } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) then {
+      } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) && !((payload.kind == types.Named || payload.kind == types.Fixed) && t.layouts[int payload.plain].size > 4000) then {
         op = input.WIRE_CHANNEL
       } else if array_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
         op = input.PACKED_CHANNEL
@@ -4687,7 +4688,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     let kind = tree.nodes[int n.b].kind
     if reader != 0 then {
       let home = int targets[int step.node]
-      let why = if sized_message t item then receive_sized f s imports tree t item home 0 else receive_packed f s pool imports tree t item home
+      let why = if sized_message t item then receive_sized f s imports tree t item home 0 else receive_packed f s pool imports tree t item home false
       if why.len != 0 then return why
     } else if !makes_record tree init && receive_port tree init == 0 && !((kind == parse.If || kind == parse.IfLet) && writes[int n.b] != 0) then {
       if !place_record f s imports item (int targets[int step.node]) (take s) then return "record copy capacity"
@@ -6037,7 +6038,7 @@ fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.T
 
 -- A direct try-receive writes into the binding's stack. Only a
 -- successful decode transfers the attachments to the new local.
-fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, home int -> str = {
+fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, home int, optional bool -> str = {
   let row = t.layouts[int item.plain]
   if item.kind != types.Named || row.shape != placement.HELD || row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return "unsupported packed receive"
   var slots = arr input.MESSAGE_FIELDS int
@@ -6047,14 +6048,16 @@ fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if why.len != 0 then return why
   let schema = take s
   let length = s.extra[s.count]
-  if !place_record f s imports item home 0 then return "packed destination capacity"
-  let dst = s.stack[s.count - 1]
+  let result = if optional then instance.outer t (types.intern t types.Optional item.plain 0) else item
+  if !place_record f s imports result home 0 then return "packed destination capacity"
+  let dst = take s
+  put s (if optional then aggregate.address f s dst 8 else dst)
   tasks.attachments f s slots
   putwide s schema length
   put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
   put s (aggregate.literal f s (int imports.descriptors[int item.plain]))
   if !invoke f s imports.builtin[input.RECV_PACKED] 7 BOOL then return "packed receive capacity"
-  guard f s (take s) true input.TRY_RECV
+  if optional then aggregate.store_value f s dst (take s) else guard f s (take s) true input.TRY_RECV
   put s dst
   ""
 }
