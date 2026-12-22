@@ -20,21 +20,32 @@ static void read_schema(const uint8_t* shape, uint32_t len, uint32_t size, int h
     cell_assert(held == 2 ? root->var && !root->slices : !root->var && root->slices == held);
 }
 
-int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, uint32_t size) {
+static bool check_tags(
+    const uint8_t* src, const uint8_t** schema, uint32_t* length, uint32_t size) {
     /* Transient enum#byte fields have one 256-bit tag set per
      * checked offset. They never enter the persistent schema. */
+    const uint8_t* shape = *schema;
+    uint32_t       len = *length;
     while (len && shape[0] == 0xfe) {
         if (len <= 35)
-            return 0;
+            return false;
         uint32_t off = shape[1] + 256u * shape[2];
         if (off >= size)
-            return 0;
+            return false;
         uint8_t tag = src[off];
         if (!(shape[3 + tag / 8] & (1u << (tag % 8))))
-            return 0;
+            return false;
         shape += 35;
         len -= 35;
     }
+    *schema = shape;
+    *length = len;
+    return true;
+}
+
+int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, uint32_t size) {
+    if (!check_tags(src, &shape, &len, size))
+        return 0;
     read_schema(shape, len, size, 0);
     return schema_check(&parsed, src, size) == 0;
 }
@@ -110,14 +121,15 @@ int64_t app_decode(
     uint32_t             type) {
     static _Alignas(8) uint8_t snapshot[SYS_MSG_MAX];
     bool                       tags = shape[0] == 0xff;
-    if (table)
-        read_schema(shape, len, size, app_tail(table, type) ? 2 : 1);
     if (table ? n >= size && n <= SYS_MSG_MAX : n == size) {
         void* copy = table ? snapshot : dst;
         memcpy(copy, bytes, n);
-        if (table && parsed.nodes[1].var && !tail_schema(copy, size, (uint32_t)n)) {
-            malformed++;
-            return 0;
+        if (table) {
+            if (!check_tags(copy, &shape, &len, size))
+                goto invalid;
+            read_schema(shape, len, size, app_tail(table, type) ? 2 : 1);
+            if (parsed.nodes[1].var && !tail_schema(copy, size, (uint32_t)n))
+                goto invalid;
         }
         if (table  ? schema_check(&parsed, copy, n) == 0
             : tags ? valid_tag(shape, len, copy, size)
@@ -128,6 +140,7 @@ int64_t app_decode(
             return 1;
         }
     }
+invalid:
     malformed++;
     return 0;
 }
@@ -170,6 +183,8 @@ int64_t app_encode(
         memmove(dst + 1, src, n);
     }
     if (!stride && shape[0] != 0xff) {
+        if (!check_tags((const uint8_t*)(dst + 1), &shape, &len, size))
+            return 0;
         read_schema(shape, len, size, table != NULL);
         if (parsed.nodes[1].link && schema_check(&parsed, (const uint8_t*)(dst + 1), n))
             return 0;
