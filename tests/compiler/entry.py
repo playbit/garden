@@ -872,6 +872,14 @@ def qualify(model_dir, scanners):
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
                           'if let _ = recv rx then panic "open" }'),
+        ("message_byte", 'type Flag = enum#byte First#2 | Last#255\n'
+                         'type Request = rec id int, mode Flag, reply wchan int\n'
+                         'fn main = { let tx, rx = channel Request 1; let out, answer = channel int 1; '
+                         'try send tx Request { 42, Last, out }; let r = try recv rx; assert r.mode == Last; '
+                         'try send r.reply r.id; assert try recv answer == 42 }'),
+        ("optional_cell", 'type R = rec ok bool, child opt cell\n'
+                          'fn main = { let tx, rx = channel R 1; try send tx R { true, None }; let r = try recv rx; '
+                          'assert r.ok }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

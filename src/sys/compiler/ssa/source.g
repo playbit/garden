@@ -1933,7 +1933,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           let call = resolve.invocation tree.nodes n
           let head = instance.program_head tree call
           if (instance.outer t inferred[int head]).kind == types.Program then {
-            if tree.nodes[int head].kind != parse.Name then return "expected local prepared program"
+            if tree.nodes[int head].kind != parse.Name && tree.nodes[int head].kind != parse.Field then return "expected borrowed prepared program"
             push writes Write { head, BORROW_HANDLE }
           }
           if call.b != 0 then depth = instance.save stack depth (int call.b)
@@ -2377,7 +2377,8 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
     let optional = optional_handle t part
     let field = if optional then instance.outer t part.a else part
     let role = handle_role field
-    if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field then return 0
+    if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field && field.kind != types.Program then return 0
+    if boot && field.kind == types.Program then direction = direction + int (u64 input.tasks.PROGRAM_BITS << u64 count)
     let offset = start + (if optional then 8 else 0)
     if offset % 8 != 0 || offset + 8 > size then return 0
     slots[count] = frame.base + offset + role + (if optional then 4 else 0)
@@ -2563,7 +2564,8 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
   put s (aggregate.literal f s imports.schema_len)
   put s (aggregate.literal f s imports.message_size)
   tasks.attachments f s imports.slots
-  for _ in 0..3 { put s (aggregate.literal f s 0) }
+  for _ in 0..2 { put s (aggregate.literal f s 0) }
+  put s (aggregate.literal f s (imports.direction / input.tasks.PROGRAM_BITS))
   if !invoke f s imports.grants 10 input.UNIT then return 0
   dst
 }
