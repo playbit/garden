@@ -410,7 +410,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-home test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-home pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -940,11 +940,35 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
-.PHONY: pi5-home
-pi5-home: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/pi-gpu/ring.node \
+.PHONY: pi5-home pi5-kms
+pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/pi-gpu/ring.node \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/pi-gpu/cc-files $(B)/pi-gpu/initial.store
-	@sh linux/build.sh pi5 home
+	@sh linux/build.sh pi5 $(@:pi5-%=%)
+
+pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
+ifneq ($(PI5_DEBUG),)
+pi5-kms: $(B)/kms/debug
+export PI5_DEBUG
+endif
+$(B)/kms/debug: host/pi5/debug.c
+	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
+	  -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -o $@
+
+$(B)/kms/out/dawn.node: host/pi5/kms/dawn.sh host/pi5/kms/dawn.patch
+	@sh host/pi5/kms/dawn.sh
+
+$(B)/kms/panel: host/pi5/kms/panel.c
+	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
+	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
+
+$(B)/kms/runtime.zst: $(B)/kms/out/dawn.node $(B)/pi-gpu/runtime.gz Makefile
+	@$(LLVM_BIN)/llvm-strip --strip-unneeded -o $(@D)/node-stripped $(B)/pi-gpu/package/bin/node
+	@sed -e 's|^file /gpu/dawn.node .*|file /gpu/dawn.node $(abspath $<) 0644 0 0|' \
+	     -e 's|^file /gpu/node .*|file /gpu/node $(abspath $(@D))/node-stripped 0755 0 0|' \
+	     $(B)/pi-gpu/libs.list > $(@D)/libs.list
+	@_build/linux/gen_init_cpio $(@D)/libs.list > $(@D)/libs.cpio
+	@zstd -q -T4 -15 -c $(@D)/libs.cpio > $@.tmp && mv $@.tmp $@
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.
 .PHONY: virt-efi virt-disk test-disk-boot

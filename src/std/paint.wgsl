@@ -207,6 +207,9 @@ fn clipCover(edges: vec4f, radii: vec4f) -> f32 {
     if (!COMPACT_COVERAGE) { return cover(edges, radii); }
     let size = edges.zw - edges.xy;
     let clipped = min(radii, vec4f(0.5 * min(size.x, size.y)));
+    let gap = min(-edges.xy, edges.zw);
+    let radius = max(max(clipped.x, clipped.y), max(clipped.z, clipped.w));
+    if (min(gap.x, gap.y) >= 0.5 && max(gap.x, gap.y) >= CORNER_REACH * radius) { return 1.0; }
     let extent = clamp(min(edges.zw, vec2f(0.5)) - max(edges.xy, vec2f(-0.5)), vec2f(0.0), vec2f(1.0));
     var area = extent.x * extent.y;
     for (var i = 0u; i < 4u; i++) {
@@ -354,6 +357,25 @@ fn linear(p: vec4f) -> vec4f {
 fn premultiply(c: vec4f) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
 }
+// A large, fully covered portion of an ordinary fill. Its color is
+// constant across the quad, including the transfer curve and opacity.
+struct Fill {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat, either) color: vec4f,
+};
+@vertex
+fn fillVertex(@builtin(vertex_index) v: u32, @location(0) rect: vec4f,
+              @location(3) colors: vec4u, @location(4) params: vec4f) -> Fill {
+    let local = (rect - screen.origin.xyxy) * screen.scale;
+    let x = select(local.x, local.z, v == 1u || v == 4u || v == 5u);
+    let y = select(local.y, local.w, v == 2u || v == 3u || v == 5u);
+    return Fill(vec4f(x / screen.size.x * 2.0 - 1.0, 1.0 - y / screen.size.y * 2.0, 0.0, 1.0),
+                unpackInk(colors.xy) * (1.0 - params.z));
+}
+@fragment
+fn fillInterior(q: Fill) -> @location(0) vec4f {
+    return q.color;
+}
 // A stage that draws only boxes can leave the image filter and the
 // outline crossing loops out of its compiled fragment program.
 fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
@@ -426,6 +448,14 @@ fn ink(q: Quad) -> vec4f {
     return unpackInk(q.colors.xy);
 }
 @fragment
+fn imageBox(q: Quad) -> @location(0) vec4f {
+    return shadeKind(q, ink(q), 1u);
+}
+@fragment
+fn outlineInk(q: Quad) -> @location(0) vec4f {
+    return shadeKind(q, ink(q), 3u);
+}
+@fragment
 fn solidBox(q: Quad) -> @location(0) vec4f {
     return shadeKind(q, ink(q), 0u);
 }
@@ -450,7 +480,7 @@ fn fs(q: Quad) -> @location(0) vec4f {
 // The EDR drawable and the inspector consume premultiplied linear P3.
 @fragment
 fn present(q: Quad) -> @location(0) vec4f {
-    let p = linear(textureLoad(image, vec2i(q.position.xy), 0));
+    let p = linear(textureLoad(image, vec2i(q.position.xy - q.source.xy), 0));
     // Round before the attachment store. Truncation there can lose the
     // smallest binary16 sample on the trip through the transfer curve.
     return vec4f(unpack2x16float(pack2x16float(p.xy)), unpack2x16float(pack2x16float(p.zw)));

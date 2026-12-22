@@ -12,7 +12,7 @@
 
 -- Only the memory Display needs this conversion, after the whole scene is blended.
 -- The WGSL is src/std/paint/sdr.wgsl.
-const SHADER str = blob "7RnJxuQ1PErmYnwgrVbHhWJBaFbn5iVtm6Q142iwW8dB"
+const SHADER str = blob "CogtR9RT5N67wT5MxFEV4HitLD6cEHHPxHctx35rHxnL"
 
 -- A target of the painter's and the buffer it is read back through: w by
 -- h pixels, pitch the bytes of a row read back.

@@ -17,6 +17,9 @@
 #define INPUT_SCAN_NS     100000000 /* 100 ms between looks for devices */
 #define INPUT_SCAN_TRIES  30        /* 3 s: USB enumeration takes a fraction of one */
 
+/* Once on the Pi desktop after display setup, before evdev discovery. */
+void input_probe_panel(void);
+
 /* Opens every event device there is and joins the main thread's wait with
  * each; the kernel enumerates USB after init starts, so a timer looks
  * again every INPUT_SCAN_NS for INPUT_SCAN_TRIES or until the table is

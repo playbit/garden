@@ -3034,13 +3034,16 @@ static void devices_open(const char** envp) {
         }
         time_open();
     }
-    /* panel=1 sends the Display to the Pi's Touch Display 2 and opens evdev. */
     const char* panel = env_value(envp, "panel=");
-    if (panel != NULL && (panel[0] != '1' || panel[1] != 0))
-        bedrock_die("panel= expects 1");
     const char* frames_word = env_value(envp, "frames=");
-    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="), panel != NULL);
+    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
     watch(display_fd());
+    if (gpu_local) {
+        /* The panel's input controller and Mesa both need sysfs. */
+        if (linux_mount("sysfs", "/sys", "sysfs", 0, NULL) < 0)
+            bedrock_die("panel: cannot mount sysfs");
+        input_probe_panel();
+    }
     /* window=1, which vzrun puts on the line when it shows a window: the
      * window's keyboard and pointer come on the input port (docs/m5.md 2,
      * docs/vzrun.md 1). The port's node is made after init starts, so the
@@ -3170,7 +3173,20 @@ static void init_start(uint64_t argc, const char** envp) {
         bedrock_boot_report = true;
     }
     mount_proc();
-    gpu_local = env_value(envp, "panel=") != NULL && env_value(envp, "gpu=") != NULL;
+    const char* panel = env_value(envp, "panel=");
+    gpu_local = panel != NULL && env_value(envp, "gpu=") != NULL;
+    gpu_kms = gpu_local && panel[0] == '2';
+    const char* debug = env_value(envp, "pi5debug=");
+    if (debug != NULL) {
+        if (!gpu_kms || debug[0] != '1' || debug[1] || !env_value(envp, "gateway="))
+            bedrock_die("pi5debug=1 requires the KMS desktop and gateway");
+        port_debug = 1;
+    }
+    if (panel != NULL) {
+        if ((panel[0] != '1' && !gpu_kms) || panel[1] != 0)
+            bedrock_die("panel= expects 1 or 2 with a local GPU");
+        display_panel_open(gpu_local);
+    }
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     /* The disk vzrun attaches, or the one store=<path> names on a host
      * whose disk is another device (unkernel's kwblk, /dev/wda). */

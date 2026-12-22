@@ -220,6 +220,7 @@ type Window = rec
   scale u32,
   periodns u32,
   asleep bool,
+  hostcapture bool,
   modes u32,
   headroom f32
 
@@ -1017,7 +1018,7 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
 -- A surface's headroom is a finite binary32 value of at least 1.0.
 fn window p str -> Window = {
   if p.len != 28 then fail "invalid surface description size"
-  let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1, modes = load u32 p 20, headroom = load f32 p 24 }
+  let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1, hostcapture = load u32 p 12 & 2 != 0, modes = load u32 p 20, headroom = load f32 p 24 }
   if (w.width == 0 || w.height == 0 || w.scale == 0) && (w.width != 0 || w.height != 0 || w.scale != 0) then fail "a surface of no size or no scale"
   let headroombits = load u32 p 24
   if w.width == 0 then {

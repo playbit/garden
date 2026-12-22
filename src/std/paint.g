@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "6NUZVnR27CSUShoRBLWhBREJbEUsa8cXJTTmMtFXqPPZ"
+const SHADER str = blob "BTMQCiVaLSJgC2ogbuxFybn7hrifVGvZr7sQ6KReQDhw"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -155,6 +155,8 @@ type Renderer = rec
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
   solidbox wgpu.RenderPipeline,
+  contours wgpu.RenderPipeline,
+  interior wgpu.RenderPipeline,
   copypatch wgpu.RenderPipeline,
   compositebox wgpu.RenderPipeline,
   composite wgpu.RenderPipeline,
@@ -198,8 +200,12 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   layouts[0] = wgpu.device.createbindgrouplayout g device entries[0..2]
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
-  renderer.pipeline = pipeline g "" "fs"
-  if outline.gpu.compact g then renderer.solidbox = pipeline g "" "solidBox"
+  if outline.gpu.compact g then {
+    renderer.pipeline = pipeline g "" "imageBox"
+    renderer.contours = pipeline g "" "outlineInk"
+    renderer.solidbox = pipeline g "" "solidBox"
+    renderer.interior = makepipeline g "" "fillVertex" "fillInterior" false
+  } else renderer.pipeline = pipeline g "" "fs"
   var texel = arr 8 byte
   blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
 }
@@ -211,9 +217,9 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
 -- to the shader's shaded, which makes of it what fs makes of an
 -- instance's color: so every shape, clip, fade and border is that
 -- pipeline's too.
-fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = makepipeline g more entry false
+fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = makepipeline g more "vs" entry false
 
-fn makepipeline g ref wgpu.Gpu, more str, entry str, replace bool -> wgpu.RenderPipeline = {
+fn makepipeline g ref wgpu.Gpu, more str, vertex str, entry str, replace bool -> wgpu.RenderPipeline = {
   var code = buffer byte
   for c in SHADER { push code c }
   for c in more { push code c }
@@ -239,7 +245,7 @@ fn makepipeline g ref wgpu.Gpu, more str, entry str, replace bool -> wgpu.Render
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
   targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, (if replace then wgpu.BlendState { } else wgpu.BlendState { over, over }) }
-  let made = wgpu.device.createrenderpipeline g renderer.device { layout = plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
+  let made = wgpu.device.createrenderpipeline g renderer.device { layout = plan, vertex = module, fragment = module } vertex buffers[0..1] attributes[0..8] entry targets[0..1]
   if replace then wgpu.pipeline_layout.release g plan
   wgpu.shader_module.release g module
   made
@@ -467,6 +473,24 @@ fn quad k Clip, shape Box, q Instance, group wgpu.BindGroup -> bool = {
   true
 }
 
+-- Four disjoint strips. Only the raster bounds change, so texture
+-- coordinates, shadows and rounded clips still use the original box.
+fn strip k Clip, hole Clip, side int -> Clip = {
+  var p = k
+  if side == 0 then p.y1 = low p.y1 hole.y0 else if side == 1 then p.y0 = high p.y0 hole.y1 else {
+    p.y0 = high p.y0 hole.y0
+    p.y1 = low p.y1 hole.y1
+    if side == 2 then p.x1 = low p.x1 hole.x0 else p.x0 = high p.x0 hole.x1
+  }
+  p
+}
+
+-- Draw only the rectangle known to be fully covered. Its four
+-- surrounding strips still use the original box and clip equations.
+fn interior k Clip, b Box, fill u64 = {
+  if quad k b { fill = fill } { } then batch.pipes[batch.count - 1] = renderer.interior
+}
+
 -- A box filled with fill.
 fn box k Clip, b Box, fill u64, dim u32 = {
   if fill >> 48 == 0 && (b.blur > 0 || b.borderw <= 0 || b.border >> 48 == 0) then return
@@ -487,22 +511,27 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
 
 const BLEND str = blob "2XPamoTreV5Uc9PueLKqCQXeQtHri8eeAs5oRU6sZKXs"
 
+fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
+  let area = cut k (edges b s.scale) s.scale 0
+  if area.x1 <= area.x0 || area.y1 <= area.y0 then return 0, 0, 0, 0
+  let left = int (high 0 ((area.x0 - x) * s.scale))
+  let top = int (high 0 ((area.y0 - y) * s.scale))
+  let width = int (low s.w ((area.x1 - x) * s.scale + 1)) - left
+  let height = int (low s.h ((area.y1 - y) * s.scale + 1)) - top
+  left, top, width, height
+}
+
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
 -- it with the composite in a single draw. The inspector can show the
 -- group at a different scale from the picture it reads.
 -- A single borderless box can supply the source in the blend draw.
-fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, fill u64, dim u32, mode u32, rounds slice Round = {
+fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, fill u64, dim u32, mode u32, rounds slice Round, hidden Clip = {
   let s = batch.screen
   let x = batch.ox
   let y = batch.oy
   let gone = batch.fade
-  let area = cut k (edges b s.scale) s.scale 0
-  if area.x1 <= area.x0 || area.y1 <= area.y0 then return
-  let left = int (high 0 ((area.x0 - x) * s.scale))
-  let top = int (high 0 ((area.y0 - y) * s.scale))
-  let width = int (low s.w ((area.x1 - x) * s.scale + 1)) - left
-  let height = int (low s.h ((area.y1 - y) * s.scale + 1)) - top
+  let left, top, width, height = patchbounds k b s x y
   if width <= 0 || height <= 0 then return
   if renderer.copypatch.id == 0 then renderer.copypatch = pipeline g "" "copyPatch"
   part g under.view
@@ -510,8 +539,7 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   let w = f32 width
   let h = f32 height
   begin g Screen { w, h, 1 } rounds[0..0]
-  image Clip { 0, 0, w, h, 0 } { w = w, h = h } Source { f32 left, f32 top, w, h } under.group FLAG_ENCODED
-  batch.pipes[0] = renderer.copypatch
+  copypieces under.group (f32 left) (f32 top) w h (if s.scale == 1 && x == 0 && y == 0 then hidden else Clip { })
   part g patch.view
   beginat g s x y rounds
   batch.cleared = true
@@ -529,17 +557,27 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
     q.limx1 = src.w
     q.limy1 = src.h
   }
-  if quad k b q group then {
-    if group.id == 0 then {
-      if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "compositeBox" true
-      batch.pipes[0] = renderer.compositebox
-    } else {
-      if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "composite" true
-      batch.pipes[0] = renderer.composite
-    }
-    submit g under.view patch.group
-  }
+  if group.id == 0 then {
+    if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "vs" "compositeBox" true
+  } else if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "vs" "composite" true
+  if blendpieces k b q group hidden (if group.id == 0 then renderer.compositebox else renderer.composite) then submit g under.view patch.group
   release g patch
+}
+
+-- The pointwise blend samples one texel of the patch per destination
+-- pixel. Leave a guard pixel when moving the occlusion into patch space.
+fn copypieces group wgpu.BindGroup, left f32, top f32, w f32, h f32, hidden Clip = {
+  let hole = Clip { hidden.x0 - left + 1, hidden.y0 - top + 1, hidden.x1 - left - 1, hidden.y1 - top - 1, 0 }
+  let _ = blendpieces Clip { 0, 0, w, h, 0 } { w = w, h = h } { kind = u32 ImageQuad, srcx = left, srcy = top } group hole renderer.copypatch
+}
+
+fn blendpieces k Clip, b Box, q Instance, group wgpu.BindGroup, hidden Clip, pipe wgpu.RenderPipeline -> bool = {
+  let parts = if hidden.x0 < hidden.x1 && hidden.y0 < hidden.y1 then 4 else 1
+  for side in 0..parts {
+    let piece = if parts == 1 then k else strip k hidden side
+    if quad piece b q group then batch.pipes[batch.count - 1] = pipe
+  }
+  batch.count != 0
 }
 
 -- The backdrop's two stages. The WGSL is src/std/paint/backdrop.wgsl.
@@ -795,7 +833,7 @@ fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGro
   let n = batch.numbers
   store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round, first = first }
   batch.groups[batch.count] = group
-  batch.pipes[batch.count] = batch.pipeline
+  batch.pipes[batch.count] = if batch.pipeline.id == 0 then renderer.contours else batch.pipeline
   batch.count = batch.count + 1
 }
 

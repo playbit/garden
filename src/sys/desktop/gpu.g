@@ -63,7 +63,9 @@ type Scene = rec
   cursor cursor.Cursor,
   ink std.paint.Texture,
   inkw u32,
-  inkh u32
+  inkh u32,
+  cached bool,
+  patch std.paint.Texture
 
 global scene Scene = Scene { }
 
@@ -142,7 +144,7 @@ fn maketarget g ref std.wgpu.Gpu, kind TargetKind, w u32, h u32 = {
 -- onto DisplayTarget or PictureTarget it is the renderer's own, for
 -- capture, at the display's scale or a pixel a unit. The uniform says
 -- which.
-fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.host.Snapshot, onto TargetKind = {
+fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.host.Snapshot, onto TargetKind, pointeronly bool = {
   use std.paint std.wgpu
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
@@ -159,19 +161,24 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
     scene.inkw = u32 s.w
     scene.inkh = u32 s.h
     scene.ink = paint.target g scene.inkw scene.inkh
+    scene.cached = false
   }
   let ink = if direct then view else scene.ink.view
-  std.scene.store.draw g fonts f.frame s ink
-  if f.cursor then {
-    if f.zoom != 1 then {
-      paint.part g ink
-      paint.begin g paint.Screen { s.w, s.h, s.scale / f.zoom } f.frame.drawrounds[0..0]
-      paint.batch.cleared = true
-    } else if !paint.room cursor.QUADS then paint.part g ink
-    cursor.draw scene.cursor paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } f.px f.py
+  let patch = pointeronly && paint.renderer.present.id != 0 && tosurface && !direct && f.cursor && s.scale == 1 && f.zoom == 1 && std.outline.gpu.compact g
+  if !patch || !scene.cached then {
+    std.scene.store.draw g fonts f.frame s ink
+    if f.cursor && !patch then {
+      if f.zoom != 1 then {
+        paint.part g ink
+        paint.begin g paint.Screen { s.w, s.h, s.scale / f.zoom } f.frame.drawrounds[0..0]
+        paint.batch.cleared = true
+      } else if !paint.room cursor.QUADS then paint.part g ink
+      cursor.draw scene.cursor paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } f.px f.py
+    }
+    paint.part g ink
   }
-  paint.part g ink
-  if !direct then paint.present g scene.ink view
+  scene.cached = patch
+  if patch then pointerframe g s view f.px f.py else if !direct then paint.present g scene.ink view
   if tosurface then {
     wgpu.texture_view.release g view
     wgpu.surface.present g scene.surface
@@ -188,4 +195,36 @@ fn said g ref std.wgpu.Gpu = select {
     exit 1
   }
   default => { }
+}
+
+-- The ink texture has no pointer while it is cached. Only the small
+-- rectangle under the cursor needs the usual encoded-space blending.
+-- Resolve it alongside the rest of the scene in one surface pass.
+fn pointerframe g ref std.wgpu.Gpu, s std.paint.Screen, view std.wgpu.TextureView, x f32, y f32 = {
+  use std.paint
+  let w = f32 (cursor.WIDTH + 2)
+  let h = f32 (cursor.HEIGHT + 2)
+  let left = f32 (int (paint.high 0 (x - cursor.ORIGIN - 1)))
+  let top = f32 (int (paint.high 0 (y - cursor.ORIGIN - 1)))
+  let all = paint.Clip { 0, 0, s.w, s.h, 0 }
+  let k = paint.clipto all left top w h
+  if scene.patch.group.id == 0 then scene.patch = paint.target g (u32 w) (u32 h)
+  if paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
+  var none = arr 1 paint.Round
+  paint.beginat g paint.Screen { w, h, 1 } left top none[0..0]
+  paint.image k { x = left, y = top, w = w, h = h } paint.Source { left, top, w, h } scene.ink.group paint.FLAG_ENCODED
+  paint.batch.pipes[0] = paint.renderer.copypatch
+  cursor.draw scene.cursor k x y
+  paint.part g scene.patch.view
+  paint.begin g s none[0..0]
+  paint.shade paint.renderer.present (arr 4 f32)
+  let box = paint.Box { w = s.w, h = s.h }
+  for i in 0..4 { let _ = paint.quad (paint.strip all k i) box { } scene.ink.group }
+  var offset = arr 4 f32
+  offset[0] = left
+  offset[1] = top
+  paint.shade paint.renderer.present offset
+  let _ = paint.quad k box { } scene.patch.group
+  paint.part g view
+  paint.shade { } (arr 4 f32)
 }

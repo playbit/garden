@@ -37,6 +37,8 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 /* Send Bedrock diagnostics to the host on a foreground system boot.
  * Cell stdout stays on the ordinary console across execution of a slot. */
 void port_boot_report(void);
+/* One-shot KMS debug image only. Give the gateway a local agent peer. */
+extern int port_debug;
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);

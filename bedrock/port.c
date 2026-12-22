@@ -238,6 +238,46 @@ static int64_t open_worker(int64_t* writer) {
     return p.reply[0];
 }
 
+int port_debug;
+
+/* The debug helper gets an anonymous byte stream and the console.
+ * It sets up Ethernet and drops privilege before serving any client.
+ * No network descriptor or network parser in Bedrock. */
+static void exec_debug(void* arg) {
+    const char* const argv[] = { "/debug", NULL };
+    const char* const env[] = { "LD_LIBRARY_PATH=/lib", NULL };
+    int64_t           fd = (intptr_t)arg;
+    if (fd > 3 && linux_dup3(fd, 3, 0) == 3
+        && linux_call6(436 /* close_range */, 4, UINT32_MAX, 0, 0, 0, 0) == 0)
+        (void)linux_execve(argv[0], argv, env);
+    linux_exit_thread(1);
+}
+
+static int64_t open_debug(void) {
+    static _Alignas(16) uint8_t stack[8192];
+    int32_t                     pair[2];
+    if (linux_call6(
+            199 /* socketpair */,
+            1 /* AF_UNIX */,
+            SOCK_STREAM | LINUX_O_CLOEXEC,
+            0,
+            (intptr_t)pair,
+            0,
+            0)
+            < 0
+        || linux_call6(NR_FCNTL, pair[0], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
+        || linux_clone_thread(
+               LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
+               stack + sizeof stack,
+               0,
+               exec_debug,
+               (void*)(intptr_t)pair[1])
+               < 0
+        || linux_close(pair[1]) < 0)
+        bedrock_die("cannot start the Pi debug helper");
+    return pair[0];
+}
+
 static int open_node(uint32_t which, uint32_t node) {
     struct port* p = port_at(which);
     if (p->open) {
@@ -248,6 +288,9 @@ static int open_node(uint32_t which, uint32_t node) {
     int     local = which == PORT_BUILD;
     if (local) {
         r = open_worker(&p->writer);
+    } else if (which == PORT_AGENT && port_debug) {
+        r = open_debug();
+        memcpy(path, "/dev/debug", sizeof "/dev/debug");
     } else if (which == PORT_GPU && gpu_local) {
         r = gpu_local_port();
         memcpy(path, "/dev/local", sizeof "/dev/local");
@@ -491,6 +534,8 @@ int port_readable(int64_t which, uint32_t events) {
         bedrock_lock();
         if (i == PORT_GPU && gpu_local && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
             bedrock_die("gpu: local service disconnected");
+        if (i == PORT_AGENT && port_debug && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
+            bedrock_die("agent: Pi debug helper exited");
         if ((events & LINUX_EPOLLOUT) != 0) {
             flush_out(p);
         }

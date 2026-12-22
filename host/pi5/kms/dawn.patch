@@ -1,0 +1,96 @@
+diff --git a/src/dawn/node/CMakeLists.txt b/src/dawn/node/CMakeLists.txt
+index f28474bfa..7a7ccf56c 100644
+--- a/src/dawn/node/CMakeLists.txt
++++ b/src/dawn/node/CMakeLists.txt
+@@ -108,6 +108,7 @@ target_link_libraries(dawn_node
+     PRIVATE
+         dawncpp
+         dawn_native
++        EGL
+         dawn_node_binding
+         dawn_node_interop
+         dawn_proc
+diff --git a/src/dawn/node/binding/GPUDevice.cpp b/src/dawn/node/binding/GPUDevice.cpp
+index ec95357fd..ee1403004 100644
+--- a/src/dawn/node/binding/GPUDevice.cpp
++++ b/src/dawn/node/binding/GPUDevice.cpp
+@@ -27,6 +27,9 @@
+
+ #include "src/dawn/node/binding/GPUDevice.h"
+
++#include "dawn/native/OpenGLBackend.h"
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
+ #include <cassert>
+ #include <memory>
+ #include <unordered_map>
+@@ -339,6 +342,45 @@ interop::Interface<interop::GPUBuffer> GPUDevice::createBuffer(
+     return interop::GPUBuffer::Create<GPUBuffer>(env, dawnBuffer, desc, device_, async_);
+ }
+
++// The panel process passes two linear DRM_FORMAT_ABGR8888 buffers on
++// descriptors 5 and 6. Only the host's surface implementation calls this.
++interop::Interface<interop::GPUTexture> GPUDevice::importPanelBuffer(
++    Napi::Env env, interop::GPUSize32 index, interop::GPUSize32 pitch) {
++    if (index > 1 || pitch < 720 * 4 || pitch > 4096 || pitch % 4 != 0) {
++        Napi::RangeError::New(env, "bad panel buffer").ThrowAsJavaScriptException();
++        return {};
++    }
++    const EGLAttrib attrs[] = {
++        EGL_WIDTH, 720, EGL_HEIGHT, 1280,
++        EGL_LINUX_DRM_FOURCC_EXT, 0x34324241, // AB24
++        EGL_DMA_BUF_PLANE0_FD_EXT, 5 + static_cast<int>(index),
++        EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
++        EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<int>(pitch),
++        EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, 0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, 0,
++        EGL_NONE
++    };
++    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    EGLImage image = eglCreateImage(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
++    if (!image) {
++        Napi::Error::New(env, "panel eglCreateImage failed " + std::to_string(eglGetError()))
++            .ThrowAsJavaScriptException();
++        return {};
++    }
++    wgpu::TextureDescriptor desc{};
++    desc.size = {720, 1280, 1};
++    desc.format = wgpu::TextureFormat::RGBA8Unorm;
++    desc.usage = wgpu::TextureUsage::RenderAttachment;
++    dawn::native::opengl::ExternalImageDescriptorEGLImage ext;
++    ext.cTextureDescriptor = reinterpret_cast<const WGPUTextureDescriptor*>(&desc);
++    ext.image = image;
++    auto texture = wgpu::Texture::Acquire(dawn::native::opengl::WrapExternalEGLImage(device_.Get(), &ext));
++    if (!eglDestroyImage(display, image) || !texture) {
++        Napi::Error::New(env, "could not wrap panel image").ThrowAsJavaScriptException();
++        return {};
++    }
++    return interop::GPUTexture::Create<GPUTexture>(env, device_, desc, std::move(texture));
++}
++
+ interop::Interface<interop::GPUTexture> GPUDevice::createTexture(
+     Napi::Env env,
+     interop::GPUTextureDescriptor descriptor) {
+diff --git a/src/dawn/node/binding/GPUDevice.h b/src/dawn/node/binding/GPUDevice.h
+index 5e048d595..35abd7fc2 100644
+--- a/src/dawn/node/binding/GPUDevice.h
++++ b/src/dawn/node/binding/GPUDevice.h
+@@ -73,6 +73,8 @@ class GPUDevice final : public interop::GPUDevice, EventTarget {
+     interop::Interface<interop::GPUBuffer> createBuffer(
+         Napi::Env env,
+         interop::GPUBufferDescriptor descriptor) override;
++    interop::Interface<interop::GPUTexture> importPanelBuffer(
++        Napi::Env env, interop::GPUSize32 index, interop::GPUSize32 pitch) override;
+     interop::Interface<interop::GPUTexture> createTexture(
+         Napi::Env,
+         interop::GPUTextureDescriptor descriptor) override;
+diff --git a/src/dawn/node/interop/DawnExtensions.idl b/src/dawn/node/interop/DawnExtensions.idl
+index 3c6a5e1a3..3cbdbe18f 100644
+--- a/src/dawn/node/interop/DawnExtensions.idl
++++ b/src/dawn/node/interop/DawnExtensions.idl
+@@ -120,5 +120,6 @@ dictionary GPUResourceTableDescriptor : GPUObjectDescriptorBase {
+     required GPUSize32 size;
+ };
+ interface GPUDevice {
++    GPUTexture importPanelBuffer(GPUSize32 index, GPUSize32 pitch);
+     GPUResourceTable createResourceTable(GPUResourceTableDescriptor descriptor);
+ };

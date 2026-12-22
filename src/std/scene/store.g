@@ -2922,6 +2922,86 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
   }
 }
 
+-- Find one large opaque interior early in the root pass. A window can
+-- hide most of the wallpaper and its own shadow. Skip groups and leave
+-- frames with backdrop sampling alone: a blur can read a hidden pixel
+-- for a visible neighbour. Pointwise blends need only the visible part.
+-- Stay clear of every corner shoulder and the antialiased edge.
+fn occlusion f ref Frame, s paint.Screen -> int, paint.Clip = {
+  var hidden = paint.Clip { }
+  if f.backdrops != 0 || s.scale != f.scale then return 0, hidden
+  var last = 0
+  var t = 0
+  var j = 0
+  while j < f.drawn && j < 128 {
+    if t < f.scopen && f.scopes[t].first == j then {
+      j = f.scopes[t].end
+      while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
+      continue
+    }
+    let r = ref f.rows[j]
+    let n = ref r.tree.node
+    j = j + 1
+    if n.kind != Box || n.paint != ColorPaint || n.blur != 0 || n.border != 0 || r.fade != 0 || r.clip.round != 0 || r.dim then continue
+    if n.flags & (NODE_SELECTABLE | NODE_PIXEL_SHADOW) != 0 || clampalpha n.color >> 48 != 0x3C00 then continue
+    var radius = f32 0
+    for c in 0..4 { radius = paint.high radius n.radii[c] }
+    let inset = 2 / s.scale + 1.31 * radius
+    let k = paint.cut r.clip (snapedges r.x r.y n.w n.h f.scale) s.scale (-inset)
+    if k.x0 < k.x1 && k.y0 < k.y1 && (k.x1 - k.x0) * (k.y1 - k.y0) * s.scale * s.scale > s.w * s.h / 4 then {
+      last = j - 1
+      hidden = k
+    }
+  }
+  last, hidden
+}
+
+-- One pixel clear of antialiasing and outside the reach of all
+-- rounded corners. Both clips can cut an otherwise solid interior.
+fn interior f ref Frame, k paint.Clip, b paint.Box -> paint.Clip = {
+  let scale = f.scale
+  var radius = f32 0
+  for j in 0..4 { radius = paint.high radius b.radii[j] }
+  var p = paint.cut k (paint.edges b scale) scale (-(b.borderw + 1.31 * radius + 1 / scale))
+  var clips = k.round
+  while clips != 0 {
+    let c = f.drawrounds[clips % 256 - 1]
+    var r = f32 0
+    for j in 0..4 { r = paint.high r c.radii[j] }
+    let gap = 1.31 * r + 1 / scale
+    p = paint.clipto p (c.x0 + gap) (c.y0 + gap) (c.x1 - c.x0 - 2 * gap) (c.y1 - c.y0 - 2 * gap)
+    clips = clips / 256
+  }
+  p
+}
+
+fn drawpicture r ref Placed, f ref Frame, picture int, k paint.Clip, scale f32, dim u32 = {
+  let group = showngroups[f.id % 2][picture - 1]
+  if group.id != 0 then paint.image k (snapbox r.tree.node r.x r.y f.scale scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } group (dim | paint.FLAG_PREMULTIPLIED)
+}
+
+fn boxparts n ref scene.Node, pass int, i int, coverrow int -> int = if pass < 0 && i < coverrow && n.kind == Box && (n.paint == ColorPaint || n.paint == ImagePaint) then 4 else 1
+
+fn drawbox r ref Placed, f ref Frame, n scene.Node, k paint.Clip, b paint.Box, dim u32, parts int, hidden paint.Clip = {
+  var pieces = parts
+  var hole = hidden
+  if parts == 1 && paint.renderer.interior.id != 0 && n.paint == ColorPaint && dim == 0 && b.blur == 0 && paint.batch.screen.scale == f.scale && b.w * b.h > 16384 && paint.room 5 then {
+    let p = interior f k b
+    if p.x0 < p.x1 && p.y0 < p.y1 && (p.x1 - p.x0) * (p.y1 - p.y0) > 16384 then {
+      let fill = clampalpha n.color
+      if fill >> 48 != 0 then paint.interior p b fill
+      hole = p
+      pieces = 4
+    }
+  }
+  for side in 0..pieces {
+    let clip = if pieces == 1 then k else paint.strip k hole side
+    if n.paint == ImagePaint then paint.image clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][int r.resource * SCENES + r.slot] dim else {
+      paint.box clip b (clampalpha n.color) dim
+    }
+  }
+}
+
 -- Frame f's rows onto view, a target of screen s, back to front: a part
 -- for as much of them as the buffer holds, from the textures sync made
 -- for frame f.id. It returns before the last part, so that the caller
@@ -2954,6 +3034,7 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- submits the final part and resolves to linear only at an output.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   let selected = selection.anchor != selection.head && selection.index f
+  let coverrow, hidden = occlusion f s
   let glass = reading f
   var ground = paint.Texture { view = view }
   if glass then ground.group = paint.viewgroup g view
@@ -3005,7 +3086,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           let box = snapbox n r.x r.y f.scale screen.scale
           let under = if pass < 0 then ground else targets[targetof f pass].t
           paint.fade (fades r.fade sc.fade)
-          paint.blend g under k box { } { } (clampalpha n.color) (if r.dim then paint.FLAG_DIM else 0) (u32 sc.blend) f.drawrounds[0..f.roundn]
+          paint.blend g under k box { } { } (clampalpha n.color) (if r.dim then paint.FLAG_DIM else 0) (u32 sc.blend) f.drawrounds[0..f.roundn] (if pass < 0 && sc.end <= coverrow then hidden else paint.Clip { })
         } else if sc.used then {
           if !paint.room 1 then paint.part g onto
           paint.fade sc.fade
@@ -3016,7 +3097,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           let group = targets[targetof f inner].t.group
           if sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
             let under = if pass < 0 then ground else targets[targetof f pass].t
-            paint.blend g under k box source group 0 0 (u32 sc.blend) f.drawrounds[0..f.roundn]
+            paint.blend g under k box source group 0 0 (u32 sc.blend) f.drawrounds[0..f.roundn] { }
           }
         }
         i = sc.end
@@ -3041,6 +3122,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var listed = -1
       let command = next
       var picture = 0
+      let parts = boxparts (ref n) pass i coverrow
       let glassy = pass < 0 && glass && read < BACKDROPS && reads r f
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
@@ -3061,7 +3143,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           worldy = worldy + float n.y
         }
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
-      let most = if n.kind == GlyphRun then glyphcount n else 1
+      let most = if n.kind == GlyphRun then glyphcount n else parts
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
       wet = wgpu.TextureView { }
       if glassy then {
@@ -3085,13 +3167,11 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         }
       }
       if picture != 0 then {
-        if showngroups[f.id % 2][picture - 1].id != 0 then paint.image k (snapbox n worldx worldy f.scale screen.scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } showngroups[f.id % 2][picture - 1] (dim | paint.FLAG_PREMULTIPLIED)
+        drawpicture r f picture k screen.scale dim
       } else if n.kind == Box then {
         let b = snapbox n worldx worldy f.scale screen.scale
-        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][int r.resource * SCENES + r.slot] dim else {
-          if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
-          paint.box k b (clampalpha n.color) dim
-        }
+        if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
+        drawbox r f n k b dim parts hidden
       } else if n.kind == Outline then {
         paint.contour k (f32 worldx) (f32 worldy) outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][int r.resource * SCENES] dim r.first
       } else if n.kind == GlyphRun then {
