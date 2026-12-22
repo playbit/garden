@@ -316,7 +316,9 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- none of it. A box that fades with such a box in it puts its fade on
 -- each thing in it: what overlaps there shows through while it fades.
 -- Layout measures whole units. offsetx/y translate the box and its
--- descendants after layout. trimw/h take the unused fraction off the
+-- descendants after layout. keepgroup retains the translation group
+-- through zero so a drag can cross its origin without reparenting
+-- the children. trimw/h take the unused fraction off the
 -- right and bottom of its paint, hit box, shadow and clip.
 type Box = rec
   row bool,
@@ -362,6 +364,7 @@ type Box = rec
   fade f32,
   blend scene.Blend,
   backdrop int,
+  keepgroup bool,
   offsetx f32,
   offsety f32,
   trimw f32,
@@ -2368,7 +2371,7 @@ fn emit i int = {
   let grouped = els[i].b.clip || els[i].b.scroll || els[i].selectable
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
-  let shifted = els[i].b.offsetx != 0 || els[i].b.offsety != 0
+  let shifted = els[i].b.keepgroup || els[i].b.offsetx != 0 || els[i].b.offsety != 0
   let width = f32 ww - els[i].b.trimw
   let height = f32 hh - els[i].b.trimh
   let own = moves || shifted || (els[i].scoped || els[i].b.fade > 0 || els[i].b.blend != scene.Normal) && !empty

@@ -2697,6 +2697,42 @@ type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
 
+-- A fully clipped range that fits in one image. Draw it to a texture
+-- on the first pass and insert it at the same depth on the root pass.
+-- Only the caller knows whether the pixels are still valid.
+type Layer = rec
+  id int,
+  start int,
+  end int,
+  x f32,
+  y f32,
+  w int,
+  h int,
+  reuse bool
+
+global retained Target
+global layer Layer
+global margin f32
+
+fn preparelayer g ref wgpu.Gpu, next Layer, pad f32 = {
+  layer = next
+  margin = pad
+  let cached = layer.end > layer.start
+  if cached && paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
+  if retained.w != 0 && (!cached || retained.w != layer.w || retained.h != layer.h) then {
+    paint.release g retained.t
+    retained = Target { }
+  }
+  if cached && retained.w == 0 then retained = Target { paint.target g (u32 layer.w) (u32 layer.h), layer.w, layer.h }
+}
+
+fn drawlayer = {
+  let b = paint.Box { x = layer.x, y = layer.y, w = f32 layer.w, h = f32 layer.h }
+  let k = paint.Clip { b.x, b.y, b.x + b.w, b.y + b.h, 0 }
+  paint.fade 0
+  if paint.quad k b { kind = u32 paint.ImageQuad, srcx = -b.x, srcy = -b.y } retained.t.group then paint.batch.pipes[paint.batch.count - 1] = paint.renderer.copypatch
+}
+
 -- How many boxes of a frame are drawn from what is under them: each is
 -- a part of the frame drawn and three passes for its picture, or
 -- four.
@@ -3041,19 +3077,27 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
   var read = 0
   var turn = 0
   var wet = wgpu.TextureView { }
-  var pass = f.scopen
+  let cached = layer.id == f.id && layer.end > layer.start
+  var pass = f.scopen + (if cached && !layer.reuse then 1 else 0)
   while pass >= 0 {
     pass = pass - 1
-    if pass >= 0 && !f.scopes[pass].used then continue
+    if pass >= 0 && pass < f.scopen && !f.scopes[pass].used then continue
     var onto = view
     var i = 0
     var end = f.drawn
     var screen = s
-    var px = 0
+    var px = -int margin
     var py = 0
     var outer = 0
     var pictured = false
-    if pass >= 0 then {
+    if pass == f.scopen then {
+      onto = retained.t.view
+      i = layer.start
+      end = layer.end
+      screen = paint.Screen { f32 layer.w, f32 layer.h, 1 }
+      px = int layer.x
+      py = int layer.y
+    } else if pass >= 0 then {
       let sc = f.scopes[pass]
       outer = sc.outer.round
       let w = side sc.pw
@@ -3145,6 +3189,11 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
       let most = if n.kind == GlyphRun then glyphcount n else parts
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
+      if pass < 0 && cached && i == layer.start + 1 then {
+        drawlayer ()
+        i = layer.end
+        continue
+      }
       wet = wgpu.TextureView { }
       if glassy then {
         let tint = if r.dim then dimmed (clampalpha n.color) else clampalpha n.color
@@ -3169,7 +3218,12 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if picture != 0 then {
         drawpicture r f picture k screen.scale dim
       } else if n.kind == Box then {
-        let b = snapbox n worldx worldy f.scale screen.scale
+        var b = snapbox n worldx worldy f.scale screen.scale
+        if margin > 0 && pass < 0 && k.x0 == 0 && k.x1 == s.w - 2 * margin then {
+          if b.w == k.x1 then b = paint.Box { x = -margin, w = s.w, h = s.h }
+          k.x0 = -margin
+          k.x1 = s.w - margin
+        }
         if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
         drawbox r f n k b dim parts hidden
       } else if n.kind == Outline then {
