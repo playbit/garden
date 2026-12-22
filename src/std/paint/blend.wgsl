@@ -72,12 +72,18 @@ fn bounded(rgb: vec3f, alpha: f32) -> vec4f {
     return vec4f(clamp(rgb, -limit, limit), alpha);
 }
 
-// The pass replaces its destination. shaded applies group opacity and
+// The pass replaces its destination. shadeKind applies group opacity and
 // rounded clips and discards zero coverage, preserving those pixels.
 @fragment
-fn composite(q: Quad) -> @location(0) vec4f {
+fn compositeBox(q: Quad) -> @location(0) vec4f {
     // A borderless box carries its ink in the unused border words.
-    let s = shaded(q, unpackInk(q.colors.zw));
+    return blendOver(q, shadeKind(q, unpackInk(q.colors.zw), 0u));
+}
+@fragment
+fn composite(q: Quad) -> @location(0) vec4f {
+    return blendOver(q, shadeKind(q, vec4f(0.0), 1u));
+}
+fn blendOver(q: Quad, s: vec4f) -> vec4f {
     let b = textureLoad(behind, vec2i(q.position.xy) - vec2i(q.colors.xy), 0);
     let mode = q.kind.z;
     let alpha = s.a + (1.0 - s.a) * b.a;

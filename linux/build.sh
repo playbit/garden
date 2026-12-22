@@ -1,8 +1,8 @@
 #!/bin/sh
 # linux/build.sh: builds the Garden host kernel packages. docs/m1.md section 1.1.
 #
-# With 'virt', build the two self-contained arm64 EFI files for the
-# disk boot test. With no arguments, produce the Mac kernel packages.
+# With pi5, build the Pi 5 trial boot files. With virt, build the two arm64
+# EFI files for the disk boot test. With no arguments, build the Mac packages.
 #
 #   /tmp/linux-<version>.tar.xz          the stable tarball from kernel.org,
 #                                        verified against the published sum
@@ -43,13 +43,21 @@ OUT="$REPO/_build/linux-build"
 TARBALL="/tmp/linux-$VERSION.tar.xz"
 CONFIG="$REPO/linux/garden.config"
 case ${1-} in
+  pi5)
+    VERSION=b68af3acd8894101cbe9da72a6c22402bd7b5fb9
+    SHA256=55b896f490d60f95cee209f5d6de2ea61d9651aa4f7e0e58bcaaa405bcf9dbde
+    URL="https://codeload.github.com/raspberrypi/linux/tar.gz/$VERSION"
+    OUT="$REPO/_build/linux-pi5"
+    TARBALL="$OUT/linux-$VERSION.tar.gz"
+    CONFIG="$OUT/pi5.config"
+    ;;
   virt)
     OUT="$REPO/_build/linux-virt"
     TARBALL="$OUT/linux-$VERSION.tar.xz"
     CONFIG="$OUT/virt.config"
     ;;
   "") ;;
-  *) echo "usage: linux/build.sh [virt]" >&2; exit 1 ;;
+  *) echo "usage: linux/build.sh [virt|pi5]" >&2; exit 1 ;;
 esac
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
@@ -166,11 +174,9 @@ export MACOSX_DEPLOYMENT_TARGET=27.0
 export KBUILD_BUILD_USER=garden KBUILD_BUILD_HOST=garden
 export HOSTCFLAGS="-I$REPO/linux/host -I$TREE/include/uapi -D_UUID_T -D__GETHOSTUUID_H -DO_LARGEFILE=0 -D'copy_file_range(in,inoff,out,outoff,len,flags)=(-1)'"
 MAKE="make -j$(sysctl -n hw.ncpu)"
-if [ "${1-}" = virt ]; then
+if [ -n "${1-}" ]; then
   # Kbuild manages its own parallelism and flags.
   unset MAKEFLAGS
-  # Use the board UART so the kernel banner and Bedrock share one console.
-  # The only block device on virt is this disk, with the store second.
   cat > "$OUT/root.list" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -178,6 +184,47 @@ dir /proc 0755 0 0
 file /cell $REPO/_build/cell-launcher 0755 0 0
 file /init $REPO/_build/bedrock 0755 0 0
 EOF
+fi
+if [ "${1-}" = pi5 ]; then
+  disk=/dev/ram0
+  case ${2-} in
+    display)
+      bins="/tests/panel.g.bin /apps/init.bin"
+      devices="panel=1 compositor=0 first=1"
+      ;;
+    home)
+      bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
+      devices="panel=1 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
+      disk=/initial.store
+      awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/pi-gpu/cc-files" >> "$OUT/root.list"
+      cat >> "$OUT/root.list" <<EOF
+dir /sys 0755 0 0
+dir /tmp 1777 0 0
+dir /gpu 0755 0 0
+file /system-assets $REPO/_build/system-assets 0444 0 0
+file /build-grants $REPO/_build/build-grants 0400 0 0
+file /gpu/service.mjs $REPO/host/pi5/service.mjs 0444 0 0
+file /gpu/mesa.json $REPO/host/pi5/mesa.json 0444 0 0
+file /gpu/ring.node $REPO/_build/pi-gpu/ring.node 0444 0 0
+file /gpu/gpu.js $REPO/host/web/gpu.js 0444 0 0
+file /gpu/wire.js $REPO/host/web/wire.js 0444 0 0
+EOF
+      ;;
+    "") bins=/tests/hello.bin; devices="" ;;
+    *) echo "usage: linux/build.sh pi5 [display|home]" >&2; exit 1 ;;
+  esac
+  echo "dir /tests 0755 0 0" >> "$OUT/root.list"
+  echo "dir /apps 0755 0 0" >> "$OUT/root.list"
+  for bin in $bins; do
+    echo "file $bin $REPO/_build$bin 0644 0 0" >> "$OUT/root.list"
+  done
+  # Keep the shared cell and store requirements, omit VM-only devices.
+  grep -Ev '^# CONFIG_RD_GZIP |^CONFIG_(.*VIRTIO.*|HVC_DRIVER|PCI_HOST_GENERIC|FUSE_FS|IP_PNP.*)=' \
+    "$REPO/linux/garden.config" > "$CONFIG"
+  cat "$REPO/linux/pi5.config" >> "$CONFIG"
+elif [ "${1-}" = virt ]; then
+  # Use the board UART so the kernel banner and Bedrock share one console.
+  # The only block device on virt is this disk, with the store second.
   "$REPO/_build/linux/gen_init_cpio" "$OUT/root.list" > "$OUT/root.cpio"
   cp "$REPO/linux/garden.config" "$CONFIG"
   cat >> "$CONFIG" <<EOF
@@ -198,7 +245,7 @@ if [ ! -f .config ] || [ "$CONFIG" -nt .config ]; then
   # documented mechanism under both (Documentation/kbuild/kconfig.rst): one
   # allnoconfig seeded with all three fragments gives the same result, and a
   # symbol none of them names stays off.
-  echo "linux/build.sh: configuring: tinyconfig + linux/garden.config"
+  echo "linux/build.sh: configuring: tinyconfig + $CONFIG"
   cat kernel/configs/tiny-base.config kernel/configs/tiny.config \
     "$CONFIG" > "$OUT/allconfig"
   $MAKE KCONFIG_ALLCONFIG="$OUT/allconfig" allnoconfig
@@ -210,7 +257,7 @@ grep -E '^(CONFIG_[A-Za-z0-9_]+=|# CONFIG_[A-Za-z0-9_]+ is not set)' \
   "$CONFIG" > "$OUT/garden.lines"
 while read -r line; do
   if ! grep -qxF -- "$line" .config; then
-    echo "linux/build.sh: linux/garden.config: '$line' did not take" >&2
+    echo "linux/build.sh: $CONFIG: '$line' did not take" >&2
     exit 1
   fi
 done < "$OUT/garden.lines"
@@ -221,6 +268,60 @@ if [ "${1-}" = virt ]; then
     $MAKE LOCALVERSION="-garden-$id" vmlinuz.efi
     cp arch/arm64/boot/vmlinuz.efi "$OUT/$id.efi"
   done
+  exit 0
+fi
+if [ "${1-}" = pi5 ]; then
+  # The Touch Display 2 powers the GT911 through the display MCU. If
+  # its ID is not readable after the regulator delay, allow up to 25
+  # attempts at the driver's 20 ms spacing. A first success never sleeps.
+  driver=drivers/input/touchscreen/goodix.c
+  awk '
+    /^static int goodix_i2c_test\(/ { probe=1 }
+    /^}/ { probe=0 }
+    probe && /while \(retry\+\+ < (2|25)\)/ {
+      sub(/retry\+\+ < 2\)/, "retry++ < 25)")
+      found++
+    }
+    { print }
+    END { if (found != 1) exit 1 }
+  ' "$driver" > "$OUT/goodix.c"
+  cmp -s "$OUT/goodix.c" "$driver" || cp "$OUT/goodix.c" "$driver"
+  $MAKE LOCALVERSION=-garden-pi5 Image
+  mkdir -p "$OUT/boot"
+  cp arch/arm64/boot/Image "$OUT/boot/garden8.img"
+  "$REPO/_build/linux/gen_init_cpio" "$OUT/root.list" > "$OUT/root.cpio"
+  cat > "$OUT/boot/tryboot.txt" <<EOF
+arm_64bit=1
+enable_uart=1
+dtparam=cooling_fan=on
+kernel=garden8.img
+cmdline=garden.txt
+initramfs garden.cpio followkernel
+EOF
+  if [ "${2-}" = home ]; then
+    # Compress the compiler and system assets too. Keep the cached GPU
+    # runtime in its own gzip member so a new Home needn't recompress it.
+    echo "file /initial.store $REPO/_build/pi-gpu/initial.store 0600 0 0" > "$OUT/store.list"
+    "$REPO/_build/linux/gen_init_cpio" "$OUT/store.list" > "$OUT/store.cpio"
+    gzip -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
+    cat "$REPO/_build/pi-gpu/runtime.gz" >> "$OUT/boot/garden.cpio"
+  else
+    cp "$OUT/root.cpio" "$OUT/boot/garden.cpio"
+  fi
+  if [ -n "$devices" ]; then
+    cat >> "$OUT/boot/tryboot.txt" <<EOF
+display_auto_detect=0
+disable_fw_kms_setup=1
+dtoverlay=vc4-kms-v3d
+dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
+EOF
+  fi
+  console="earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200"
+  if [ -n "${PI5_NETCONSOLE-}" ]; then
+    console="$console console=ttyprintk netpoll.carrier_timeout=15 netconsole=$PI5_NETCONSOLE"
+  fi
+  echo "$console loglevel=7 panic=10 store=$disk${devices:+ $devices} -- $bins" > "$OUT/boot/garden.txt"
+  echo "linux/build.sh: Pi 5 trial files in $OUT/boot"
   exit 0
 fi
 $MAKE Image

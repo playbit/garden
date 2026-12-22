@@ -9,6 +9,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The panel's local GPU process uses a socket and a dma-buf in
+ * place of the VM ports and physical addresses. Set before vm_init. */
+extern bool gpu_local;
+int64_t     gpu_local_port(void);
+
 /* The ring: a Memory object of GPU_RING_SIZE, its pages present, each of
  * its pieces one huge page of the host's by the host's own account
  * (/proc/self/pagemap and /proc/kpageflags), and the ring port open. The

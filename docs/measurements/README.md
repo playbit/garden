@@ -8,7 +8,8 @@ entries with the workload, configuration, spread and comparison builds.
 See [tests/hello](current/hello.md) for synchronous and batched NOP timings.
 
 The Mac results use EL0 cells. Earlier nested-KVM runs in this directory
-describe a different backend. Raspberry Pi 5 performance remains unmeasured.
+describe a different backend. The [Raspberry Pi 5 run](pi5-hello.md) uses
+EL0 cells on hardware.
 
 ## Selected series
 

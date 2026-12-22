@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "9mQDgKZMeqhftui768yTGiXy45UcSNKt8j5qtn7qB2Em"
+const SHADER str = blob "BWiyFBQzYDnr3Rqwf6zjevybG1Nmcz4wAVRhFPs26C5K"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -154,6 +154,9 @@ type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
+  solidbox wgpu.RenderPipeline,
+  copypatch wgpu.RenderPipeline,
+  compositebox wgpu.RenderPipeline,
   composite wgpu.RenderPipeline,
   present wgpu.RenderPipeline,
   layout wgpu.BindGroupLayout,
@@ -185,6 +188,8 @@ global blank Texture
 -- layout is written out, the uniform and a texture a shader loads, and
 -- is no pipeline's own: a bind group made with it serves every
 -- pipeline of the painter's (pipeline).
+-- On a small device keep large solid fills out of the general
+-- fragment program. Other devices retain the single mixed batch.
 fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   var entries = arr 2 wgpu.BindGroupLayoutEntry
   entries[0] = wgpu.BindGroupLayoutEntry { binding = 0, visibility = wgpu.STAGE_VERTEX + wgpu.STAGE_FRAGMENT, buffer = wgpu.BINDING_UNIFORM }
@@ -194,6 +199,7 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
   renderer.pipeline = pipeline g "" "fs"
+  if outline.gpu.compact g then renderer.solidbox = pipeline g "" "solidBox"
   var texel = arr 8 byte
   blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
 }
@@ -456,7 +462,7 @@ fn quad k Clip, shape Box, q Instance, group wgpu.BindGroup -> bool = {
   }
   store batch.staged[0..STAGED] (batch.count * INSTANCE) v
   batch.groups[batch.count] = group
-  batch.pipes[batch.count] = batch.pipeline
+  batch.pipes[batch.count] = if batch.pipeline.id == 0 && v.kind & 3 == u32 BoxQuad then renderer.solidbox else batch.pipeline
   batch.count = batch.count + 1
   true
 }
@@ -479,7 +485,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "4soXvuxxz23GWUgjKsAyuysPpCny6PpRGcLyXMSGT8eC"
+const BLEND str = blob "2XPamoTreV5Uc9PueLKqCQXeQtHri8eeAs5oRU6sZKXs"
 
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
@@ -498,13 +504,14 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   let width = int (low s.w ((area.x1 - x) * s.scale + 1)) - left
   let height = int (low s.h ((area.y1 - y) * s.scale + 1)) - top
   if width <= 0 || height <= 0 then return
-  if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "composite" true
+  if renderer.copypatch.id == 0 then renderer.copypatch = pipeline g "" "copyPatch"
   part g under.view
   let patch = target g (u32 width) (u32 height)
   let w = f32 width
   let h = f32 height
   begin g Screen { w, h, 1 } rounds[0..0]
   image Clip { 0, 0, w, h, 0 } { w = w, h = h } Source { f32 left, f32 top, w, h } under.group FLAG_ENCODED
+  batch.pipes[0] = renderer.copypatch
   part g patch.view
   beginat g s x y rounds
   batch.cleared = true
@@ -523,7 +530,13 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
     q.limy1 = src.h
   }
   if quad k b q group then {
-    batch.pipes[0] = renderer.composite
+    if group.id == 0 then {
+      if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "compositeBox" true
+      batch.pipes[0] = renderer.compositebox
+    } else {
+      if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "composite" true
+      batch.pipes[0] = renderer.composite
+    }
     submit g under.view patch.group
   }
   release g patch
@@ -540,7 +553,7 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
 -- numbers are the target's pixel at the corner of the texture's first
 -- texel, x and y, and how many texels a pixel is. Both read inside the
 -- instance's limit alone: a texel past it is the limit's nearest.
-const BACKDROP str = blob "DSwsveVdNWDDEReo6wM8sqkEWRq45QsLvV2YifzgzzQB"
+const BACKDROP str = blob "GRXuDMChi7uT2RTbdRpc3X5byjuqPmW4MTigqY2q97op"
 
 -- What a backdrop's picture is made on: two textures of w by h texels,
 -- of which a picture has the first corner, and the stages' pipelines,

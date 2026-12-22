@@ -8,7 +8,7 @@
 // host/web/wire.js over the page's WebGPU, and the window's surface is a
 // canvas.
 //
-// One thread: the kernel runs on this one and suspends to let the page
+// In the browser, one thread: the kernel runs on this one and suspends to let the page
 // run, so nothing here races the cell. The page is asleep, in the ring's
 // sense, whenever it is not inside service(): every batch of the cell's
 // costs it a knock.
@@ -242,10 +242,16 @@ export class GpuHost {
 	// vm: unkernel's instance, made with shm. vsock: the page's end of the
 	// guest's vsock (index.html). canvas: the window's surface, or null for
 	// none. log: a line for the page.
-	constructor({ vm, vsock, canvas, log }) {
+	constructor({ vm, vsock, canvas, log, file, knock }) {
 		this.#vm = vm;
 		this.#log = log;
 		this.#surface = canvas ? new Surface(canvas) : null;
+		// A native service already holds the export and the connected port.
+		if (file) {
+			this.#knock = knock;
+			this.#serveRing(file, "local");
+			return;
+		}
 		vsock.listen(PORT_VSOCK + PORT_GPU, (conn) => this.#port(conn));
 		vsock.listen(PORT_VSOCK + PORT_RING, (conn) => this.#ring(conn));
 		if (canvas) {
@@ -369,7 +375,10 @@ export class GpuHost {
 		// from then on, so no ring is served before the period is known:
 		// the cell waits for the hello a moment longer on a page just loaded.
 		await this.#measured;
-		const file = await this.#vm.shm.openId(id);
+		this.#serveRing(await this.#vm.shm.openId(id), id);
+	}
+
+	#serveRing(file, id) {
 		if (file.size !== 3 * PIECE || !file.writable) {
 			this.#log(`gpu: export ${id} is not a ring: ${file.size} bytes`);
 			return;
@@ -380,8 +389,8 @@ export class GpuHost {
 		h.setUint32(HELLO_VERSION, GPU_VERSION, true);
 		h.setUint32(HELLO_DAWN, GPU_DAWN, true);
 		h.setUint32(HELLO_CLOSED, 0, true);
-		h.setUint32(HELLO_MAGIC, GPU_MAGIC, true); // last: the cell waits for it
 		h.setUint32(TO_HOST + Q_ASLEEP, 1, true);
+		h.setUint32(HELLO_MAGIC, GPU_MAGIC, true); // last: the cell waits for it
 		this.#knockCell();
 		this.#log(`gpu: serving the ring, export ${id}`);
 	}
@@ -405,6 +414,7 @@ export class GpuHost {
 	// Views are good until the page returns to its event loop: taken anew
 	// by every call that touches the ring.
 	#header() {
+		if (this.#file.header) return this.#file.header;
 		const [v] = this.#file.views(0, RING_HEADER);
 		return new DataView(v.buffer, v.byteOffset, v.byteLength);
 	}
@@ -451,7 +461,9 @@ export class GpuHost {
 	// After a put: a cell that sleeps is knocked (gpu_knock).
 	#wake() {
 		const h = this.#header();
-		if (h.getUint32(TO_CELL + Q_ASLEEP, true) !== 0) {
+		if (h.exchange) {
+			if (h.exchange(TO_CELL + Q_ASLEEP)) this.#knockCell();
+		} else if (h.getUint32(TO_CELL + Q_ASLEEP, true) !== 0) {
 			h.setUint32(TO_CELL + Q_ASLEEP, 0, true);
 			this.#knockCell();
 		}
@@ -640,7 +652,7 @@ export class GpuHost {
 			const h = this.#header();
 			h.setUint32(TO_HOST + Q_ASLEEP, 1, true);
 			if (this.#out.length === 0 && h.getUint32(TO_HOST + Q_HEAD, true) !== h.getUint32(TO_HOST + Q_TAIL, true)) {
-				this.#take();
+				queueMicrotask(() => this.#service());
 			}
 		}
 	}

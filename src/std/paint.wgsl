@@ -12,15 +12,16 @@ struct Screen {
 };
 @group(0) @binding(0) var<uniform> screen: Screen;
 @group(0) @binding(1) var image: texture_2d<f32>;
+// Instance data is the same at all six vertices. Either provoking vertex works.
 struct Quad {
     @builtin(position) position: vec4f,
-    @location(0) @interpolate(flat) box: vec4f,
-    @location(1) @interpolate(flat) radii: vec4f,
-    @location(2) @interpolate(flat) colors: vec4u,
-    @location(3) @interpolate(flat) params: vec4f,
-    @location(4) @interpolate(flat) source: vec4f,
-    @location(5) @interpolate(flat) limit: vec4f,
-    @location(6) @interpolate(flat) kind: vec4u,
+    @location(0) @interpolate(flat, either) box: vec4f,
+    @location(1) @interpolate(flat, either) radii: vec4f,
+    @location(2) @interpolate(flat, either) colors: vec4u,
+    @location(3) @interpolate(flat, either) params: vec4f,
+    @location(4) @interpolate(flat, either) source: vec4f,
+    @location(5) @interpolate(flat, either) limit: vec4f,
+    @location(6) @interpolate(flat, either) kind: vec4u,
 };
 // A clip cannot cut this quad if it is inside the rectangle and
 // between the corners on either axis. Leave a pixel for partial
@@ -134,6 +135,16 @@ fn wing(lo: vec2f, hi: vec2f, r: f32, span: f32, peak: f32) -> f32 {
          + quadCut(a, b, q.c, (q.c + q.d) * 0.5, vec2f(peak));
 }
 // Edges relative to the pixel centre retain coverage at either end of a wide box.
+// A signed distance for the smaller fragment program. Use the corner
+// in this quadrant. Negative inside, in screen pixels.
+fn distanceToBox(edges: vec4f, radii: vec4f) -> f32 {
+    let center = (edges.xy + edges.zw) * 0.5;
+    let halfSize = (edges.zw - edges.xy) * 0.5;
+    let pair = select(radii.yz, radii.xw, center.x > 0.0);
+    let radius = min(select(pair.y, pair.x, center.y > 0.0), min(halfSize.x, halfSize.y));
+    let d = abs(center) - halfSize + radius;
+    return length(max(d, vec2f(0.0))) + min(0.0, max(d.x, d.y)) - radius;
+}
 fn cover(edges: vec4f, radii: vec4f) -> f32 {
     let size = edges.zw - edges.xy;
     let lo = max(vec2f(-0.5), edges.xy);
@@ -144,6 +155,9 @@ fn cover(edges: vec4f, radii: vec4f) -> f32 {
     var area = (hi.x - lo.x) * (hi.y - lo.y);
     if (all(radii <= vec4f(0.0))) {
         return area;
+    }
+    if (COMPACT_COVERAGE) {
+        return min(area, clamp(0.5 - distanceToBox(edges, radii), 0.0, 1.0));
     }
     let clipped = min(radii, vec4f(0.5 * min(size.x, size.y)));
     let largest = max(max(clipped.x, clipped.y), max(clipped.z, clipped.w));
@@ -222,6 +236,9 @@ fn notch(a: f32, d: f32, r: f32, span: f32, s: f32, k: f32) -> f32 {
     return sum * k * 0.1410473959;
 }
 fn blurred(edges: vec4f, radii: vec4f, sigma: f32) -> f32 {
+    if (COMPACT_COVERAGE) {
+        return 0.5 - 0.5 * erf(distanceToBox(edges, radii) * 0.7071067812 / max(sigma, 0.001));
+    }
     let size = edges.zw - edges.xy;
     let s = sqrt(sigma * sigma + 0.0833333333);
     let k = 0.7071067812 / s;
@@ -312,8 +329,9 @@ fn linear(p: vec4f) -> vec4f {
 fn premultiply(c: vec4f) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
 }
-fn shaded(q: Quad, fill: vec4f) -> vec4f {
-    let kind = q.kind.x & 3u;
+// A stage that draws only boxes can leave the image filter and the
+// outline crossing loops out of its compiled fragment program.
+fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
     let scale = screen.scale;
     let pos = q.position.xy + screen.origin * scale;
     let unit = pos / scale;
@@ -372,12 +390,25 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
     }
     return v;
 }
+fn shaded(q: Quad, fill: vec4f) -> vec4f {
+    return shadeKind(q, fill, q.kind.x & 3u);
+}
 fn unpackInk(words: vec2u) -> vec4f {
     let c = vec4f(unpack2x16float(words.x), unpack2x16float(words.y));
     return vec4f(encodeP3(c.rgb) * c.a, c.a);
 }
 fn ink(q: Quad) -> vec4f {
     return unpackInk(q.colors.xy);
+}
+@fragment
+fn solidBox(q: Quad) -> @location(0) vec4f {
+    return shadeKind(q, ink(q), 0u);
+}
+// The blend patch is aligned to the destination's pixel grid. It
+// preserves the encoded texels, with no filtering or color conversion.
+@fragment
+fn copyPatch(q: Quad) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(q.source.xy) + vec2i(q.position.xy), 0);
 }
 @fragment
 fn fs(q: Quad) -> @location(0) vec4f {

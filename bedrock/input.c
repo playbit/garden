@@ -1,7 +1,8 @@
 /* bedrock/input.c: see bedrock/input.h. Bedrock reads the Mac input port
  * or the hardware's evdev nodes in the main loop. An evdev report ends in
  * SYN_REPORT: the pointer's axes are gathered and become one move record
- * at the report's end; buttons, wheels and keys are records as they come.
+ * at the report's end. Touch follows the axes of its report. Other
+ * buttons, wheels and keys are records as they come.
  * Every record goes to the Input's holder through cell_input, which
  * coalesces moves and queues the rest (docs/m5.md 3). */
 #include "bedrock/input.h"
@@ -30,6 +31,7 @@ struct device {
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
+    int                  touch_pending, touch_down;
 };
 
 struct port_event { /* a record on the port */
@@ -242,8 +244,8 @@ static void look_port(void) {
     caret_flush();
 }
 
-/* Every node not looked at yet; the scan's timer is stopped once both
- * are found or the tries are spent. */
+/* The Mac port is complete on arrival. On hardware a USB mouse and
+ * keyboard can both precede the panel's touch controller. */
 static void scan(void) {
     if (!bedrock_locked())
         bedrock_die("input: device discovery outside the Bedrock lock");
@@ -256,7 +258,7 @@ static void scan(void) {
         }
     }
     scans++;
-    if ((keyboard && pointer) || scans > INPUT_SCAN_TRIES) {
+    if ((count && devices[0].port) || count == INPUT_DEVICES_MAX || scans > INPUT_SCAN_TRIES) {
         struct linux_itimerspec off;
         memset(&off, 0, sizeof off);
         if (linux_timerfd_settime(scan_fd, &off) < 0) {
@@ -427,13 +429,31 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
             }
             return;
         case EV_SYN:
-            if (e->code == SYN_REPORT && (d->moved_x || d->moved_y)) {
+            if (e->code != SYN_REPORT)
+                return;
+            if (d->moved_x || d->moved_y) {
                 r.kind = SYS_INPUT_MOVE;
                 device_record(d, &r);
                 d->moved_x = d->moved_y = 0;
             }
+            if (d->touch_pending) {
+                r.kind = SYS_INPUT_BUTTON;
+                r.code = SYS_BUTTON_LEFT;
+                r.value = d->touch_down;
+                device_record(d, &r);
+                d->touch_pending = 0;
+            }
             return;
         case EV_KEY:
+            /* Linux sends BTN_TOUCH before ABS_X/Y. A tap belongs at the
+             * new position even if an unchanged axis was omitted. */
+            if (d->has_abs && e->code == BTN_TOUCH) {
+                d->touch_pending = 1;
+                d->touch_down = e->value != 0;
+                if (d->touch_down)
+                    d->moved_x = d->moved_y = 1;
+                return;
+            }
             if (e->code == BTN_LEFT || e->code == BTN_RIGHT || e->code == BTN_MIDDLE) {
                 r.kind = SYS_INPUT_BUTTON;
                 r.code = e->code == BTN_LEFT ? SYS_BUTTON_LEFT
@@ -594,6 +614,14 @@ static void input_read(struct device* d) {
         return;
     }
     int64_t n = linux_read(d->fd, events, sizeof events);
+    /* evdev returns ENODEV on unplug. Closing retires the epoll watch
+     * so losing a USB keyboard leaves the built-in touchscreen usable. */
+    if (n == -LINUX_ENODEV) {
+        if (linux_close(d->fd) < 0)
+            bedrock_die("input: cannot close the departed event device");
+        d->fd = -1;
+        return;
+    }
     if (n == -LINUX_EAGAIN) {
         return;
     }

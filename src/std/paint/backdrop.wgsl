@@ -15,7 +15,7 @@ fn blur(q: Quad) -> @location(0) vec4f {
         total += above - below;
         below = above;
     }
-    return shaded(q, sum / total);
+    return shadeKind(q, sum / total, 0u);
 }
 fn beneath(q: Quad) -> vec4f {
     let c = (q.position.xy - q.source.xy) * q.source.z - vec2f(0.5);
@@ -32,5 +32,5 @@ fn beneath(q: Quad) -> vec4f {
 @fragment
 fn backdrop(q: Quad) -> @location(0) vec4f {
     let tint = ink(q);
-    return shaded(q, tint + vec4f(beneath(q).rgb, 1.0) * (1.0 - tint.a));
+    return shadeKind(q, tint + vec4f(beneath(q).rgb, 1.0) * (1.0 - tint.a), 0u);
 }

@@ -1,8 +1,10 @@
 # Building and running Garden
 
 Run commands from the repository root. The Mac builds the aarch64 binaries,
-then boots Garden under Virtualization.framework. The Pi 5 has a later
-milestone. [Development environment](project.md#9-dev-environment)
+then boots Garden under Virtualization.framework. For a native boot on the
+[Pi 5](#raspberry-pi-5), the Mac prepares the image, including a fresh
+store for the Home desktop.
+[Development environment](project.md#9-dev-environment)
 
 ## Build dependencies
 
@@ -205,6 +207,92 @@ cannot close the console stream or drain it within ten seconds of power-off.
 If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
+
+## Raspberry Pi 5
+
+`gmake pi5-hello` on the Mac uses the Linux package build tools above.
+It builds a 4 KiB page kernel from the pinned Raspberry Pi tree with
+Garden's shmem hook, [board drivers](../linux/pi5.config) and the same
+Bedrock, launcher and C hello as the Mac image. The Pi kernel starts
+from the same tiny configuration with built-in drivers and loadable
+modules disabled. Bedrock runs as PID 1.
+The store starts fresh in RAM on each boot, with 256 MiB of space.
+No trial includes an SD driver or an SSH server. The hello test is headless.
+
+The Pi kernel uses the board's temperature thresholds for the Active
+Cooler, with the first step at 50°C. A stationary fan on a cool Pi is
+normal. Connect a USB keyboard or mouse before boot so the Input scan
+can find it. The display target is the DSI panel, even with an HDMI
+capture device attached.
+
+For a **7-inch Touch Display 2** on CAM/DISP 1, substitute
+`gmake pi5-display` below. All three targets write the same four filenames.
+The display image uses the Pi OS overlays for RP1 DSI and the ILI9881
+panel. Garden init grants Display and Input to [tests.panel](../src/tests/panel.g).
+Look for GARDEN at the upper left and two orbiting discs. Drag a finger
+across the glass to check that the mint trail follows it. The test runs
+for one minute from its first drawing loop, then exits and powers off.
+Use the console to check for `panel: first frame presented`, button events
+and the final frame count.
+
+For the **Home desktop** on the same panel use `gmake pi5-home`. The
+first build needs SSH to the trusted Pi OS installation at `rpi5.local`
+(override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
+libraries and downloads pinned Node and Dawn packages into `_build/pi-gpu`.
+After a Pi OS graphics upgrade, rebuild `_build/pi-gpu/runtime.gz` with
+`gmake -W host/pi5/runtime.sh pi5-home`. Keep this development image local.
+The graphics libraries run in a [separate process](m7.md#3-the-gpu-ring).
+
+The build also needs the musl cross tools above. During image preparation
+a disposable, headless Garden on the Mac imports a private copy of
+`src/` into an empty 256 MiB store. The Pi boots from the SD card and
+uses the copy of that store in the initramfs, `/initial.store`. Edits
+and files made on the Pi disappear on reboot. There is no sync.
+
+Init starts Home with its compositor, GPU, clipboard, filesystem,
+local gateway and source cell. A gateway with Home as a client can
+run without an operator port. In that case it receives no input writer.
+The Pi image includes a compiler service for the ephemeral store.
+Use the touchscreen to open **Instances** and browse **Source → main**.
+The Pi has no external agent connection or network services in this trial.
+Look for `gpu: Dawn OpenGL ES on v3d-`, `home: on screen` and
+`bedrock: display: first frame written to fb0`. Home stays up. On exit
+Bedrock requests a restart into the normal system.
+
+Start with a Pi 5 that boots Raspberry Pi OS from an SD card, with the
+usual single boot partition mounted at `/boot/firmware`. Keep its firmware
+and board device tree. For a serial console, disconnect power and connect
+the Debug Probe's U port to the Pi's UART header between the HDMI ports
+using the three-pin cable. [Open the probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html)
+on the Mac at 115200 8N1 before rebooting the Pi.
+
+For the first installation, check that the four names below are unused
+and there is no `autoboot.txt` selecting alternate partitions. From the Mac
+with SSH access and noninteractive sudo on the Pi, run
+
+```sh
+gmake pi5-hello
+COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt tryboot.txt |
+  ssh rpi5.local 'cd /boot/firmware && sudo -n tar --keep-old-files -xf - && sync'
+```
+
+After successful installation, run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`.
+The [one-shot boot](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#fail-safe-os-updates-tryboot)
+loads `tryboot.txt` in place of `config.txt`. Look for `7.3.10-garden-pi5`
+and the store path (`/initial.store` for Home or `/dev/ram0` for a test).
+For hello, check for `hello from cell`, both timings and
+`cell 0: exit 0`.
+The hello and panel tests power off. Start the Pi normally to return to Pi OS, or power
+cycle if the trial hangs. The trial files can stay for another one-shot boot.
+
+For a direct Ethernet cable, optionally pass
+`PI5_NETCONSOLE=6665@PI_IP/eth0,6666@MAC_IP/MAC_ADDRESS` to any of these builds.
+Use the wired IPv4 addresses and the Mac adapter's Ethernet address.
+Listen on the Mac with `nc -u -l 6666` before the reboot. The kernel
+starts sending as soon as the link is ready. Early messages can be
+lost while the Mac recovers its address. Use the UART for a complete
+log. With this option, ttyprintk sends Bedrock output to both consoles.
+Use a private link since the datagrams are plaintext and may be lost.
 
 ## Running a draft in Home
 

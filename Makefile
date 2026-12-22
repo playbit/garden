@@ -190,7 +190,7 @@ format-g: _build/lang
 
 clean:
 ifneq ($(MACOS),)
-	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src; do \
+	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src _build/linux-pi5/src; do \
 	  [ -d "$$dir" ] || continue; \
 	  device=$$(/usr/bin/stat -f %d "$$dir"); \
 	  parent_device=$$(/usr/bin/stat -f %d "$${dir%/*}"); \
@@ -410,7 +410,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-home test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -910,6 +910,48 @@ build:
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
 test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
+
+# Boot from RAM on a Pi 5 with the same arm64 binaries.
+.PHONY: pi5-hello
+pi5-hello: $(B)/bedrock $(B)/cell-launcher $(B)/tests/hello.bin _build/linux/gen_init_cpio
+	@sh linux/build.sh pi5
+
+.PHONY: pi5-display
+pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel.g.bin _build/linux/gen_init_cpio
+	@sh linux/build.sh pi5 display
+
+# The development GPU host is outside the cells. Cache the large runtime
+# separately so subsequent image builds work with the Pi offline.
+$(B)/pi-gpu/runtime.gz: host/pi5/runtime.sh _build/linux/gen_init_cpio
+	@sh host/pi5/runtime.sh
+
+$(B)/pi-gpu/ring.node: host/pi5/ring.c cell/gpu.h bedrock/linux.h $(B)/pi-gpu/runtime.gz
+	@$(CC) $(BEDROCK_TARGET) -I. -I$(@D)/package/include/node -ffreestanding -nostdlib -fPIC \
+	  -Wall -Wextra -Werror -O2 -fuse-ld=lld -shared $< -o $@
+
+# The disposable store needs the same ephemeral compiler service as the web
+# host. Reuse the native ARM64 compiler and generate its actual SDK digest.
+$(B)/pi-gpu/garden-cc-service: linux/compiler/service.c linux/compiler/confine.c lib/sha256.c $(B)/cc-files
+	@mkdir -p $(@D)
+	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
+	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
+	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
+	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
+	  -Wl,--gc-sections $(filter %.c,$^) -o $@
+
+$(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
+	@cp $(GUEST_CC_PACKAGE)/garden-llvm $(B)/guest-start.o $(B)/guest.ld $(@D)/
+	@python3 linux/compiler/image.py $@ $(@D) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
+
+$(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
+	@mkdir -p $(@D)
+	@python3 host/pi5/seed.py
+
+.PHONY: pi5-home
+pi5-home: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/pi-gpu/ring.node \
+    $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
+    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/pi-gpu/cc-files $(B)/pi-gpu/initial.store
+	@sh linux/build.sh pi5 home
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.
 .PHONY: virt-efi virt-disk test-disk-boot

@@ -27,7 +27,19 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
         print_str(BEDROCK_STDERR, "\n");
         bedrock_exit(BEDROCK_EXIT_BEDROCK_ERROR);
     }
-    if (linux_ioctl(fd, LINUX_BLKGETSIZE64, size) < 0) {
+    /* Only the image's private initial store is a file. It lives in
+     * initramfs, so writes disappear on reboot. All other paths must
+     * still name a block device, including the VM's shared files. */
+    static const char initial[] = "/initial.store";
+    uint32_t          i = 0;
+    while (i < sizeof initial && path[i] == initial[i])
+        i++;
+    if (i == sizeof initial) {
+        int64_t length = linux_lseek(fd, 0, LINUX_SEEK_END);
+        if (length != 256 * 1024 * 1024)
+            bedrock_die("store: expected a 256 MiB initial store");
+        *size = (uint64_t)length;
+    } else if (linux_ioctl(fd, LINUX_BLKGETSIZE64, size) < 0) {
         bedrock_die("store: BLKGETSIZE64 failed: not a block device?");
     }
     return &fd;

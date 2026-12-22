@@ -105,6 +105,7 @@
 #define LINUX_EBADF         9          /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT        14         /* <asm-generic/errno-base.h> */
 #define LINUX_EBUSY         16         /* <asm-generic/errno-base.h>: mounted already */
+#define LINUX_ENODEV        19         /* <asm-generic/errno-base.h>: device removed */
 #define LINUX_ENOSYS        38         /* <asm-generic/errno.h> */
 #define LINUX_ENOBUFS       105        /* <asm-generic/errno.h> */
 #define LINUX_ECANCELED     125        /* <asm-generic/errno.h> */

@@ -52,6 +52,7 @@ struct input_event { /* 24 bytes */
 #define BTN_LEFT   0x110
 #define BTN_RIGHT  0x111
 #define BTN_MIDDLE 0x112
+#define BTN_TOUCH  0x14a
 #define KEY_MAX    0x2ff
 
 #define REL_HWHEEL 0x06
