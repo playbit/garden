@@ -2726,6 +2726,18 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_event_done();
             continue;
         }
+        /* The last gateway pull can complete before init halts the instance.
+         * A nonzero sequence would instead mean a discarded reply. */
+        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)gateway
+            && e->size == sizeof(uint64_t) && !e->ncaps)
+        {
+            uint64_t seq;
+            memcpy(&seq, e->payload, sizeof seq);
+            if (!seq) {
+                cell_event_done();
+                continue;
+            }
+        }
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)gateway) {
             fail("an event the source cell does not expect");
         }
