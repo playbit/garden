@@ -546,6 +546,8 @@ fn separators = {
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
 -- An ordinary client at cell zero cannot restore another client's space.
+-- The same horizontal position targets a tile on a rail, or a
+-- fullscreen insertion in the gap immediately above it.
 fn pixels = {
   use sys.home.rail sys.home sys.home.frame sys.desktop std.ui
   for pixel in 0..3072 {
@@ -560,19 +562,19 @@ fn pixels = {
   frame.stack[0] = frame.Window { id = frame.FILES, width = 650 }
   frame.stack[1] = frame.Window { id = frame.HOME, width = 470 }
   rail.active = frame.HOME
-  rail.railactive = rail.active
+  rail.rails[0].last = rail.active
   rail.carried = frame.HOME
   rail.place { full = true }
-  assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.railactive == frame.FILES
+  assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.rails[0].last == frame.FILES
   rail.carried = frame.FILES
   rail.place { full = true, rank = 1 }
-  assert rail.nspaces == 2 && rail.railactive == frame.NONE
+  assert rail.nspaces == 2 && rail.rails[0].last == frame.NONE
   rail.carried = frame.FILES
   rail.place { full = true }
   assert rail.spaceof frame.FILES == 1 && rail.spaceof frame.HOME == 2
   rail.carried = frame.HOME
   rail.place { }
-  assert !rail.fullscreen && rail.railactive == frame.HOME
+  assert !rail.fullscreen && rail.rails[0].last == frame.HOME
   rail.carried = frame.FILES
   rail.place { rank = 1 }
   assert rail.nspaces == 0 && frame.stack[0].id == frame.HOME && rail.width 0 == 470
@@ -589,7 +591,43 @@ fn pixels = {
   frame.activate { kind = desktop.RestoreActive }
   assert !rail.fullscreen && rail.nspaces == 0
   rail.transition = false
-  print "home_panel: every 2x cursor pixel reached, map reorders and restores window widths\n"
+  rail.carried = frame.HOME
+  rail.place { create = true }
+  let second = rail.desk
+  assert second != 0 && rail.spaceof frame.HOME == 1 && !rail.fullscreen
+  assert rail.rails[0].last == 0 && rail.rails[second].last == frame.HOME
+  rail.climb ()
+  rail.browse false (-1)
+  assert rail.mapchoice == 0
+  rail.browse true 1
+  assert rail.mapchoice == 0
+  let map = rail.Map { step = 864, button = 1800 }
+  rail.dragx = 620
+  rail.dragy = 832
+  let between = rail.gap map
+  assert between.full && between.rank == 0
+  rail.dragy = 1000
+  let target = rail.gap map
+  assert !target.full && target.rail == second && target.rank == 1
+  rail.carried = 0
+  rail.place target
+  assert rail.rails[0].last == frame.NONE && frame.stack[0].id == frame.HOME
+  rail.browse true (-1)
+  assert rail.mapchoice == frame.HOME
+  rail.carried = frame.HOME
+  rail.place { full = true, rank = 1 }
+  assert rail.spaceof frame.HOME == 2 && rail.rails[second].last == 0
+  rail.restore frame.HOME
+  rail.transition = false
+  assert rail.spaceof frame.HOME == 1 && rail.width 0 == 470
+  rail.carried = 0
+  rail.place { }
+  rail.carried = frame.HOME
+  rail.place { rank = 1 }
+  assert rail.desk == 0 && rail.rails[second].last == frame.NONE
+  rail.discard second
+  assert rail.nspaces == 0 && rail.active == frame.HOME
+  print "home_panel: 2x cursor, map order, multiple rails and fullscreen return slots\n"
 }
 
 -- The offer owns the selected version. A dismissed transfer cannot

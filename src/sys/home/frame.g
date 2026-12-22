@@ -26,7 +26,11 @@ fn main startup std.start.Grants = {
   client { out = try out, inbox = try inbox }
 }
 
-type Window = rec id int, inc u64, width int
+type Window = rec
+  id int,
+  inc u64,
+  width int,
+  rail int
 
 const WINDOWS int = 65 + files.BROWSERS + 2 * files.VIEWS + revision.WINDOWS
 
@@ -47,9 +51,10 @@ fn index id int -> int = {
 fn remove i int = {
   if i < 0 then return
   let id = stack[i].id
+  let r = stack[i].rail
   count = count - 1
   for j in i..count { stack[j] = stack[j + 1] }
-  rail.removed id i
+  rail.removed id i r
 }
 
 fn open id int = {

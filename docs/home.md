@@ -73,9 +73,11 @@ slot. The active window has close and fullscreen controls above it.
 Click its caption for commands, including browser navigation, or **+**
 to open a window, switch windows or sign in. An empty rail still has **+**.
 
-**Option-Space** shows a live map. Drag a window along the rail or
-down to a fullscreen space. Drag a fullscreen space up or down to move
-it, or back into a gap on the rail to restore its width. Use the arrows
+**Option-Space** shows a live map. Each space holds a rail or one
+fullscreen window. Click **+ New rail** or drop a window on it to
+start a rail. Drag a window within a rail or onto another rail.
+Drop between spaces or below the last space for fullscreen. Drag a
+fullscreen window onto any rail to restore its width. Use the arrows
 to select a window and Return to enter it. Escape cancels an unfinished
 drag and returns to the previous view. See [rail controls](running.md#try-the-home-rail).
 

@@ -653,24 +653,30 @@ Hold Option and swipe vertically with two fingers to switch spaces.
 Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
 Control-Up/Down switches spaces. If macOS takes the shortcut, use
-Option-Control-Up/Down. The rail is at the top, with fullscreen
-windows below it in map order. A pull
+Option-Control-Up/Down. Each space holds a rail or a fullscreen
+window. Each rail remembers its active window and scroll position. A pull
 past either end stretches the space and springs back on release.
 
-Press Option-Space to zoom out to a live map of the rail and every
-fullscreen space. Left and Right select windows on the rail. Up and
-Down move between spaces and remember the last rail selection. Press
+Press Option-Space to zoom out to a live map of all spaces.
+Left and Right select windows on a rail. Up and Down move between
+spaces and remember the last selection on each rail. Press
 Return or click a window to zoom into it, including one beyond the
 edge of the display. Escape or Option-Space restores the original
 window and scroll position.
 
-Drag a window in the map to reorder it on the rail. Drop it below
-the rail to create a fullscreen space. Drag a fullscreen space up
-or down to reorder the spaces, or drop it on the rail to restore
-its window width. The blue line shows where it will go when crossing
-between the rail and fullscreen. Release to keep arranging, then
-press Return to enter the selected window. Escape during a drag
-leaves the map without committing that move.
+Click **+ New rail** to add an empty rail or drag a window onto the
+button to start a rail with that window. Drag a window along a rail
+to reorder it. Drag it onto another rail to place it at the blue
+insertion line. Drop between spaces or below the last space to create
+a fullscreen space.
+Drag a fullscreen window up or down to reorder its space, or onto
+any rail to restore its window width. Control-Escape from fullscreen
+returns the window to its original rail and slot.
+
+Release to keep arranging, then press Return to enter the selected
+window. Escape during a drag leaves the map without committing that
+move. The first rail stays in place. Remove another empty rail with
+its cross once no fullscreen window needs its return slot.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press
