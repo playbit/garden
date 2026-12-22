@@ -1602,8 +1602,11 @@ check a changed MOVZ for 42, then restore the stock inputs and require
 the original bytes. The harness prints input and executable hashes,
 elapsed times and compiler cell RSS bounds. See the
 [build trace](measurements/native-selfhost.md) for the measurement scope.
-After rollback, run lexer, parser, snapshot and application comparisons
-on all six stages. Execute each revision's identical application outputs
+After rollback, use stock stages two and three to compile the typed
+rebuild driver from frozen source. Require identical driver bytes and
+run that driver alongside the checked stages on the N8.0 jobs and linker
+cases. Run lexer, parser, snapshot and application comparisons on all six
+source compiler stages. Execute each revision's identical application outputs
 once per target profile. The test uses the Mac runner for both profiles.
 
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser

@@ -109,8 +109,29 @@ def rebuild():
     return initial, changed
 
 
+def driver(stages):
+    # Verify the separate typed-job driver with the same frozen input
+    # on each compiler, before consulting the checked-stream control.
+    target, sdk, page = entry.inputs(test.BUILD)
+    root, data, *_ = snapshot.freeze(Path("src"), "tests.compiler.rebuild.main")
+    pack = struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
+    outputs = []
+
+    def build(peer):
+        outputs.append(test.exchange(peer, pack, linker.PROGRAM_MAX))
+
+    for stage in stages:
+        test.session(build, parent=stage, batch=True)
+    assert outputs[0] == outputs[1]
+    path = DIR / "driver.bin"
+    path.write_bytes(outputs[0])
+    print(path, len(outputs[0]), source.digest(outputs[0]).hex())
+    bootstrap.main(path)
+
+
 def main():
     initial, changed = rebuild()
+    driver(initial[1:])
     cases = list(snapshot.fixtures())
     for stages, matches in ((initial, operator.eq), (changed, narrow)):
         def scanners(check):
