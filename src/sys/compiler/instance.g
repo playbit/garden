@@ -4794,7 +4794,7 @@ fn stack_sequence kind types.Kind -> bool = kind == types.Buffer || kind == type
 -- Only a binding directly inside a block keeps its stack.
 fn sequence_binding t ref types.Table, tree ref types.Source, stack slice Frame, calls ref buffer u32, id u32, value u32, count int = {
   let kind = (outer t value).kind
-  if calls.len == 0 || !stack_sequence kind && !((kind == types.Named || kind == types.Optional) && contains t tree value VariableSize) then return
+  if calls.len == 0 || !stack_sequence kind && !((kind == types.Named || kind == types.Optional || kind == types.Fixed) && contains t tree value VariableSize) then return
   if stack.len != 0 && tree.nodes[int stack[stack.len - 1].node].kind == parse.Block then calls[int id] = u32 count
 }
 
