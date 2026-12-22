@@ -518,6 +518,43 @@ def qualify(model_dir, scanners):
                       'global n int\n'
                       'fn tap body (fn P) -> P = { let p = P { 42 }; body p; n = n + 1; p }\n'
                       'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a.id == 42 && n == 3 }'),
+        ("ring_drop", 'type R = rec tx wchan int\n'
+                      'type W = rec r opt R\n'
+                      'fn main = { let tx, rx = channel int 1; { let w = W { Some R { tx } }; assert w.r }; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("ring_move", 'type R = rec tx wchan int\n'
+                      'type W = rec r opt R\n'
+                      'fn main = { let tx, rx = channel int 1; var w = W { Some R { tx } }; '
+                      'if let r = w.r then { try send r.tx 42; w.r = Some r }; assert try recv rx == 42; w.r = None; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("ring_map", 'type R = rec mem cap Memory, data view byte in mem\n'
+                     'type W = rec r opt R\n'
+                     'fn main = { let m = try memcreate 4096; let bytes = try map byte m; bytes[0] = 42; '
+                     'var w = W { Some R { m, bytes } }; if let r = w.r then { assert r.data[0] == 42; '
+                     'w.r = Some r } else panic "missing" }'),
+        ("owner_array", 'type Box = rec tx wchan int\n'
+                        'fn main = { let tx, rx = channel int 1; { var a = arr 2 opt Box; a[1] = Some Box { tx }; '
+                        'if let b = a[1] then { try send b.tx 42; a[0] = Some b } }; assert try recv rx == 42; '
+                        'if let _ = recv rx then panic "leak" }'),
+        ("owner_matrix", 'type Box = rec tx wchan int\n'
+                         'type Row = arr 2 opt Box\n'
+                         'fn store row ref Row, tx wchan int = { row[1] = Some Box { tx } }\n'
+                         'fn main = { let tx, rx = channel int 1; { var a = arr 1 Row; store a[0] tx }; '
+                         'if let _ = recv rx then panic "leak" }'),
+        ("owner_table", 'type Box = rec tx wchan int\n'
+                        'type Table = rec a arr 2 opt Box\n'
+                        'fn main = { let tx, rx = channel int 1; { var tab = Table { }; tab.a[0] = Some Box { tx } }; '
+                        'if let _ = recv rx then panic "leak" }'),
+        ("owner_choice", 'type Box = rec tx wchan int, id int\n'
+                         'type Table = rec a arr 2 opt Box\n'
+                         'fn read tab ref Table, k int = { let b = if k == 0 then tab.a[0] else tab.a[1]; '
+                         'if b then assert b.id == 42; tab.a[k] = b }\n'
+                         'fn main = { let tx, rx = channel int 1; { var t = Table {}; t.a[0] = Some Box { tx, 42 }; '
+                         'read t 0 }; if let _ = recv rx then panic "leak" }'),
+        ("owner_replace", 'type Box = rec tx opt wchan int\n'
+                          'global a arr 2 Box\n'
+                          'fn main = { let tx, rx = channel int 1; a[1] = Box { Some tx }; a[1] = Box {}; '
+                          'if let _ = recv rx then panic "leak" }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
