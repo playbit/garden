@@ -262,6 +262,52 @@ def identities(runtime, build, profile):
     assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
 
 
+def recovery(runtime, build, profile):
+    """A bad compiler must leave the edit and the saved value recoverable."""
+    tree = profile / "src"
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    (tree / "probe.g").write_text(runtime["APP"])
+    edit = runtime["APP"].replace("garden runtime sentinel", "Garden runtime sentinel")
+    app = "probe.main"
+    with runtime["instance"](profile, build) as (_, console, garden):
+        def boot(version):
+            tool = image(build, MAC, version)
+            garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+                   "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+            return tool
+
+        def run(snapshot, output):
+            at = console.stat().st_size
+            garden("start", app, "edit", selected, "at=" + snapshot)
+            runtime["wait"](lambda: output in console.read_bytes()[at:], output.decode())
+            log = console.read_bytes()[at:]
+            assert log.count(b"native: build ") == 1 and b"cc-service: build " not in log
+
+        previous = boot("frozen")
+        garden("src", "import", tree)
+        selected = "runtime=" + garden("src", "runtime")
+        run("main", b"runtime visit 1 byte 103")
+        garden("src", "open", "main", "trial")
+        garden("src", "put", "trial", "probe", stdin=edit)
+        changed = garden("src", "hash", "trial", app)
+        assert changed != garden("src", "hash", "main", app)
+        garden("halt")
+
+        candidate = boot("incompatible")
+        assert candidate != previous
+        failure = garden("start", app, "edit", selected, "at=trial", ok=False)
+        assert "bad checked input header" in failure, failure
+        assert console.read_bytes().count(b"native: build ") == 1
+        assert b"cc-service: build " not in console.read_bytes()
+        garden("halt")
+
+        restored = boot("frozen")
+        assert restored == previous
+        assert garden("src", "hash", "trial", app) == changed
+        run("trial", b"runtime visit 2 byte 71")
+        print("Recovered the edited program and its saved count", flush=True)
+
+
 @contextmanager
 def fixture(*, measured=False, frozen=False):
     targets = ["_build/native/measure-bedrock"] if measured else []
@@ -288,6 +334,8 @@ def main():
         # for the same cache key to authenticate all six boots.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             identities(runtime, build, Path(profile))
+        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+            recovery(runtime, build, Path(profile))
         for version in ("normal", "frozen"):
             image(build, MAC, version)
             with tempfile.TemporaryDirectory(dir=BUILD) as profile:

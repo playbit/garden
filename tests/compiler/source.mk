@@ -42,6 +42,13 @@ guest-frozen: guest-support
 	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,frozen.o export.o late.o reader.o sdk.o) -o $(GUEST)/frozen.elf
 	@$(OBJCOPY) -O binary $(GUEST)/frozen.elf $(GUEST)/frozen.bin
 
+ifneq ($(TARGET),web)
+# Simulate a broken upgrade. The old compiler expects a checked
+# stream where the new reader supplies a frozen source closure.
+	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,guest.o export.o late.o reader.o sdk.o) -o $(GUEST)/incompatible.elf
+	@$(OBJCOPY) -O binary $(GUEST)/incompatible.elf $(GUEST)/incompatible.bin
+endif
+
 # Build the same grant service as the web image with its existing musl
 # sysroot. No compiler or linker from Linux is needed for this test.
 ifeq ($(TARGET),web)

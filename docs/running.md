@@ -1459,8 +1459,10 @@ The selected runtime still uses the checked stream. Change the compiler
 on one store, repeat the selection and roll back. Verify a miss on change
 and zero jobs on hits. Build Home and the source compiler with the full
 graph resident and verify both images after reboot. Exercise runtime
-edits and rollback with both
-application compilers.
+edits and rollback with both application compilers. Pair the new reader
+with an incompatible compiler, require a failed launch, then restore
+the previous image on the same disk. The edited app must rebuild and
+increment its saved counter.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
