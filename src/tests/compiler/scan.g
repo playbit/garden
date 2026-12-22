@@ -290,7 +290,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         for slot in positions { scope.refs[int slot.token] = slot.position }
         tree.refs = scope.refs[0..slots]
       }
-      let failure = compiler.program.entry obj pool types tree s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
+      let failure = compiler.program.entry obj pool types tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return

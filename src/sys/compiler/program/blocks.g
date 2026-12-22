@@ -289,10 +289,11 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
 -- Leave those indices intact when assigning fresh node numbers.
 -- The work list is in breadth-first order. A next link is a
 -- sibling, including when visit also queues its arguments.
+-- The source slices keep their original lengths. Append clones
+-- directly to the parser buffers so original node IDs stay valid
+-- without retaining a second copy of the entire source graph.
 fn expand e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32, owners view u16 = {
   e.unit = types.intern t types.Unit 0 0
-  for node in tree.nodes { push e.nodes node }
-  for item in tree.input.tokens { push e.tokens item }
   for slot in tree.refs[0..tree.input.tokens.len] { push e.refs slot }
   for extra in tree.refs[tree.input.tokens.len..tree.refs.len] { push e.extra extra }
   for value in inferred { push e.inferred value }
