@@ -1566,7 +1566,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if held && tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
             if held || (instance.outer t want).kind == types.View then depth = instance.save stack depth (next_arm + int want)
           }
-          depth = instance.save stack depth (int child)
+          let projection = held && ordinal != 0 && returned_sequence tree t inferred child && (instance.outer t fields[int (t.items[int record.plain].first + ordinal - 1)]).kind == types.Slice
+          depth = instance.save stack depth (if projection then 0 - tree.nodes.len - int child else int child)
           if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack depth statement_end
           if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
           arg = tree.nodes[int arg].next
@@ -1575,37 +1576,15 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if printing && arg != 0 then stack[first - 1] = 0
         if !direct then continue
         let stop = arg
-        var unsupported = false
         let header = targets[id] & ADDRESS
         let target = int (targets[id] & ADDRESS - 1) - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
-        var formal = t.items[int functions[target].signature].a
-        arg = n.b
-        while arg != stop && formal != 0 {
-          let param = t.items[int formal]
-          let kind = (storage_type t param.a).kind
-          if kind == types.Slice || kind == types.View then {
-            let actual = (instance.through t inferred[int arg]).kind
-            if actual == types.Fixed || counted actual then { let _ = remember catalog t param.a }
-            if (types.operand tree arg).kind == parse.Name && instance.stack_sequence actual then push writes Write { arg, SEQUENCE_DATA }
-          } else if instance.stack_sequence kind then {
-            if !sequence_source tree t inferred targets writes arg then unsupported = true
-          } else if kind == types.Ref then {
-            if (types.operand tree arg).kind == parse.Field then {
-              let _ = remember catalog t inferred[int arg]
-            }
-            let _ = remember catalog t param.a
-            let why = address_use tree t inferred targets writes arg
-            if why.len != 0 then return why
-          }
-          formal = param.b
-          arg = tree.nodes[int arg].next
-        }
+        let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop functions[target].signature
         if stop != 0 then {
-          targets[id] = if unsupported then u32 input.FUNCTIONS + 1 else u32 0
+          targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
           continue
         }
-        if unsupported then return "unsupported sequence argument"
+        if why.len != 0 then return why
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
           if !projected && header == 0 then return "expected sequence binding"
           if initializing then return "unsupported buffer in initializer"
@@ -1685,7 +1664,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             depth = instance.save stack depth (0 - int source)
           }
         }
-        depth = instance.save stack depth (int n.b)
+        let want = instance.outer t inferred[int n.a]
+        let projection = n.kind == parse.Assign && (want.kind == types.Slice || want.kind == types.View) && returned_sequence tree t inferred n.b
+        depth = instance.save stack depth (if projection then 0 - tree.nodes.len - int n.b else int n.b)
       }
       parse.Select => {
         depth = instance.save stack depth scope_end
@@ -5623,4 +5604,47 @@ fn push_record f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     holder.end_push f s header slot old
   }
   ""
+}
+
+-- Direct call operands are visited in source order from the top of
+-- the work stack. Preserve a returned sequence until the call consumes
+-- its data and length, even when a later argument calls the same function.
+fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack view int, first u32, stop u32, signature u32 -> str = {
+  var formal = t.items[int signature].a
+  var arg = first
+  var unsupported = false
+  var index = stack.len
+  while arg != stop && formal != 0 {
+    index = index - 1
+    let param = t.items[int formal]
+    let kind = (storage_type t param.a).kind
+    if kind == types.Slice || kind == types.View then {
+      let actual = (instance.through t inferred[int arg]).kind
+      if actual == types.Fixed || counted actual then { let _ = remember catalog t param.a }
+      if instance.stack_sequence actual then {
+        let operand = types.operand tree arg
+        if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
+          stack[index] = 0 - tree.nodes.len - int arg
+        }
+      }
+    } else if instance.stack_sequence kind then {
+      if !sequence_source tree t inferred targets writes arg then unsupported = true
+    } else if kind == types.Ref then {
+      if (types.operand tree arg).kind == parse.Field then {
+        let _ = remember catalog t inferred[int arg]
+      }
+      let _ = remember catalog t param.a
+      let why = address_use tree t inferred targets writes arg
+      if why.len != 0 then return why
+    }
+    formal = param.b
+    arg = tree.nodes[int arg].next
+  }
+  if unsupported then return "unsupported sequence argument"
+  ""
+}
+
+fn returned_sequence tree ref types.Source, t ref types.Table, inferred slice u32, id u32 -> bool = {
+  let node = tree.nodes[int id]
+  node.kind == parse.Call && tree.refs[int tree.nodes[int node.a].token] != 0 && instance.stack_sequence (instance.outer t inferred[int id]).kind
 }

@@ -490,6 +490,21 @@ def qualify(model_dir, scanners):
         ("scrub_task", Path("tests/compiler/scrub_task.g").read_text()),
         ("scrub_ref", "scrub fn run x ref int -> bool = { x = 42; true }\n"
                       "fn main = { var x = 0; assert run x; assert x == 42 }"),
+        ("arg_result", 'fn make -> arr byte = copy "abc"\n'
+                       'fn read s str -> byte = s[2]\nfn main = { assert read (make ()) == 99 }'),
+        ("arg_two", 'fn make s str -> arr byte = copy s\n'
+                    'fn check a str, b str = { assert a[1] == 98 && b[1] == 121 }\n'
+                    'fn main = check (make "abc") (make "xyz")'),
+        ("arg_buf", 'fn make -> buffer int = { var b = buffer int; push b 42; b }\n'
+                    'fn read s slice int -> int = s[0]\nfn main = { assert read (make ()) == 42 }'),
+        ("arg_return", 'fn make -> arr byte = copy "abc"\n'
+                       'fn pass -> arr byte = make ()\n'
+                       'fn read s str -> byte = s[2]\nfn main = { assert read (pass ()) == 99 }'),
+        ("arg_set", 'type R = rec a slice int\n'
+                    'fn make -> buffer int = { var b = buffer int; push b 42; b }\n'
+                    'fn main = { var r = R { }; r.a = make (); assert r.a[0] == 42 }'),
+        ("arg_hold", 'type R = rec a str\n'
+                     'fn make -> arr byte = copy "123"\nfn main = { let r = R { make () }; assert r.a[0] == 49 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
