@@ -126,6 +126,7 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 -- immediately after their storage. Even taking the address
 -- before initialization faults at the access site.
 type Global = rec
+  mapped bool,
   size u32,
   length u16,
   schema_len u16,
@@ -165,6 +166,7 @@ type Imports = rec
   spawnprog int,
   statements slice u32,
   roots int,
+  objects int,
   rootread int,
   is_root int,
   commit int,
@@ -1983,7 +1985,7 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     if slot > 0x80000000 + u32 locals then return "expected buffer"
     if slot > 0x80000000 then source = s.path.slots[int (slot - 0x80000000)] else {
       let member = compiler.fold.declaration tree init
-      if member < 0 || imports.offsets[member].stack == 0 then return "expected global buffer"
+      if member < 0 || imports.offsets[member].stack == 0 && !imports.offsets[member].mapped then return "expected global buffer"
       let base, _ = global_place f s imports.offsets[member] false
       source = aggregate.read f s base PTR
     }
@@ -2085,19 +2087,19 @@ fn assign_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports
   if slot > 0x80000000 + u32 locals then return "expected buffer"
   if slot <= 0x80000000 then {
     let member = compiler.fold.declaration tree place
-    if member < 0 || imports.offsets[member].stack == 0 then return "expected global buffer"
+    if member < 0 || imports.offsets[member].stack == 0 && !imports.offsets[member].mapped then return "expected global buffer"
     let g = imports.offsets[member]
     let rhs = types.operand tree n.b
     let empty = rhs.kind == parse.Call && tree.refs[int tree.nodes[int rhs.a].token] == 0
     var current = 0
-    if empty then {
+    if empty || g.mapped then {
       let base, _ = global_place f s g false
       current = aggregate.read f s base PTR
     }
     let why = place_sequence f s pool imports tree t inferred n (instance.outer t inferred[int n.b]) (int g.stack) locals current
     if why.len != 0 then return why
     let header = take s
-    if !empty then {
+    if !empty && !g.mapped then {
       let base, _ = global_place f s g false
       aggregate.store_value f s base header
     }
@@ -5420,10 +5422,12 @@ fn offer_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   ""
 }
 
-fn fixed_root f ref Func, s ref Builder, g Global, left int, symbol int -> bool = {
+-- For a mapped object the runtime installs its value pointer at
+-- this address and divides the mapping among all object roots.
+fn persistent_root f ref Func, s ref Builder, imports ref Imports, g Global, left int, symbol int -> bool = {
   let place, _ = global_place f s g false
-  let info = input.Global { name = int g.name, length = int g.length, schema = int g.name + int g.length + 1, schema_len = int g.schema_len }
-  aggregate.root_call f s info place (int g.size) left symbol
+  let info = input.Global { slot = (if g.mapped then -1 else 0), name = int g.name, length = int g.length, schema = int g.name + int g.length + 1, schema_len = int g.schema_len }
+  aggregate.root_call f s info place (if g.mapped then imports.objects else int g.size) left symbol
 }
 
 -- A zero countdown ends the transaction. Load in declaration order
@@ -5438,7 +5442,7 @@ fn read_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let g = imports.offsets[int member]
     if g.schema_len == 0 then continue
     left = left - 1
-    if !fixed_root f s g left imports.rootread then return false
+    if !persistent_root f s imports g left imports.rootread then return false
   }
   other f s (ref frame)
   join f s (ref frame)
@@ -5458,7 +5462,7 @@ fn commit_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     let member = compiler.fold.declaration tree arg
     if member < 0 || imports.offsets[member].schema_len == 0 then return "missing persistent root"
     left = left - 1
-    if !fixed_root f s imports.offsets[member] left imports.commit then return "root commit capacity"
+    if !persistent_root f s imports imports.offsets[member] left imports.commit then return "root commit capacity"
     id = arg.next
   }
   ""

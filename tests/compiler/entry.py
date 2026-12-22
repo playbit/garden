@@ -1791,7 +1791,7 @@ def qualify(model_dir, scanners):
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
-    stored = ("counter", "settings", "user_old", "user_bad", "user")
+    stored = ("counter", "settings", "grow_lost", "user_old", "user_bad", "user")
     for name in stored:
         frozen(name, Path("src"), f"tests.{name}.main")
     stored += ("records",)
@@ -2071,6 +2071,9 @@ def qualify(model_dir, scanners):
         suite.sequence([model_dir / name] * 2, [(line,) for line in lines])
     for old, new in (("", ".checked"), (".checked", "")):
         suite.sequence([model_dir / ("records" + suffix) for suffix in (old, new)], [("staged",), ("mapped",)])
+        suite.sequence([model_dir / ("grow_lost" + suffix) for suffix in (old, new)],
+                       [("grow_lost: read back 0, committed 100000, then 500000 without commit",),
+                        ("grow_lost: read back 100000, committed 200000, then 600000 without commit",)])
         series = suite.SCENARIOS["user"]
         suite.sequence([model_dir / (name + (old if name == "user_old" else new)) for name, _ in series],
                        [lines for _, lines in series])

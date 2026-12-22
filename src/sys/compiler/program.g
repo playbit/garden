@@ -250,7 +250,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   let space, key = placement.key tree prefix member
   if space.len != 0 then return "unsupported bound storage"
   let row = t.layouts[int ty]
-  if row.shape != placement.FIXED || row.flags & (placement.SLICE | placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
+  if row.shape == placement.HELD || row.flags & (placement.SLICE | placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
@@ -290,7 +290,13 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
-      if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global && decl.b == 0 then {
+      if decl.kind == parse.Persist && t.layouts[int item.plain].shape >= placement.SIZED then {
+        if imports.objects == 32 then return "persistent object capacity"
+        imports.objects = imports.objects + 1
+        offsets[int member].mapped = true
+        alignment = 8
+        size = 8
+      } else if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global && decl.b == 0 then {
         if item.kind == types.Buffer then {
           if source.stride_of t item == 0 then return "unsupported global buffer"
         } else if source.owns_fields t item then return "unsupported global owner"
@@ -1114,7 +1120,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     for edge in callees[paths[i + 1].cursor..paths[i + 2].cursor] {
       if edge.node != 0 then targets[int edge.node] = u32 (int edge.target % source.SPAWNED)
     }
-    if (q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
+    if (imports.objects != 0 || q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
       imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.trim = object.symbol obj "app_stack_trim"
