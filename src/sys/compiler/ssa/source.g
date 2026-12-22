@@ -570,6 +570,8 @@ fn begin_variant f ref Func, s ref Builder, tree ref types.Source, item types.Ty
 
 -- A local choice converts its arms to the common inferred tuple.
 -- Only a choice returned directly uses the caller's declared layout.
+-- A return inside an expanded call uses that call's result
+-- layout, even when the enclosing function also returns a tuple.
 fn result_type tree ref types.Source, t ref types.Table, stack slice Step, inferred slice u32, node u32, output u32 -> types.Type = {
   var item = instance.outer t inferred[int node]
   if item.kind != types.Tuple then return item
@@ -579,7 +581,11 @@ fn result_type tree ref types.Source, t ref types.Table, stack slice Step, infer
     let step = stack[i]
     if step.node == 0 then continue
     match tree.nodes[int step.node].kind {
-      parse.Return => break
+      parse.Return => {
+        let target = tree.nodes[int step.node].d
+        if target != 0 then return instance.outer t inferred[int target]
+        break
+      }
       parse.If | parse.IfLet | parse.Match => {
         let joined = instance.outer t inferred[int step.node]
         if joined.kind != types.Tuple then return item

@@ -665,6 +665,9 @@ def qualify(model_dir, scanners):
         ("build_blocks", Path("lang/test/build_blocks.g").read_text()),
         ("outline", "global n int\nfn call f (fn) = { f () }\nfn main = { var x = 5; " +
                     outlined * 33 + "call { x = x + 1 }; assert x == 6; assert n == 1155 }"),
+        ("local_tuple", 'fn pair body (fn -> int) -> int, arr 2 int = { var a = arr 2 int; a[0] = body (); return 7, a }\n'
+                        'fn outer -> int, bool = { let x, y = pair { 42 }; x, y[0] == 42 }\n'
+                        'fn main = { let n, ok = outer (); assert n == 7 && ok }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
