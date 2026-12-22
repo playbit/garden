@@ -1636,7 +1636,8 @@ without sending a message. The branch can be edited with no agent
 connected. **Project Tools** still opens the older project editor.
 
 Choose **Code → tide_clock → caption → Edit Draft**. The editor reads
-the working session, opening it on the branch if necessary. Its contents
+the working session. Edit and Commit resume it at the current branch
+head when clean and preserve saved edits and pending merges. Its contents
 can differ from the pinned Code snapshot. **Save Draft** updates just
 that definition. If the session changed, the editor keeps the unsaved
 text. **Changes** also opens the editor for a changed definition.
@@ -1645,9 +1646,11 @@ text. **Changes** also opens the editor for a changed definition.
 the branch. Source checks the session's ref, base and tree on read,
 save and commit. **Merge** shows the branch commit and the differences
 from main. Home rechecks the branch and merges the reviewed commit by
-ID. A newer head or draft discovered after the merge leaves the thread
-open. The automatic merge applies to the current main. It does not
-replace a running application or update existing drawings.
+ID. A pending merge blocks this operation even when both trees look
+identical. If Source reports a new head or draft during the merge,
+Home leaves the thread open for review. The automatic merge applies
+to the current main. It does not replace a running application or
+update existing drawings.
 
 **Discard** ends the conversation and archives the branch without
 merging. The ref, saved draft and messages remain available. Neither

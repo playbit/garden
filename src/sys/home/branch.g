@@ -2,7 +2,7 @@
 -- a thread at a time. Other windows can still read it or work elsewhere.
 type Action = enum#u32 New#0 | Edit#1 | Commit#2 | Merge#3 | Discard#4
 
-type Step = enum#u32 Idle#0 | Naming#1 | Probe#2 | Fork#3 | Session#4 | Opening#5 | Read#6 | Editing#7 | Save#8 | DraftDiff#9 | Head#10 | Compare#11 | Review#12 | Recheck#13 | Clean#14 | Publish#15 | Integrate#16 | Verify#17 | VerifyDraft#18 | Failed#19 | Done#20
+type Step = enum#u32 Idle#0 | Naming#1 | Probe#2 | Fork#3 | Session#4 | Opening#5 | Read#6 | Editing#7 | Save#8 | DraftDiff#9 | Head#10 | Compare#11 | Review#12 | Recheck#13 | Clean#14 | Publish#15 | Integrate#16 | Verify#17 | VerifyDraft#18 | Failed#19 | Done#20 | CleanDiff#21 | VerifyDiff#22
 
 type Page = rec
   step Step,
@@ -18,7 +18,7 @@ type Page = rec
   focus bool,
   note buffer 512 byte,
   summary buffer 1024 byte,
-  opened bool
+  changed bool
 
 global pages arr files.BROWSERS Page
 
@@ -69,7 +69,7 @@ fn begin pane ref files.Browser, action Action, t int, name str = {
   if p.step != Idle then return
   p.action = action
   p.window = pane.window
-  p.opened = false
+  p.changed = false
   p.thread = t
   trim p.name
   trim p.note
@@ -93,7 +93,7 @@ fn begin pane ref files.Browser, action Action, t int, name str = {
     if name.len == 0 || name.len >= 592 then return fail p "Cannot edit this path."
     for c in name { push p.name c }
   }
-  if action == Merge then ask p Head else ask p Session
+  if action == Merge then ask p Head else ask p Opening
 }
 
 fn create p ref Page = {
@@ -122,13 +122,12 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
   let q = match p.step {
     Probe | Head | Recheck | Verify => real.Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = r }
     Fork => real.Query { op = gateway.SourceMerge, where = r, other = main }
-    Session => real.Query { op = gateway.SourceSessions, session = s }
-    Opening => real.Query { op = gateway.SourceOpen, session = s, where = r }
+    Session | Clean | VerifyDraft => real.Query { op = gateway.SourceSessions, session = s }
+    Opening => real.Query { op = gateway.SourceOpen, flags = gateway.SOURCE_RESUME, session = s, where = r }
     Read => real.Query { op = gateway.SourceShow, flags = definition, session = s, where = r, name = p.name }
     Save => real.Query { op = gateway.SourcePut, flags = definition, session = s, where = r, name = p.name }
-    DraftDiff => real.Query { op = gateway.SourceDiff, flags = check, session = s, where = r }
+    DraftDiff | CleanDiff | VerifyDiff => real.Query { op = gateway.SourceDiff, flags = check, session = s, where = r }
     Compare => real.Query { op = gateway.SourceDiff, where = main, other = p.head }
-    Clean | VerifyDraft => real.Query { op = gateway.SourceDiff, where = p.head, other = s }
     Publish => real.Query { op = gateway.SourceCommit, flags = check, session = s, where = r }
     Integrate => real.Query { op = gateway.SourceMerge, where = main, other = p.head }
     Idle | Naming | Editing | Review | Failed | Done => return false
@@ -180,24 +179,45 @@ fn finish p ref Page, message str = {
 
 fn busy t int -> bool = data.activity[t].len > 0 || data.waiting t > 0 || data.landwait[t]
 
--- Merge only the commit reviewed. A newer commit or new edits while the
--- merge is running must leave the conversation open for another review.
+-- A notification can arrive between any two replies, even when there
+-- was no work session to guard. Keep checking until the final head read.
+fn changed t int = {
+  for i in 0..files.BROWSERS {
+    let p = ref pages[i]
+    if p.action == Merge && p.thread == t then p.changed = true
+  }
+}
+
+fn pending p ref Page = {
+  data.touched (data.sessionname p.thread)
+  fail p "Source has a pending merge. Check it with garden src conflicts "
+  data.addtext (ref p.note) (data.sessionname p.thread)
+  data.addtext (ref p.note) ". Resolve and commit it before continuing."
+}
+
+-- A tree diff alone misses a pending merge whose conflicts kept our
+-- definitions. Check the session and its guarded diff, then the ref.
 fn check p ref Page, result int, text str = {
-  let verifying = p.step == Verify || p.step == VerifyDraft
+  let verifying = p.step == Verify || p.step == VerifyDraft || p.step == VerifyDiff
   let diagnostic = if verifying then "The reviewed commit was merged. Home could not verify that the branch is still clean, so it remains open." else "The branch changed. Review its latest changes before merging."
+  if real.cut || p.changed || busy p.thread then return fail p diagnostic
   if p.step == Clean || p.step == VerifyDraft then {
-    if result != 0 && !real.noref () || result == 0 && text.len != 0 || busy p.thread then return fail p diagnostic
-    if verifying then {
-      data.landing p.thread
-      finish p "The conversation is closed. Existing drawings keep their current revisions."
-    } else ask p Integrate
-    return
+    if result == std.gateway.SOURCE_CHANGED then return ask p (if verifying then Verify else Recheck)
+    if result != 0 || !snapshot p text || !data.same p.draft.base (look.unhex p.head) then return fail p diagnostic
+    return ask p (if verifying then VerifyDiff else CleanDiff)
+  }
+  if p.step == CleanDiff || p.step == VerifyDiff then {
+    if result != 0 || text.len != 0 then return fail p diagnostic
+    return ask p (if verifying then Verify else Recheck)
   }
   if result != 0 || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return fail p diagnostic
   if p.step == Head then {
     p.head = look.words text[0..64]
     ask p Compare
-  } else if data.same p.head text[0..64] then ask p (if verifying then VerifyDraft else Clean) else fail p diagnostic
+  } else if !data.same p.head text[0..64] then fail p diagnostic else if verifying then {
+    data.landing p.thread
+    finish p "The conversation is closed. Existing drawings keep their current revisions."
+  } else ask p Integrate
 }
 
 fn answer window int, result int, text str, err str = {
@@ -214,11 +234,8 @@ fn answer window int, result int, text str, err str = {
     return
   }
   if data.concluded t then return fail p "This branch is closed."
-  if step == Session && result == std.gateway.SOURCE_CHANGED && p.action == Edit && !p.opened then {
-    p.opened = true
-    return ask p Opening
-  }
-  if step == Head || step == Recheck || step == Clean || step == Verify || step == VerifyDraft then return check p result text
+  if step == Publish && result == 3 then return pending p
+  if step == Head || step == Recheck || step == Clean || step == CleanDiff || step == Verify || step == VerifyDraft || step == VerifyDiff then return check p result text
   if result != 0 || real.cut then {
     if result == std.gateway.SOURCE_CHANGED then return fail p "The draft changed elsewhere. Copy your edits before reopening it."
     if real.cut then return fail p "This Source reply is too large to show in full."
@@ -234,7 +251,10 @@ fn answer window int, result int, text str, err str = {
     files.visit pane root (root - 3)
     return
   }
-  if step == Opening then return ask p Session
+  if step == Opening then {
+    data.touched (data.sessionname t)
+    return ask p Session
+  }
   if step == Session then {
     if !snapshot p text then return fail p "This session belongs to another branch or has unresolved conflicts."
     ask p (if p.action == Edit then Read else DraftDiff)
@@ -261,10 +281,10 @@ fn answer window int, result int, text str, err str = {
   if step == Integrate then {
     data.touched "main"
     sources.refresh (files.bywindow window)
-    ask p Verify
+    ask p VerifyDraft
     return
   }
-  if step == DraftDiff && text.len == 0 then return fail p "There are no draft edits to commit."
+  if step == DraftDiff && text.len == 0 then return fail p "No draft edits to commit. Go back to review the current branch."
   summary p text
   p.step = Review
   p.focus = p.action == Commit
@@ -324,7 +344,7 @@ fn confirm p ref Page = {
   if p.action == Discard then {
     data.discard t
     finish p "Closed without merging. The conversation and source remain available to read."
-  } else if busy t then tell p "Wait until Agent has finished before continuing." else if p.action == Merge then ask p Recheck else if p.action == Commit then {
+  } else if busy t then tell p "Wait until Agent has finished before continuing." else if p.action == Merge then ask p Clean else if p.action == Commit then {
     if p.field.len == 0 then return tell p "Describe the change before committing."
     ask p Publish
   }

@@ -135,13 +135,19 @@ fn sourcebrowser = {
 -- The editor writes only what was read. A reviewed merge is addressed
 -- by commit, and a new draft after the merge keeps the thread open.
 fn editing = {
-  use sys.home.branch sys.home sys.home.data sys.home.real std.gateway
+  use sys.home.branch sys.home sys.home.data std.gateway sys.home.real
   let a = home.files.bywindow home.frame.FILES
   let p = branch.page a.window
   let t = data.start "Pier label" "main"
   real.nasks = 0
   real.nsent = 0
   branch.begin a branch.Edit t "tide_clock.caption"
+  let tx, rx = channel std.scene.Msg 2
+  var g = gateway.Gateway { out = tx, inbox = rx }
+  assert p.step == branch.Opening && branch.sendone (ref g) a.window
+  let resume = try recv g.inbox
+  assert load u32 resume 8 == u32 gateway.SourceOpen && load u32 resume 12 == gateway.SOURCE_RESUME
+  branch.answer a.window 0 "" ""
   assert p.step == branch.Session
   let pin = "1020304050607080900010203040506070809000102030405060708090000000"
   var info = buffer 512 byte
@@ -160,8 +166,6 @@ fn editing = {
   let code = "fn caption -> str = \"East Pier\""
   assert std.ui.set (ref p.field) p.code code
   branch.confirm p
-  let tx, rx = channel std.scene.Msg 2
-  var g = gateway.Gateway { out = tx, inbox = rx }
   assert branch.sendone (ref g) a.window
   let put = try recv g.inbox
   assert load u32 put 8 == u32 gateway.SourcePut
@@ -171,24 +175,53 @@ fn editing = {
   branch.answer a.window gateway.SOURCE_CHANGED "" ""
   assert p.step == branch.Editing && data.same p.code[0..p.field.len] code
   p.step = branch.Idle
+  branch.begin a branch.Commit t ""
+  assert p.step == branch.Opening
+  branch.answer a.window 0 "" ""
+  branch.answer a.window 0 info ""
+  branch.answer a.window 0 "" ""
+  assert p.step == branch.Failed && data.diffs[t] == data.Unasked && branch.leave a
+  p.step = branch.Publish
+  data.diffs[t] = data.Filled
+  branch.answer a.window 3 "" ""
+  assert p.step == branch.Failed && data.diffs[t] == data.Unasked && real.has p.note "garden src conflicts" && branch.leave a
+  let head = "1020304050607080900010203040506070809000102030405060708090000000\n"
   branch.begin a branch.Merge t ""
-  branch.answer a.window 0 "1020304050607080900010203040506070809000102030405060708090000000\n" ""
+  branch.answer a.window 0 head ""
   branch.answer a.window 0 "~ tide_clock.caption\n" ""
   assert p.step == branch.Review
   branch.confirm p
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
   branch.answer a.window 0 "2020304050607080900010203040506070809000102030405060708090000000\n" ""
   assert p.step == branch.Failed && !data.concluded t
   p.step = branch.Review
   branch.confirm p
-  branch.answer a.window 0 "1020304050607080900010203040506070809000102030405060708090000000\n" ""
+  let other = info.len - 2
+  info[other] = 49
+  branch.answer a.window 0 info ""
+  assert p.step == branch.Failed && !data.concluded t
+  info[other] = 48
+  p.step = branch.Review
+  branch.confirm p
+  branch.answer a.window 0 info ""
+  assert p.step == branch.CleanDiff && branch.sendone (ref g) a.window
+  let diff = try recv g.inbox
+  assert load u32 diff 8 == u32 gateway.SourceDiff && load u32 diff 12 == gateway.SOURCE_IF_SESSION
   branch.answer a.window 0 "" ""
+  branch.answer a.window 0 head ""
   assert p.step == branch.Integrate && branch.sendone (ref g) a.window
   let merge = try recv g.inbox
   assert load u32 merge 8 == u32 gateway.SourceMerge
   assert data.same merge[128..132] "main" && data.same merge[792..856] pin
   branch.answer a.window 0 "" ""
-  branch.answer a.window 0 "1020304050607080900010203040506070809000102030405060708090000000\n" ""
+  branch.answer a.window 0 info ""
   branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  assert p.step == branch.Failed && !data.concluded t
+  p.step = branch.VerifyDraft
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Verify
+  data.touched (data.refname t)
+  branch.answer a.window 0 head ""
   assert p.step == branch.Failed && !data.concluded t
   print "home_branches: stale draft, exact merge and concurrent changes\n"
 }
