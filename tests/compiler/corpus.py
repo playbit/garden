@@ -158,6 +158,8 @@ def exercise(frozen, rows):
     if suite.MIGRATIONS.keys() <= linked:
         suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
     if catalog.CASES <= linked:
+        # The catalog checks program dependencies against the C control.
+        subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
         catalog.run(DIR)
         for name in catalog.CASES:
             if name in models.SERVICES:

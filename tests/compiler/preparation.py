@@ -66,8 +66,8 @@ def typed():
 
 def main():
     subprocess.run([*source.MAKE, test.BUILD / "snapshot"], check=True)
-    typed()
     with source.fixture(frozen=True) as (runtime, build):
+        typed()
         toolchain = source.image(build, source.MAC, "normal")
         native = launcher(runtime, build, toolchain)
         direct = (build / "direct.bin").relative_to(source.ROOT)
