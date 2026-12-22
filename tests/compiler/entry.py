@@ -63,6 +63,7 @@ def qualify(model_dir, scanners):
              ("split_return", "split_scope"), ("split_branch", "split_assign"),
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
+    page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
     for name, body in [
         ("packed_projection", 'type R = rec key arr 2 byte\ntype H = rec items slice R\n'
                               'fn part h ref H -> str = h.items[0].key[1..2]\n'
@@ -1387,6 +1388,7 @@ def qualify(model_dir, scanners):
                             "fn main = { var r = Row { }; let a = ref r.a; push a 42; assert r.a[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
                            "let v = a[0..1]; assert v[0] == i } }"),
+        ("trim_return", page_source + "fn main = { push rows[0].a 42; trim (page 0).a; let p = page 0; assert p.a.len == 0 }"),
         ("trim_scalar", "fn first v view byte -> byte = v[0]\n"
                         "fn main = { var a = buffer 3 byte; push a 42; let n = first a[0..1]; "
                         "trim a; push a 7; assert n == 42 && a[0..1].len == 1 }"),
@@ -2162,17 +2164,19 @@ def qualify(model_dir, scanners):
                 rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
-    for text, site in [
-        ("fn main p cap prog0 = { drop p; drop p }", 2),
-        ("fn twice f (fn) = { f (); f () }\nfn main = { let tx, _ = channel int; twice { drop tx } }", 2),
-        ("fn main = { var a = buffer wchan int; let _ = a; drop a }", 3),
-        ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 3),
+    for text, code, site in [
+        ("fn main p cap prog0 = { drop p; drop p }", 27, 2),
+        ("fn twice f (fn) = { f (); f () }\nfn main = { let tx, _ = channel int; twice { drop tx } }", 27, 2),
+        ("fn main = { var a = buffer wchan int; let _ = a; drop a }", 27, 3),
+        ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
+        (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
+        (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
-            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E027 probe.main:{site} "))
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.

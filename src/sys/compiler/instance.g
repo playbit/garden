@@ -4888,6 +4888,8 @@ fn sequence_binding t ref types.Table, tree ref types.Source, stack slice Frame,
 -- An inline field or index keeps the owner's storage. A let
 -- reference returned by a call may name a global only after
 -- placement has resolved the callee. Exempt only that binding.
+-- A direct call with no incoming loan has no binding to exempt.
+-- Placement must still resolve its result to a single global.
 fn trim_place t ref types.Table, tree ref types.Source, dst parse.Node, access Access, locals view Local, held u32 -> bool = {
   var base = dst
   while base.kind == parse.Field || base.kind == parse.Index {
@@ -4899,7 +4901,8 @@ fn trim_place t ref types.Table, tree ref types.Source, dst parse.Node, access A
     let root = t.loans[int access.loan - 1]
     if root.definition != 0 || dst.kind == parse.Field && root.complete then {
       if slot >= 0 && (locals[slot].binding != Let || !reference t locals[slot].ty || locals[slot].loan != access.loan) then return false
-      if slot < 0 && (root.definition == 0 || fold.declaration tree base != int root.definition - 1) then return false
+      let returned = base.kind == parse.Call && root.complete && root.prior == 0 && root.source == 0 && root.receiver == 0
+      if slot < 0 && !returned && (root.definition == 0 || fold.declaration tree base != int root.definition - 1) then return false
       global_shrink t tree locals access.loan 0 0 held 0 (u16 (slot + 1)) true
       return true
     }
