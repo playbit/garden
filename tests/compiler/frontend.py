@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 import struct
 import subprocess
+import tempfile
 
 import entry
 import lex
@@ -20,7 +21,9 @@ def files(directory):
             if path.name.startswith("."):
                 continue
             if path.is_dir():
-                dirs.append(path)
+                yield path
+                if len(path.relative_to(directory).parts) <= 8:
+                    dirs.append(path)
             elif path.suffix == ".g" and not path.name.endswith(".binary.g"):
                 yield path
 
@@ -38,9 +41,55 @@ def request(case):
         paths = files(path)
     for file in paths:
         relative = file.relative_to("src" if standalone else path) if file != path else Path("prelude.g")
-        prefix = "" if relative == Path("prelude.g") else ".".join(relative.with_suffix("").parts) + "."
-        data.extend(lex.unit(prefix.encode(), bytes(file), file.read_bytes()))
+        if file.is_dir():
+            prefix, body = bytes(relative) + b"/", b""
+        else:
+            prefix = b"" if relative == Path("prelude.g") else bytes(relative.with_suffix("")) + b"/"
+            body = file.read_bytes()
+        data.extend(lex.unit(prefix, bytes(file), body))
     return data
+
+
+def regressions():
+    # Vary the scope around the same input. Each check compares the
+    # complete report or diagnostic stream, including the exit code.
+    for name, text, root, build in (
+        ("result", "fn main -> int = 42", None, True),
+        ("argument", "fn main x slice int = {}", None, True),
+        ("generic", "fn main x T = {}", "app.main", True),
+        ("message", "fn main x slice int = {}", "", False),
+        ("layout", "type Bad = rec a Bad", None, False),
+        ("unused", "type Bad = rec a Bad\nfn main = {}", "", False),
+        ("global", "global buf buffer byte", None, False),
+        ("persist", "persist foo cap Memory", None, False),
+        ("qualified", "fn bad x = { @missing () }", None, False),
+        ("deferred", "fn bad x T = { missing () }", None, False),
+        ("long", "fn " + "a" * 65 + " = {}", None, False),
+        ("variant", "type X = enum " + "A" * 65 + " | B", None, False),
+        ("root", "type X = enum A | B", "app.A", False),
+        ("missing", "fn main = {}", "missing", False),
+        ("recovery", "fn main = { print missing; assert 3 }", None, False),
+        ("order", "fn main = { assert 3; print missing }", None, True),
+        ("arity", "fn foo = {}\nfn main = { foo 1 }", None, False),
+        ("single", "fn foo x int = {}\nfn main = { foo () }", None, False),
+        ("empty", "fn main = { use some\n }", "", False),
+        ("dotted", "", "", False),
+        ("depth", "", "", False),
+        ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
+    ):
+        with tempfile.TemporaryDirectory(dir=suite.OUT) as tmp:
+            tree = Path(tmp)
+            path = tree / {"dotted": "some.thing.g", "depth": "a/b/c/d/e/f/g/h/i.g"}.get(name, "app.g")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + "\n")
+            if name == "empty":
+                (tree / "some.g").touch()
+            args = (path,) if root is None else (path, root) if name == "wait" else (tree, root) if root else (tree,)
+            control = subprocess.run(["_build/lang", "build" if build else "check", *args],
+                                     text=True, capture_output=True)
+            assert control.returncode in (0, 1, 2)
+            yield suite.Case("unit." + name, args, check_only=not build, code=control.returncode,
+                             error=control.stderr, report=control.stdout)
 
 
 def cases(project):
@@ -54,6 +103,7 @@ def cases(project):
                 case.check_only = True
         yield case
     yield from (case for case in suite.layouts() if case.code)
+    yield from regressions()
     if project:
         for root in ("sys.home.main", "tests.compiler.frontend.main"):
             yield suite.Case("src." + root, (Path("src"), root), check_only=True)

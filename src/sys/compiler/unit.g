@@ -22,15 +22,15 @@ fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> 
     }
     let prefix = data[begin[0]..end[0]]
     let path = data[begin[1]..end[1]]
-    if prefix.len > 520 || prefix.len != 0 && prefix[prefix.len - 1] != 46 then return 2
+    if prefix.len != 0 && prefix[prefix.len - 1] != 47 then return 2
     var start = 0
+    var depth = 0
     for j in 0..prefix.len {
-      if prefix[j] != 46 then continue
+      if prefix[j] != 47 then continue
       let word = prefix[start..j]
       if start == 0 && lex.same word "prelude" then {
         parse.put out "lang: "
-        if path.len < prefix.len - j + 1 then return 2
-        parse.put out path[0..path.len - (prefix.len - j + 1)]
+        parse.put out path
         parse.put out ": prelude.g is the root namespace's file, so no namespace of the root is named prelude\n"
         return 2
       }
@@ -40,6 +40,13 @@ fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> 
         parse.put out "lang: "
         parse.put out path
         parse.put out ": a namespace is a lower word with no capital, of at most 64 bytes\n"
+        return 2
+      }
+      depth = depth + 1
+      if depth > 8 then {
+        parse.put out "lang: "
+        parse.put out path
+        parse.put out ": namespaces nest deeper than 8\n"
         return 2
       }
       start = j + 1
@@ -54,12 +61,14 @@ fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> 
   0
 }
 
+-- An empty file or directory still introduces a namespace.
 fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
   var files = buffer File
   let status = read data u files out
   if status != 0 then return status
-  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
   parse.put text data
+  for f in files { for j in f.prefix..f.end { if data[j] == 47 then text[j] = 46 } }
+  var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   for i in 0..files.len {
     let f = files[i]
     let standalone = i == 0 && s.standalone
@@ -74,14 +83,31 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
     while id != 0 {
       let n = p.nodes[int id]
       let name = text.len
-      parse.put text data[f.prefix..f.end]
+      parse.put text input.source[f.prefix..f.end]
       parse.put text (parse.spelling input (int n.token))
       if s.definitions.len == 65535 then return 2
       push s.definitions snapshot.Definition { name = name, end = text.len, token = int n.token, node = id, text = i }
       id = n.next
     }
   }
-  if out.len == 0 then 0 else 1
+  if out.len != 0 then return 1
+  let source = text[0..text.len]
+  let issue = snapshot.namespaces s source
+  if issue.len != 0 then {
+    parse.put out issue
+    return 1
+  }
+  for f in files {
+    if f.prefix == f.end || namespace s source source[f.prefix..f.end - 1] != 0 then continue
+    if s.spaces.len == 1024 then {
+      parse.put out "lang: more than 1024 namespaces\n"
+      return 2
+    }
+    var depth = 0
+    for c in source[f.prefix..f.end] { if c == 46 then depth = depth + 1 }
+    push s.spaces snapshot.Namespace { start = f.prefix, end = f.end, depth = depth }
+  }
+  0
 }
 
 type Import = rec token u32, space int
@@ -90,7 +116,9 @@ type Issue = rec
   member int,
   start int,
   end int,
-  token int
+  token int,
+  bare bool,
+  dependent bool
 
 type Names = rec
   preparing bool,
@@ -116,14 +144,17 @@ fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definit
 }
 
 fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out ref buffer byte -> str = {
-  let issue = snapshot.namespaces s input.source
-  if issue.len != 0 then return issue
   var collisions = buffer byte
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     let decl = p.nodes[int d.node]
     let word = parse.spelling input (int decl.token)
     let name = input.source[d.name..d.end]
+    if word.len > 64 then {
+      site out "E004" input d 0
+      parse.put out "Limit a name longer than 64 bytes\n"
+      continue
+    }
     let pos = bind.slot b s input name
     if lex.same word "None" || lex.same word "Some" then {
       site out "E006" input d 0
@@ -169,6 +200,11 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
   }
   parse.put out collisions[0..collisions.len]
   bind.variants b s input p { i word reserved =>
+    if word.len > 64 then {
+      site out "E004" input s.definitions[i] 0
+      parse.put out "Limit a name longer than 64 bytes\n"
+      return true
+    }
     site out "E006" input s.definitions[i] 0
     parse.put out "Duplicate "
     parse.put out word
@@ -219,7 +255,7 @@ fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input 
     parse.put names.messages name
     parse.put names.messages (if pending then " (pending)\n" else " (final)\n")
   }
-  push names.issues Issue { member, start, names.messages.len, token }
+  push names.issues Issue { member, start, names.messages.len, token, false, false }
 }
 
 fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str = {
@@ -230,7 +266,7 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages "Duplicate "
   parse.put names.messages label
   parse.put names.messages " is already bound\n"
-  push names.issues Issue { member, start, names.messages.len, token }
+  push names.issues Issue { member, start, names.messages.len, token, false, false }
 }
 
 -- Search outward only for the first component. Once a namespace
@@ -364,7 +400,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
           parse.put names.messages "Arity "
           parse.put names.messages word
           parse.put names.messages " takes no type arguments\n"
-          push names.issues Issue { int r.current - 1, begin, names.messages.len, token }
+          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false }
         }
         return
       }
@@ -380,8 +416,9 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       }
       parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let bare = first == token && !absolute && last && !importing
-      let pending = !blocked && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (bare || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
+      let pending = !blocked && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (bare || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
       missing names r s input token label[0..label.len] pending unknown
+      names.issues[names.issues.len - 1].bare = bare && !unknown
       return
     }
     push path 46
@@ -862,7 +899,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   heading out tree t message
   if transfer out tree t message then return
   if t.code == 25 && lex.same message "type contains itself" then {
-    parse.put out tree.input.source[d.name..d.end]
+    parse.put out (parse.spelling tree.input d.token)
     parse.put out " contains itself"
     return
   }
@@ -941,7 +978,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " has a "
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " tag, and a persistent root holds an enum#u32 or an ordinary enum"
-  } else if lex.same message "wrong number of arguments" && t.subject != 0 && t.expected == 0 then parse.put out "std.atomic.load takes a type, the bytes and an offset" else if lex.same message "deprecated field" then {
+  } else if lex.same message "atomic load arity" then parse.put out "std.atomic.load takes a type, the bytes and an offset" else if lex.same message "deprecated field" then {
     if t.actual != 0 then {
       parse.put out (parse.spelling tree.input (int t.actual))
       parse.put out " has the deprecated field "
@@ -1016,7 +1053,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
       parse.put out ", declared "
       type_name out t tree t.actual
     }
-  } else if t.code == 9 && t.expected != 0 then {
+  } else if t.code == 9 && (t.expected != 0 || t.subject != 0 && lex.same message "wrong number of arguments") then {
     if lex.same message "wrong number of bindings" then {
       parse.decimal out (int t.expected)
       parse.put out (if t.expected == 1 then " value for " else " values for ")
@@ -1032,7 +1069,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     }
     parse.decimal out (int t.expected)
     parse.put out (if fields then " field" else if block then " name" else " argument")
-    if t.expected != 1 then push out 115
+    if t.expected != 1 || !block && !fields then push out 115
     parse.put out ", got "
     parse.decimal out (int t.actual)
   } else if t.code == 12 then {
@@ -1470,6 +1507,8 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
 -- a record. Resolve the nominal type in the callee's namespace. A use
 -- of the field name as the left side was provisional during the walk.
 -- A value parameter rejects a block before resolving its body.
+-- Don't infer a construction or recheck a call from a signature
+-- which could not be resolved. Its declaration owns the error.
 fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, scope ref resolve.Scope = {
   for i in 1..p.nodes.len {
     let call = p.nodes[i]
@@ -1478,6 +1517,14 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
     if owner == 0 then continue
     let fnc = p.nodes[int s.definitions[int owner - 1].node]
     if fnc.kind != parse.Function then continue
+    for j in 0..names.issues.len {
+      let issue = names.issues[j]
+      if issue.member != int owner - 1 || issue.start == issue.end then continue
+      if statement input s.definitions[issue.member] issue.token != 0 then continue
+      let caller = types.member s.definitions[0..s.definitions.len] call.token
+      push names.issues Issue { member = caller, token = int call.token, dependent = true }
+      break
+    }
     var param = fnc.a
     var arg = call.b
     while param != 0 && arg != 0 {
@@ -1689,7 +1736,7 @@ fn emit out ref buffer byte, mode Mode, diagnostics ref buffer types.Issue, name
   for diagnostic in diagnostics {
     if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || diagnostic.code == 21 || diagnostic.code == 22 || diagnostic.code == 27 then merge = true
   }
-  if mode == Whole && merge then {
+  if (mode == Whole || mode == Text) && merge then {
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
       var j = i
@@ -1842,21 +1889,24 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let node = p.nodes[int d.node]
       if !s.standalone && d.ns == 1 && node.kind == parse.Function && node.c == 0 then continue
       if d.roles & resolve.LIVE == 0 then continue
-      if d.deferred && p.nodes[int d.node].kind == parse.Function && p.nodes[int d.node].a != 0 && p.nodes[int p.nodes[int d.node].a].a == 0 then continue
-      if item.start == item.end then continue
+      if d.deferred && decl.kind == parse.Function && item.bare then continue
+      if item.start == item.end && !item.dependent then continue
       if mode == Whole && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
         let next = parse.spelling input (parse.after input item.token)
         if parse.primitive next || parse.constructor next then continue
       }
-      if mode == Whole && (out.len == previous_errors || previous_errors == 0) then {
-        if covered[i] then unused_arms tree t i d
-        push diagnostics types.Issue { member = u32 i, statement = u32 (statement input d item.token), subject = u32 item.start, actual = u32 item.end }
-        covered[i] = false
+      if (mode == Whole || mode == Text) && (out.len == previous_errors || previous_errors == 0) then {
+        let number = statement input d item.token
+        if number == 0 || decl.kind != parse.Function || p.nodes[int decl.c].kind != parse.Block then {
+          if covered[i] then unused_arms tree t i d
+          covered[i] = false
+        }
+        push diagnostics types.Issue { member = u32 i, statement = u32 number, subject = u32 item.start, actual = u32 item.end }
       } else parse.put out names.messages[item.start..item.end]
     }
   }
   var valid = buffer u32
-  if mode == Whole && (diagnostics.len != 0 || out.len != 0) then {
+  if (mode == Whole || mode == Text) && (diagnostics.len != 0 || out.len != 0) then {
     for member in order { if covered[int member] then push valid member }
     tree.program = valid[0..valid.len]
   }
@@ -1886,14 +1936,15 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     s.definitions[i].mark = 0
     s.definitions[i].reverse = 0
   }
-  if mode == Program && t.error.len == 0 then {
+  let entry = mode == Program || mode == Text && (bind.lookup b s tree.input "main").owner != 0
+  if entry && diagnostics.len == 0 && t.error.len == 0 then {
     let d = s.definitions[s.root]
-    if !types.entry tree p.nodes[int d.node] then {
+    if !instance.checked_program_target t tree d then {
       site out "E008" tree.input d 0
       parse.put out "Type a program needs a body, no result and at most one transferable argument\n"
       return 1
     }
-    instance.seed q t tree s.root s
+    if mode == Program then instance.seed q t tree s.root s
   }
   var calls = buffer u32
   var pins = buffer arr 32 byte
@@ -1910,8 +1961,23 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     }
   }
   if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder (if late then Some inferred[0..inferred.len] else None)
-  if t.error.len == 0 && late then validate.suspensions tree t q edges[0..edges.len]
+  if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
   if t.error.len == 0 && diagnostics.len == 0 && late then {
+    if entry then {
+      let sig = types.declared t tree p.nodes[int s.definitions[s.root].node]
+      let first = t.items[int sig].a
+      if first != 0 then {
+        t.member = u32 s.root
+        t.statement = 0
+        var seen = buffer 256 u32
+        placement.check_message t tree fields t.layouts seen t.items[int t.items[int first].a].plain
+        if t.error.len != 0 then {
+          diagnostic out cycles[0..cycles.len] s tree t
+          push out 10
+          return 1
+        }
+      }
+    }
     if mode != Whole then validate.program out tree b t q
     validate.late_checks out tree t q fields edges[0..edges.len] inferred[0..inferred.len] (mode != Whole)
   }
@@ -1947,11 +2013,11 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if root.len != 0 || build && !s.standalone then {
     let name = if root.len != 0 then root else "main"
     let sym = bind.lookup b s input name
-    if sym.owner == 0 then {
-      parse.put out "E007 ?:0 Unresolved fn "
+    if sym.owner == 0 || sym.token != p.nodes[int s.definitions[int sym.owner - 1].node].token then {
+      parse.put out "lang: no definition named "
       parse.put out name
-      parse.put out " (pending)\n"
-      return 1
+      push out 10
+      return 2
     }
     s.root = int sym.owner - 1
   }

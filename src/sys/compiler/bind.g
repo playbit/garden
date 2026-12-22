@@ -213,7 +213,11 @@ fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p re
         a = v.next
         continue
       }
-      if word.len > 64 then return "variant name too long"
+      if word.len > 64 then {
+        if !collision i word false then return "variant name too long"
+        a = v.next
+        continue
+      }
       var name = buffer 584 byte
       for c in input.source[ns.start..ns.end] { push name c }
       for c in word { push name c }

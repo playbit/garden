@@ -589,11 +589,13 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
   var shrinkable = byte 0
   var queued = buffer byte
   var pending = buffer Concrete
-  let entry = q.functions[0].member
-  let root = t.values[int entry].placement
-  t.member = entry
-  t.statement = 0
-  if root != 0 then instances t tree Instance { u32 root, u16 entry, VisitType } queued pending
+  if q.functions.len != 0 then {
+    let entry = q.functions[0].member
+    let root = t.values[int entry].placement
+    t.member = entry
+    t.statement = 0
+    if root != 0 then instances t tree Instance { u32 root, u16 entry, VisitType } queued pending
+  }
   for index in demanded {
     let site = t.concrete[int index]
     t.member = u32 site.member

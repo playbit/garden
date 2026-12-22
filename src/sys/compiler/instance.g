@@ -1626,7 +1626,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   if head.kind == parse.Field then {
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.detail t 8 "atomic load takes an integer type" 0 0 ty
-      if rest == 0 || tree.nodes[int rest].next == 0 then types.detail t 9 "wrong number of arguments" head.token 0 0
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "atomic load arity"
     } else if t.recording_body then {
       let kind = if lex.same word "std.mailbox.split" then MailboxMessage else Message
       push t.uses (use_site t.statement ty kind)
@@ -5694,6 +5694,7 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 -- expression frames. Never resume a partially checked expression.
 fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
+  if t.error.len == 0 then return true
   let message = t.error[0..t.error.len]
   let statement = lex.same message "commit is a statement" || lex.same message "print is a statement"
   if !types.collect_type t then return false
@@ -5725,6 +5726,20 @@ fn builtin_result q ref Queue, t ref types.Table, tree ref types.Source, stack s
   lend t 0 value access
   let result, consumed = finish_handle q t tree stack locals frame word args value peer
   result, 0, 0, consumed
+}
+
+fn copies_object t ref types.Table, tree ref types.Source, stack slice Frame, completed u32, value u32 -> bool = t.objects && value != 0 && !place_operand tree stack completed && contains t tree value Objects
+
+-- An unresolved name has already been reported by the binding pass.
+-- Resume at the next outer statement just as for a type error.
+fn unresolved_statement t ref types.Table, tree ref types.Source, stack slice Frame, id u32 -> bool = {
+  if let issues = t.issues then {
+    if issues.len == 0 || stack.len != 1 || id == 0 || id != stack[0].arg || tree.nodes[int stack[0].node].kind != parse.Block then return false
+    for issue in issues {
+      if issue.code == 0 && issue.member == t.member && issue.statement == t.statement then return true
+    }
+  }
+  false
 }
 
 fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, fnc Function, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, inferred opt view u32 = {
@@ -5770,7 +5785,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var reading = false
   var context = body_result
   loop {
-    if t.error.len != 0 then {
+    if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
       if global_init || !recover_statement t tree stack[0..depth] then return
       id = tree.nodes[int stack[0].arg].next
       if id == 0 then return
@@ -5789,6 +5804,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       t.statement = t.statement + 1
       reading = false
       context = if tree.nodes[int id].next == 0 then body_result else types.intern t types.Unit 0 0
+      continue
     }
     t.in_callback = q.active != fnc.vertex
     if id != 0 then {
@@ -6010,7 +6026,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
     }
     if t.error.len != 0 then continue
-    if t.objects && value != 0 && !place_operand tree stack[0..depth] completed && contains t tree value Objects then {
+    if copies_object t tree stack[0..depth] completed value then {
       types.reject t 19 "cannot copy an owned object"
       return
     }
@@ -7247,7 +7263,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
   }
   if let errors = t.output then { if errors.len != 0 then return }
-  if t.excess_store || q.declarations || q.functions.len == 0 || t.error.len != 0 then return
+  if t.excess_store || q.declarations || t.error.len != 0 then return
   if let _ = t.issues then {
     for i in 0..t.uses.len {
       let item = t.uses[i]
@@ -7268,7 +7284,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let ns = s.spaces[s.definitions[s.root].ns]
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
   }
-  if t.error.len != 0 then return
+  if t.error.len != 0 || q.functions.len == 0 then return
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
   var effects = buffer u64
