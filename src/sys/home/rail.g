@@ -476,8 +476,15 @@ fn toggle = {
 }
 
 -- The empty rail may have gained a window since the last frame.
+-- Dialogs use the whole display and must receive ordinary typing,
+-- including when a Skyview command opens one during a description.
 fn navigation = {
   use std.ui
+  if overview () && dialog () then {
+    altitude = 0
+    dive active false
+    return
+  }
   if mapping && mapchoice == frame.NONE then mapchoice = rails[mapdesk].choice
   var n = 0
   for i in 0..ui.keyn {

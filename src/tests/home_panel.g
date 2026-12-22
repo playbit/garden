@@ -633,6 +633,12 @@ fn pixels = {
   assert rail.desk == 0 && rail.rails[second].last == frame.NONE
   rail.discard second
   assert rail.nspaces == 0 && rail.active == frame.HOME
+  rail.altitude = 1
+  home.trial.discard ()
+  rail.navigation ()
+  assert home.dialog () && !rail.overview ()
+  assert rail.shortcut (u32 "a"[0]) 0 == rail.Unbound
+  home.trial.phase = home.trial.Closed
   print "home_panel: 2x cursor, map order, multiple rails and fullscreen return slots\n"
 }
 
