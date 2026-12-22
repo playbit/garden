@@ -879,7 +879,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let value = take s
       if p.table.types[ty].kind == layout.GROW && !layout.held p.table ty then {
         let stride = p.table.types[layout.element p.table ty].size
-        if !aggregate.replace_buffer f s p.stackcopy dstaddr value (aggregate.read f s value INT) stride then return "buffer assignment"
+        if !aggregate.replace_buffer f s p.stackcopy dstaddr value (aggregate.read f s value INT) stride false then return "buffer assignment"
       } else if !holder.store_part f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"

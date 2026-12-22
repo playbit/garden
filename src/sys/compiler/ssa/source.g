@@ -38,6 +38,9 @@ fn fault_name tree ref types.Source, decl parse.Node -> str = {
 }
 
 -- Optional references and views use a null address for None.
+-- Link fields and array elements hold displacements. Reading one yields a reference.
+fn relative_link t ref types.Table, item types.Type -> bool = item.kind == types.Link || item.kind == types.Optional && (instance.outer t item.a).kind == types.Link
+
 -- A present view keeps its element count in the second word.
 fn nullable t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Optional then return false
@@ -247,11 +250,16 @@ type Catalog = rec
   order arr layout.TYPES u32,
   ids buffer u16
 
-fn optional_array t ref types.Table, item types.Type -> bool = item.kind == types.Optional && array_message t item
+fn optional_array t ref types.Table, item types.Type -> bool = {
+  if item.kind != types.Optional then return false
+  let part = instance.outer t item.a
+  instance.stack_sequence part.kind && !split_buffer t part && stride_of t part != 0
+}
+
 fn owns_fields t ref types.Table, item types.Type -> bool = item.kind == types.Named && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0
 
 fn stack_record t ref types.Table, item types.Type -> bool = {
-  if optional_array t item || optional_record_stack t item then return true
+  if item.kind == types.Packed || optional_array t item || optional_record_stack t item then return true
   if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Slice && int item.plain < t.layouts.len then return t.layouts[int item.plain].shape == placement.HELD
   if item.kind != types.Named || int item.plain >= t.layouts.len then return false
   let row = t.layouts[int item.plain]
@@ -262,6 +270,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let item = storage_type t value
   let ty = scalar item.kind
   if ty >= 0 then return ty
+  if relative_link t item then return input.I32
   if item.kind == types.Cap || item.kind == types.Program || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
@@ -327,7 +336,7 @@ fn variant_tag tree ref types.Source, v parse.Node -> int = {
 -- scalar option can still travel with its enclosing record.
 -- A tuple carries the borrowed address and count together.
 -- A nested view is a fixed pointer and length. Copies preserve
--- that borrow. Owning fields and relative links need other paths.
+-- that borrow. Link fields keep their four-byte storage width.
 -- A tuple stores a pointer for each variable-sized part.
 -- Unlike a record tail, that part can precede other fields.
 fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, position u32 -> int, int, int = {
@@ -364,7 +373,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
       }
       let field = t.layouts[id]
       let held = field.shape == placement.HELD && (kind == types.Named || inline_array kind) && stack_record t item && position != 0 && tag == 0
-      if !input.scalar (scalar kind) && !held then {
+      if !input.scalar (scalar kind) && !held && !relative_link t t.items[id] then {
         if tag == 0 && (cap_handle t.items[id] || endpoint t.items[id] || kind == types.Ref && position != 0 && stack_record t item) then {
           if t.layouts[id].size != 8 then return 0, 0, 0
         } else if tag == 0 && (kind == types.View || kind == types.Slice) then {
@@ -376,7 +385,7 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
         } else if kind != types.Named && kind != types.Prog && kind != types.Cell && kind != types.Task then return 0, 0, 0
       }
       if field.state < placement.COMPLETE || field.shape != placement.FIXED && !held then return 0, 0, 0
-      if kind == types.Named && (field.flags & (placement.LINK | placement.OBJECT) != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
+      if kind == types.Named && (field.flags & placement.OBJECT != 0 || !held && field.flags & placement.SLICE != 0) then return 0, 0, 0
       if field.alignment > arm_width then arm_width = field.alignment
       size = placement.aligned size field.alignment
       cursor = cursor + 1
@@ -445,11 +454,12 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   }
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
+  if relative_link t item then return 4
   if item.kind != types.Named && item.kind != types.Fixed && item.kind != types.Optional && item.kind != types.Bound then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
-  if field.state < placement.COMPLETE || field.flags & placement.NONPLAIN - 1 != 0 || field.shape != placement.FIXED then return 0
+  if field.state < placement.COMPLETE || field.flags & placement.NONPLAIN - 1 - placement.LINK != 0 || field.shape != placement.FIXED then return 0
   int field.size
 }
 
@@ -479,7 +489,7 @@ fn payload_layout t ref types.Table, item types.Type -> int, int = {
   if !inline_value t item || int item.plain >= t.layouts.len then return 0, 0
   let row = t.layouts[int item.plain]
   if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.parts != 0 || row.size == 0 then return 0, 0
-  if row.flags & placement.NONPLAIN - 1 != 0 && (!owns_fields t item || row.flags & (placement.REFERENCE | placement.SLICE | placement.LINK | placement.OBJECT) != 0) then return 0, 0
+  if row.flags & placement.NONPLAIN - 1 - placement.LINK != 0 && (!owns_fields t item || row.flags & (placement.REFERENCE | placement.SLICE | placement.LINK | placement.OBJECT) != 0) then return 0, 0
   int row.size, int row.alignment
 }
 
@@ -723,6 +733,13 @@ fn store_part f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let part = int imports.fields[int (t.items[int item.plain].first + ordinal - 1)]
   if item.kind == types.Tuple && t.layouts[part].shape >= placement.SIZED then {
     aggregate.store_value f s addr s.stack[i]
+    return ""
+  }
+  if relative_link t t.items[part] then {
+    let field = tree.nodes[int arg]
+    let value = if field.kind == parse.Named then tree.nodes[int field.a] else field
+    if value.kind != parse.Name || !lex.same (types.spelling tree value) "None" then return "expected empty link"
+    aggregate.store_value f s addr (emit f s { op = CONST, ty = input.I32 })
     return ""
   }
   if instance.stack_sequence t.items[part].kind then return "unsupported tail initializer"
@@ -1479,7 +1496,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
     push writes Write { id, ADDRESS }
     return ""
   }
-  if (instance.outer t inferred[int id]).kind == types.Fixed then {
+  if value.kind == types.Fixed || value.kind == types.Named && (types.operand tree id).kind == parse.Index then {
     push writes Write { id, ADDRESS }
     return ""
   }
@@ -1577,7 +1594,7 @@ fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, w
   if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
     let slot = tree.refs[int place.token]
     if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
-    initializer = n.b
+    if slot > ADDRESS || t.layouts[int rhs_type.plain].shape < placement.SIZED then initializer = n.b
     if through_ref then push writes Write { n.b, slot }
   }
   if stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
@@ -2237,7 +2254,7 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     return ""
   }
   if home == 0 then {
-    if !aggregate.replace_buffer f s imports.stackcopy current source length stride then return "buffer assignment"
+    if !aggregate.replace_buffer f s imports.stackcopy current source length stride from_view then return "buffer assignment"
     put s current
     return ""
   }
@@ -2640,6 +2657,16 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     length = s.extra[s.count]
   }
   if send_value then {
+    if row.flags & placement.LINK != 0 then {
+      if owning || packed then return "unsupported linked message"
+      let value = s.stack[s.count - 1]
+      let why = schema_literal f s pool tree t item.plain false
+      if why.len != 0 then return why
+      put s (aggregate.literal f s size)
+      if !invoke f s imports.builtin[input.CHECK_LINKS] 3 BOOL then return "link check capacity"
+      guard f s (take s) true 102
+      put s value
+    }
     if word then {
       let tmp = aggregate.slot f s size
       aggregate.store_value f s tmp (take s)
@@ -3311,7 +3338,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if slot == 0 && lex.same (types.spelling tree n) "None" then {
       let item = instance.outer t value
       if item.kind != types.Optional then return "expected option"
-      if nullable t item then {
+      if nullable t item || relative_link t item then {
         let ptr = emit f s { op = CONST, ty = PTR }
         putwide s ptr (if ty == input.STR then aggregate.literal f s 0 else 0)
         return ""
@@ -3355,7 +3382,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       }
       let base, _ = global_place f s imports.offsets[member] false
       let item = instance.outer t value
-      if stack_record t item then put s (aggregate.read f s base PTR) else if item.kind == types.Buffer then {
+      if stack_record t item then put s (aggregate.read f s base PTR) else if instance.stack_sequence item.kind then {
         let header = aggregate.read f s base PTR
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
       } else if optional_handle t item then {
@@ -4019,7 +4046,9 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         }
       } else {
         let ptr = aggregate.element f s base length stride
-        if owned_array t seq then {
+        if relative_link t part then {
+          if !aggregate.link f s ptr { op = (if storing then input.LINK_STORE else input.LINK_LOAD) } then return "link element capacity"
+        } else if owned_array t seq then {
           return owner_element f s imports tree t part stack[0..copy depth] ptr stride storing (writes[int step.node] & (ADDRESS | BORROW_HANDLE) != 0)
         } else if held then {
           if storing then {
@@ -4037,7 +4066,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         } else if part.kind == types.Named || inline_array part.kind || part.kind == types.Optional then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
-          } else if inline_array part.kind && writes[int step.node] & ADDRESS != 0 then put s ptr else {
+          } else if writes[int step.node] & ADDRESS != 0 then put s ptr else {
             let why = inline_result f s imports targets tree stack[0..copy depth] t part ptr false
             if why.len != 0 then return why
             return projected f s imports tree t part stack[0..copy depth] original
@@ -4686,6 +4715,10 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let addr = aggregate.address f s (take s) offset
   let part = instance.outer t inferred[int id]
   let field = t.items[int imports.fields[int (t.items[int item.plain].first + targets[int id] - 1)]]
+  if relative_link t field then {
+    if !aggregate.link f s addr { op = input.LINK_LOAD } then return "link load capacity"
+    return ""
+  }
   if instance.stack_sequence part.kind then {
     if address then put s addr else {
       let data, length = aggregate.counted f s addr
@@ -4919,6 +4952,11 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     let part = instance.outer t inferred[int n.a]
     if optional_handle t part && !move_field f s tree n.b then return "expected option owner"
     let addr = aggregate.address f s (take s) offset
+    let field = t.items[int imports.fields[int (t.items[int item.plain].first + targets[int n.a] - 1)]]
+    if relative_link t field then {
+      if !aggregate.link f s addr { op = input.LINK_STORE } then return "link store capacity"
+      return ""
+    }
     if optional_record t part || owns_fields t part && !stack_record t part then {
       let extent = inline_size imports tree t part
       if extent == 0 then return "owner field size"
@@ -5437,7 +5475,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if why.len != 0 then return why
       }
       parse.Match => {
-        let subject = instance.through t inferred[int n.a]
+        let matched = instance.through t inferred[int n.a]
+        let subject = if matched.kind == types.Packed then instance.outer t matched.a else matched
         let tag = if nullable t subject then PTR else if subject.kind == types.Optional then BOOL else enum_tag tree subject
         if phase == 0 then {
           if tag == 0 && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value t (instance.outer t inferred[int step.node]) then return "unsupported match type"
@@ -5445,7 +5484,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { n.a, 0 }
           continue
         }
-        if phase == 1 && tag != 0 && tag != PTR && !sized_message t subject then {
+        if phase == 1 && tag != 0 && tag != PTR && matched.kind != types.Packed && !sized_message t subject then {
           let bytes = inline_size imports tree t subject
           if bytes == 0 then return "unsupported match subject"
           let base = aggregate.slot f s bytes
@@ -6201,12 +6240,18 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     let slot = tree.refs[int place.token]
     if slot <= ADDRESS then {
       let member = compiler.fold.declaration tree place
-      if member < 0 || imports.offsets[member].stack == 0 then return "expected global record"
+      if member < 0 || imports.offsets[member].stack == 0 && !imports.offsets[member].mapped then return "expected global record"
       if phase == 0 then {
         depth = instance.save stack (copy depth) Step { step.node, 1 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else {
         let g = imports.offsets[member]
+        if g.mapped then {
+          let base, _ = global_place f s g false
+          let desc = int imports.descriptors[int lhs.plain]
+          if desc < layout.FIRST || !holder.assign_with f s imports.desc imports.assign desc (aggregate.read f s base PTR) (take s) then return "mapped record capacity"
+          return ""
+        }
         if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
         let base, _ = global_place f s g false
         aggregate.store_value f s base (take s)

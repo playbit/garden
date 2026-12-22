@@ -19,9 +19,10 @@ import vault
 DIR = test.BUILD / "applications"
 STANDALONE = ("select_recv", "cell_wait", "room", "stacks_out", "slice_msg",
               "channel_admission", "compiler_replica", "co_tail", "home_source", "link",
-              "snap_roots", "spawn_bench", "vault_bench")
+              "snap_roots", "spawn_bench", "vault_bench", "tree", "link_bench")
 MEASURED = ("lend_bench", "fs_resolver")
-UPGRADES = ("slice_user", "slice_object", "user")
+UPGRADES = ("slice_user", "slice_object", "user", "chain")
+RESTART = ("spawn_count", "sized")
 CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
     "src.sys.home.drawings.main", catalog.BURST, catalog.REPLICATOR,
     catalog.FILESYSTEM, *catalog.FILES, "src.tests.fs_moves.main", "src.tests.fs_cross.main",
@@ -29,9 +30,9 @@ CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
     catalog.DIRECT_LINK, *catalog.ENTRY, "src.tests.entry.main", "src.sketch.window.main", catalog.MAIL_GRANTS,
     "src.tests.channel_home.main", "src.tests.channel_boot.main", "src.tests.fs_training.main",
     "src.tests.fs_trainer.main", "src.tests.compiler.job.worker", "src.tests.compiler.job.main",
-    "src.tests.compiler.open_file.main", *catalog.DEPENDENCIES, "src.tests.spawn_count.main",
+    "src.tests.compiler.open_file.main", *catalog.DEPENDENCIES, "src.sys.ap.main",
     *(f"src.tests.{name}.main" for group in UPGRADES for name, _ in suite.SCENARIOS[group]),
-    *(f"src.tests.{name}.main" for name in STANDALONE + MEASURED),
+    *(f"src.tests.{name}.main" for name in STANDALONE + MEASURED + RESTART),
 }
 
 
@@ -64,8 +65,9 @@ def exercise():
         print(name, "passed")
     catalog.measured(DIR, ("",), MEASURED)
     suite.OUT.mkdir(exist_ok=True, parents=True)
-    suite.boots([DIR / "src.tests.spawn_count.main.bin"] * 2,
-                suite.markers(Path("src/tests/spawn_count.g"), "run"))
+    for name in RESTART:
+        suite.boots([DIR / f"src.tests.{name}.main.bin"] * 2,
+                    suite.markers(Path(f"src/tests/{name}.g"), "run"))
     for group in UPGRADES:
         steps = suite.SCENARIOS[group]
         suite.sequence([DIR / f"src.tests.{name}.main.bin" for name, _ in steps],

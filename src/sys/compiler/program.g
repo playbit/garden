@@ -248,7 +248,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   let space, key = placement.key tree prefix member
   if space.len != 0 && g.space == 0 then return "missing bound storage"
   let row = t.layouts[int ty]
-  if row.flags & (placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
+  if row.flags & (placement.OBJECT | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
@@ -1025,6 +1025,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.RECV_SIZED] = object.symbol obj "app_recv_sized"
   imports.builtin[input.SEND_PACKED] = object.symbol obj "app_send_packed"
   imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
+  imports.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
   imports.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
   imports.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   imports.builtin[input.RECV_WORD] = object.symbol obj "app_recv"

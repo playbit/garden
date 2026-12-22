@@ -95,14 +95,17 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
   while i < catalog.count {
     use ssa.source
     let id = int catalog.order[i]
-    let item = t.items[id]
+    let original = t.items[id]
+    let packed = original.kind == types.Packed
+    let item = if packed then instance.outer t original.a else original
     let row = ref p.table.types[i]
+    if packed then row.source = source.remember catalog t original.a
     row.first = p.table.used
     row.shape = 1
     if item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional then {
       if id >= t.layouts.len then return false
       let info = t.layouts[id]
-      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple || info.flags & (placement.LINK | placement.OBJECT) != 0 then return false
+      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple || info.flags & placement.OBJECT != 0 then return false
       let option = item.kind == types.Optional
       if info.flags & placement.HANDLE != 0 then {
         if info.shape != placement.FIXED && item.kind != types.Named && !(option && info.shape == placement.HELD) then return false
@@ -169,7 +172,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         }
       }
       if tag != 0 then row.count = row.count + 1
-      if row.pack != 0 then row.size = layout.round row.size 8 else if info.shape < placement.SIZED || sized then row.size = int info.size
+      if row.pack != 0 then row.size = layout.round row.size 8 else if packed then row.size = 0 else if info.shape < placement.SIZED || sized then row.size = int info.size
     } else if item.kind == types.Prog then {
       if p.table.used == p.table.fields.len then return false
       row.kind = layout.ARRAY
