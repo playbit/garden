@@ -2998,7 +2998,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.RECV_WORD && (owns_fields t (instance.outer t port.a) || handle_role (instance.outer t port.a) != 0 || optional_handle t (instance.outer t port.a)) then {
           if copy depth == 0 then return "unsupported owning receive"
           let parent = tree.nodes[int stack[copy depth - 1].node]
-          let binding = parent.kind == parse.IfLet && parent.a == step.node && !owns_fields t (instance.outer t port.a)
+          let binding = parent.kind == parse.IfLet && parent.a == step.node
           if !binding && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported owning receive"
         }
         if op == input.SEND_WORD && optional_handle t (instance.outer t port.a) then {

@@ -299,6 +299,14 @@ def qualify(model_dir, scanners):
         ("packed_last", 'type Reply = rec data str, key arr 2 int\n'
                         'fn main = { var a = arr 2 int; a[0] = 42; let reply = Reply { "held", a }; '
                         'assert reply.key[0] == 42 }'),
+        ("if_owned", 'type Job = rec out wchan int\n'
+                     'fn main = { let tx, rx = channel Job 1; let out, input = channel int 1; try send tx Job { out }; '
+                     'if let job = recv rx then try send job.out 42; assert try recv input == 42 }'),
+        ("if_empty", 'type Job = rec out wchan int\n'
+                     'fn main = { let tx, rx = channel Job 1; drop tx; if let _ = recv rx then panic "open" }'),
+        ("if_mem", 'type Job = rec data cap Memory\n'
+                   'fn main = { let tx, rx = channel Job 1; try send tx Job { try memcreate 4096 }; '
+                   'if let job = recv rx then assert memsize job.data == 4096 else panic "missing" }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
@@ -1401,7 +1409,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -1791,6 +1799,7 @@ def qualify(model_dir, scanners):
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
+                          "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
