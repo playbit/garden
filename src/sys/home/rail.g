@@ -828,6 +828,7 @@ global fromx f32
 global fromy f32
 global gripx f32
 global gripy f32
+global hiddenleft f32
 global dragx f32
 global dragy f32
 
@@ -1042,11 +1043,12 @@ fn menu id int, x f32, y f32 = {
 
 -- The original hit layer stays put during the drag. A space is
 -- captured by its numbered label, a single window by its picture.
-fn destination id int, r int, n int, x f32, y f32, w int, h int = {
+fn destination id int, r int, n int, x f32, y f32, w int, h int, hidden f32 = {
   use std.ui
   let label = n >= 0
+  let captured = if label then movingrow == n else id != frame.NONE && carried == id
   ui.key (if label then 13000 + n else if id == frame.NONE then 10000 + r else 6000 + id)
-  ui.box { overlay = true, offsetx = x, offsety = y } {
+  ui.box { overlay = true, offsetx = (if captured then fromx else x), offsety = (if captured then fromy else y) } {
     let edge = if !label && movingrow < 0 && carried == frame.NONE && mapchoice == id && mapdesk == r then HIGHLIGHT else 0
     ui.press 1 { w = w, h = h, radius = int (4 / zoom + 0.5), border = 3 / zoom, bordercolor = edge } { hit =>
       if !mapping || ui.sunk != 0 || context != frame.NONE then return
@@ -1055,6 +1057,7 @@ fn destination id int, r int, n int, x f32, y f32, w int, h int = {
       if ui.pressin.owner == key then {
         gripx = ui.pressin.x
         gripy = ui.pressin.y
+        hiddenleft = hidden
         fromx = x
         fromy = y
         holdstart = monotime ()
@@ -1297,10 +1300,10 @@ fn targets n int, m Map -> bool = {
   let r = if space.full then owner space.id else space.id
   let id = if space.full then space.id else rails[r].choice
   let height = preview space.full
-  destination id r n 0 y (int m.left) height
+  destination id r n 0 y (int m.left) height 0
   if space.full || id == frame.NONE then {
     var closing = false
-    destination id r (-1) m.left y ui.winw height
+    destination id r (-1) m.left y ui.winw height 0
     if !space.full && r != 0 && empty r then {
       ui.key (11000 + r)
       let size = ui.min ui.winh (int (32 / zoom))
@@ -1319,7 +1322,7 @@ fn targets n int, m Map -> bool = {
     let w = width i
     let left = std.paint.high m.left x
     let right = x + f32 w
-    if right > left && left < f32 m.wide || carried == frame.stack[i].id then destination frame.stack[i].id r (-1) left y (ui.max 1 (int (right - left))) height
+    if right > left && left < f32 m.wide || carried == frame.stack[i].id then destination frame.stack[i].id r (-1) left y (ui.max 1 (int (right - left))) height (left - x)
     x = right + f32 m.gap
   }
   false
@@ -1401,7 +1404,7 @@ fn atlas = {
     let big = full && !compact
     let tw = if big then ui.winw else width lifted
     let th = preview big
-    let px = dragx - (if compact then gripx * f32 tw / f32 ui.winw else gripx)
+    let px = dragx - (if compact then gripx * f32 tw / f32 ui.winw else gripx + hiddenleft)
     let py = dragy - (if compact then gripy * f32 th / f32 ui.winh else gripy)
     let radius = int (4 / zoom)
     ui.key 5004
