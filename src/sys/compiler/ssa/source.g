@@ -1746,7 +1746,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
         }
         if n.kind == parse.Assign && (tree.nodes[int n.a].kind == parse.Index || (types.operand tree n.a).kind == parse.Field) then {
-          if (types.operand tree n.a).kind == parse.Field && instance.stack_sequence rhs_type.kind && tree.nodes[int n.b].kind == parse.Name then push writes Write { n.b, ADDRESS }
+          if (types.operand tree n.a).kind == parse.Field && instance.stack_sequence (instance.outer t inferred[int n.a]).kind && tree.nodes[int n.b].kind == parse.Name then push writes Write { n.b, ADDRESS }
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
         } else if n.kind == parse.Assign then {
           let place = types.operand tree n.a

@@ -767,6 +767,11 @@ def qualify(model_dir, scanners):
         ("recv_blank", 'type Msg = rec a int, gift opt cap Memory\n'
                        'fn main = { let tx, rx = channel Msg 1; let m = try memcreate 4096; '
                        'try send tx Msg { 1, Some m }; let _ = recv rx }'),
+        ("assign_view", 'type R = rec a view byte\n'
+                        'fn main = { var a = copy "abc"; var r = R { a }; r.a = a; r.a[2] = 42; '
+                        'assert r.a.len == 3 && a[2] == 42 }'),
+        ("assign_slice", 'type R = rec a str\n'
+                         'fn main = { var a = copy "abc"; var r = R { }; r.a = a; assert r.a.len == 3 && r.a[2] == 99 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
