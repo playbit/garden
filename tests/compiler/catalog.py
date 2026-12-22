@@ -169,8 +169,8 @@ def starts(directory, versions):
             print("program dependencies and refusals", *paths, flush=True)
 
 
-def measured(directory, versions):
-    for name in MEASURED:
+def measured(directory, versions, names=MEASURED):
+    for name in names:
         reference = None
         for variant in versions:
             binary = directory / f"src.tests.{name}.main{variant}.bin"
@@ -203,7 +203,7 @@ def measured(directory, versions):
             print("program checks", binary, flush=True)
 
 
-def devices(directory, versions):
+def first_device(directory, versions):
     # The first cell gets the Instance and both Input directions.
     for variant in versions:
         binary = directory / f"{FIRST}{variant}.bin"
@@ -213,18 +213,10 @@ def devices(directory, versions):
         assert log.splitlines().count("device: inspected cell and input rights") == 1, log[-1600:]
         print("device", binary, flush=True)
 
-    # The second borrower faults with the Display and scene still
-    # mapped. The third must continue rendering the same scene.
-    for variant in versions:
-        binary = directory / f"{LOANS}{variant}.bin"
-        log = subprocess.check_output(["./run.sh", "incognito=1", "first=0", "frames=3", binary],
-                                      text=True, stderr=subprocess.STDOUT, timeout=60)
-        frames = re.findall(r"bedrock: frame (\d+): 1280x800 sha256 (\w+)", log)
-        assert frames == [("1", "9e1c8afc8c832db4"), ("2", "3b721fd53be53934"),
-                          ("3", "ee0d4d39c65c044f")], log[-1600:]
-        assert log.count(": fault:") == 1 and "display_lend: deliberate fault" in log, log[-1600:]
-        assert "display_lend: ok" in log and "bedrock: cell 11: exit 0:" in log, log[-1600:]
-        print("display loans", binary, flush=True)
+
+def devices(directory, versions):
+    first_device(directory, versions)
+    display_loans(directory, versions)
 
     script = directory / "button.input"
     script.write_text("300 move 100 80\n500 down left\n")
@@ -243,6 +235,21 @@ def devices(directory, versions):
             if name == "lang.build_display":
                 assert "frame 1: 1280x800 sha256 507b566c3625f3a7" in log, log[-1600:]
             print("device", binary, flush=True)
+
+
+def display_loans(directory, versions):
+    # The second borrower faults with the Display and scene still
+    # mapped. The third must continue rendering the same scene.
+    for variant in versions:
+        binary = directory / f"{LOANS}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", "first=0", "frames=3", binary],
+                                      text=True, stderr=subprocess.STDOUT, timeout=60)
+        frames = re.findall(r"bedrock: frame (\d+): 1280x800 sha256 (\w+)", log)
+        assert frames == [("1", "9e1c8afc8c832db4"), ("2", "3b721fd53be53934"),
+                          ("3", "ee0d4d39c65c044f")], log[-1600:]
+        assert log.count(": fault:") == 1 and "display_lend: deliberate fault" in log, log[-1600:]
+        assert "display_lend: ok" in log and "bedrock: cell 11: exit 0:" in log, log[-1600:]
+        print("display loans", binary, flush=True)
 
 
 def framebuffer(directory, versions):
@@ -280,6 +287,11 @@ def offers(directory, versions):
         assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
         print("mailbox offer", client, flush=True)
 
+    grants(directory, versions)
+
+
+def grants(directory, versions):
+    for variant in versions:
         receiver = directory / f"{MAIL_GRANTS}{variant}.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", receiver, "_build/tests/mail_grants.bin"],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
@@ -638,11 +650,12 @@ def home_panel(directory, versions):
             stderr=subprocess.STDOUT, text=True, timeout=90)
         assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
         lines = [line for line in log.splitlines() if line.startswith("home_panel:")]
-        assert len(lines) == 23, lines
-        assert lines[-4].startswith("home_panel: fixed window outline, highlight and hard shadow"), lines
-        assert lines[-3].startswith("home_panel: Share holds the selected hash"), lines
-        assert lines[-2].startswith("home_panel: drawing review tracks identities"), lines
-        assert lines[-1].startswith("home_panel: a pin matching Original"), lines
+        assert len(lines) == 24, lines
+        assert lines[-5].startswith("home_panel: fixed window outline, highlight and hard shadow"), lines
+        assert lines[-4].startswith("home_panel: Share holds the selected hash"), lines
+        assert lines[-3].startswith("home_panel: drawing review tracks identities"), lines
+        assert lines[-2].startswith("home_panel: a pin matching Original"), lines
+        assert lines[-1] == "home_panel: a trial and its private base are both visible", lines
         if reference is not None:
             assert lines == reference, lines
         reference = lines

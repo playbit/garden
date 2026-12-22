@@ -1,42 +1,59 @@
 GUEST := $(B)/native/guest
-ifeq ($(TARGET),web)
-COMPILERS := browser
-COMPILER_SDK := $(GUEST)
-else
-COMPILERS := normal small
-COMPILER_SDK := $(GUEST) _build/web/native/guest
-endif
 .PHONY: guest-input guest-compiler
 guest-input: linker-input $(B)/native/target.bin
 	@mkdir -p $(GUEST)
 	@python3 tests/compiler/source.py sdk $(GUEST)
 	@$(APP_CC) -c $(GUEST)/sdk.S -o $(GUEST)/sdk.o
 
-# The Mac runner also cross-links the web profile. A second build of
-# the compiler checks T invalidation. Chromium uses only the web ISA.
-guest-compiler: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
+.PHONY: guest-support
+guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 	@mkdir -p $(GUEST)
-	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.main > $(GUEST)/guest.c
-	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c apps/source.c -o $(GUEST)/source.o
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
 	@$(APP_CC) $(SOURCE_INCLUDE) -c tests/compiler/late.c -o $(GUEST)/late.o
+
+# The Mac runner also cross-links the web profile. A second build of
+# the compiler checks T invalidation. Chromium uses only the web ISA.
+ifneq ($(TARGET),web)
+guest-frozen: guest-compiler
+guest-compiler: guest-support
+	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.main > $(GUEST)/guest.c
+	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c apps/source.c -o $(GUEST)/source.o
 	@set -eu; d=$(GUEST); \
-	for version in $(COMPILERS); do \
+	for version in normal small; do \
 	  flag=; if test "$$version" = small; then flag=-Os; fi; \
 	  $(APP_CC) $$flag -Dcell_starts_itself=native_starts_itself -Dcell_main=native_main -c $$d/guest.c -o $$d/guest.o; \
 	  $(OBJCOPY) --remove-section=.garden.program $$d/guest.o; \
-	  for sdk in $(COMPILER_SDK); do \
+	  for sdk in $(GUEST) _build/web/native/guest; do \
 	    if test "$$sdk" != $(GUEST) && test "$$version" = small; then continue; fi; \
 	    $(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $$d/guest.o $$d/export.o $$d/late.o $$d/source.o $$sdk/sdk.o -o $$sdk/$$version.elf; \
 	    $(OBJCOPY) -O binary $$sdk/$$version.elf $$sdk/$$version.bin; \
 	  done; \
 	done
+endif
+
+# Compare an application compiled from the stored closure with the
+# checked-stream build, using the same service, support objects and store.
+.PHONY: guest-frozen
+guest-frozen: guest-support
+	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.frozen > $(GUEST)/frozen.c
+	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -DNATIVE_FROZEN -c apps/source.c -o $(GUEST)/reader.o
+	@$(APP_CC) -Dcell_starts_itself=native_starts_itself -Dcell_main=native_main -c $(GUEST)/frozen.c -o $(GUEST)/frozen.o
+	@$(OBJCOPY) --remove-section=.garden.program $(GUEST)/frozen.o
+	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,frozen.o export.o late.o reader.o sdk.o) -o $(GUEST)/frozen.elf
+	@$(OBJCOPY) -O binary $(GUEST)/frozen.elf $(GUEST)/frozen.bin
+
+ifneq ($(TARGET),web)
+# Simulate a broken upgrade. The old compiler expects a checked
+# stream where the new reader supplies a frozen source closure.
+	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,guest.o export.o late.o reader.o sdk.o) -o $(GUEST)/incompatible.elf
+	@$(OBJCOPY) -O binary $(GUEST)/incompatible.elf $(GUEST)/incompatible.bin
+endif
 
 # Build the same grant service as the web image with its existing musl
 # sysroot. No compiler or linker from Linux is needed for this test.
 ifeq ($(TARGET),web)
 .PHONY: guest-browser
-guest-browser: guest-compiler $(B)/bedrock $(B)/cell-launcher $(B)/obj/apps/init.o
+guest-browser: guest-frozen $(B)/bedrock $(B)/cell-launcher $(B)/obj/apps/init.o
 	@$(APP_LANG) build $(APP_SRC) sys.gateway.main > $(GUEST)/gateway.c
 	@$(APP_CC) -c $(GUEST)/gateway.c -o $(GUEST)/gateway.o
 	@$(APP_LD) $(APP_OBJS) $(GUEST)/gateway.o -o $(GUEST)/gateway.elf

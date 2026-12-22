@@ -60,6 +60,7 @@ type Snapshot = rec
   count int,
   used int,
   root int,
+  standalone bool,
   spaces buffer 1024 Namespace,
   definitions buffer Definition
 
@@ -186,10 +187,15 @@ fn group s ref Snapshot, data str, id int, root_index int -> str = {
 
 -- Resolve object links once. Semantic checking of the supplied bindings
 -- against names in the parsed definitions follows the read.
-fn read s ref Snapshot, data str, root str -> str = {
+fn read s ref Snapshot, data str, root str, initializers str -> str = {
   let why = inventory s data
   if why.len > 0 then return why
   if root.len != 32 || reference s data root != 1 then return "wrong source root"
+  if initializers.len % 32 != 0 || initializers.len / 32 > OBJECTS then return "bad initializer list"
+  s.standalone = initializers.len != 0
+  for k in 0..initializers.len / 32 {
+    if reference s data initializers[k * 32..k * 32 + 32] == 0 then return "missing initializer"
+  }
   var root_group = 1
   var root_index = 0
   var i = 0

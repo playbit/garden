@@ -302,6 +302,10 @@ fn integer t int -> bool = signed t || unsigned t
 fn floating t int -> bool = t == F32 || t == F64
 fn numeric t int -> bool = integer t || floating t
 fn scalar t int -> bool = numeric t || t == BOOL
+
+-- RECV_PACKET has its own result storage and schema argument.
+fn mailbox_call id int -> bool = id == MAIL_VALID || id >= MAIL_PREFETCH && id <= MAIL_SHARE
+
 fn wordvalue t int -> bool = scalar t || t == CAP
 fn width t int -> int = if t == CAP || t == INT || t == U64 || t == F64 then 64 else if t == I32 || t == U32 || t == F32 then 32 else if t == I16 || t == U16 then 16 else 8
 
@@ -399,7 +403,6 @@ type Program = rec
   tasks bool,
   task_bytes int,
   records bool,
-  replica bool,
   builtin arr BUILTINS int,
   children bool,
   printers arr 15 int,
@@ -585,7 +588,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
   if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START || id >= SPACE_READ && id <= INSTANCE_START_PROGRAM then {
     if id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
       if !record.replica s p.table x then return false
-      p.replica = true
+      p.builtin[id] = -1
     } else if id >= DISPLAY_INFO then {
       if !memory.device s p.table x then return false
       p.builtin[id] = -1

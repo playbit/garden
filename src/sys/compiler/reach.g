@@ -146,6 +146,15 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
   }
   s.definitions[s.root].roles = resolve.LIVE
   push queue (u32 s.root)
+  if s.standalone then {
+    for i in 0..s.definitions.len {
+      let n = p.nodes[int s.definitions[i].node]
+      if n.kind == parse.Global && n.b != 0 then {
+        s.definitions[i].roles = resolve.LIVE
+        push queue (u32 i)
+      }
+    }
+  }
   var next = 0
   while next < queue.len {
     let d = s.definitions[int queue[next]]

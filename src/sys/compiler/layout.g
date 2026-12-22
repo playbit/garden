@@ -212,7 +212,7 @@ fn resolve t ref Table, id int -> int = {
   1
 }
 
-fn read t ref Table, data str -> bool = {
+fn primitives t ref Table = {
   for i in 1..FIRST {
     if input.wordvalue i then {
       let n = input.width i / 8
@@ -220,6 +220,10 @@ fn read t ref Table, data str -> bool = {
     }
   }
   t.types[input.STR] = Type { size = 16, alignment = 8 }
+}
+
+fn read t ref Table, data str -> bool = {
+  primitives t
   var last = 0
   var left = 0
   for i in 0..input.count data {
@@ -253,6 +257,11 @@ fn read t ref Table, data str -> bool = {
     } else break
     t.end = i + 1
   }
+  finish t left
+}
+
+fn finish t ref Table, count int -> bool = {
+  var left = count
   while left > 0 {
     let before = left
     for i in FIRST..t.types.len {

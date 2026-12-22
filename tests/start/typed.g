@@ -61,10 +61,11 @@ fn value -> arr byte = {
   return encode (int 42)
 }
 
-fn twice p cap prog arr byte = {
-  if let _ = spawn prog p "invalid" (value ()) then panic "named anonymous child"
+fn twice program cap prog arr byte = {
+  let offer = Offer { false, program }
+  if let _ = spawn prog offer.target "invalid" (value ()) then panic "named anonymous child"
   assert evaluations == 1
-  let child = try spawn prog p (value ())
+  let child = try spawn prog offer.target (value ())
   assert evaluations == 2 && try await child == 0
 }
 

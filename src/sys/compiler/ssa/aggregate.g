@@ -173,12 +173,12 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
 
 -- A reference to a plain buffer points at the live header.
 -- Replace its contents without changing the caller's address.
-fn replace_buffer f ref Func, s ref Builder, stackcopy int, dst int, src int, length int, stride int -> bool = {
+fn replace_buffer f ref Func, s ref Builder, stackcopy int, dst int, src int, length int, stride int, from_view bool -> bool = {
   put s dst
   put s src
   put s length
   put s (literal f s stride)
-  put s (literal f s 1)
+  put s (literal f s (if from_view then 0 else 1))
   invoke f s stackcopy 5 input.UNIT
 }
 
@@ -247,7 +247,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let value = take s
   let second = s.extra[s.count]
   let n = if item.kind == layout.BUFFER then checked_count f s header elem.offset else read f s header INT
-  if layout.held p.table op.imm && !holder.room f s p header n p.table.types[elem.ty].size then return false
+  if layout.held p.table op.imm && !holder.room f s p.split header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
   if p.claim != 0 && item.kind == layout.GROW && !layout.held p.table op.imm then {
@@ -280,14 +280,19 @@ fn root f ref Func, s ref Builder, p ref input.Program, id int, loading bool, le
       store_value f s base place
     } else place = read f s base PTR
   }
+  let size = if g.slot < 0 then p.objects else p.table.types[g.ty].size
+  let remaining = if !loading && p.children then id * input.TYPE_RADIX + left else left
+  root_call f s g place size remaining (if loading then p.rootread else p.commit)
+}
+
+fn root_call f ref Func, s ref Builder, g input.Global, place int, size int, left int, symbol int -> bool = {
   put s place
   putwide s (emit f s { op = DATA, ty = PTR, imm = g.name }) (literal f s g.length)
   putwide s (emit f s { op = DATA, ty = PTR, imm = g.schema }) (literal f s g.schema_len)
-  let size = if g.slot < 0 then p.objects else p.table.types[g.ty].size
   put s (literal f s size)
   put s (literal f s g.slot)
-  put s (literal f s (if !loading && p.children then id * input.TYPE_RADIX + left else left))
-  invoke f s (if loading then p.rootread else p.commit) 6 input.UNIT
+  put s (literal f s left)
+  invoke f s symbol 6 input.UNIT
 }
 
 fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
@@ -325,21 +330,25 @@ fn mapped f ref Func, s ref Builder, p ref input.Program, dest int -> int = {
 -- pointer to each owned buffer or array. Copy the header before
 -- changing pointers so the original binding remains usable.
 fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64, old int -> bool = {
-  let dst = slot f s p.table.types[ty].size
+  copy_parts f s p.table p.tuple_part p.clear p.move s.private_base ty slots old
+}
+
+fn copy_parts f ref Func, s ref Builder, table ref layout.Table, symbol int, clear int, move int, base int, ty int, slots u64, old int -> bool = {
+  let dst = slot f s table.types[ty].size
   let src = take s
-  if !transfer f s p ty dst src then return false
+  if !transfer_bytes f s dst src table.types[ty].size clear move then return false
   var k = 0
-  for part in 0..p.table.types[ty].parts {
+  for part in 0..table.types[ty].parts {
     var parent = ty
     var offset = 0
     var index = part
     var tag = -1
     for _ in 0..layout.TYPES {
-      let item = p.table.types[parent]
+      let item = table.types[parent]
       if item.pack == layout.OPTIONAL_PACK then tag = offset
       for j in item.first..item.first + item.count {
-        let field = p.table.fields[j]
-        let count = if layout.dynamic p.table field.ty then 1 else p.table.types[field.ty].parts
+        let field = table.fields[j]
+        let count = if layout.dynamic table field.ty then 1 else table.types[field.ty].parts
         if index < count then {
           parent = field.ty
           offset = offset + field.offset
@@ -347,23 +356,23 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
         }
         index = index - count
       }
-      if layout.dynamic p.table parent then break
+      if layout.dynamic table parent then break
     }
-    if !layout.dynamic p.table parent then return false
+    if !layout.dynamic table parent then return false
     let field = address f s dst offset
     if old == 0 then {
       while k < input.STACKS && slots & u64 1 << u64 k == 0 { k = k + 1 }
       if k == input.STACKS then return false
     }
-    put s (literal f s (s.private_base + k))
+    put s (literal f s (base + k))
     put s (read f s field PTR)
-    let member = p.table.types[parent]
-    let stride = if layout.sequence p.table parent then p.table.types[layout.element p.table parent].size else member.stride
+    let member = table.types[parent]
+    let stride = if layout.sequence table parent then table.types[layout.element table parent].size else member.stride
     put s (literal f s stride)
     put s (literal f s member.size)
     put s (if tag < 0 then literal f s 1 else read f s (address f s dst tag) input.BOOL)
     put s (if old == 0 then literal f s 0 else read f s (address f s old offset) PTR)
-    if !invoke f s p.tuple_part 6 parent then return false
+    if !invoke f s symbol 6 parent then return false
     store_value f s field (take s)
     k = k + 1
   }

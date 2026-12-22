@@ -1,4 +1,5 @@
-"""After program.py, alternate the N6 native and C images on disposable stores."""
+"""Alternate native and C images on disposable stores after program.py or corpus.py."""
+import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,9 +13,23 @@ import hello
 import suite
 
 
-def trial(instance, sample, version):
+CONTROLS = {
+    "src.tests.hello.main": "tests/hello.g.bin",
+    HOME: "apps/home.g.bin",
+    GATEWAY: "apps/gateway.g.bin",
+    GPU: "apps/gpu.g.bin",
+    SKETCH: "programs/sketch.g.bin",
+}
+CORPUS = Path("_build/native/corpus")
+
+
+def trial(instance, sample, version, source=False):
     def binary(entry):
-        return suite.OUT / f"{entry}{version}.bin"
+        if not source:
+            return suite.OUT / f"{entry}{version}.bin"
+        native = CORPUS / f"{entry}.bin"
+        control = Path("_build") / CONTROLS[entry]
+        return control if version else native
 
     # Only the guest clocks time the ring operations. Exclude VM startup.
     log = subprocess.check_output(["./run.sh", "incognito=1", binary("src.tests.hello.main")],
@@ -50,7 +65,15 @@ def trial(instance, sample, version):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", action="store_true", help="compare the source corpus with gmake outputs")
+    args = parser.parse_args()
     instance = runpy.run_path(str(ROOT / "tests/source-runtime.py"))["instance"]
+    if args.source:
+        for name, file in CONTROLS.items():
+            native = (CORPUS / f"{name}.bin").read_bytes()
+            control = (Path("_build") / file).read_bytes()
+            assert native[-140:] == control[-140:] and native[-140:-132] == b"GRNPRG4\0", name
     for sample in range(11):
         for version in (("", ".control") if sample % 2 else (".control", "")):
-            trial(instance, sample, version)
+            trial(instance, sample, version, args.source)

@@ -560,7 +560,9 @@ fn write g ref hash.Graph, id u32, t ref types.Table, tree ref types.Source, f i
 
 -- Use the same declaration order as the parsed files, independent
 -- of the order in which the pack delivered the source groups.
-fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot = {
+-- Code generation resolves by declaration, even when several
+-- declarations contribute the same direct requirement.
+fn requirements out ref buffer Requirement, programs ref buffer hash.Identity, application bool, pins slice arr 32 byte, g ref hash.Graph, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot = {
   var order = buffer u32
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
@@ -590,6 +592,7 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
       }
       item.digest = g.nodes[int id].digest
     }
+    if application then push programs hash.Identity { member, item.digest }
     var found = false
     for prev in out {
       if prev.binary == item.binary && hash.compare prev.digest item.digest == 0 then {
@@ -603,7 +606,7 @@ fn requirements out ref buffer Requirement, pins slice arr 32 byte, g ref hash.G
 
 -- A reference covers the folded count or the string as written.
 -- Only emit constants reached by the selected instance graph.
-fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32, schemas slice shape.Root = {
+fn data g ref hash.Graph, t ref types.Table, tree ref types.Source, calls slice u32, printers slice u32, globals u32, index int, fields ref buffer u32, schemas slice hash.Identity = {
   let decl = tree.nodes[int tree.definitions[index].node]
   let value = t.values[index]
   let d = tree.definitions[index]
@@ -669,7 +672,7 @@ fn swap_slots f instance.Function, slots view u32 = {
 -- The hash covers every rooted concrete printer even when a
 -- literal-only print needs no calls. Generic replacements have
 -- instances only at their selected uses and are never rooted.
-fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32, schemas slice shape.Root = {
+fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, slots view u32, fields ref buffer u32, schemas slice hash.Identity = {
   var printers = buffer resolve.PRINTERS u32
   for index in 0..resolve.PRINTERS {
     let owner = (bind.lookup b s tree.input (resolve.printer_name index)).owner
@@ -714,17 +717,39 @@ fn bodies g ref hash.Graph, q ref instance.Queue, t ref types.Table, tree ref ty
 
 -- One call-site table for the syntax tree. Every direct call
 -- overwrites its slot before the current body is written.
-fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice shape.Root -> arr 32 byte = {
+-- The runtime checks the argument independently of the target.
+-- Retain its structural hash while the graph is still available.
+-- Definition indices fit below NAMED. Key interfaces by type above it.
+-- A typed start already named this structural type in the
+-- function graph. A nullary start uses the unit interface.
+fn digest digests ref buffer arr 32 byte, deps ref buffer Requirement, programs ref buffer hash.Identity, application bool, q ref instance.Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites slice instance.Call, calls view u32, pins slice arr 32 byte, fields ref buffer u32, schemas slice hash.Identity -> arr 32 byte = {
   var g = hash.create (int FUNCTIONS + 1 + q.functions.len + s.definitions.len) 524288
   for i in 0..q.buckets.len { q.buckets[i] = 0 }
   for i in 0..q.functions.len { instance.index_plain q t i }
   bodies g q t tree b s sites calls fields schemas
   if t.error.len != 0 then return arr 32 byte
+  if application then types.expand t tree fields (types.intern t types.Unit 0 0)
   boot.write g t tree fields[0..fields.len]
   if t.error.len != 0 then return arr 32 byte
   let result, issue = hash.compute g tree (FUNCTIONS + 1)
   if issue.len != 0 then types.fail t issue else {
-    requirements deps pins g t tree s
+    requirements deps programs application pins g t tree s
+    if application && t.error.len == 0 then for ty in t.items {
+      if ty.variable then continue
+      var arg = ty.plain
+      if ty.kind == types.Prog || ty.kind == types.Program then arg = t.items[int ty.a].plain else {
+        if ty.kind != types.Unit && (arg == 0 || g.nodes[int arg].index == 0 || !boot.transferable ty.kind) then continue
+      }
+      if arg == 0 || g.nodes[int arg].end == 0 then continue
+      if g.nodes[int arg].index == 0 then {
+        let _, why = hash.compute g tree arg
+        if why.len != 0 then {
+          types.fail t why
+          return arr 32 byte
+        }
+      }
+      push programs hash.Identity { NAMED + arg, g.nodes[int arg].digest }
+    }
     for j in 0..q.functions.len { push digests g.nodes[int FUNCTIONS + j + 1].digest }
   }
   result

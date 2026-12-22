@@ -44,7 +44,11 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s zero
     put s zero
   }
-  if !invoke f s p.builtin[op.id] (if decode then 6 else 7) (if decode then BOOL else INT) then return false
+  finish f s p.builtin[op.id] decode result
+}
+
+fn finish f ref Func, s ref Builder, symbol int, decode bool, result int -> bool = {
+  if !invoke f s symbol (if decode then 6 else 7) (if decode then BOOL else INT) then return false
   let ok = take s
   if decode then aggregate.store_value f s result ok else {
     let one = aggregate.literal f s 1

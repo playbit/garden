@@ -37,7 +37,11 @@ struct share_inventory {
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
  * verified private tree in g->u. Its inventory borrows g->walk until the
  * next graph operation. Only a missing object warrants a fetch. */
-int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
+int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
+/* Read only the stored objects. This neither checks the program nor
+ * verifies bindings. The caller must check both before using the code. */
+enum share_result share_source(
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv);
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
 struct share_roots {

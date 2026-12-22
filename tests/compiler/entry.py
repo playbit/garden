@@ -1,15 +1,19 @@
 """N8.5. Compare source-built entry points with the checked-stream control."""
+import operator
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 
+import catalog
 import hello
 import lex
 import linker
+import models
 import runtime
 import snapshot
 import source
+import suite
 import test
 
 
@@ -20,9 +24,20 @@ def inputs(directory):
     return target, sdk, page
 
 
-def main():
+def application(tree, name, profile):
+    target, sdk, page = profile
+    root, data, _ = snapshot.source(tree, name)
+    return struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
+
+
+def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
+    with tempfile.TemporaryDirectory(dir=test.BUILD) as tmp:
+        qualify(Path(tmp).resolve().relative_to(Path.cwd()), scanners)
+
+
+def qualify(model_dir, scanners):
     profiles = [inputs(d) for d in (test.BUILD, linker.WEB)]
     # A later scope reuses the same slots. Carrying all 100 bindings
     # through 90 unrelated loops would exceed the SSA value limit.
@@ -34,15 +49,935 @@ def main():
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     # A store after a break or continue must not reserve a loop phi.
     interrupted = "".join(f"loop {{ a{i} = if true then break else continue }}; " for i in range(100))
+    # Each call needs a fresh local above x. The last call writes x
+    # itself and must remain in main when the others are outlined.
+    outlined = "call { var a = 0; " + "a = a + 1; " * 35 + "n = n + a }; "
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
     prelude = Path("src/prelude.g").read_text()
     shader = subprocess.check_output(["python3", "tools/blobid.py", "src/std/paint.wgsl"], text=True).strip()
     long_name = "k" * 64
     cases = {}
-    peers = [("sender", "receiver"), ("mailbox", "mailbox"),
-             ("split_return", "split_scope"), ("split_branch", "split_assign")]
+    peers = [("ask", "answer"), ("route", "reply"), ("sender", "receiver"), ("mailbox", "mailbox"),
+             ("split_bound", "split_bound"),
+             ("split_return", "split_scope"), ("split_branch", "split_assign"),
+             ("send_word", "receive_word"), ("split_send", "split_reply"),
+             ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
+    page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
+    forward = ('fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+               'try send tx (Some out); drop tx; for v in rx { let tx2, rx2 = channel opt wchan int')
+    closed = '; drop rx2 }; select { recv input _ => {}; default => panic "open" } }'
     for name, body in [
+        ("packed_projection", 'type R = rec key arr 2 byte\ntype H = rec items slice R\n'
+                              'fn part h ref H -> str = h.items[0].key[1..2]\n'
+                              'fn sum s str -> int = { var n = 0; for b in s { n = n + int b }; n }\n'
+                              'fn main = { var a = arr 1 R; var k = arr 2 byte; k[0] = 1; k[1] = 2; '
+                              'a[0] = R { k }; var h = H { a[0..1] }; let b = part h; '
+                              'assert sum h.items[0].key == 3; assert h.items[0].key.len == 2; '
+                              'assert h.items[0].key[0] == 1 && sum b == 2 }'),
+        ("split_raw", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                      'let first = try recv rx; let second = try recv rx; assert first.len == 8 && second.len == 4; '
+                      'let m = try memcreate 4096; var b = buffer 4 byte; push b 111; '
+                      'try sendraw tx b[0..b.len] (Some ({ push b 107; m })); '
+                      'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("split_raw_clone", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                            'let _ = try recv rx; let _ = try recv rx; let m = try memcreate 4096; '
+                            'try sendraw tx "ok" (Some (clone m)); assert memsize m == 4096; '
+                            'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("split_saved", 'fn main p cap Mailbox = { let saved = Some p; let tx, rx = std.mailbox.split arr byte (try saved); '
+                        'let _ = try recv rx; let _ = try recv rx; let m = try memcreate 4096; '
+                        'try sendraw tx "ok" (Some (clone m)); assert memsize m == 4096; '
+                        'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("split_share", 'type Reply = rec text str\n'
+                        'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                        'var out = tx; let first = try recv rx; let second = try recv rx; '
+                        'assert first.len == 8 && second.len == 4; var m = try memcreate 4096; '
+                        'let reply = Reply { "ok" }; assert std.mailbox.share out reply.text m >= 0; '
+                        'assert memsize m == 4096; let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("packed_iteration", 'type R = rec data str\n'
+                             'fn sum s str -> int = { var n = 0; for b in s { n = n + int b }; n }\n'
+                             'fn main = { let r = R { "abc" }; assert sum r.data == 294; '
+                             'var n = 0; for b in r.data { n = n + int b }; assert n == 294 }'),
+        ("send_word", "fn send_value tx wchan int = { try send tx 42 }\n"
+                      "fn main p wchan int = { send_value (clone p); drop p }"),
+        ("receive_word", "fn get rx rchan int -> int = try recv rx\n"
+                         "fn main p rchan int = { assert get p == 42 }"),
+        ("split_send", 'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; '
+                       'try send tx (copy "abc"); let b = try recv rx; assert b.len == 3 && b[2] == 99 }'),
+        ("split_reply", "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                        "let a = try recv rx; assert a.len == 3 && a[0] == 97; try send tx a }"),
+        ("split_messages", "type Hello = rec kind u32, n i32, ok bool\n"
+                           "fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; "
+                           "try send tx (encode Hello { 3, 0, true }); try send tx (encode Hello { 1, 13, true }); "
+                           "let a = try decode Hello (try recv rx); assert a.n == 42 && a.ok; "
+                           "let b = try decode Hello (try recv rx); assert b.n == 7 && b.ok; "
+                           "let c = try decode Hello (try recv rx); assert c.kind == 3 && !c.ok }"),
+        ("channel_options", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                            'try send tx (copy "xy"); drop tx; let a = recv rx; let b = recv rx; '
+                            'if let first = a then { let second = try b; assert first.len == 3 && first[0] == 97 '
+                            '&& second[0] == 120 } else assert false; if recv rx then assert false }'),
+        ("channel_replace", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                            'try send tx (copy "xy"); var a = recv rx; if let first = a then assert first.len == 3; '
+                            'a = recv rx; if let b = a then assert b.len == 2 else assert false }'),
+        ("channel_record", "type Input = rec rx rchan arr byte, pos int, pending arr byte\n"
+                           "fn read p ref Input = { p.pending = try recv p.rx; p.pos = p.pending.len }\n"
+                           "fn main = { let tx, rx = channel arr byte 1; var p = Input { rx = rx }; "
+                           'try send tx (copy "abc"); read p; assert p.pos == 3 && p.pending[0] == 97; '
+                           'try send tx (copy "xy"); read p; assert p.pos == 2 && p.pending[1] == 121 }'),
+        ("channel_retire", "type Ports = rec a wchan int, b rchan int, payload arr byte\n"
+                           "fn consume p Ports = { try send p.a 8; assert try recv p.b == 8 }\n"
+                           "fn main = { for i in 0..4000 { let tx, rx = channel int 1; "
+                           "let p = Ports { a = tx, b = rx }; if i % 2 == 0 then consume p "
+                           "else { let q = p; assert q.payload.len == 0 } } }"),
+        ("memory_record", "type R = rec mem cap Memory, tail arr byte\n"
+                          "fn main = { let m = try memcreate 4096; let r = R { mem = m }; "
+                          "let a = try map r.mem; assert a.len == 4096 }"),
+        ("memory_region", "type Region = rec memory cap Memory, data view byte in memory\n"
+                          "fn create -> Region = { let m = try memcreate 4096; let d = try map m; "
+                          "d[0] = 42; Region { m, d } }\n"
+                          "fn main = { let r = create (); assert r.data.len == 4096 && r.data[0] == 42 }"),
+        ("memory_replace", "type Box = rec m cap Memory, n int\n"
+                           "fn consume b Box = { assert b.n == 2 && memsize b.m == 8192 }\n"
+                           "fn main = { let m = try memcreate 4096; var r = Box { m, 1 }; "
+                           "let z = try memcreate 8192; let b = Box { z, 2 }; r = b; consume r }"),
+        ("channel_pair_record", "type Pair = rec tx wchan int, rx rchan int\n"
+                                "fn main = { let tx, rx = channel int 1; let p = Pair { tx, rx }; "
+                                "try send p.tx 8; assert try recv p.rx == 8 }"),
+        ("mail_bytes", 'type Row = rec text str\nfn main = { let out, input = channel arr byte 1; '
+                       'var tx = out; var rx = input; let row = Row { "abc" }; '
+                       'assert std.mailbox.submit tx row.text == 0; assert std.mailbox.prefetch rx 1; '
+                       'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("optional_message", 'fn main = { let tx, rx = channel opt wchan int 2; let out, input = channel int 1; '
+                             'try send tx None; try send tx (Some out); let a = try recv rx; if let _ = a then panic "present"; '
+                             'let b = try recv rx; let port = try b; try send port 22; assert try recv input == 22 }'),
+        ("optional_closed", 'fn main = { let tx, rx = channel opt wchan int 1; drop tx; '
+                            'if let _ = recv rx then panic "closed" }'),
+        ("optional_lost", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                          'try send tx (Some out); if let _ = recv rx then {} else panic "closed"; '
+                          'if let _ = recv input then panic "open" }'),
+        ("offer_return", 'fn offer tx wchan wchan int, out wchan int, stop bool = { select { send tx out _ => panic "sent"; '
+                         'until { if stop then return; monotime () } => {} } }\n'
+                         'fn main = { let tx, rx = channel wchan int; let out, input = channel int; '
+                         'offer tx out true; drop rx; if let _ = recv input then panic "leaked" }'),
+        ("offer_escape", 'fn main = { let tx, rx = channel wchan int; let out, input = channel int; '
+                         'loop { select { send tx (clone out) _ => panic "sent"; until { if true then break; monotime () } => {} }; '
+                         'break }; drop out; drop rx; if let _ = recv input then panic "leaked" }'),
+        ("offer_endpoint", 'fn main = { let tx, rx = channel wchan int 1; let out, input = channel int 1; '
+                           'select { send tx out ok => try ok }; let other = try recv rx; try send other 42; assert try recv input == 42 }'),
+        ("pick_ignored", 'fn main = { let tx, rx = channel wchan int 1; let sender, answer = channel int 1; '
+                         'try send tx sender; select { recv rx _ => {} }; if let _ = recv answer then panic "unexpected" }'),
+        ("pick_record", "type Pair = rec i int, m cap Memory\n"
+                        "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                        'select { recv rx v => { let pair = try v; assert memsize pair.m == 4096 }; default => panic "unexpected" } }'),
+        ("pick_bound", "type Pair = rec i int, m cap Memory\n"
+                       "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                       'select { recv rx v => if let pair = v then assert memsize pair.m == 4096; default => panic "unexpected" } }'),
+        ("pick_discard", "type Pair = rec i int, m cap Memory\n"
+                         "fn main = { let tx, rx = channel Pair 1; try send tx Pair { 1, try memcreate 4096 }; "
+                         'select { recv rx _ => { }; default => panic "unexpected" } }'),
+        ("opt_send", 'type H = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; let h = H { Some tx }; '
+                     'select { send h.tx 42 ok => assert ok; default => panic "missed" }; assert try recv rx == 42 }'),
+        ("opt_none", 'type H = rec tx opt wchan int\n'
+                     'fn main = { let h = H { }; var seen = false; select { send h.tx { seen = true; '
+                     '42 } _ => panic "sent"; default => { } }; assert !seen }'),
+        ("opt_recv", 'fn main = { let tx, rx = channel int 1; let port = Some rx; try send tx 42; '
+                     'select { recv port got => assert try got == 42; default => panic "missed" } }'),
+        ("opt_field", 'type H = rec rx opt rchan int\n'
+                      'fn main = { let tx, rx = channel int 1; let h = H { Some rx }; try send tx 42; '
+                      'select { recv h.rx got => assert try got == 42; default => panic "missed" } }'),
+        ("opt_cell", 'fn child = exit 42\n'
+                     'fn main = { let job = spawn cell child; select { await job code => assert try code == 42 } }'),
+        ("opt_u32", 'type H = rec tx opt wchan u32\n'
+                    'fn main = { let tx, rx = channel u32 1; let h = H { Some tx }; '
+                    'select { send h.tx (u32 42) ok => assert ok; default => panic "missed" }; '
+                    'assert try recv rx == 42 }'),
+        ("opt_bool", 'fn main = { let tx, rx = channel bool 1; let h = Some tx; select { send h true ok => assert ok; '
+                     'default => panic "missed" }; assert try recv rx }'),
+        ("opt_never", 'type H = rec tx opt wchan int\n'
+                      'fn main = { let h = H { }; select { send h.tx { panic "evaluated" } _ => panic "sent"; '
+                      'default => { } } }'),
+        ("packed_closed", 'type Reply = rec data str\n'
+                          'fn main = { let tx, rx = channel Reply 1; drop rx; assert !(send tx Reply { "test" }) }'),
+        ("packed_queued", 'type Reply = rec data str\n'
+                          'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test" }; drop rx }'),
+        ("packed_owned", 'type Reply = rec data str, output opt cap Memory\n'
+                         'fn main = { let tx, rx = channel Reply 1; '
+                         'try send tx Reply { "test", Some (try memcreate 4096) }; drop rx }'),
+        ("packed_empty", 'type Reply = rec size int, output opt cap Memory, why str\n'
+                         'fn main = { let tx, rx = channel Reply 1; try send tx Reply { 0, None, "test" }; drop rx }'),
+        ("packed_lost", 'type Reply = rec data str, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'try send tx Reply { "test", out }; drop rx; if let _ = recv input then panic "bad" }'),
+        ("packed_recv", 'type Reply = rec data str\n'
+                        'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test" }; let reply = try recv rx; '
+                        'assert reply.data.len == 4 && reply.data[0] == 116 }'),
+        ("packed_inbox", 'type Reply = rec data str, output cap Memory\n'
+                         'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test", try memcreate 4096 }; '
+                         'let reply = try recv rx; assert reply.data.len == 4 && reply.data[0] == 116; '
+                         'assert memsize reply.output == 4096 }'),
+        ("packed_end", 'type Reply = rec data str, out wchan int\n'
+                       'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                       'try send tx Reply { "test", out }; let reply = try recv rx; try send reply.out 42; '
+                       'assert try recv input == 42 }'),
+        ("packed_result", 'type Reply = rec size int, output opt cap Memory, why str\n'
+                          'fn main = { let tx, rx = channel Reply 1; try send tx Reply { 0, None, "test" }; '
+                          'let reply = try recv rx; assert reply.why.len == 4 && reply.why[3] == 116 }'),
+        ("record_send", 'type Reply = rec data int, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'select { send tx Reply { 42, out } ok => assert ok }; let reply = try recv rx; '
+                        'try send reply.out reply.data; assert try recv input == 42 }'),
+        ("record_memory", 'type Reply = rec data cap Memory\n'
+                          'fn main = { let tx, rx = channel Reply 1; '
+                          'select { send tx Reply { try memcreate 4096 } ok => assert ok }; let reply = try recv rx; '
+                          'assert memsize reply.data == 4096 }'),
+        ("record_lost", 'type Reply = rec out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                        'select { send tx Reply { out } _ => panic "sent"; default => {} }; '
+                        'if let _ = recv input then panic "bad"; drop rx }'),
+        ("record_break", 'type Reply = rec out wchan int\n'
+                         'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                         'loop { select { send tx Reply { clone out } _ => panic "sent"; until { if true then break; '
+                         'monotime () } => {} } }; drop out; if let _ = recv input then panic "bad"; drop rx }'),
+        ("record_bound", 'type Reply = rec out wchan int\n'
+                         'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                         'let reply = Reply { out }; select { send tx reply _ => panic "sent"; default => {} }; '
+                         'if let _ = recv input then panic "bad"; drop rx }'),
+        ("array_send", 'fn main = { let tx, rx = channel arr u32 1; var a = arr 2 u32; a[1] = 42; '
+                       'try send tx (copy a[0..2]); let data = try recv rx; assert data.len == 2 && data[1] == 42 }'),
+        ("array_select", 'type Point = rec x u16, y u16\n'
+                         'fn main = { let tx, rx = channel arr Point 1; var a = arr 2 Point; a[1] = Point { 17, 23 }; '
+                         'select { send tx (copy a[0..2]) ok => assert ok }; '
+                         'select { recv rx batch => { let data = try batch; assert data.len == 2 && data[1].x == 17 } } }'),
+        ("array_recv", 'fn main = { let tx, rx = channel arr int 1; var a = arr 2 int; a[1] = 42; '
+                       'try send tx (copy a[0..2]); if let data = recv rx then assert data[1] == 42 else panic "missing" }'),
+        ("array_receive_loop", 'fn main = { let tx, rx = channel arr int 1; var a = arr 2 int; a[1] = 42; '
+                       'try send tx (copy a[0..2]); drop tx; var sum = 0; for data in rx { sum = sum + data[1] }; '
+                       'assert sum == 42 }'),
+        ("opt_array", 'fn main = { let tx, rx = channel arr u32 1; let active = Some tx; var a = arr 2 u32; a[1] = 42; '
+                      'select { send active (copy a[0..2]) ok => assert ok }; let data = try recv rx; '
+                      'assert data[1] == 42 }'),
+        ("opt_bytes", 'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; '
+                      'select { send active (copy "hi") ok => assert ok }; let data = try recv rx; assert data.len == 2 }'),
+        ("opt_encode", 'type H = rec tx opt wchan arr byte\n'
+                       'global calls int\n'
+                       'fn pick -> int = { calls = calls + 1; 42 }\n'
+                       'fn main = { let h = H {}; select { send h.tx (encode (pick ())) _ => panic "sent"; '
+                       'default => {} }; assert calls == 0 }'),
+        ("opt_struct", 'type Pair = rec a int, b int\n'
+                       'fn main = { let tx, rx = channel Pair 1; let active = Some tx; '
+                       'select { send active Pair { 3, 42 } ok => assert ok }; let data = try recv rx; '
+                       'assert data.b == 42 }'),
+        ("opt_bound", 'type Pair = rec a int, b int\n'
+                      'fn main = { let tx, rx = channel Pair 1; let active = Some tx; let pair = Pair { 3, 42 }; '
+                      'select { send active pair ok => assert ok }; let data = try recv rx; assert data.b == 42 }'),
+        ("opt_action", 'type Action = enum#u32 Read#1 | Write#2\n'
+                       'fn main = { let tx, rx = channel Action 1; let active = Some tx; '
+                       'select { send active Write ok => assert ok }; assert try recv rx == Write }'),
+        ("opt_call", 'fn packet -> arr byte = copy "test"\n'
+                     'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; '
+                     'select { send active (packet ()) ok => assert ok }; let data = try recv rx; assert data.len == 4 }'),
+        ("port_global", 'global port opt wchan int\n'
+                        'fn main = { let tx, rx = channel int 1; port = Some tx; select { send port 42 ok => assert ok }; '
+                        'assert try recv rx == 42; port = None; if let _ = recv rx then panic "open" }'),
+        ("port_reset", 'type Pair = rec out opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; var p = Pair {}; p.out = Some tx; '
+                       'select { send p.out 42 ok => assert ok }; assert try recv rx == 42; p.out = None; '
+                       'if let _ = recv rx then panic "open" }'),
+        ("port_new", 'type Pair = rec out opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; var p = Pair { Some tx }; let a, b = channel int 1; '
+                     'p.out = Some a; if let _ = recv rx then panic "open"; select { send p.out 42 ok => assert ok }; '
+                     'assert try recv b == 42 }'),
+        ("port_reader", 'global port opt rchan int\n'
+                        'fn main = { let tx, rx = channel int 1; port = Some rx; try send tx 42; '
+                        'select { recv port v => assert try v == 42 }; port = None; assert !(send tx 1) }'),
+        ("port_local", 'fn main = { let tx, rx = channel int 1; var port = Some tx; let a, b = channel int 1; '
+                       'port = Some a; if let _ = recv rx then panic "open"; select { send port 42 ok => assert ok }; '
+                       'assert try recv b == 42; port = None; if let _ = recv b then panic "open" }'),
+        ("port_memory", 'fn main = { var m = Some (try memcreate 4096); m = Some (try memcreate 8192); let block = try m; '
+                        'assert memsize block == 8192 }'),
+        ("index_global", 'global ports buffer 1 wchan int\n'
+                         'fn main = { let tx, rx = channel int 1; push ports tx; '
+                         'select { send ports[0] 42 ok => assert ok }; assert try recv rx == 42; trim ports; '
+                         'if let _ = recv rx then panic "open" }'),
+        ("index_local", 'fn main = { var ports = buffer 1 wchan int; let tx, rx = channel int 1; push ports tx; '
+                        'try send ports[0] 42; assert try recv rx == 42 }'),
+        ("index_trim", 'fn main = { var ports = buffer 2 wchan int; let tx, rx = channel int 1; push ports (clone tx); '
+                       'push ports tx; trim ports; if let _ = recv rx then panic "open" }'),
+        ("index_reader", 'fn main = { let tx, rx = channel int 1; var ports = buffer 1 rchan int; push ports rx; '
+                         'try send tx 42; select { recv ports[0] got => assert try got == 42 }; trim ports; '
+                         'assert !(send tx 1) }'),
+        ("index_scene", 'global ports buffer 1 wchan arr byte\n'
+                        'fn main = { let tx, rx = channel arr byte 1; push ports (clone tx); '
+                        'select { send ports[0] (encode (u32 42)) ok => assert ok }; let data = try recv rx; '
+                        'assert try decode u32 data == 42; trim ports }'),
+        ("packed_fixed", 'type Reply = rec key arr 2 int, data str\n'
+                         'fn main = { var a = arr 2 int; a[0] = 42; let reply = Reply { a, { a[0] = 9; "held" } }; '
+                         'assert reply.key[0] == 42 && a[0] == 9 }'),
+        ("packed_last", 'type Reply = rec data str, key arr 2 int\n'
+                        'fn main = { var a = arr 2 int; a[0] = 42; let reply = Reply { "held", a }; '
+                        'assert reply.key[0] == 42 }'),
+        ("if_owned", 'type Job = rec out wchan int\n'
+                     'fn main = { let tx, rx = channel Job 1; let out, input = channel int 1; try send tx Job { out }; '
+                     'if let job = recv rx then try send job.out 42; assert try recv input == 42 }'),
+        ("if_empty", 'type Job = rec out wchan int\n'
+                     'fn main = { let tx, rx = channel Job 1; drop tx; if let _ = recv rx then panic "open" }'),
+        ("if_mem", 'type Job = rec data cap Memory\n'
+                   'fn main = { let tx, rx = channel Job 1; try send tx Job { try memcreate 4096 }; '
+                   'if let job = recv rx then assert memsize job.data == 4096 else panic "missing" }'),
+        ("sized_msg", 'type E = rec id u16, body arr byte\n'
+                      'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; let v = try recv rx; '
+                      'assert v.id == 42 && v.body.len == 2 }'),
+        ("sized_name", 'type E = rec id u16, body arr byte\n'
+                       'fn main = { let tx, rx = channel E 1; let data = E { 42, copy "hi" }; try send tx data; '
+                       'let v = try recv rx; assert v.body[1] == 105 }'),
+        ("sized_direct", 'type E = rec id u16, body arr byte\n'
+                         'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; '
+                         'assert (try recv rx).id == 42 }'),
+        ("sized_bind", 'type E = rec id u16, body arr byte\n'
+                       'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; '
+                       'if let v = recv rx then assert v.id == 42 else panic "bad" }'),
+        ("sized_select", 'type E = rec id u16, body arr byte\n'
+                         'fn main = { let tx, rx = channel E 1; select { send tx E { 42, copy "hi" } ok => assert ok }; '
+                         'select { recv rx m => { let v = try m; assert v.id == 42 && v.body[1] == 105 } } }'),
+        ("sized_offer", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; let e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok }; let v = try recv rx; assert v.body.len == 2 }'),
+        ("sized_order", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
+                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
+                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
+        ("event_enum", 'type Device = rec id u32\n'
+                       'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; try send tx Error { Device { 7 }, 1, copy "error" }; let e = try recv rx; match e { Error d k m => assert d.id == 7 && k == 1 && m[4] == 114; _ => panic "wrong" } }'),
+        ("event_lost", 'type Device = rec id u32\n'
+                       'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; let lost = Lost { Device { 9 }, 2, copy "lost" }; select { send tx lost ok => try ok }; if let e = recv rx then match e { Lost d k m => assert d.id == 9 && k == 2 && m[3] == 116; _ => panic "wrong" } else panic "missing" }'),
+        ("event_scalar", 'type Msg = enum A id int, data arr byte | B id int, len u32, data arr byte\n'
+                         'fn main = { let tx, rx = channel Msg 1; try send tx B { 12, 2, copy "hi" }; '
+                         'let v = select { recv rx packet => try packet }; '
+                         'match v { B id n m => assert id == 12 && n == 2 && m.len == 2; _ => panic "wrong" } }'),
+        ("event_fixed", 'type Msg = enum A data arr byte | B id int\n'
+                        'fn main = { let tx, rx = channel Msg 1; try send tx B { 42 }; let v = try recv rx; '
+                        'match v { B id => assert id == 42; _ => panic "wrong" } }'),
+        ("event_tag", 'type Msg = enum A data arr byte | B\n'
+                      'fn main = { let tx, rx = channel Msg 1; try send tx B; let v = try recv rx; match v { B => { }; '
+                      '_ => panic "wrong" } }'),
+        ("event_copy", 'type Msg = enum A data arr byte | B id int\n'
+                       'fn main = { var x = A { copy "data" }; match x { A m => { x = B { 42 }; '
+                       'assert m.len == 4 && m[1] == 97 }; _ => panic "wrong" } }'),
+        ("grant_some", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new tx wchan int -> int, opt S = 42, Some S { Some tx, false }\n'
+                       'fn main = { let tx, rx = channel int 1; let n, grant = new tx; assert n == 42; '
+                       'var s = try grant; if let w = s.tx then try send w n; assert try recv rx == 42 }'),
+        ("grant_none", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new -> int, opt S = 42, None\n'
+                       'fn main = { let n, grant = new (); assert n == 42; if let _ = grant then panic "wrong" }'),
+        ("grant_drop", 'type S = rec tx opt wchan int, busy bool\n'
+                       'fn new tx wchan int -> int, opt S = 42, Some S { Some tx, false }\n'
+                       'fn main = { let tx, rx = channel int 1; { let n, _ = new tx; assert n == 42 }; '
+                       'if let _ = recv rx then panic "wrong" }'),
+        ("grant_direct", 'type S = rec tx wchan int\n'
+                         'fn new tx wchan int -> int, S = 42, S { tx }\n'
+                         'fn main = { let tx, rx = channel int 1; let n, s = new tx; try send s.tx n; '
+                         'assert try recv rx == 42 }'),
+        ("grant_pair", 'fn new tx wchan int -> int, wchan int = 42, tx\n'
+                       'fn main = { let tx, rx = channel int 1; let n, s = new tx; try send s n; '
+                       'assert try recv rx == 42 }'),
+        ("grant_option", 'type S = rec tx wchan int\n'
+                         'fn new tx wchan int -> opt S = Some S { tx }\n'
+                         'fn main = { let tx, rx = channel int 1; let grant = new tx; '
+                         'if let s = grant then try send s.tx 42; assert try recv rx == 42 }'),
+        ("split_bound", 'fn main p cap Mailbox = { let local = p; let tx, rx = std.mailbox.split int local; drop tx; '
+                        'drop rx }'),
+        ("cap_space", 'type Reply = rec space opt cap Space, data int\n'
+                      'fn main = { let tx, rx = channel Reply 1; try send tx Reply { None, 42 }; let v = try recv rx; '
+                      'assert v.data == 42; if v.space then panic "wrong" }'),
+        ("cap_test", 'type Reply = rec m opt cap Memory\n'
+                     'fn main = { let v = Reply { Some (try memcreate 4096) }; assert v.m; let b = try map v.m; '
+                     'assert b.len == 4096 }'),
+        ("cap_assign", 'type Reply = rec tx opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; var a = Reply { Some tx }; var b = Reply { None }; '
+                       'b.tx = a.tx; if a.tx then panic "wrong"; if let w = b.tx then try send w 42; '
+                       'assert try recv rx == 42 }'),
+        ("cap_drop", 'type Reply = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; let a = Reply { Some tx }; drop a; '
+                     'if let _ = recv rx then panic "wrong" }'),
+        ("cap_fixed", 'type Id = rec id int\n'
+                      'type P = enum Kind value buffer 5 byte | Alias to opt Id\n'
+                      'fn main = { let p = Alias { Some Id { 42 } }; match p { Alias to => assert (try to).id == 42; '
+                      '_ => panic "wrong" } }'),
+        ("cap_kind", 'type R = rec data str\n'
+                     'type P = enum Kind value buffer 5 byte | Other\n'
+                     'fn main = { var b = buffer 5 byte; push b 42; let p = Kind { b }; '
+                     'match p { Kind v => { let r = R { v }; assert r.data[0] == 42 }; _ => panic "wrong" } }'),
+        ("cap_copy", 'type Reply = rec m opt cap Memory, id int\n'
+                     'fn main = { var r = Reply { Some (try memcreate 4096), 42 }; var p = Reply { r.m, r.id }; '
+                     'if r.m then panic "wrong"; if let m = p.m then assert memsize m == 4096 && p.id == 42 }'),
+        ("cap_block", 'type Ports = rec tx wchan int, rx rchan int\n'
+                      'fn run body (fn ref Ports) = { let tx, rx = channel int 1; var p = Ports { tx, rx }; body p }\n'
+                      'fn main = run { p => try send p.tx 42; assert try recv p.rx == 42 }'),
+        ("growing_global", 'type Plan = rec n int, data buffer int\n'
+                           'global plan Plan\n'
+                           'fn main = { assert plan.data.len == 0; push plan.data 42; plan.n = 1; '
+                           'assert plan.n == 1 && plan.data[0] == 42 }'),
+        ("growing_ref", 'type Plan = rec n int, data buffer int\n'
+                        'global plan Plan\n'
+                        'fn append p ref Plan = { push p.data 42; p.n = 1 }\n'
+                        'fn main = { append plan; assert plan.n == 1 && plan.data[0] == 42 }'),
+        ("held_global", 'type Item = rec data str\n'
+                        'global value Item\n'
+                        'fn main = { assert value.data.len == 0; value.data = "abc"; assert value.data[1] == 98 }'),
+        ("sized_global", 'type Item = rec data arr byte\n'
+                         'global value Item\n'
+                         'fn main = { assert value.data.len == 0; value.data = copy "abc"; assert value.data[1] == 98 }'),
+        ("held_choice", 'type R = rec name str\n'
+                        'fn make s str -> R = R { s }\n'
+                        'fn get flag bool -> R = { let r = if flag then make "yes" else make "no"; r }\n'
+                        'fn main = { let a = get true; let b = get false; assert a.name[2] == 115 && b.name.len == 2 }'),
+        ("held_choose", 'type R = rec name str\n'
+                        'fn main = { let a = R { "yes" }; let b = R { "no" }; let c = if a.name.len == 3 then a else b; '
+                        'assert c.name[2] == 115 }'),
+        ("asset_buffer", 'type A = rec id int, obj cap Memory\n'
+                         'global assets buffer 2 A\n'
+                         'fn main = { let a = A { 42, try memcreate 4096 }; push assets a; let m = clone assets[0].obj; '
+                         'assert memsize m == 4096 && assets[0].id == 42; trim assets; assert assets.len == 0 }'),
+        ("asset_drop", 'type A = rec tx wchan int, id int\n'
+                       'fn main = { let tx, rx = channel int 1; { var a = buffer 2 A; push a A { tx, 42 }; '
+                       'try send a[0].tx a[0].id }; assert try recv rx == 42; if let _ = recv rx then panic "leak" }'),
+        ("asset_trim", 'type A = rec tx wchan int, id int\n'
+                       'global a buffer 1 A\n'
+                       'fn main = { let tx, rx = channel int 1; push a A { tx, 42 }; trim a; '
+                       'if let _ = recv rx then panic "leak" }'),
+        ("view_global", 'global a arr 8 int\n'
+                        'global rows view int\n'
+                        'fn set = { rows = a[1..3] }\nfn main = { set (); rows[1] = 42; assert a[2] == 42 && rows.len == 2 }'),
+        ("view_choice", 'global a arr 4 int\n'
+                        'global b arr 8 int\n'
+                        'global rows view int\n'
+                        'fn set pick bool = { rows = if pick then a[2..3] else b[1..3] }\n'
+                        'fn main = { set false; rows[1] = 41; set true; rows[0] = 42; assert a[2] == 42 && b[2] == 41 }'),
+        ("splitbuf_copy", 'type Item = rec name str, id int\n'
+                          'fn main = { var a = buffer Item; let one = Item { "longer than sixteen bytes", 42 }; push a one; '
+                          'var b = buffer Item; push b a[0]; trim a; assert b[0].id == 42 && b[0].name[1] == 111 }'),
+        ("splitbuf_global", 'type Item = rec name str\n'
+                            'global items buffer Item\n'
+                            'fn main = { let one = Item { "word" }; push items one; assert items[0].name.len == 4; '
+                            'trim items; assert items.len == 0 }'),
+        ("splitbuf_ctor", 'type Item = rec name str, id int\n'
+                          'fn main = { var a = buffer Item; push a Item { "abc", 42 }; '
+                          'assert a[0].id == 42 && a[0].name.len == 3 }'),
+        ("splitbuf_assign", 'type Item = rec name str\n'
+                            'global items buffer Item\n'
+                            'fn main = { var a = buffer Item; let one = Item { "longer than sixteen bytes" }; push a one; '
+                            'items = a; trim a; assert items[0].name[1] == 111 }'),
+        ("splitbuf_nested", 'type Item = rec name str, id int\n'
+                            'global items buffer Item\n'
+                            'fn grow -> int = { push items Item { "other", 1 }; 2 }\n'
+                            'fn main = { push items Item { "one", grow () } }'),
+        ("splitbuf_param", 'type Item = rec name str\n'
+                           'fn add items ref buffer Item = { push items Item { "word" } }\n'
+                           'fn main = { var items = buffer Item; add items; assert items[0].name.len == 4 }'),
+        ("splitbuf_local", 'type Item = rec name str\n'
+                           'fn main = { var a = buffer Item; push a Item { "longer than sixteen bytes" }; let b = a; trim a; '
+                           'assert b[0].name[1] == 111 }'),
+        ("splitbuf_run", 'type Line = rec name str, score int\n'
+                         'type Item = rec line Line\n'
+                         'fn main = { var a = buffer Item; let one = Line { "longer than sixteen bytes", 42 }; '
+                         'push a Item { one }; assert a[0].line.name[1] == 111 && a[0].line.score == 42 }'),
+        ("splitbuf_growth", Path("tests/compiler/held_growth.g").read_text()),
+        ("splitbuf_value", 'type R = rec s str\n'
+                           'fn first a buffer R -> int = a[0].s.len\n'
+                           'fn main = { var a = buffer R; push a R { "abc" }; assert first a == 3 }'),
+        ("splitbuf_return", 'type R = rec s str\n'
+                            'fn make -> buffer R = { var a = buffer R; push a R { "text" }; a }\n'
+                            'fn first a buffer R -> int = a[0].s.len\nfn main = { assert first (make ()) == 4 }'),
+        ("splitbuf_empty", 'type R = rec s str\nfn size a buffer R -> int = a.len\nfn main = { assert size (buffer R) == 0 }'),
+        ("unit_int", 'fn run body (fn) = { body (); assert true }\nfn num -> int = 42\nfn main = run { num () }'),
+        ("unit_repeat", 'global n int\n'
+                        'fn tap body (fn int) -> int = { body 42; n = n + 1; 42 }\n'
+                        'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a == 42 && n == 3 }'),
+        ("unit_record", 'type P = rec id int\n'
+                        'fn run body (fn) = { body (); assert true }\nfn num -> P = P { 42 }\nfn main = run { num () }'),
+        ("set_record", 'type R = rec name str\n'
+                       'global r R\nfn make s str -> R = R { s }\nfn main = { r = make "word"; assert r.name.len == 4 }'),
+        ("set_literal", 'type R = rec name str\nglobal r R\nfn main = { r = R { "yes" }; assert r.name[1] == 101 }'),
+        ("set_copy", 'type R = rec name str\n'
+                     'global r R\nfn main = { var a = R { "yes" }; r = a; a = R { "no" }; assert r.name[1] == 101 }'),
+        ("scrub", Path("lang/test/scrub.g").read_text()),
+        ("scrub_task", Path("tests/compiler/scrub_task.g").read_text()),
+        ("scrub_ref", "scrub fn run x ref int -> bool = { x = 42; true }\n"
+                      "fn main = { var x = 0; assert run x; assert x == 42 }"),
+        ("arg_result", 'fn make -> arr byte = copy "abc"\n'
+                       'fn read s str -> byte = s[2]\nfn main = { assert read (make ()) == 99 }'),
+        ("arg_two", 'fn make s str -> arr byte = copy s\n'
+                    'fn check a str, b str = { assert a[1] == 98 && b[1] == 121 }\n'
+                    'fn main = check (make "abc") (make "xyz")'),
+        ("arg_buf", 'fn make -> buffer int = { var b = buffer int; push b 42; b }\n'
+                    'fn read s slice int -> int = s[0]\nfn main = { assert read (make ()) == 42 }'),
+        ("arg_return", 'fn make -> arr byte = copy "abc"\n'
+                       'fn pass -> arr byte = make ()\n'
+                       'fn read s str -> byte = s[2]\nfn main = { assert read (pass ()) == 99 }'),
+        ("arg_set", 'type R = rec a slice int\n'
+                    'fn make -> buffer int = { var b = buffer int; push b 42; b }\n'
+                    'fn main = { var r = R { }; r.a = make (); assert r.a[0] == 42 }'),
+        ("arg_hold", 'type R = rec a str\n'
+                     'fn make -> arr byte = copy "123"\nfn main = { let r = R { make () }; assert r.a[0] == 49 }'),
+        ("bound_index", 'global rows arr 2 buffer 4 int\n'
+                        'fn main = { let r = ref rows[1]; push r 42; assert r[0] == 42; trim r; assert r.len == 0 }'),
+        ("bound_arg", 'fn add r ref buffer 3 int = { push r 42 }\n'
+                      'fn main = { var rows = arr 2 buffer 3 int; add rows[0]; let r = ref rows[0]; assert r[0] == 42 }'),
+        ("arr_replace", 'fn make s str -> arr byte = copy s\n'
+                        'fn main = { var a = make "one"; a = make "two"; assert a[0] == 116 }'),
+        ("arr_try", 'fn first a arr byte -> byte = a[0]\n'
+                    'fn main = { let tx, rx = channel arr byte 1; try send tx (copy "a"); '
+                    'select { recv rx msg => assert first (try msg) == 97 } }'),
+        ("unit_last", 'type P = rec id int\n'
+                      'global n int\n'
+                      'fn tap body (fn P) -> P = { let p = P { 42 }; body p; n = n + 1; p }\n'
+                      'fn main = { let a = tap { _ => tap { _ => }; tap { _ => } }; assert a.id == 42 && n == 3 }'),
+        ("ring_drop", 'type R = rec tx wchan int\n'
+                      'type W = rec r opt R\n'
+                      'fn main = { let tx, rx = channel int 1; { let w = W { Some R { tx } }; assert w.r }; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("ring_move", 'type R = rec tx wchan int\n'
+                      'type W = rec r opt R\n'
+                      'fn main = { let tx, rx = channel int 1; var w = W { Some R { tx } }; '
+                      'if let r = w.r then { try send r.tx 42; w.r = Some r }; assert try recv rx == 42; w.r = None; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("ring_map", 'type R = rec mem cap Memory, data view byte in mem\n'
+                     'type W = rec r opt R\n'
+                     'fn main = { let m = try memcreate 4096; let bytes = try map byte m; bytes[0] = 42; '
+                     'var w = W { Some R { m, bytes } }; if let r = w.r then { assert r.data[0] == 42; '
+                     'w.r = Some r } else panic "missing" }'),
+        ("owner_array", 'type Box = rec tx wchan int\n'
+                        'fn main = { let tx, rx = channel int 1; { var a = arr 2 opt Box; a[1] = Some Box { tx }; '
+                        'if let b = a[1] then { try send b.tx 42; a[0] = Some b } }; assert try recv rx == 42; '
+                        'if let _ = recv rx then panic "leak" }'),
+        ("owner_matrix", 'type Box = rec tx wchan int\n'
+                         'type Row = arr 2 opt Box\n'
+                         'fn store row ref Row, tx wchan int = { row[1] = Some Box { tx } }\n'
+                         'fn main = { let tx, rx = channel int 1; { var a = arr 1 Row; store a[0] tx }; '
+                         'if let _ = recv rx then panic "leak" }'),
+        ("owner_table", 'type Box = rec tx wchan int\n'
+                        'type Table = rec a arr 2 opt Box\n'
+                        'fn main = { let tx, rx = channel int 1; { var tab = Table { }; tab.a[0] = Some Box { tx } }; '
+                        'if let _ = recv rx then panic "leak" }'),
+        ("owner_choice", 'type Box = rec tx wchan int, id int\n'
+                         'type Table = rec a arr 2 opt Box\n'
+                         'fn read tab ref Table, k int = { let b = if k == 0 then tab.a[0] else tab.a[1]; '
+                         'if b then assert b.id == 42; tab.a[k] = b }\n'
+                         'fn main = { let tx, rx = channel int 1; { var t = Table {}; t.a[0] = Some Box { tx, 42 }; '
+                         'read t 0 }; if let _ = recv rx then panic "leak" }'),
+        ("owner_replace", 'type Box = rec tx opt wchan int\n'
+                          'global a arr 2 Box\n'
+                          'fn main = { let tx, rx = channel int 1; a[1] = Box { Some tx }; a[1] = Box {}; '
+                          'if let _ = recv rx then panic "leak" }'),
+        ("select_result", 'type R = rec value int\n'
+                          'fn main = { let tx, rx = channel int 1; try send tx 42; '
+                          'let a = select { recv rx n => R { try n }; default => R { } }; assert a.value == 42 }'),
+        ("select_field", 'type R = rec value int\n'
+                         'type T = rec a R\n'
+                         'fn read rx rchan T -> R = select { recv rx v => (try v).a; default => R { 99 } }\n'
+                         'fn main = { let tx, rx = channel T 1; try send tx T { R { 42 } }; '
+                         'assert (read (clone rx)).value == 42; assert (read (clone rx)).value == 99 }'),
+        ("inline_view", 'global a arr 3 byte\n'
+                        'fn useit v view byte, body (fn int) = { v[0] = 42; body v.len }\n'
+                        'fn main = { useit a { n => assert n == 3 }; assert a[0] == 42 }'),
+        ("inline_fixed", 'fn each body (fn view int) = { var a = arr 3 int; body a; assert a[2] == 42 }\n'
+                         'fn main = each { v => v[v.len - 1] = 42 }'),
+        ("inline_bound", 'fn each body (fn view int) = { var a = buffer 3 int; push a 1; body a; assert a[0] == 42 }\n'
+                         'fn main = each { v => v[v.len - 1] = 42 }'),
+        ("inline_dyn", 'fn each body (fn view int) = { var a = buffer int; push a 1; body a; assert a[0] == 42 }\n'
+                       'fn main = each { v => v[v.len - 1] = 42 }'),
+        ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
+                     'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
+        ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
+                        'select { recv rx v => if let _ = v then panic "unexpected" } }'),
+        ("move_reader", 'fn main = { let tx, rx = channel rchan int 1; let out, input = channel int 1; '
+                        'try send tx input; let moved = try recv rx; try send out 42; '
+                        'assert try recv moved == 42 }'),
+        ("move_writer", 'fn main = { let tx, rx = channel wchan int 1; let out, input = channel int 1; '
+                        'try send tx out; let moved = try recv rx; try send moved 42; '
+                        'assert try recv input == 42 }'),
+        ("move_mem", 'fn main = { let tx, rx = channel cap Memory 1; let m = try memcreate 4096; '
+                     'try send tx m; let other = try recv rx; assert memsize other == 4096 }'),
+        ("loan_again", "fn main = { let tx, rx = channel cap Memory 1; let m = try memcreate 4096; "
+                       "for _ in 0..5 { try send tx (lend m); let grant = try recv rx; drop grant; await m }; "
+                       "assert memsize m == 4096 }"),
+        ("loan_deep", "fn main = { let tx, rx = channel cap Memory 17; let m = try memcreate 4096; "
+                      "assert !send tx (lend m); await m; try send tx m; "
+                      "let grant = try recv rx; assert memsize grant == 4096 }"),
+        ("loan_pair", "type Pair = rec x cap Memory, y cap Memory\n"
+                      "fn main = { let tx, rx = channel Pair 1; let a = try memcreate 4096; let b = try memcreate 4096; "
+                      "try send tx Pair { lend a, lend b }; { let _ = try recv rx }; "
+                      "await b; await a; assert memsize a == memsize b }"),
+        ("move_cell", 'fn run = exit 37\nfn main = { let tx, rx = channel cell 1; let job = try spawn cell run; '
+                      'try send tx job; let result = try recv rx; assert try await result == 37 }'),
+        ("move_handoff", 'fn give q wchan wchan int, port wchan int = { try send q port }\nfn main = { let tx, rx = channel wchan int; '
+                         'let out, input = channel int; let sender = spawn coro give tx out; '
+                         'let moved = try recv rx; try await sender; drop moved; '
+                         'if let _ = recv input then panic "dangling" }'),
+        ("receive_again", '{ let tx, rx = channel arr byte 2; try send tx (copy "ab"); try send tx (copy "x"); '
+                          'var b = try recv rx; while b.len == 2 { b = try recv rx }; assert b[0] == 120 }'),
+        ("channel_words", "const N int = 2\nfn main = { let tx, rx = channel int N; "
+                          "try send tx 7; try send tx 42; yield (); assert (try recv rx) == 7; "
+                          "if let n = recv rx then assert n == 42 else assert false }"),
+        ("channel_bytes", '{ let tx, rx = channel arr byte 1; try send tx (copy "abc"); '
+                          'let b = try recv rx; assert b.len == 3 && b[1] == 98 }'),
+        ("byte_loop", '{ let tx, rx = channel arr byte 2; try send tx (copy "abc"); '
+                      'try send tx (copy "xy"); drop tx; var total = 0; '
+                      'for part in rx { total = total + part.len }; assert total == 5 }'),
+        ("channel_loop", "{ for i in 0..4000 { let tx, rx = channel int 1; "
+                         "try send tx i; assert (try recv rx) == i } }"),
+        ("flat_channel", "type M = rec key byte, value u32\n"
+                         "fn main = { let tx, rx = channel M 2; try send tx M { 1, 23 }; "
+                         "try send tx M { 2, 19 }; drop tx; var total = 0; "
+                         "for m in rx { total = total + int m.value }; assert total == 42 }"),
+        ("child", Path("tests/compiler/child.g").read_text()),
+        ("child_args", Path("tests/compiler/child_args.g").read_text()),
+        ("child_words", "fn work a int, b byte, c u32, d bool = { assert a + int b + int c == 42 && d }\n"
+                        "fn main = { let c = try spawn cell work 20 (byte 2) (u32 20) true; assert try await c == 0 }"),
+        ("child_endpoints", "fn work rx rchan int, tx wchan int = { try send tx ((try recv rx) + 1) }\n"
+                            "fn main = { let tx, rx = channel int 1; let out, replies = channel int; "
+                            "let c = try spawn cell work rx out; try send tx 41; "
+                            "assert try recv replies == 42; assert try await c == 0 }"),
+        ("child_memory", "fn work m cap Memory = { let a = try map m; a[0] = 42 }\n"
+                         "fn main = { let m = try memcreate 4096; let reader = clone m; let c = try spawn cell work m; "
+                         "assert try await c == 0; let a = map slice byte reader; assert a[0] == 42 }"),
+        ("task_buffers", "fn delay x int -> int = { var xs = buffer int; push xs x; yield (); xs[0] }\n"
+                         "fn work x int -> int = { var xs = buffer int; push xs x; let y = delay 1; xs[0] + y }\n"
+                         "fn main = { var xs = buffer int; push xs 7; let a = spawn coro work 18; "
+                         "let b = spawn coro work 22; let x, y = await a, b; "
+                         "assert (try x) + (try y) == 42 && xs[0] == 7 }"),
+        ("task_contexts", "fn work n int -> int = { var a = buffer int; push a n; yield (); a[0] }\n"
+                          "fn helper n int -> int = { var b = buffer int; push b n; let out = work 1; b[0] + out }\n"
+                          "fn main = { let a = spawn coro work 19; let b = spawn coro helper 22; let direct = work 1; "
+                          "let x, y = await a, b; assert (try x) + (try y) == 42 && direct == 1 }"),
+        ("task_reuse", "fn work n int = { var xs = buffer int; for i in 0..2048 { push xs (n + i) }; "
+                       "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
+                       "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
+        ("task_frames", Path("tests/compiler/task_frames.g").read_text()),
+        ("task_wide", "type Wide = rec data arr 17 int\n"
+                      "fn run a arr 2 int -> Wide = { var r = Wide { }; r.data[16] = a[1]; r }\n"
+                      "fn main = { var a = arr 2 int; a[1] = 42; let t = spawn coro run a; "
+                      "a[1] = 7; yield (); let r = try await t; assert r.data[16] == 42 }"),
+        ("task_capture", "type Sum = rec n int, tag byte\n"
+                         "fn change xs view int -> int = { xs[0] = 9; 20 }\n"
+                         "fn run label str, a arr 2 int, n int -> Sum = Sum { a[0] + n + label.len, 7 }\n"
+                         'fn main = { var a = arr 2 int; a[0] = 20; let t = spawn coro run "hi" a '
+                         "(change a); let r = try await t; assert r.n == 42 && r.tag == 7 && a[0] == 9 }"),
+        ("select_bool", "{ let tx, rx = channel bool 1; select { send tx true ok => try ok }; "
+                        "select { recv rx v => assert try v } }"),
+        ("select_fixed", "type R = rec n int\nfn main = { let tx, rx = channel R 1; let r = R { 42 }; "
+                         "select { send tx r ok => try ok }; select { recv rx v => assert (try v).n == 42 } }"),
+        ("select_words", Path("tests/compiler/words.g").read_text()),
+        ("select_nested", "{ let a, b = channel int 1; let c, d = channel int 1; try send a 42; "
+                          "select { send c (select { recv b x => try x; default => 0 }) ok => try ok }; "
+                          "assert try recv d == 42 }"),
+        ("select_cell", "fn worker = exit 42\n"
+                        "fn main = { let c = try spawn cell worker; select { await c v => assert try v == 42 } }"),
+        ("build_blocks", Path("lang/test/build_blocks.g").read_text()),
+        ("outline", "global n int\nfn call f (fn) = { f () }\nfn main = { var x = 5; " +
+                    outlined * 33 + "call { x = x + 1 }; assert x == 6; assert n == 1155 }"),
+        ("local_tuple", 'fn pair body (fn -> int) -> int, arr 2 int = { var a = arr 2 int; a[0] = body (); return 7, a }\n'
+                        'fn outer -> int, bool = { let x, y = pair { 42 }; x, y[0] == 42 }\n'
+                        'fn main = { let n, ok = outer (); assert n == 7 && ok }'),
+        ("memio", 'fn main = { let m = try memcreate 4096; assert memwrite m 4 "abc"; var a = arr 3 byte; '
+                  'assert memread m 4 a; assert a[1] == 98; assert memsize m == 4096 }'),
+        ("memio_part", 'type B = rec m cap Memory\n'
+                       'fn main = { let b = B { try memcreate 4096 }; var a = buffer 2 byte; push a 42; '
+                       'assert memwrite b.m 100 a; push a 0; assert memread b.m 100 a[1..2]; assert a[1] == 42 }'),
+        ("memio_dyn", 'fn main = { let m = try memcreate 4096; var a = buffer byte; push a 42; assert memwrite m 0 a; '
+                      'a[0] = 0; assert memread m 0 a; assert a[0] == 42 }'),
+        ("records", 'fn main = { let key = sha256 "probe"; var dst = arr 3 byte; '
+                    'if recordread key 64 dst == -66 then { assert recordstage 67 == 0; '
+                    'assert recordwrite 64 "abc" == 0; assert recordfinish key >= 0; print "staged\\n"; return }; '
+                    'assert recordread key 64 dst == 67 && dst[0] == 97; let code, digest = recordhash key 64 3; '
+                    'assert code >= 0 && digest[0] == 186; let size, grant = recordgrant key; '
+                    'if let space = grant then { let status, bytes = recordmap space size; '
+                    'assert status == 0 && bytes.len == 3 && bytes[2] == 99 } else panic "missing"; print "mapped\\n" }'),
+        ("sel_name", 'fn main = { let tx, rx = channel arr byte 1; let a = copy "abc"; '
+                     'select { send tx a ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("sel_optname", 'fn main = { let tx, rx = channel arr byte 1; let active = Some tx; let a = copy "abc"; '
+                        'select { send active a ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("sel_later", 'fn main = { let tx, rx = channel arr byte 1; let other, wait = channel int; var a = copy "abc"; '
+                      'select { send tx a ok => assert ok; send other { a[0] = 9; 42 } _ => panic "sent" }; '
+                      'let b = try recv rx; assert b[0] == 97 && a[0] == 9; drop wait }'),
+        ("sel_block", 'fn main = { let tx, rx = channel arr byte 1; let a = copy "abc"; '
+                      'select { send tx { a } ok => assert ok }; let b = try recv rx; assert b[0] == 97 }'),
+        ("split_raw_return", 'fn msg -> arr byte = copy "ok"\n'
+                             'fn main p cap Mailbox = { let tx, rx = std.mailbox.split arr byte p; let _ = try recv rx; '
+                             'let _ = try recv rx; let m = try memcreate 4096; try sendraw tx (msg ()) (Some m); '
+                             'let last = try recv rx; assert last.len == 8 && last[4] == 42 }'),
+        ("nested_mail", 'type A = rec m opt cap Memory\n'
+                        'type B = rec n int, a A\n'
+                        'fn main = { let tx, rx = channel B 1; try send tx B { 7, A { Some (try memcreate 4096) } }; '
+                        'var b = try recv rx; assert b.n == 7; assert b.a.m }'),
+        ("nested_chan", 'type A = rec tx opt wchan int\n'
+                        'type B = rec n int, a A\n'
+                        'fn main = { let tx, rx = channel B 1; let first, second = channel int 1; '
+                        'try send tx B { 7, A { Some first } }; var b = try recv rx; assert b.n == 7; drop b; '
+                        'if let _ = recv second then panic "leak" }'),
+        ("opt_chan_arg", 'fn pass p opt wchan int = { if let tx = p then try send tx 42 }\n'
+                         'fn main = { let tx, rx = channel int 1; let p = Some tx; pass p; assert try recv rx == 42; '
+                         'if let _ = recv rx then panic "open" }'),
+        ("opt_chan_drop", 'fn close p opt wchan int = { assert p }\n'
+                          'fn main = { let tx, rx = channel int 1; close (Some tx); if let _ = recv rx then panic "open" }'),
+        ("opt_array_chan", 'fn main = { var a = arr 1 opt wchan int; let tx, rx = channel int 1; a[0] = Some tx; '
+                           'if let t = a[0] then try send t 42; assert try recv rx == 42; '
+                           'if let _ = recv rx then panic "leak" }'),
+        ("child_fixed", 'fn work a arr 16 byte = { assert a[4] == 42 }\n'
+                        'fn main = { var a = arr 16 byte; a[4] = 42; let c = try spawn cell work a; '
+                        'assert try await c == 0 }'),
+        ("child_value", 'type Msg = rec a int, b int\n'
+                        'fn change m ref Msg -> int = { m.a = 0; 12 }\n'
+                        'fn work x Msg, c int = { assert x.a + x.b + c == 42 }\n'
+                        'fn main = { var m = Msg { 10, 20 }; let c = try spawn cell work m (change m); '
+                        'assert try await c == 0 }'),
+        ("child_grant", 'type Session = rec tx opt wchan int, busy bool\n'
+                        'fn work x Session, n int = { assert !x.busy; var copyx = x; '
+                        'if let tx = copyx.tx then try send tx n }\n'
+                        'fn main = { let tx, rx = channel int 1; let s = Session { Some tx, false }; '
+                        'let c = try spawn cell work s 42; assert try recv rx == 42; assert try await c == 0 }'),
+        ("try_channel", 'fn main = { let tx, rx = channel int 1; let active = Some tx; try send (try active) 42; '
+                        'assert try recv rx == 42 }'),
+        ("try_gate", 'fn main = { let tx, rx = channel arr byte 1; let active = Some rx; try send tx (copy "hi"); '
+                     'let a = try recv (try active); assert a[1] == 105 }'),
+        ("select_owner", 'type M = rec tx opt wchan int\n'
+                         'fn main = { let tx, rx = channel M 1; let out, inbox = channel int 1; '
+                         'try send tx M { Some out }; var got = select { recv rx v => try v; default => panic "missing" }; '
+                         'if let ch = got.tx then try send ch 42; assert try recv inbox == 42; '
+                         'if let _ = recv inbox then panic "open" }'),
+        ("opt_offer", 'type M = rec tx wchan int\n'
+                      'fn main = { let tx, rx = channel M 1; let active = Some tx; let out, inbox = channel int 1; '
+                      'select { send active M { out } ok => assert ok }; let got = try recv rx; try send got.tx 42; '
+                      'assert try recv inbox == 42 }'),
+        ("opt_offer_name", 'type M = rec tx wchan int\n'
+                           'fn main = { let tx, rx = channel M 1; let active = Some tx; let out, inbox = channel int 1; '
+                           'let m = M { out }; select { send active m ok => assert ok }; let got = try recv rx; '
+                           'try send got.tx 42; assert try recv inbox == 42 }'),
+        ("opt_offer_skip", 'type M = rec tx wchan int\n'
+                           'fn disable -> opt wchan M = None\n'
+                           'fn main = { let active = disable (); let out, inbox = channel int 1; var ran = false; '
+                           'select { send active { ran = true; M { out } } _ => panic "sent"; default => assert !ran }; '
+                           'drop inbox }'),
+        ("opt_offer_end", 'fn main = { let tx, rx = channel wchan int 1; let active = Some tx; '
+                          'let out, inbox = channel int 1; select { send active out ok => assert ok }; '
+                          'let got = try recv rx; try send got 42; assert try recv inbox == 42 }'),
+        ("tail_assign", 'type R = rec a arr byte\n'
+                        'fn set r ref R, b arr byte = { r.a = b }\n'
+                        'fn main = { var r = R { copy "a" }; var a = copy "abc"; set r a; a[0] = 1; '
+                        'assert r.a.len == 3 && r.a[0] == 97 }'),
+        ("recv_blank", 'type Msg = rec a int, gift opt cap Memory\n'
+                       'fn main = { let tx, rx = channel Msg 1; let m = try memcreate 4096; '
+                       'try send tx Msg { 1, Some m }; let _ = recv rx }'),
+        ("assign_view", 'type R = rec a view byte\n'
+                        'fn main = { var a = copy "abc"; var r = R { a }; r.a = a; r.a[2] = 42; '
+                        'assert r.a.len == 3 && a[2] == 42 }'),
+        ("assign_slice", 'type R = rec a str\n'
+                         'fn main = { var a = copy "abc"; var r = R { }; r.a = a; assert r.a.len == 3 && r.a[2] == 99 }'),
+        ("bound_rows", 'global a buffer 3 buffer 4 byte\n'
+                       'fn main = { var b = buffer 4 byte; push b 42; push a b; '
+                       'assert a.len == 1 && a[0].len == 1 && a[0][0] == 42 }'),
+        ("array_option", 'global options arr 3 opt u32\n'
+                         'fn main = { options[1] = Some (u32 42); assert try options[1] == u32 42; options[1] = None; '
+                         'if options[1] then panic "present" }'),
+        ("ref_table", 'type Row = rec id int\n'
+                      'global rows arr 4 Row\n'
+                      'fn get i int -> ref Row = { let r = ref rows[i]; r }\n'
+                      'fn main = { let x = get 1; x.id = 42; assert rows[1].id == 42 && (get 1).id == 42 }'),
+        ("ref_word", 'global rows arr 4 int\n'
+                     'fn get i int -> ref int = ref rows[i]\nfn main = { let x = get 1; x = 42; assert rows[1] == 42 }'),
+        ("window_task", 'type Ring = rec owner cap Memory, bytes view byte in owner\n'
+                        'type Window = rec ring opt Ring\n'
+                        'fn work win Window = { var w = win; '
+                        'if let r = w.ring then assert r.bytes[0] == 42 else panic "lost" }\n'
+                        'fn main = { let m = try memcreate 4096; let bytes = try map m; bytes[0] = 42; '
+                        'let w = Window { Some Ring { m, bytes } }; let t = spawn coro work w; assert await t }'),
+        ("task_options", 'type R = rec answer wchan int\n'
+                         'fn work r opt R, a opt rchan int = { let tx = try r; let rx = try a; '
+                         'try send tx.answer (try recv rx) }\n'
+                         'fn main = { let tx, rx = channel int; let ans, reply = channel int; '
+                         'let t = spawn coro work (Some R { ans }) (Some rx); try send tx 42; assert try recv reply == 42; '
+                         'assert await t }'),
+        ("task_option_local", 'type R = rec answer wchan int\n'
+                              'fn work r opt R, a opt rchan int = { let tx = try r; let rx = try a; '
+                              'try send tx.answer (try recv rx) }\n'
+                              'fn main = { let tx, rx = channel int; let ans, reply = channel int; let input = Some rx; '
+                              'let t = spawn coro work (Some R { ans }) input; try send tx 42; assert try recv reply == 42; '
+                              'assert await t }'),
+        ("global_present", 'global pending opt wchan int\n'
+                           'fn enabled -> bool = if pending then true else false\n'
+                           'fn main = { assert !enabled (); let tx, rx = channel int; pending = Some tx; assert enabled (); '
+                           'pending = None; if let _ = recv rx then panic "open" }'),
+        ("replace_array", 'fn main = { var a = copy "abc"; a = copy a[1..3]; assert a.len == 2 && a[0] == 98 && a[1] == 99; '
+                          'a = copy "x"; assert a[0] == 120 }'),
+        ("select_limit", "fn main = { let tx, rx = channel int 1; try send tx 42; select {\n"
+                         + "recv rx msg => assert try msg == 42\n" * 32 + "} }"),
+        ("deep_grants", 'type Boot = rec id int, m opt cap Memory\n'
+                        'fn main = { let tx, rx = channel Boot 17; let m = try memcreate 4096; '
+                        'try send tx Boot { 42, Some m }; let b = try recv rx; assert b.id == 42; assert b.m }'),
+        ("owner_ref", 'type R = rec out opt wchan int\n'
+                      'fn clear r ref R, i int = { assert i == 1; r.out = None }\n'
+                      'fn main = { var a = arr 3 R; let tx, rx = channel int; a[1] = R { Some tx }; clear (ref a[1]) 1; '
+                      'if let _ = recv rx then panic "open" }'),
+        ("take_option", 'type Box = rec m opt cap Memory\n'
+                        'fn take value ref Box -> opt cap Memory = { let old = value.m; value.m = None; old }\n'
+                        'fn main = { let m = try memcreate 4096; var b = Box { Some m }; let x = try take b; '
+                        'let a = try map x; a[0] = 42; assert a[0] == 42; if b.m then panic "not moved" }'),
+        ("pass_option", 'fn pass m opt cap Memory -> opt cap Memory = { return m }\n'
+                        'fn main = { let m = try pass (Some (try memcreate 4096)); let a = try map m; a[0] = 42; '
+                        'assert a[0] == 42 }'),
+        ("selected_option", 'type Answer = rec id int\n'
+                            'fn main = { let tx, rx = channel Answer 1; try send tx Answer { 42 }; '
+                            'let answer = select { recv rx receipt => receipt }; assert (try answer).id == 42 }'),
+        ("choice_buffer", 'fn build -> buffer byte = { var b = buffer byte; push b 42; b }\n'
+                          'fn check empty bool = { let a = if empty then buffer byte else build (); let b = build (); '
+                          'assert b[0] == 42; if empty then assert a.len == 0 else assert a[0] == 42 }\n'
+                          'fn main = { check true; check false }'),
+        ("choice_array", 'fn make s str -> arr byte = copy s\n'
+                         'fn check choose bool = { let a = if choose then make "a" else make "bc"; let b = make "def"; '
+                         'assert b.len == 3; if choose then assert a[0] == 97 else assert a[1] == 99 }\n'
+                         'fn main = { check true; check false }'),
+        ("choice_name", 'fn check useit bool = { var a = buffer byte; push a 42; '
+                        'let b = if useit then a else buffer byte; trim a; '
+                        'if useit then assert b[0] == 42 else assert b.len == 0 }\nfn main = { check true; check false }'),
+        ("copied_argument", 'fn change a view byte -> byte = { a[0] = 99; 99 }\n'
+                            'fn check a str, c byte = { assert a[0] == 42 && c == 99 }\n'
+                            'fn main = { var a = arr 1 byte; a[0] = 42; check (copy a[0..1]) (change a) }'),
+        ("return_bytes", 'fn pair s str -> int, arr byte = s.len, copy s\n'
+                         'fn main = { let n, s = pair "ab"; let m, t = pair "cd"; '
+                         'assert n == 2 && m == 2 && s[0] == 97 && t[1] == 100 }'),
+        ("return_buffer", 'fn pair s byte -> buffer byte, int = { var b = buffer byte; push b s; b, 42 }\n'
+                          'fn main = { var a, n = pair 1; let b, m = pair 2; push a 3; '
+                          'assert a[0] == 1 && a[1] == 3 && b[0] == 2 && n == m }'),
+        ("loop_field", 'type Input = rec rx rchan int\n'
+                       'fn sum c ref Input -> int = { var s = 0; for n in c.rx { s = s + n }; s }\n'
+                       'fn main = { let tx, rx = channel int 2; try send tx 41; try send tx 1; drop tx; '
+                       'var c = Input { rx }; assert sum c == 42 }'),
+        ("task_array", 'fn child a arr byte = { assert a.len == 2 && a[0] == 97 }\n'
+                       'fn main = { var a = copy "ab"; let task = spawn coro child a; a[0] = 120; assert await task }'),
+        ("task_pair", 'fn child a arr byte, c byte, b arr byte = { assert a[0] == 97 && c == 42 && b[1] == 100 }\n'
+                      'fn main = { let t = spawn coro child (copy "ab") 42 (copy "cd"); assert await t }'),
+        ("borrow_bound", 'global word buffer 8 byte\n'
+                         'fn text -> str = word\n'
+                         'fn check s str = { assert s.len == 1 && s[0] == 42 }\n'
+                         'fn show b ref buffer 8 byte = check b\nfn main = { push word 42; show word; check (text ()) }'),
+        ("view_strings", 'fn useall names view str -> int = { names[1] = "abc"; var n = 0; '
+                         'for name in names { n = n + name.len }; n }\n'
+                         'fn main = { var names = arr 2 str; names[0] = "x"; assert useall names == 4 && names[1][2] == 99 }'),
+        ("stored_strings", 'fn main = { var a = arr 2 str; var b = copy "abcdef0123456789abcd"; a[0] = b[0..b.len]; '
+                           'b[1] = 99; assert a[0][1] == 98 }'),
+        ("task_replace", 'type Queue = rec worker opt task int\n'
+                         'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
+                         'fn main = { var q = Queue { }; let tx, rx = channel int; '
+                         'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
+        ("record_retire", 'type R = rec reply opt wchan int\n'
+                          'type State = rec r R\n'
+                          'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
+                          'if let _ = recv rx then panic "open" }'),
+        ("offer_loop", forward + ' 1; select { send tx2 v _ => {} }' + closed),
+        ("offer_default", forward + '; select { send tx2 v _ => panic "sent"; default => {} }' + closed),
+        ("offer_enabled", forward + '; let target = Some tx2; '
+                          'select { send target v _ => panic "sent"; default => {} }' + closed),
+        ("discard_loop", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                         'try send tx (Some out); drop tx; for _ in rx { }; '
+                         'select { recv input _ => {}; default => panic "open" } }'),
+        ("discard_select", 'fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
+                           'try send tx (Some out); drop tx; select { recv rx _ => {} }; '
+                           'select { recv input _ => {}; default => panic "open" } }'),
+        ("message_byte", 'type Flag = enum#byte First#2 | Last#255\n'
+                         'type Request = rec id int, mode Flag, reply wchan int\n'
+                         'fn main = { let tx, rx = channel Request 1; let out, answer = channel int 1; '
+                         'try send tx Request { 42, Last, out }; let r = try recv rx; assert r.mode == Last; '
+                         'try send r.reply r.id; assert try recv answer == 42 }'),
+        ("optional_cell", 'type R = rec ok bool, child opt cell\n'
+                          'fn main = { let tx, rx = channel R 1; try send tx R { true, None }; let r = try recv rx; '
+                          'assert r.ok }'),
+        ("try_port", 'type R = rec tx opt wchan int\n'
+                     'fn main = { let tx, rx = channel int 1; var r = R { Some tx }; try send (try r.tx) 42; '
+                     'assert try recv rx == 42; try send (try r.tx) 1; assert try recv rx == 1 }'),
+        ("packed_for", 'type Reply = rec data str, out wchan int\n'
+                       'fn main = { let tx, rx = channel Reply 2; let out, input = channel int 2; '
+                       'try send tx Reply { "abc", clone out }; try send tx Reply { "d", out }; drop tx; '
+                       'for r in rx { try send r.out r.data.len }; assert try recv input == 3 && try recv input == 1; '
+                       'if let _ = recv input then panic "open" }'),
+        ("large_fixed", 'type Frame = rec data arr 4096 byte\n'
+                        'fn main = { let tx, rx = channel Frame 1; var f = Frame { }; f.data[4095] = 42; try send tx f; '
+                        'let v = try recv rx; assert v.data[4095] == 42 }'),
+        ("rows_replace", 'type R = rec title str\n'
+                         'fn rows src view R, dst ref buffer R = { var next = buffer R; push next src[0]; dst = next }\n'
+                         'fn main = { var a = buffer R; push a R { "abc" }; var b = buffer R; rows a b; trim a; '
+                         'assert b[0].title[2] == 99 }'),
+        ("held_copyref", 'type R = rec title str\n'
+                         'type Box = rec a arr 2 R\n'
+                         'fn save b ref Box, x ref R = { b.a[1] = copy x }\n'
+                         'fn main = { var b = Box { }; var x = R { "abc" }; save b x; assert b.a[1].title[2] == 99 }'),
+        ("port_arg", 'type R = rec tx opt wchan int\n'
+                     'fn put port opt wchan int = { if let p = port then try send p 42 }\n'
+                     'fn main = { let tx, rx = channel int 1; var r = R { Some tx }; put r.tx; '
+                     'assert try recv rx == 42; if let _ = recv rx then panic "open" }'),
+        ("port_store", 'type R = rec port opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; let p = Some tx; var r = R { }; r.port = p; '
+                       'try send (try r.port) 42; assert try recv rx == 42 }'),
+        ("task_drop", 'fn work out wchan int -> int = { let _ = send out 42; 0 }\n'
+                      'fn main = { let tx, rx = channel int; let worker = Some (spawn coro work tx); yield (); drop worker; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("let_option", 'fn main = { let tx, rx = channel int 1; let a = Some tx; let b = a; '
+                       'if let port = b then try send port 42; assert try recv rx == 42 }'),
+        ("task_tag", 'type Set = rec slots arr 2 opt task int\n'
+                     'fn work out wchan int -> int = { try send out 42; 0 }\n'
+                     'fn main = { let tx, rx = channel int; var q = Set { }; q.slots[0] = Some (spawn coro work tx); '
+                     'if q.slots[0] then { if q.slots[0] then assert try recv rx == 42 else panic "gone" } else panic "missing"; q.slots[0] = None }'),
+        ("each_row", 'type R = rec text str\n'
+                     'fn collect rows view R -> int = { var kept = buffer R; for r in rows { push kept r }; '
+                     'kept[0].text.len }\n'
+                     'fn main = { var src = buffer R; push src R { "abcdefghijklmnopqrstuvwx" }; '
+                     'assert collect src == 24 }'),
+        ("enum_encode", 'type Op = enum#byte A#1 | B#2\nfn main = { let buf = encode A; assert buf[0] == 1 }'),
+        ("enum_wire_tags", 'type Op = enum#u16 A#1 | B#260\n'
+                           'fn main = { let buf = encode B; let op = try decode Op buf; assert op == B; '
+                           'if decode Op "xx" then panic "bad" }'),
+        ("mem_local", 'fn main = { let m = memcreate 4096; '
+                      'if let p = m then assert memsize p == 4096 else panic "no memory" }'),
+        ("tail_reset", 'type Stage = rec start int, bytes buffer byte\n'
+                       'fn clear s ref Stage = { s.bytes = buffer byte }\n'
+                       'fn main = { var s = Stage { start = 1 }; push s.bytes 42; clear s; '
+                       'assert s.start == 1 && s.bytes.len == 0 }'),
+        ("trim_after_push", 'fn main = { var a = buffer 8 byte; push a 42; var b = buffer 8 byte; push b a[0]; '
+                            'let s = copy a[0..1]; trim a; assert b[0] == 42 && s[0] == 42 }'),
+        ("child_store", 'fn idle = exit 0\n'
+                        'fn stage = { assert recordstage 16 == 0; exit 0 }\n'
+                        'fn worker = stage ()\n'
+                        'fn main = { let p = try spawn cell idle; assert try await p == 0; '
+                        'let w = try spawn cell worker "data"; assert try await w == 0 }'),
+        ("identity_copy", 'fn main = { var b = arr 16 byte; std.blit b (std.instance.identity ()); '
+                          'let id = std.instance.identity (); assert b[15] == id[15] }'),
+        ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
+                       "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
+        ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
+                          "fn main = { assert apply { if it == 3 then return 4; 0 } == 42 }"),
+        ("inline_twice", "fn two a (fn -> int) -> int = a () + a ()\n"
+                         "fn main = { var a = 4; assert two { a = a + 1; a } == 11 }"),
+        ("build_names", Path("lang/test/build_names.g").read_text()),
+        ("build_select", Path("lang/test/build_select.g").read_text()),
+        ("build_until", Path("lang/test/build_until.g").read_text()),
+        ("build_co", Path("lang/test/build_co.g").read_text()),
+        ("build_chan", Path("lang/test/build_chan.g").read_text()),
+        ("build_co_tags", Path("lang/test/build_co_tags.g").read_text()),
+        ("await_again", "fn worker -> int = 42\nfn main = { let t = spawn coro worker; "
+                        "assert try await t == 42; if await t then assert false }"),
+        ("drain", "{ let tx, rx = channel int 2; try send tx 7; try send tx 8; drop tx; "
+                  "var total = 0; for n in rx { total = total + n }; assert total == 15 }"),
+        ("channel_closed", "{ let tx, rx = channel int; drop tx; let _ = try recv rx }"),
+        ("route", "type Request = rec value int, reply wchan int\n"
+                  "type Pair = rec remote wchan int, local wchan int\n"
+                  "fn relay sink wchan Request, p Pair = { try send p.local 19; "
+                  "try send sink Request { 23, clone p.remote } }\n"
+                  "fn main sink wchan Request = { let a, ar = channel int 1; let b, br = channel int 1; "
+                  "relay sink Pair { a, b }; assert (try recv ar) + (try recv br) == 42 }"),
+        ("reply", "type Request = rec value int, reply wchan int\n"
+                  "fn main input rchan Request = { for r in input { try send r.reply r.value; break } }"),
         ("sender", "fn main p wchan int = { drop p }"),
         ("receiver", "fn main p rchan int = { let i = 1; assert i == 1 }"),
         ("mailbox", "global v int = 42\nfn main p cap Mailbox = { if v == 42 then return; assert false }"),
@@ -75,6 +1010,33 @@ def main():
         ("view_field_ref", "type Row = rec v view byte\n"
                            "fn set b ref buffer byte = { var r = Row { b }; r.v[0] = 9; r.v = b; assert b[0] == 9 }\n"
                            "fn main = { var b = buffer byte; push b 1; set b; assert b[0] == 9 }"),
+        ("source_digest", "type Row = rec n int\nfn draft = { missing () }\n"
+                          "fn get -> arr 32 byte = sourceof draft\n"
+                          "fn main = { let a = get (); let b = sourceof Row; var different = false; "
+                          "for i in 0..32 { assert a[i] == (sourceof draft)[i]; "
+                          "if a[i] != b[i] then different = true }; assert different }"),
+        ("held_array", "type Row = rec label str, n int\ntype T = rec slots arr 4 Row, n int\n"
+                       'fn main = { var t = T { }; let row = Row { "abc", 1 }; t.slots[1] = row; '
+                       'let saved = t.slots[1]; t.slots[1].n = 7; t.slots[1].label = "def"; '
+                       'assert saved.n == 1 && saved.label[0] == 97 && t.slots[1].label[0] == 100 }'),
+        ("nested_slices", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                          "type Sheet = rec head str, x Table, y Table, tail int\n"
+                          'fn main = { let s = Sheet { "h", Table { Row { "123", 1 }, "a" }, '
+                          'Table { Row { "456", 2 }, "b" }, 7 }; assert s.x.row.n == 1 && s.y.extra[0] == 98 '
+                          '&& s.y.row.bytes[0] == 52 && s.tail == 7 }'),
+        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                           "type Top = rec t Table, c str\n"
+                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
+                           'assert x.t.row.n == 8 }'),
+        ("nested_order", "type Row = rec bytes str, n int\ntype T = rec a Row, b int\n"
+                         "global counter int\nfn inc -> int = { counter = counter + 1; counter }\n"
+                         'fn main = { let s = T { Row { "123", inc () }, inc () }; '
+                         'assert s.a.n == 2 && s.b == 1 }'),
+        ("record_pending", "type Table = rec pending ref buffer int, items buffer int\n"
+                           "fn check t ref Table = { var sum = 0; for i in t.pending { sum = sum + i }; "
+                           "assert sum == 7; push t.pending 8 }\n"
+                           "fn main = { var xs = buffer int; push xs 7; var t = Table { pending = ref xs }; "
+                           "check t; assert t.pending.len == 2 }"),
         ("view_nested", "type Row = rec v view byte\ntype Table = rec r Row\n"
                         "fn main = { var a = arr 2 byte; var t = Table { Row { a } }; "
                         "t.r.v[0] = 9; assert a[0] == 9 }"),
@@ -83,6 +1045,30 @@ def main():
                          'let _, err = compile false; assert err.len == 5 && err[0] == 101 }'),
         ("tuple_strings", 'fn split text str -> str, str = text[0..1], text[1..text.len]\n'
                           'fn main = { let a, b = split "ABC"; assert a[0] == 65 && b.len == 2 && b[1] == 67 }'),
+        ("slice_records", "type Row = rec k byte, x int\n"
+                          "fn sum xs slice Row -> int = { var n = 0; for r in xs { n = n + r.x }; n }\n"
+                          "fn set xs view Row = { xs[0] = xs[1] }\n"
+                          "fn main = { var a = buffer 2 Row; push a (Row { }); push a (Row { 1, 21 }); "
+                          "set a; assert sum a == 42 }"),
+        ("copy_records", "type Row = rec k byte, x int\n"
+                         "fn work xs slice Row -> int = { var a = copy xs; a[0].x = 0; xs[0].x }\n"
+                         "fn main = { var a = buffer Row; push a (Row { 1, 42 }); assert work a == 42 }"),
+        ("matrix_view", "fn set xs view arr 2 int = { xs[1][0] = 42 }\n"
+                        "fn main = { var a = arr 2 arr 2 int; set a; assert a[1][0] == 42 }"),
+        ("matrix_push", "{ var a = buffer arr 2 int; var b = arr 2 int; b[1] = 42; push a b; b[1] = 0; "
+                        "var n = 0; for row in a { n = n + row[1] }; assert n == 42 }"),
+        ("tuple_record", "type Pair = rec x i8, y i32\n"
+                         "fn pack a i8, b i32, c byte -> Pair, byte = Pair { a, b }, c\n"
+                         "fn main = { let p, n = pack 9 (-300) 255; assert p.x == 9 && p.y == -300 && n == 255 }"),
+        ("tuple_snapshot", "type Row = rec k byte, x int\n"
+                           "fn main = { var r = Row { 1, 42 }; let v, n = { r, { r.x = 3; r.x } }; "
+                           "assert v.x == 42 && n == 3 }"),
+        ("tuple_bound", "fn work -> buffer 2 byte, byte = { var a = buffer 2 byte; push a 42; a, 2 }\n"
+                        "fn main = { let a, n = work (); assert a[0] == 42 && n == 2 }"),
+        ("tuple_record_relay", "type Row = rec k byte, x int\n"
+                               "fn pair a view int -> Row, view int = Row { 1, 42 }, a\n"
+                               "fn relay a view int -> Row, slice int = pair a\n"
+                               "fn main = { var a = arr 2 int; a[0] = 42; let r, v = relay a; assert r.x == v[0] }"),
         ("tuple_view", "fn part a view int -> byte, view int, int = 7, a[1..a.len], a.len\n"
                        "fn main = { var a = arr 3 int; let n, v, length = part a; v[1] = 42; "
                        "assert n == 7 && length == 3 && v.len == 2 && a[2] == 42 }"),
@@ -100,6 +1086,8 @@ def main():
         ("tuple_match", "global a arr 2 byte\nfn pair x int -> view byte, int = "
                         "match x { 1 => { a, 0 }; _ => { a, 1 } }\n"
                         "fn main = { let s, n = pair 2; s[n] = 42; assert a[1] == 42 }"),
+        ("interrupted_strings", "fn f a buffer str, n int = { assert a.len == n }\n"
+                                "fn main = f (buffer str) (if true then return else return)"),
         ("tuple_buffer", "fn pair b ref buffer byte -> str, int = b, b.len\n"
                          "fn main = { var b = buffer byte; push b 42; let s, n = pair b; "
                          "assert s.len == n && s[0] == 42 }"),
@@ -173,7 +1161,7 @@ def main():
         ("print_return", 'fn early -> int = { write "first"; 1 }\nfn late -> int = { assert false; 2 }\n'
                          'fn main = { print (early ()) (if true then return else return) (late ()); assert false }'),
         ("quit", "{ exit 0; assert false }"),
-        ("panic", r'{ write "before\n"; panic "probe panic\n" }'),
+        ("panic_probe", r'{ write "before\n"; panic "probe panic\n" }'),
         ("nopresult", "fn value -> int = { nop (); nop (); nop () }\nfn main = { assert value () == 0 }"),
         ("noplocal", "{ let a = { nop (); nop () }; assert a == 0 }"),
         ("nopdiscard", "{ nop (); nop () }"),
@@ -232,6 +1220,70 @@ def main():
         ("stack_siblings", "fn make n int -> buffer int = { var a = buffer int; push a n; a }\n"
                            "fn pair x buffer int, y buffer int -> int = x[0] * 10 + y[0]\n"
                            "fn main = { assert pair (make 4) (make 2) == 42 }"),
+        ("global_bound_ref", "type Row = rec k byte, x int\nglobal rows buffer 2 Row\nglobal next int = 21\n"
+                             "fn add xs ref buffer 2 Row = { push xs (Row { 1, next }); push xs (Row { 2, next }) }\n"
+                             "fn main = { add rows; var total = 0; for r in rows { total = total + r.x }; "
+                             "trim rows; assert total == 42 && rows.len == 0 && next == 21 }"),
+        ("held_copy", 'type S = rec text str\nfn change x ref S = { x.text = "a" }\n'
+                      'fn get -> S = S { "abcdefghijklmnopq" }\n'
+                      'fn main = { var a = get (); let b = a; change a; assert a.text.len == 1; '
+                      'assert b.text[16] == 113; a = S { b.text[1..3] }; assert a.text[0] == 98; write a.text }'),
+        ("held_branch", 'type S = rec text str\nfn pick flag bool -> byte = { '
+                        'let a = if flag then S { "a" } else S { "b" }; a.text[0] }\n'
+                        'fn main = { assert pick true == 97; assert pick false == 98 }'),
+        ("held_fields", 'type R = rec n int, s str, t str\n'
+                        'fn main = { let a = R { 3, "abc", "def" }; assert a.s.len == a.n && a.t[0] == 100 }'),
+        ("held_typed", "type T = rec v slice int\n"
+                       "fn main = { var a = arr 3 int; a[0] = 42; let b = T { v = a[0..3] }; "
+                       "a[0] = 0; assert b.v[0] == 42 }"),
+        ("record_tail_bytes", "type Pool = rec n int, bytes buffer byte\n"
+                              "fn set p ref Pool = { store p.bytes 0 (byte 42); assert load byte p.bytes 0 == 42 }\n"
+                              "fn main = { var p = Pool { }; push p.bytes 7; set p; assert p.bytes[0] == 42 }"),
+        ("record_tail_reset", "type Pool = rec n int, bytes buffer byte\n"
+                              "fn reset q ref Pool = { q = Pool { n = q.bytes.len } }\n"
+                              "fn main = { var p = Pool { }; push p.bytes 42; reset p; "
+                              "assert p.n == 1 && p.bytes.len == 0 }"),
+        ("record_tail_replace", "type Pool = rec n int, bytes buffer byte\n"
+                                "fn replace q ref Pool, p Pool = { q = p }\n"
+                                "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
+                                "replace q p; q.bytes[0] = 1; assert p.bytes[0] == 42 && q.bytes[0] == 1 }"),
+        ("record_tail_tuple", "type Pool = rec n int, bytes buffer byte\n"
+                              'fn pair x int -> int, str = x, "x"\n'
+                              "fn size a slice int -> int = a.len\n"
+                              "fn main = { var p = Pool { }; push p.bytes 42; let x, b = pair p.bytes.len; "
+                              "assert x == 1 && b.len == 1; var ns = arr 3 int; assert size ns[1..3] == 2 }"),
+        ("record_tail_option", "type Pool = rec n int, bytes buffer byte\n"
+                               "type Foo = enum A | B\n"
+                               "fn main = { var p = Pool { }; push p.bytes 42; let a = Some A; "
+                               "let b = try a; match b { A => assert p.bytes[0] == 42; B => assert false } }"),
+        ("record_tail_assign", "type Pool = rec n int, bytes buffer byte\n"
+                               "fn main = { var p = Pool { }; push p.bytes 42; var q = Pool { }; "
+                               "q = p; q.bytes[0] = 0; assert p.bytes[0] == 42 && q.bytes[0] == 0 }"),
+        ("opt_ref", Path("tests/compiler/opt_ref.g").read_text()),
+        ("opt_ref_match", "fn set x opt ref int = { match x { Some p => p = 42; None => { } } }\n"
+                          "fn main = { var n = 7; let x = if n == 7 then Some (ref n) else None; "
+                          "set x; assert n == 42 }"),
+        ("opt_view", "fn pass x opt view int -> opt view int = x\n"
+                     "fn set x opt view int = { if let p = pass x then p[0] = p.len }\n"
+                     "fn main = { var a = arr 3 int; set None; set a[1..3]; "
+                     "assert a[0] == 0 && a[1] == 2 && (try pass a).len == 3 }"),
+        ("opt_view_match", "fn set x opt view int = { match x { Some p => p[0] = p.len; None => { } } }\n"
+                           "fn main = { var a = arr 2 int; set a; assert a[0] == 2 }"),
+        ("tails", Path("tests/compiler/tails.g").read_text()),
+        ("record_tail", "type Pool = rec n int, bytes buffer byte\n"
+                        "fn add p ref Pool = { push p.bytes 42 }\n"
+                        "fn main = { var p = Pool { n = 1 }; add p; var q = p; q.bytes[0] = 1; "
+                        "var n = 0; for b in p.bytes { n = n + int b }; "
+                        "assert n == 42 && p.n == 1 && q.bytes[0] == 1 }"),
+        ("record_tail_ref", "type Pool = rec n int, bytes buffer byte\n"
+                            "fn add xs ref buffer byte = { push xs 42 }\n"
+                            "fn main = { var p = Pool { }; add p.bytes; assert p.bytes[0] == 42 }"),
+        ("record_tail_rows", "type Row = rec k byte, n int\ntype Pool = rec n u16, rows buffer Row\n"
+                             "fn main = { var p = Pool { n = 1 }; push p.rows (Row { 1, 42 }); "
+                             "assert p.rows[0].n == 42 }"),
+        ("global_arrays", "type Row = rec k byte, x int\nglobal rows arr 2 Row\nglobal active buffer 2 Row\n"
+                          "fn main = { rows[0].x = 42; push active rows[0]; assert active[0].x == 42; "
+                          "trim active; assert active.len == 0 }"),
         ("global_buffer_call", "fn make x int -> buffer int = { var b = buffer int; push b x; b }\n"
                                "global a buffer int = make 42\n"
                                "fn main = { assert a[0] == 42; a = make 7; assert a[0] == 7 }"),
@@ -336,10 +1388,14 @@ def main():
                              "fn fill a ref buffer 2 int = { push a 1; push a 2 }\n"
                              "fn main = { var t = Table { }; fill t.row.a; var n = 0; "
                              "for x in t.row.a { n = n + x; t.row.a[1] = 41 }; assert n == 42 }"),
+        ("push_field_capture", "type Holder = rec rows buffer 2 arr 2 int\n"
+                               "fn main = { var h = Holder { }; var a = arr 2 int; a[0] = 42; "
+                               "push ({ a[0] = 7; ref h }).rows a; assert h.rows[0][0] == 42 && a[0] == 7 }"),
         ("bound_field_ref", "type Row = rec a buffer 3 int\n"
                             "fn main = { var r = Row { }; let a = ref r.a; push a 42; assert r.a[0] == 42 }"),
         ("counted_closed", "{ var a = buffer 2 int; for i in 0..3 { trim a; push a i; "
                            "let v = a[0..1]; assert v[0] == i } }"),
+        ("trim_return", page_source + "fn main = { push rows[0].a 42; trim (page 0).a; let p = page 0; assert p.a.len == 0 }"),
         ("trim_scalar", "fn first v view byte -> byte = v[0]\n"
                         "fn main = { var a = buffer 3 byte; push a 42; let n = first a[0..1]; "
                         "trim a; push a 7; assert n == 42 && a[0..1].len == 1 }"),
@@ -365,6 +1421,9 @@ def main():
         ("trim_result", "fn fill q ref buffer int -> bool = { push q 42; true }\n"
                         "fn main = { var q = buffer int; assert fill q; let other = arr 2 int; "
                         "let view_of_other = other[0..2]; trim q; assert fill q && view_of_other.len == 2 }"),
+        ("trim_match", "fn sum xs slice int -> int = xs[0]\n"
+                       "fn main = { var a = buffer int; for i in 0..2 { trim a; "
+                       "match i { 0 => push a 40; _ => push a 42 }; assert sum a[0..1] == 40 + i * 2 } }"),
         ("trim_after_call", "fn reset xs ref buffer int = { trim xs; push xs 9 }\n"
                             "fn main = { var xs = buffer int; var ys = buffer int; push ys 7; "
                             "let v = ys[0..1]; trim xs; reset xs; assert xs[0] == 9 && v[0] == 7 }"),
@@ -610,7 +1669,28 @@ def main():
         ("arithmetic", "{ var x = 0; for i in 0..5 { x = x + i * 2 }; assert (x - 4) / 3 == 5; assert -x % 3 == -2 }"),
         ("overflow", "{ let x = 9223372036854775807; let _ = x + 1 }"),
         ("negate", "{ let x = -9223372036854775808; let _ = -x }"),
+        ("build_global_empty", Path("lang/test/build_global_empty.g").read_text()),
+        ("build_type_names", Path("lang/test/build_type_names.g").read_text()),
         ("build_fixed", Path("lang/test/build_fixed.g").read_text()),
+        ("tuples", Path("tests/compiler/tuples.g").read_text()),
+        ("global_record_option", "type Row = rec k byte, x int, y int\n"
+                                 "global current opt Row = Some (Row { 1, 2, 3 })\nglobal next int = 9\n"
+                                 "fn main = { assert (try current).y == 3; current = Row { 2, 3, 42 }; "
+                                 "assert next == 9 && (try current).y == 42 }"),
+        ("option_array", "{ var a = arr 2 int; a[1] = 42; let s = Some a; a[1] = 12; "
+                         "assert (try s)[1] == 42; if let v = s then assert v[1] == 42 }"),
+        ("option_bound", "{ var a = buffer 2 byte; push a 42; let s = Some a; trim a; "
+                         "assert (try s).len == 1; assert (try s)[0] == 42 }"),
+        ("option_record", "type Row = rec k byte, x int\n"
+                          "fn set p ref opt Row = { p = Row { 1, 42 } }\n"
+                          "fn main = { var a = Some (Row { }); set a; if let r = a then { a = None; "
+                          "assert r.x == 42 } else assert false; if a then assert false }"),
+        ("option_payload", "type Row = rec k byte, x int\n"
+                           "fn unwrap v opt T -> T = { assert v; v }\n"
+                           "fn main = { assert (unwrap (Some (Row { 1, 42 }))).x == unwrap (Some 42) }"),
+        ("option_record_match", "type Row = rec k byte, x int\n"
+                                "fn get r opt Row -> int = match r { Some v => v.x; None => 0 }\n"
+                                "fn main = { assert get (Row { 1, 42 }) == 42 && get None == 0 }"),
         ("option_field", "type Pair = rec a byte, x opt i16, y opt int\n"
                          "fn main = { var p = Pair { 7, Some (i16 (-42)), None }; assert (try p.x) == -42; "
                          "p.y = 3; assert (try p.y) == 3; p.x = None; if p.x then assert false; assert p.a == 7 }"),
@@ -761,6 +1841,20 @@ def main():
         ("bytes_bad_load", "{ var b = arr 8 byte; let _ = load u64 b 1 }"),
         ("bytes_bad_store", "{ var b = arr 3 byte; store b 0 (i32 7) }"),
         ("bytes_bad_blit", '{ var b = arr 8 byte; std.blit b "short" }'),
+        ("memory_create", "{ let _ = try memcreate 4097 }"),
+        ("memory_map", "{ let m = try memcreate 4096; let _ = try map arr 3 byte m }"),
+        ("maybe_pack", Path("src/tests/compiler/maybe_pack.g").read_text()),
+        ("memory_releases", Path("tests/compiler/releases.g").read_text()),
+        ("memory_mapped", Path("lang/test/build_map.g").read_text()),
+        ("memory_atomic", Path("lang/test/build_atomics.g").read_text()),
+        ("memory_clone", "{ if let _ = memcreate 4097 then assert false; "
+                         "if let m = memcreate 4096 then { let n = clone m; drop m; "
+                         "if let v = map n then assert v.len == 4096 else assert false } else assert false }"),
+        ("memory_escape", "{ for i in 0..5 { let m = try memcreate 4096; if i == 0 then continue; "
+                          "if i == 1 then break; drop m } }"),
+        ("memory_result", "fn get early bool -> arr 4 byte = { let m = try memcreate 4096; "
+                          "let a = try map arr 4 byte m; a[0][0] = 42; if early then return a[0]; a[0] }\n"
+                          "fn main = { let a = get true; let b = get false; assert a[0] == 42 && b[0] == 42 }"),
         ("bytes_misaligned", "{ var b = arr 8 byte; let _ = std.atomic.load i32 b 1 }"),
         ("bytes_bad_atomic", "{ var b = arr 4 byte; let _ = std.atomic.load i32 b 1 }"),
         ("bytes_scalar", "{ var b = arr 24 byte; store b 1 (i16 (-123)); store b 3 (f32 2.5); "
@@ -782,6 +1876,11 @@ def main():
                          'assert (sha256 (copy "abc"))[0] == 186 && (sha256 (buffer byte))[0] == 227 }'),
         ("bytes_blit", "{ var b = arr 8 byte; std.blit b[0..4] \"abcd\"; std.blit b[1..5] b[0..4]; "
                        "assert b[1] == 97 && b[4] == 100 }"),
+        ("bytes_grow", "fn more b ref buffer byte -> int = { push b 3; push b 4; 2 }\n"
+                       "fn main = { var b = buffer byte; push b 1; push b 2; "
+                       "std.atomic.store b[0..4] 0 (u16 (more b)); let first = load byte b[0..4] 0; "
+                       "trim b; push b 1; push b 2; let old = std.atomic.add b[0..4] (more b) (u16 1); "
+                       "assert first == 2 && old == 1027 && b.len == 4 && b[2] == 4 }"),
         ("bytes_atomic", "{ var b = arr 16 byte; std.atomic.store b 0 (i32 7); "
                          "assert std.atomic.add b 0 (i32 2) == 7; assert std.atomic.swap b 0 (i32 42) == 9; "
                          "assert std.atomic.cas b 0 (i32 42) (i32 8); std.atomic.fence (); assert std.atomic.load i32 b 0 == 8 }"),
@@ -811,6 +1910,24 @@ def main():
                          "fn main arg Input = { var q = buffer int; push q arg.n; "
                          "assert arg.tag == 3 && q[0] == answer && arg.data[1] == 7 }"),
         ("named_bytes", "type Bytes = arr byte\nfn main data Bytes = { assert data.len == 8 }"),
+        ("encode_record", "type Row = rec k byte, x int\n"
+                          "fn main = { let a = encode (Row { 1, 42 }); let r = try decode Row a; "
+                          "assert r.k == 1 && r.x == 42; if decode Row a[0..5] then assert false }"),
+        ("encode_array", "{ var a = arr 2 int; a[1] = 42; let b = encode a; "
+                         "assert (try decode arr 2 int b)[1] == 42 }"),
+        ("encode_bound", "{ var a = buffer 2 int; push a 42; let b = encode a; "
+                         "assert (try decode buffer 2 int b)[0] == 42 }"),
+        ("encode_nested", "{ let a = Some (Some (int 42)); let b = encode a; "
+                          "assert try (try (try decode opt opt int b)) == 42 }"),
+        ("encode_block_iter", "fn get -> arr byte = encode (byte 2)\n"
+                              "fn main = { var total = 0; for x in { { encode (byte 40) } } { total = total + int x }; "
+                              "for x in get () { total = total + int x }; assert total == 42 }"),
+        ("encode_scalar", "fn get -> arr byte = encode true\n"
+                          "fn main = { let a = encode (int 42); let b = get (); assert (try decode int a) == 42; "
+                          "assert try decode bool b; assert (encode (byte 42)).len == 1 }"),
+        ("encode_argument", "fn size a slice byte -> int = a.len\n"
+                            "fn main = { assert size (encode (u16 42)) == 2; "
+                            "assert (try decode byte (encode (byte 42))) == 42 }"),
         ("decode_named", 'type Pixel = byte\nfn main = { let _ = try decode Pixel "*"; '
                          'if decode bool "x" then assert false; assert decode byte "*" }'),
         ("decode_scalar", '{ assert try decode byte "*" == 42; assert try decode bool "\\0" == false }'),
@@ -818,21 +1935,24 @@ def main():
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_print", "custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            if name in ("bytes_blit", "bytes_bad_blit"):
+            if name == "identity_copy":
+                (tree / "std").mkdir()
+                (tree / "std/instance.g").write_bytes(Path("src/std/instance.g").read_bytes())
+            if name in ("bytes_blit", "bytes_bad_blit", "identity_copy"):
                 (tree / "std.g").write_text(Path("src/std.g").read_text())
-            if name.startswith("split_"):
+            if name.startswith("split_") or name == "mail_bytes":
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
-            if name in ("bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
+            if name in ("memory_atomic", "bytes_grow", "bytes_atomic", "bytes_misaligned", "bytes_bad_atomic"):
                 (tree / "std").mkdir()
                 (tree / "std/atomic.g").write_text(Path("src/std/atomic.g").read_text())
-            text = body if body.startswith(("-- ", "type ", "fn ", "const ", "global ")) else f"fn main = {body}"
+            text = body if body.startswith(("-- ", "type ", "fn ", "scrub fn ", "const ", "global ")) else f"fn main = {body}"
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             checked = tree / "control.in"
@@ -843,18 +1963,40 @@ def main():
                     "let child = try spawn prog probe.main probe.Input { 3, 42, b }; assert try await child == 0 }\n")
                 caller_path = tree / "caller.in"
                 subprocess.run([test.BUILD / "export", "--program", tree, "caller.main", caller_path], check=True)
-                caller_input = caller_path.read_bytes()
+                key, closure, _, _ = snapshot.freeze(tree, "caller.main")
+                cases["caller"] = struct.pack("<I", 0xfffffff8) + key + lex.unit(closure), caller_path.read_bytes()
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
 
-    for name in ("hello", "entropy", "entry_bytes", "compiler.assets", "compiler.bytes", "compiler.printers"):
-        with tempfile.TemporaryDirectory() as tmp:
-            program = f"tests.{name}.main"
-            root, pack, _, _ = snapshot.freeze(Path("src"), program)
-            checked = Path(tmp) / "control.in"
-            subprocess.run([test.BUILD / "export", "--program", "src", program, checked], check=True)
-            cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
+    def frozen(name, tree, program):
+        root, pack, _, _ = snapshot.freeze(tree, program)
+        checked = model_dir / "control.in"
+        subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
+        cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
+
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+                 "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
+                 "compiler.printers", "compiler.ssa"):
+        frozen(name, Path("src"), f"tests.{name}.main")
+    stored = ("counter", "settings", "grow_lost", "user_old", "user_bad", "user")
+    for name in stored:
+        frozen(name, Path("src"), f"tests.{name}.main")
+    stored += ("records",)
+    frozen(catalog.FIRST, Path("src"), "tests.compiler.device.main")
+    frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
+    frozen("driver", Path("src"), "tests.compiler.main")
+    frozen("job", Path("src"), "tests.compiler.job.worker")
+    frozen("job_caller", Path("src"), "tests.compiler.job.main")
+    frozen("funded_parent", Path("src"), "tests.funded_parent.main")
+    frozen("guest", Path("src"), "tests.compiler.guest.main")
+    frozen("worker", Path("src"), "tests.entry.worker")
+
+    # Compare both the real pin and a complete, offline byte vocabulary.
+    fixture = models.prepare(model_dir, model_dir)
+    for program in models.MAINS:
+        frozen("src." + program, Path("src"), program)
+        frozen("model." + program, fixture, program)
 
     # These outstanding arguments make a long chain exceed the cell
     # stack. Splitting it at an unconditional return drops a relocation
@@ -937,6 +2079,8 @@ def main():
         (b"\\q", b"  return\n  let _ = @X\n", "E010 main:2 "),
         (None, b"  var b = buffer int\n  push b 1\n  let v = b[0..1]\n  b = buffer int\n  assert v[0] == 1\n",
          "E022 main:4 "),
+        (None, b"  var b = buffer byte\n  push b 42\n  let v = b[0..1]\n  let _ = load byte b[0..1] 0\n"
+               b"  trim b\n  assert v[0] == 42\n", "E022 main:5 "),
         (None, b"  var a = buffer 2 int\n  return\n  let r = push a 66\n  trim a\n  r = 0\n",
          "E022 main:4 "),
         (None, b"  var a = buffer 2 byte\n  push a 65\n  print (push a 66) {\n    trim a\n    loop { return }\n  }\n",
@@ -996,6 +2140,8 @@ def main():
         refusals.append((raw, f"E{error:03} main:{site} "))
     for main, site in [
         (b"  drop p\n  drop p", 2),
+        (b"  let q = p\n  drop q\n  drop p", 3),
+        (b"  drop p\n  try send p 42", 2),
         (b"  if true then {\n    drop p\n    return\n  }\n  drop p", 2),
         (b"  for _ in 0..2 { drop p }", 1),
         (b"  for _ in 0..({\n    drop p\n    2\n  }) { }", 1),
@@ -1014,8 +2160,6 @@ def main():
         ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
          "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
-        ("fn f a buffer str, n int = { assert a.len == n }\n"
-         "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -1026,6 +2170,39 @@ def main():
                 subprocess.run([test.BUILD / "export", "--program", tree, "probe.main", checked], check=True)
                 rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
+
+    for text, code, site in [
+        ("fn main p cap prog0 = { drop p; drop p }", 27, 2),
+        ("fn twice f (fn) = { f (); f () }\nfn main = { let tx, _ = channel int; twice { drop tx } }", 27, 2),
+        ("fn main = { var a = buffer wchan int; let _ = a; drop a }", 27, 3),
+        ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
+        (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
+        (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # A return in an earlier arm contributes a root just like a final expression.
+        ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
+         "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
+         "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
+
+    # The loan forces a cross-cell layout check. A valid first field
+    # must not hide the local-only type of the second.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Local = rec m cap Memory, any opt cap Any
+fn main = {
+  let tx, rx = channel Local 1
+  let m = try memcreate 4096
+  try send tx Local { lend m, None }
+  drop rx
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
 
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
@@ -1051,35 +2228,48 @@ def main():
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
+    # The source and checked paths number the Packet and Event
+    # descriptors differently. Compare whole images across stages.
+    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
+    source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    # Match lowers the channel placement differently and the checked
+    # exporter cannot describe a byte enum in a packed record.
+    for name, text in [
+        ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
+                       'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
+                       'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
+                        'type Reply = rec data str, mode Flag, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
+                        'try send r.out r.data.len; assert try recv input == 3 }'),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+            source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
-    # The checked worker shares the caller with the byte entry.
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "worker.in"
-        subprocess.run([test.BUILD / "export", "--program", "src", "tests.entry.worker", path], check=True)
-        worker_input = path.read_bytes()
-
     def control(peer):
-        target, sdk, page = profiles[0]
-        expected["caller", target] = linker.link(peer, target, caller_input, sdk, page)
-        expected["worker", target] = linker.link(peer, target, worker_input, sdk, page)
         for target, sdk, page in profiles:
             for checked, why in rejected:
                 linker.link(peer, target, checked, sdk, page, error=why)
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
-                expected[name, target] = linker.link(peer, target, checked, sdk, page)
+                expected[name, target] = linker.link(peer, target, checked, sdk, page, writer=name in stored or name == "child_store")
 
     test.session(control)
     images = {}
+    diagnostics = {}
 
-    def check(peer):
+    def check(peer, matches=operator.eq):
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                assert actual == expected[name, target], (name, target)
-                images[name, target] = actual
+                assert matches(expected[name, target], actual), (name, target)
+                assert images.setdefault((name, target), actual) == actual, (name, target)
         # The final literal starts beyond the 2 MiB instruction buffer.
         # Compare scanners directly and execute the load on each profile.
         for target, sdk, page in profiles:
@@ -1087,27 +2277,115 @@ def main():
             actual = test.exchange(peer, data, linker.PROGRAM_MAX)
             first = images.setdefault(("large", target), actual)
             assert len(actual) > 2**21 and actual == first
-        for raw, error in refusals:
+            for name, request in source_cases.items():
+                actual = test.exchange(peer, request + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
+                assert actual and images.setdefault((name, target), actual) == actual
+        for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
-                test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+                why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
+                assert diagnostics.setdefault((i, target), why) == why, (i, why)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
         print(len(images), "complete application images matched")
 
-    lex.main(check)
+    scanners(check)
+    # Each sequence keeps the same program path on its own disk.
+    # Cross the compiler boundary in both directions during migration.
+    suite.OUT.mkdir(exist_ok=True)
+    target = profiles[0][0]
+    receiver = model_dir / (catalog.PROMOTION + ".bin")
+    receiver.write_bytes(images["channel_promotion", target])
+    catalog.promotion(model_dir, ("",))
+    del cases["channel_promotion"]
+    (model_dir / (catalog.FIRST + ".bin")).write_bytes(images[catalog.FIRST, target])
+    catalog.first_device(model_dir, ("",))
+    del cases[catalog.FIRST]
+    (model_dir / (catalog.LOANS + ".bin")).write_bytes(images[catalog.LOANS, target])
+    catalog.display_loans(model_dir, ("",))
+    del cases[catalog.LOANS]
+    for name in stored:
+        (model_dir / name).write_bytes(images[name, target])
+        (model_dir / (name + ".checked")).write_bytes(expected[name, target])
+        del cases[name]
+    for name, lines in (("counter", ["counter: 1", "counter: 2"]),
+                        ("settings", ["settings: start 1, brush.size 0.5", "settings: start 2, brush.size 1.0"])):
+        suite.sequence([model_dir / name] * 2, [(line,) for line in lines])
+    for old, new in (("", ".checked"), (".checked", "")):
+        suite.sequence([model_dir / ("records" + suffix) for suffix in (old, new)], [("staged",), ("mapped",)])
+        suite.sequence([model_dir / ("grow_lost" + suffix) for suffix in (old, new)],
+                       [("grow_lost: read back 0, committed 100000, then 500000 without commit",),
+                        ("grow_lost: read back 100000, committed 200000, then 600000 without commit",)])
+        series = suite.SCENARIOS["user"]
+        suite.sequence([model_dir / (name + (old if name == "user_old" else new)) for name, _ in series],
+                       [lines for _, lines in series])
+    print("persistent restart and both migration orders passed")
+    # The model tests supply their own Mac image and disposable store.
+    for program in models.MAINS:
+        for prefix in ("src.", "model."):
+            name = prefix + program
+            binary = model_dir / (name + ".bin")
+            binary.write_bytes(images[name, profiles[0][0]])
+            models.run(name, binary, model_dir)
+            del cases[name]
+        print(program, "missing model refusal and fixture run passed")
+
     # Supply a real first message to the source-built record receiver.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         home = Path(tmp).relative_to(Path.cwd())
         caller = home / "caller.bin"
-        caller.write_bytes(expected["caller", profiles[0][0]])
+        caller.write_bytes(images["caller", profiles[0][0]])
         child = home / "record.bin"
         child.write_bytes(images["record_entry", profiles[0][0]])
         choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller, "--fixture", child], text=True)
         log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
-        del cases["record_entry"], cases["nested_entry"]
+        del cases["caller"], cases["record_entry"], cases["nested_entry"]
         print("record entry passed")
+        # Run the source-built driver and its per-request compiler cell.
+        driver = home / "driver.bin"
+        driver.write_bytes(images["driver", profiles[0][0]])
+
+        def rebuild(peer):
+            for target, sdk, page in profiles:
+                binary = linker.link(peer, target, cases["hello"][1], sdk, page)
+                assert binary == expected["hello", target]
+
+        test.session(rebuild, parent=driver, batch=True)
+        del cases["driver"]
+        print("source-built driver linked hello on both profiles")
+        # The worker receives Memory and a reply channel in one record.
+        caller = home / "job_caller.bin"
+        caller.write_bytes(images["job_caller", profiles[0][0]])
+        child = home / "job.bin"
+        child.write_bytes(images["job", profiles[0][0]])
+        control_job = Path("_build/tests/compiler/job.g.bin")
+        bound = subprocess.check_output(["python3", "tools/selection.py", "0", control_job,
+                                         "--bind", f"tests.compiler.job.worker={child}", "--fixture", child], text=True)
+        for binary, choice in ((control_job, bound), (caller, catalog.selection(caller, child))):
+            log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), binary],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert "job: memory and reply passed" in log and ": fault:" not in log, log[-1800:]
+            assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+        del cases["job"], cases["job_caller"], cases["funded_parent"]
+        print("job entry passed")
+        # The guest compiler itself needs a Source job. Check its
+        # complete bytes above and exercise its reply path with a peer.
+        del cases["guest"]
+        packets = home / "packets.bin"
+        packets.write_bytes(images["compiler.packets", profiles[0][0]])
+        del cases["compiler.packets"]
+        for name in ("split_share", "split_saved", "split_raw", "split_raw_clone", "split_raw_return", "compiler.counted"):
+            sender = home / "share.bin"
+            sender.write_bytes(images[name, profiles[0][0]])
+            for receiver in ("_build/tests/compiler/packets.g.bin", packets):
+                log = subprocess.check_output(["./run.sh", "incognito=1", sender, receiver],
+                                              text=True, stderr=subprocess.STDOUT, timeout=90)
+                assert ": fault:" not in log and "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+                if name == "compiler.counted":
+                    assert "counted: 42" in log, log[-1800:]
+            del cases[name]
+            print("shared Memory reply passed", name)
     # Byte entry points require a first message. Bind the native
     # scanner's image under its checked identity in the entry suite.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
@@ -1116,7 +2394,7 @@ def main():
         child = home / "bytes.bin"
         child.write_bytes(images["entry_bytes", profiles[0][0]])
         worker = home / "worker.bin"
-        worker.write_bytes(expected["worker", profiles[0][0]])
+        worker.write_bytes(images["worker", profiles[0][0]])
         choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
                                           "--bind", f"tests.entry.worker={worker}", "--fixture", worker,
                                           "--bind", f"tests.entry_bytes.main={child}", "--fixture", child], text=True)
@@ -1124,8 +2402,8 @@ def main():
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "entry: three workers and empty entry passed" in log and ": fault:" not in log, log[-1800:]
         assert "cell 0: exit 0:" in log, log[-1800:]
-        del cases["entry_bytes"], cases["named_bytes"]
-        print("byte entry passed")
+        del cases["entry_bytes"], cases["named_bytes"], cases["worker"]
+        print("byte entry and record receive passed")
     # A typed entry needs another cell at startup. Exercise explicit
     # release, fallthrough and an early return with a real endpoint.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
@@ -1137,6 +2415,10 @@ def main():
                                           text=True, stderr=subprocess.STDOUT, timeout=90)
             assert "bedrock: boot channel:" in log and ": fault:" not in log, log[-1600:]
             assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+            if left == "ask":
+                assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
+            if left == "compiler.grants":
+                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]
@@ -1148,54 +2430,96 @@ def main():
             for target, _, page in profiles:
                 push(page)
                 output = {"print_return": b"first", "output": b"direct\nagain\n", "batch": b"batched\n",
+                          "build_global_empty": b"1 0 0 1\n",
+                          "build_type_names": b"parts 7 1 2 3 true 4\nwords 5 6 7 8\nlong 1 8 9 2 9 11\ndeep 1 1 0\n",
                           "build_fixed": b"3\n3 1 6.0 1 0 0.0 1.0 0.0 60 30 4 6 true\n30 4 2 -3 255 0\n",
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
+                          "child": b"child: 42\n", "child_args": b"arguments: 42\n",
+                          "task_frames": b"task frames: 42\n",
+                          "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
+                          "build_names": b"2 2.5 101 13 6 8 12 7\n",
+                          "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
+                          "channel_private": b"channel_private: ok\n",
+                          "queued_wait": b"queued_wait: ok\n",
+                          "compiler.sized": b"typed queues: 42\n",
+                          "lend": b"lend: ok\n",
+                          "channel_cancel": b"channel_cancel: ok\n",
+                          "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
+                          "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
+                          "build_until": b"until: ok\n",
+                          "build_co": b"co: 6 9\nco: 30\nco: canceled\nco: 4\nco: ok\n",
+                          "build_chan": b"chan: ok\n", "build_co_tags": b"co_tags: 32895\n",
                           "build_move": b"3 0 1 2 6 0",
                           "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
+                          "opt_ref": b"7 23\n",
+                          "tails": b"tails 3 100 3 9 4 9\n",
+                          "tuples": b"255 -300 9\n-128 70000 33\n",
+                          "grow": b"grow: ok\n", "record_append": b"record_append: ok\n",
+                          "held_copy": b"bc", "memory": b"memory: ok\n",
+                          "maybe_pack": b"packet: first second\n",
+                          "memory_releases": b"drops preserved\n", "memory_mapped": b"4096 7 7 42\n",
+                          "compiler.inventory": b"inventory: pull and cancellation\n",
+                          "compiler.ssa": b"SSA seed 20261217, 10000 programs, 3056 traps, 30000 comparisons passed\n",
                           "compiler.printers": b"abc -17 250 true 1.25!\n",
                           "compiler.bytes": b"bytes 170 -1234 3.5 186 173",
+                          "scrub": b"scrubbed calls passed\n", "scrub_task": b"scrub tasks: ok\n",
                           "compiler.assets": b"native assets ready\n",
+                          "math": b"math: the bits of 4000 results hash to e78e842f60d4827d\n",
                           "entropy": b"entropy: bounded reads without a device grant passed\n",
                           "constantprint": b"joined!\n", "custom_literal": b"ok",
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"enum_init": b"global later used before initialization", "asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
-                          "array_ref_panic": b"A", "panic": b"before\nprobe panic\n", "nopsite": b"assert failed",
+                          "splitbuf_growth": b"buffer grown while its element was built",
+                          "splitbuf_nested": b"buffer grown while its element was built",
+                          "array_ref_panic": b"A", "panic": b"panic: about to panic\npanic: the message\n",
+                          "panic_probe": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
                           "overflow": b"overflow", "negate": b"overflow",
                           "array_bounds": b"index out of bounds", "local_bounds": b"index out of bounds",
                           "option_fail": b"try failed", "try_fail": b"try failed",
                           "bytes_bad_load": b"load out of bounds", "bytes_bad_store": b"store out of bounds",
                           "bytes_bad_blit": b"std.blit: different lengths",
+                          "closed": b"send on a closed channel", "channel_closed": b"recv on a closed channel",
+                          "memory_create": b"memcreate failed", "memory_map": b"map failed",
+                          "memory_atomic": b"std.atomic.load misaligned",
                           "bytes_misaligned": b"std.atomic.load misaligned",
                           "bytes_bad_atomic": b"std.atomic.load out of bounds",
                           "scalar_bounds": b"index out of bounds", "counted_full": b"buffer full",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
-                for name in [*cases, "large"]:
+                runs = [*cases, "large", *source_cases]
+                for name in runs:
                     start = console.stat().st_size
                     # These cases have no persistent state. Reuse one label to stay within 64 pins.
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
+                                  "splitbuf_nested": b"main:1 ",
+                                  "closed": b"main:4 ", "channel_closed": b"main:3 ",
+                                  "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
-                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b""}
+                                  "callee": b"helper:2 ", "nopsite": b"main:3 ", "array_ref_panic": b"", "panic": b"", "panic_probe": b""}
+                        if name == "memory_atomic":
+                            expect(start, name, b"atomics 0 5 7 true false 9 1\norder 2 1027 4 4\n")
                         site = prefix.get(name, b"main:2 ") + faults[name]
                         expect(start, name, site)
                     else:
                         assert "exited with 0" in result, (name, result)
+                        if name == "lend":
+                            expect(start, name, b"duplicate:4 clone failed")
                         if name in output:
                             expect(start, name, output[name])
                         if name == "hello":
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)
-                print(len(cases) + 1 - len(faults), "normal exits and", len(faults), "fault sites passed")
+                print(len(runs) - len(faults), "normal exits and", len(faults), "fault sites passed")
             assert b"cc-service:" not in console.read_bytes()
 
 

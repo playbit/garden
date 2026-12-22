@@ -83,3 +83,167 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
   }
   true
 }
+
+-- Source placement omits the inline size of a dynamic record.
+-- The runtime wants the prefix up to its counted tail, plus the
+-- stride of a single tail element. Keep the descriptor format
+-- shared with the checked backend.
+fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.source.Catalog, t ref types.Table, tree ref types.Source, fields slice u32, imports ref ssa.source.Imports, plans view ssa.source.TaskPlan -> bool = {
+  var p = input.Program { }
+  layout.primitives p.table
+  var i = layout.FIRST
+  while i < catalog.count {
+    use ssa.source
+    let id = int catalog.order[i]
+    let original = t.items[id]
+    let packed = original.kind == types.Packed
+    let item = if packed then instance.outer t original.a else original
+    let row = ref p.table.types[i]
+    if packed then row.source = source.remember catalog t original.a
+    row.first = p.table.used
+    row.shape = 1
+    if item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional then {
+      if id >= t.layouts.len then return false
+      let info = t.layouts[id]
+      if info.state < placement.COMPLETE || info.parts != 0 && item.kind != types.Tuple && item.kind != types.Optional then return false
+      let option = item.kind == types.Optional
+      if info.flags & placement.HANDLE != 0 then {
+        if info.shape != placement.FIXED && item.kind != types.Named && !(option && info.shape == placement.HELD) then return false
+        row.optional = option && info.shape == placement.FIXED && info.parts == 0
+      }
+      let tag = if option then input.BOOL else source.enum_tag tree item
+      let variant = !option && tag != 0
+      let sized = variant && info.shape >= placement.SIZED
+      if variant && !sized && info.shape != placement.FIXED then return false
+      row.kind = if variant then layout.VARIANT else layout.RECORD
+      if info.parts != 0 then row.pack = if option then layout.OPTIONAL_PACK else layout.PACK
+      row.shape = int info.shape + 1
+      row.count = if option then 1 else int item.count
+      if tag != 0 then {
+        if p.table.used == p.table.fields.len then return false
+        p.table.fields[p.table.used] = layout.Field { tag, 0, p.table.types[tag].alignment }
+        p.table.used = p.table.used + 1
+        row.size = p.table.types[tag].size
+      }
+      if sized then {
+        row.start = p.table.tags
+        var arm = tree.nodes[int tree.nodes[int item.a].a].a
+        var first = p.table.used
+        while arm != 0 {
+          if p.table.tags == p.table.cases.len then return false
+          let v = tree.nodes[int arm]
+          let count = int (boot.count tree v.a)
+          p.table.cases[p.table.tags] = layout.Case { tag = source.variant_tag tree v, first = first, count = count }
+          p.table.tags = p.table.tags + 1
+          row.cases = row.cases + 1
+          first = first + count
+          arm = v.next
+        }
+      }
+      if row.count > p.table.fields.len - p.table.used then return false
+      for j in 0..row.count {
+        let field = if option then item.a else fields[int item.first + j]
+        let child = instance.outer t field
+        let ty = source.remember catalog t field
+        if ty == 0 || int child.plain >= t.layouts.len then return false
+        let part = t.layouts[int child.plain]
+        let width = if child.kind == types.Packed then int t.layouts[int (instance.outer t child.a).plain].alignment else if instance.stack_sequence child.kind || part.shape >= placement.SIZED then 8 else int part.alignment
+        if width == 0 then return false
+        var offset = layout.round row.size width
+        if variant then {
+          let size, pos, _ = source.field_layout imports tree t item (u32 j + 1)
+          if size == 0 then return false
+          offset = pos
+        }
+        if item.kind == types.Tuple && child.kind == types.Slice then row.borrowed = true
+        p.table.fields[p.table.used] = layout.Field { ty, offset, width }
+        p.table.used = p.table.used + 1
+        if row.pack != 0 && part.shape != placement.FIXED then {
+          if part.shape < placement.SIZED then return false
+          row.size = offset + 8
+          continue
+        }
+        row.size = offset + int part.size
+        if part.shape >= placement.SIZED && source.optional_array t child then row.size = offset + 8
+        if part.shape >= placement.SIZED && child.kind == types.Named then {
+          let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
+          if extent < 8 then return false
+          row.size = if source.enum_tag tree child != 0 then offset else offset + extent - 8
+        }
+      }
+      if tag != 0 then row.count = row.count + 1
+      if row.pack != 0 then row.size = layout.round row.size 8 else if packed then row.size = 0 else if info.shape < placement.SIZED || sized then row.size = int info.size
+    } else if item.kind == types.Object then {
+      if p.table.used == p.table.fields.len then return false
+      row.kind = layout.ARRAY
+      row.count = 1
+      row.size = 16
+      p.table.fields[p.table.used] = layout.Field { input.U64, 2, 8 }
+      p.table.used = p.table.used + 1
+    } else if item.kind == types.Prog then {
+      if p.table.used == p.table.fields.len then return false
+      row.kind = layout.ARRAY
+      row.count = 1
+      row.size = 32
+      p.table.fields[p.table.used] = layout.Field { input.BYTE, 32, 1 }
+      p.table.used = p.table.used + 1
+    } else {
+      if p.table.used == p.table.fields.len then return false
+      row.count = 1
+      let ty = source.remember catalog t item.a
+      if ty == 0 then return false
+      let child = instance.outer t item.a
+      let width = if ty < layout.FIRST then p.table.types[ty].alignment else if instance.stack_sequence child.kind || source.stack_record t child then 8 else if int child.plain < t.layouts.len then int t.layouts[int child.plain].alignment else 0
+      var count = 0
+      match item.kind {
+        types.Ref => {
+          row.kind = layout.REF
+          row.size = 8
+        }
+        types.View | types.Slice => {
+          row.kind = if item.kind == types.View then layout.VIEW else layout.SLICE
+          row.size = 16
+        }
+        types.Array | types.Buffer => {
+          row.kind = if item.kind == types.Array then layout.SIZED else layout.GROW
+          row.shape = if item.kind == types.Array then 3 else 4
+        }
+        types.Fixed | types.Bound => {
+          row.kind = if item.kind == types.Fixed then layout.ARRAY else layout.BUFFER
+          if id >= t.layouts.len || t.layouts[id].state < placement.COMPLETE then return false
+          row.size = int t.layouts[id].size
+          row.shape = int t.layouts[id].shape + 1
+          count = int item.b
+        }
+        _ => return false
+      }
+      p.table.fields[p.table.used] = layout.Field { ty, count, width }
+      p.table.used = p.table.used + 1
+    }
+    i = i + 1
+  }
+  if !layout.finish p.table (catalog.count - layout.FIRST) then return false
+  for j in 0..plans.len {
+    if plans[j].owned_result == 0 then continue
+    let data = ssa.tasks.drop_data p.table pool plans[j].owned_result
+    if data <= 0 then return false
+    plans[j].drops = data
+  }
+  if catalog.tuples then {
+    imports.table = p.table
+    imports.tuple_part = arm64.object.symbol obj "app_tuple_part"
+  }
+  if !catalog.needed then return true
+  p.builtin[input.SEND_SIZED] = imports.builtin[input.SEND_SIZED]
+  if !prepare obj p pool then return false
+  imports.desc = p.desc
+  imports.place = p.place
+  imports.split = p.split
+  imports.reset = p.reset
+  imports.assign = p.assign
+  imports.keep = p.keep
+  imports.borrow = p.borrow
+  imports.unpack = p.unpack
+  imports.range = p.range
+  p.place != 0
+}

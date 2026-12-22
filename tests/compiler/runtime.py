@@ -12,7 +12,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 NATIVE = BUILD / "native"
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path.append(str(ROOT / "tests"))
 from desktop.recovery import cell_records, wait
 
 

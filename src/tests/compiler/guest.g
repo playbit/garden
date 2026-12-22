@@ -45,7 +45,11 @@ fn compile data str, dst view byte -> int, str = {
 
 fn main job Job = {
   let b = map slice byte job.input
-  var reply = clone job.reply
+  checked b (clone job.reply)
+}
+
+fn checked b str, tx wchan arr byte = {
+  var reply = clone tx
   var output = try memcreate sys.compiler.linker.PROGRAM_MAX
   let n, why = compile b (try map output)
   if why.len > 0 then {
@@ -55,4 +59,26 @@ fn main job Job = {
   var size = arr 4 byte
   store size 0 (u32 n)
   assert std.mailbox.share reply size output >= 0
+}
+
+-- Test Source supplies a snapshot for applications. The independently
+-- selected runtime still uses the checked runtime control.
+fn frozen job Job = {
+  let b = map slice byte job.input
+  if b.len < 104 then {
+    try send job.reply (copy "short request")
+    return
+  }
+  let end = 104 + int (load u32 b 36)
+  let limit = end + int (load u32 b 40)
+  let size = limit + int (load u32 b 44)
+  if size > b.len || b[34] > 2 || b[35] > 1 || b[34] != 0 && end < 136 then {
+    try send job.reply (copy "invalid request")
+    return
+  }
+  if b[34] == 0 then {
+    checked b (clone job.reply)
+    return
+  }
+  scan.packed_source b[104..end] 0xfffffff8 (clone job.reply) b[0..size]
 }

@@ -1,6 +1,11 @@
 -- Persistent values use the stored representation in lib/schema.h.
 -- Field and variant names survive. Declaration names do not.
-type Writer = rec bytes buffer 4096 byte, failed bool, invalid bool
+type Writer = rec
+  bytes buffer 4096 byte,
+  failed bool,
+  invalid bool,
+  message bool,
+  checks int
 
 fn put w ref Writer, value byte = {
   if w.bytes.len == 4096 then w.failed = true else push w.bytes value
@@ -55,6 +60,7 @@ fn code kind types.Kind -> byte = match kind {
 -- contributes its eight-byte header even when its tail is variable.
 -- Compute the reader's extent while closing each writer frame.
 type Frame = rec
+  base int,
   id u32,
   variant u32,
   field u32,
@@ -124,10 +130,44 @@ fn close_row w ref Writer, f ref Frame = {
   f.row = placement.Value { }
 }
 
+-- A byte enum in a transient message has a one-byte representation
+-- and an explicit set of allowed tags. Each check precedes the
+-- ordinary schema, in field order, and uses an absolute byte offset.
+fn byte_tags w ref Writer, s ref types.Source, body parse.Node, offset int = {
+  if offset >= 4000 || w.bytes.len > 4096 - 35 then {
+    w.failed = true
+    return
+  }
+  let start = w.checks
+  let n = w.bytes.len
+  for _ in 0..35 { put w 0 }
+  for i in 0..n - start { w.bytes[n + 34 - i] = w.bytes[n - 1 - i] }
+  w.bytes[start] = 0xfe
+  w.bytes[start + 1] = byte (offset % 256)
+  w.bytes[start + 2] = byte (offset / 256)
+  for i in start + 3..start + 35 { w.bytes[i] = 0 }
+  var variant = body.a
+  while variant != 0 {
+    let v = s.nodes[int variant]
+    let tag, ok = parse.unsigned (types.spelling s s.nodes[int v.b]) 255
+    if !ok || v.a != 0 then {
+      w.failed = true
+      return
+    }
+    let slot = start + 3 + int tag / 8
+    w.bytes[slot] = w.bytes[slot] | byte (u64 1 << tag % 8)
+    variant = v.next
+  }
+  w.checks = start + 35
+  put w (code types.Byte)
+}
+
 -- Only open records and enums count towards a back reference.
 -- Distinct specializations of a declaration have different type IDs.
 -- The schema reader also opens a frame per enclosing variant except
 -- for empty tagged variants. A scalar or back edge opens no frame.
+-- A message carries an attachment index in the payload. Only
+-- the separately validated attachment table supplies a handle.
 fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required bool = {
   var stack = arr 64 Frame
   var depth = 0
@@ -139,7 +179,8 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         w.failed = true
         return
       }
-      let ty = t.items[int id]
+      var ty = t.items[int id]
+      if w.message && (ty.kind == types.Send || ty.kind == types.Receive || ty.kind == types.Cap || ty.kind == types.Program || ty.kind == types.Cell) then ty = types.Type { kind = types.U64 }
       let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
       if ty.kind != types.Named then {
         let tag = code ty.kind
@@ -180,6 +221,17 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
           let body = s.nodes[int s.nodes[int ty.a].a]
           if depth + int variants >= stack.len then w.invalid = true
           var frame = Frame { id = id, variants = variants }
+          if w.message && depth != 0 && stack[depth - 1].id != 0 then {
+            let parent = stack[depth - 1]
+            let offset = parent.base + int parent.row.size
+            if body.kind == parse.Enumeration && body.b != 0 && types.scalar (types.spelling s s.nodes[int body.b]) == types.Byte then {
+              byte_tags w s body offset
+              child = placement.Value { size = 1, alignment = 1 }
+              id = 0
+              continue
+            }
+            if body.kind == parse.Record then frame.base = placement.aligned offset t.layouts[int id].alignment
+          }
           if body.kind == parse.Record then {
             put w 16
             frame.field = body.a
@@ -248,8 +300,6 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
   }
 }
 
-type Root = rec member u32, digest arr 32 byte
-
 -- Stored program identities are leaves. Follow only fields written
 -- to the schema, independently of any boot interface for the same type.
 -- A named child contributes its code identity before its own
@@ -271,7 +321,7 @@ fn finish t ref types.Table = {
   }
 }
 
-fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
+fn collect t ref types.Table, s ref types.Source, roots ref buffer hash.Identity = {
   for member in s.program {
     let i = int member
     let d = s.definitions[i]
@@ -281,7 +331,7 @@ fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
     t.member = member
     t.statement = 0
     var w = Writer { }
-    if let hash = digest w t s ty true then push roots Root { member, hash } else return
+    if let sum = digest w t s ty true then push roots hash.Identity { member, sum } else return
   }
   finish t
 }

@@ -32,6 +32,8 @@ type Table = rec
   conflict bool,
   reads ref buffer u32,
   uses ref buffer instance.Use,
+  parents ref buffer u32,
+  projections ref buffer routes.Field,
   operands ref buffer instance.Operand,
   loans ref buffer instance.Loan,
   slots ref buffer instance.LocalSlot,

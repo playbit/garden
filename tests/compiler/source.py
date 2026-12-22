@@ -109,7 +109,7 @@ def browser():
     (WEB / "identity").write_bytes(sdk_id(WEB, (WEB / "cc-service").read_bytes(), b""))
     # Only this test's bootstrap binaries differ. Reuse the checked role
     # identities. As in the Mac test, no G bootstrap binary is started.
-    hashes = [digest(p.read_bytes()) for p in (web / "bedrock", WEB / "init.bin", WEB / "browser.bin")]
+    hashes = [digest(p.read_bytes()) for p in (web / "bedrock", WEB / "init.bin", WEB / "frozen.bin")]
     grants = (BUILD / "build-grants").read_bytes()
     assert len(grants) == 224
     (WEB / "grants").write_bytes(b"".join(hashes) + grants[96:])
@@ -121,7 +121,7 @@ def browser():
         "/build-grants": WEB / "grants",
         "/garden/_build/apps/init.bin": WEB / "init.bin",
         "/garden/_build/apps/gateway.g.bin": WEB / "gateway.bin",
-        "/garden/_build/apps/source.bin": WEB / "browser.bin",
+        "/garden/_build/apps/source.bin": WEB / "frozen.bin",
     }
     lines = ["nod /dev/console 0600 0 0 c 5 1"]
     dirs = {"/dev", "/proc", "/cc/job"}
@@ -151,10 +151,14 @@ def identities(runtime, build, profile):
 }
 ''')
     code = first = None
+    large = {}
     tools = set()
     profiles = {}
     with runtime["instance"](profile, build) as (_, console, garden):
-        for sdk, version in ((MAC, "normal"), (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
+        # Change the application compiler, repeat the new selection and
+        # roll back to the original compiler with the same store.
+        for sdk, version in ((MAC, "normal"), (MAC, "frozen"), (MAC, "frozen"),
+                             (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
             toolchain = image(build, sdk, version)
             hit = toolchain in tools
             tools.add(toolchain)
@@ -179,11 +183,11 @@ def identities(runtime, build, profile):
                 assert jobs() == after, (jobs(), after)
                 return answer
 
-            def export():
-                return Path(garden("src", "build", app).splitlines()[-1]).read_bytes()
+            def export(name):
+                return Path(garden("src", "build", name).splitlines()[-1]).read_bytes()
 
-            data = job(export, toolchain, not hit)
-            assert job(export, toolchain, False) == data
+            data = job(lambda: export(app), toolchain, not hit)
+            assert job(lambda: export(app), toolchain, False) == data
             assert data[-140:-132] == b"GRNPRG4\0" and data[-132:-100].hex() == code
             assert data[20:24] == (sdk.parent / "target.bin").read_bytes()[:4]
             assert data[24:56] == digest((sdk.parent / "linker/runtime.bin").read_bytes())
@@ -221,11 +225,8 @@ def identities(runtime, build, profile):
                 key = re.findall(runtime["HASH"], garden("src", "hash", "main", name))[1]
                 assert root.digest.hex() == key
 
-                def build_case():
-                    return Path(garden("src", "build", name).splitlines()[-1]).read_bytes()
-
-                artifact = job(build_case, toolchain, not hit, key)
-                assert job(build_case, toolchain, False, key) == artifact
+                artifact = job(lambda: export(name), toolchain, not hit, key)
+                assert job(lambda: export(name), toolchain, False, key) == artifact
                 dependencies.verify(root, artifact)
                 assert struct.unpack_from("<HH", artifact, -68) == (named, direction)
                 flags, = struct.unpack_from("<I", artifact, 4)
@@ -240,19 +241,79 @@ def identities(runtime, build, profile):
                     assert artifact[offset + 16:offset + 81] == b"shared".ljust(65, b"\0")
                 else:
                     assert flags == 0
+            # Keep the whole graph resident while the child expands and
+            # lowers the two largest programs. Reopen both after reboot.
+            if version == "frozen":
+                for name, path in (("sys.home.main", "apps/home.g.bin"),
+                                   ("tests.compiler.scan.main", "tests/compiler/scan.g.bin")):
+                    control = (BUILD / path).read_bytes()
+                    key = control[-132:-100].hex()
+                    artifact = job(lambda: export(name), toolchain, not hit, key)
+                    assert artifact[-140:] == control[-140:], name
+                    assert large.setdefault(name, artifact) == artifact, name
+                    print(name, len(artifact), digest(artifact).hex(), flush=True)
+            # One flat probe, two linked probes, three entry shapes and two large builds.
+            frozen = console.read_bytes().count(b"native: checking frozen application")
+            assert frozen == (8 if version == "frozen" and not hit else 0), frozen
             garden("halt")
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
                   "hit" if hit else "miss", flush=True)
-    assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
+    assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
+
+
+def recovery(runtime, build, profile):
+    """A bad compiler must leave the edit and the saved value recoverable."""
+    tree = profile / "src"
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    (tree / "probe.g").write_text(runtime["APP"])
+    edit = runtime["APP"].replace("garden runtime sentinel", "Garden runtime sentinel")
+    app = "probe.main"
+    with runtime["instance"](profile, build) as (_, console, garden):
+        def boot(version):
+            tool = image(build, MAC, version)
+            garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+                   "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+            return tool
+
+        def run(snapshot, output):
+            at = console.stat().st_size
+            garden("start", app, "edit", selected, "at=" + snapshot)
+            runtime["wait"](lambda: output in console.read_bytes()[at:], output.decode())
+            log = console.read_bytes()[at:]
+            assert log.count(b"native: build ") == 1 and b"cc-service: build " not in log
+
+        previous = boot("frozen")
+        garden("src", "import", tree)
+        selected = "runtime=" + garden("src", "runtime")
+        run("main", b"runtime visit 1 byte 103")
+        garden("src", "open", "main", "trial")
+        garden("src", "put", "trial", "probe", stdin=edit)
+        changed = garden("src", "hash", "trial", app)
+        assert changed != garden("src", "hash", "main", app)
+        garden("halt")
+
+        candidate = boot("incompatible")
+        assert candidate != previous
+        failure = garden("start", app, "edit", selected, "at=trial", ok=False)
+        assert "bad checked input header" in failure, failure
+        assert console.read_bytes().count(b"native: build ") == 1
+        assert b"cc-service: build " not in console.read_bytes()
+        garden("halt")
+
+        restored = boot("frozen")
+        assert restored == previous
+        assert garden("src", "hash", "trial", app) == changed
+        run("trial", b"runtime visit 2 byte 71")
+        print("Recovered the edited program and its saved count", flush=True)
 
 
 @contextmanager
-def fixture(*, measured=False):
+def fixture(*, measured=False, frozen=False):
     targets = ["_build/native/measure-bedrock"] if measured else []
     subprocess.run([*MAKE, "_build/native/export", "guest-input", *targets], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
-    subprocess.run([*MAKE, "guest-compiler"], check=True)
+    subprocess.run([*MAKE, "guest-frozen" if frozen else "guest-compiler"], check=True)
     sys.path.insert(0, str(ROOT / "tests"))
     runtime = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
     with tempfile.TemporaryDirectory(dir=BUILD) as private:
@@ -266,16 +327,19 @@ def fixture(*, measured=False):
 
 
 def main():
-    with fixture() as (runtime, build):
+    with fixture(frozen=True) as (runtime, build):
         with tempfile.TemporaryDirectory() as tmp:
             dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
-        # for the same cache key to authenticate all four boots.
+        # for the same cache key to authenticate all six boots.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             identities(runtime, build, Path(profile))
-        image(build, MAC, "normal")
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
-            runtime["exercise"](Path(profile), build, native=True)
+            recovery(runtime, build, Path(profile))
+        for version in ("normal", "frozen"):
+            image(build, MAC, version)
+            with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+                runtime["exercise"](Path(profile), build, native=True)
 
 
 if __name__ == "__main__":
