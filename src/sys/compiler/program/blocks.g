@@ -24,7 +24,14 @@ type Visit = rec
   dest u32,
   scope Scope,
   list bool,
-  count bool
+  count bool,
+  parent int,
+  root int,
+  body u32,
+  nodes int,
+  lowest int,
+  escape u32,
+  helper int
 
 type Fault = enum#byte Ok#0 | BodyLimit#1 | LocalLimit#2 | MissingBinding#3 | ExpectedBlock#4
 
@@ -85,7 +92,7 @@ fn lookup e ref Expansion, scope Scope, slot u32 -> Binding = {
 fn child e ref Expansion, scope Scope, source u32, list bool -> u32 = {
   if source == 0 then return 0
   let id = append e { } 0 0
-  push e.work Visit { source, id, scope, list, false }
+  push e.work Visit { source = source, dest = id, scope = scope, list = list, lowest = input.LOCALS + 1, escape = 0xffffffff }
   id
 }
 
@@ -280,7 +287,9 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
 
 -- The call table has specialized field positions after the nodes.
 -- Leave those indices intact when assigning fresh node numbers.
-fn expand e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32 = {
+-- The work list is in breadth-first order. A next link is a
+-- sibling, including when visit also queues its arguments.
+fn expand e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32, owners view u16 = {
   e.unit = types.intern t types.Unit 0 0
   for node in tree.nodes { push e.nodes node }
   for item in tree.input.tokens { push e.tokens item }
@@ -315,16 +324,23 @@ fn expand e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
   }
   var i = 0
   while i < e.work.len && e.error == Ok {
+    let first = e.work.len
+    if e.work[i].parent == 0 then e.work[i].root = i
     visit e q t tree sites i
+    for j in first..e.work.len {
+      e.work[j].parent = if e.work[j].dest == e.nodes[int e.work[i].dest].next then e.work[i].parent else i + 1
+      e.work[j].root = e.work[i].root
+    }
     i = i + 1
   }
+  if e.error == Ok && e.work.len >= 4096 then outline e q t tree owners
   for extra in e.extra { push e.refs extra }
 }
 
 -- Release the expansion queue and binding chains before lowering.
 -- Keep the resolver's two token tables followed by call targets,
 -- inferred types, body roots and the statement for each copied node.
-fn pack q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32, nodes_data ref buffer parse.Node, tokens_data ref buffer lex.Token, refs_data ref buffer u32 -> Fault = {
+fn pack q ref instance.Queue, t ref types.Table, tree ref types.Source, sites slice instance.Call, inferred slice u32, targets slice u32, nodes_data ref buffer parse.Node, tokens_data ref buffer lex.Token, refs_data ref buffer u32, owners view u16 -> Fault = {
   var extra_data = buffer u32
   var inferred_data = buffer u32
   var targets_data = buffer u32
@@ -332,10 +348,76 @@ fn pack q ref instance.Queue, t ref types.Table, tree ref types.Source, sites sl
   var statements_data = buffer u32
   var work_data = buffer Visit
   var e = Expansion { nodes = nodes_data, tokens = tokens_data, refs = refs_data, extra = ref extra_data, inferred = ref inferred_data, targets = ref targets_data, roots = ref roots_data, work = ref work_data, statements = ref statements_data }
-  expand e q t tree sites inferred targets
+  expand e q t tree sites inferred targets owners
   for v in targets_data { push refs_data v }
   for v in inferred_data { push refs_data v }
   for v in roots_data { push refs_data v }
   for v in statements_data { push refs_data v }
   e.error
+}
+
+-- Bound SSA growth after expansion. Count descendants and find the
+-- lowest local and earliest return target in each subtree. Ancestors
+-- always have smaller node numbers. A unit invocation with no outer
+-- references or exits can run in its own frame. Leave large wrappers
+-- in place so their smaller nested invocations can move instead.
+-- Only tokens of local uses were copied. Keep binding node IDs
+-- stable and rebase those slots and the invocation's own returns.
+fn outline e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, owners view u16 = {
+  var i = e.work.len
+  while i > 0 {
+    i = i - 1
+    let v = ref e.work[i]
+    let n = e.nodes[int v.dest]
+    v.nodes = v.nodes + 1
+    if n.kind == parse.Name then {
+      let slot = e.refs[int n.token]
+      if slot > 0x80000000 && int (slot - 0x80000000) < v.lowest then v.lowest = int (slot - 0x80000000)
+    }
+    if n.kind == parse.Return then v.escape = n.d
+    if v.parent == 0 then continue
+    let parent = ref e.work[v.parent - 1]
+    parent.nodes = parent.nodes + v.nodes
+    if v.lowest < parent.lowest then parent.lowest = v.lowest
+    if v.escape < parent.escape then parent.escape = v.escape
+  }
+  for index in 0..e.work.len {
+    let v = ref e.work[index]
+    let root = e.work[v.root]
+    if root.nodes < 4096 || v.parent == 0 then continue
+    let id = int v.dest
+    let n = e.nodes[id]
+    v.helper = e.work[v.parent - 1].helper
+    if v.helper != 0 then {
+      let h = e.work[v.helper - 1]
+      if n.kind == parse.Name && e.refs[int n.token] > 0x80000000 then e.refs[int n.token] = e.refs[int n.token] - u32 h.scope.locals
+      if n.kind == parse.Return && n.d == h.dest then e.nodes[id].d = h.body
+      continue
+    }
+    if n.kind != parse.Block || n.c != v.dest || v.nodes < 128 || v.nodes >= 4096 || v.lowest <= v.scope.locals || v.escape < v.dest || e.inferred[id] != e.unit then continue
+    let owner = root.scope.fnc
+    let f = q.functions[owner]
+    let info = tree.definitions[int f.member]
+    if tree.nodes[int info.node].flags != 0 then continue
+    if q.functions.len >= input.FUNCTIONS then {
+      e.error = BodyLimit
+      return
+    }
+    let signature = types.intern t types.Function 0 0
+    if t.items[int signature].plain == 0 then types.normalize_range t tree (int signature) (int signature + 1)
+    owners[q.functions.len] = u16 owner
+    push q.functions instance.Function { member = f.member, signature = signature, live = true, suspends = f.suspends }
+    let name = token e (u32 info.token) (u32 info.token + 1) 0
+    let head = append e { kind = parse.Name, token = name } signature 0
+    v.helper = index + 1
+    v.body = append e n e.unit 0
+    if e.error != Ok then return
+    push e.roots v.body
+    e.statements[int v.body] = e.statements[id]
+    e.nodes[int v.body].next = 0
+    e.nodes[int v.body].c = v.body
+    if n.d == v.dest then e.nodes[int v.body].d = v.body
+    e.nodes[id] = parse.Node { kind = parse.Call, token = n.token, a = head, next = n.next }
+    e.targets[id] = u32 q.functions.len
+  }
 }

@@ -719,24 +719,41 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
 -- instance's positions and address uses in the shared scratch.
 -- An argument may return before its checked call emits a relocation.
 -- The runtime table includes types used only by a signature.
+-- Every outlined callee depends only on earlier entries in the
+-- original postorder. Insert it immediately before its caller.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   if t.parents.len != 0 then routes.finish t tree fields
-  for item in q.functions {
+  for index in 0..q.functions.len {
+    let item = q.functions[index]
     if !item.live || item.blocks[0] == 0 then continue
     var nodes_data = buffer parse.Node
     var tokens_data = buffer lex.Token
     var refs_data = buffer u32
-    let issue = blocks.pack q t tree sites inferred targets nodes_data tokens_data refs_data
+    let original = q.functions.len
+    var owners = arr input.FUNCTIONS u16
+    let issue = blocks.pack q t tree sites inferred targets nodes_data tokens_data refs_data owners[0..owners.len]
     if issue == blocks.BodyLimit then return "expanded body capacity"
     if issue == blocks.LocalLimit then return "expanded local capacity"
     if issue == blocks.MissingBinding then return "missing captured binding"
     if issue == blocks.ExpectedBlock then return "expected literal callback"
+    var ordered = arr input.FUNCTIONS u16
+    var used = 0
+    for number in postorder {
+      for j in original..q.functions.len {
+        if owners[j] == number then {
+          ordered[used] = u16 j
+          used = used + 1
+        }
+      }
+      ordered[used] = number
+      used = used + 1
+    }
     let start = tokens_data.len * 2
     let types_start = start + nodes_data.len
     let bodies = types_start + nodes_data.len
     let sites_start = bodies + q.functions.len
     var expanded = types.Source { parse.Input { tree.input.source, tokens_data[0..tokens_data.len] }, nodes_data[0..nodes_data.len], tree.definitions, refs_data[0..start], tree.program }
-    return emit_entry obj pool t expanded root q sites postorder refs_data[start..types_start] refs_data[types_start..bodies] identity fields assets refs_data[bodies..sites_start] refs_data[sites_start..refs_data.len]
+    return emit_entry obj pool t expanded root q sites ordered[0..used] refs_data[start..types_start] refs_data[types_start..bodies] identity fields assets refs_data[bodies..sites_start] refs_data[sites_start..refs_data.len]
   }
   emit_entry obj pool t tree root q sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
 }

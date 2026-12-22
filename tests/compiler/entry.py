@@ -43,6 +43,9 @@ def qualify(model_dir, scanners):
     bounds = first + "for _ in 0..1 { }; " * 73 + "for _ in 0..{ " + writes + "1 } { }"
     # A store after a break or continue must not reserve a loop phi.
     interrupted = "".join(f"loop {{ a{i} = if true then break else continue }}; " for i in range(100))
+    # Each call needs a fresh local above x. The last call writes x
+    # itself and must remain in main when the others are outlined.
+    outlined = "call { var a = 0; " + "a = a + 1; " * 35 + "n = n + a }; "
     index = "{ for _ in 0..2 { n = n + 1 }; assert n == 2; 0 }"
     base = '({ n = 0; "a" })'
     prelude = Path("src/prelude.g").read_text()
@@ -660,6 +663,8 @@ def qualify(model_dir, scanners):
         ("select_cell", "fn worker = exit 42\n"
                         "fn main = { let c = try spawn cell worker; select { await c v => assert try v == 42 } }"),
         ("build_blocks", Path("lang/test/build_blocks.g").read_text()),
+        ("outline", "global n int\nfn call f (fn) = { f () }\nfn main = { var x = 5; " +
+                    outlined * 33 + "call { x = x + 1 }; assert x == 6; assert n == 1155 }"),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
