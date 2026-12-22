@@ -278,7 +278,6 @@ def framebuffer(directory, versions):
 def offers(directory, versions):
     # A raw control message carries the peer's new duplex endpoint.
     observer = hello.BUILD / "offer.bin"
-    subprocess.run(hello.MAKE + [observer], check=True)
     for variant in versions:
         client = directory / f"{OFFER}{variant}.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", client, observer],
@@ -379,7 +378,7 @@ def files(directory, versions):
             ):
                 client = directory / f"src.tests.{name}.main{variant}.bin"
                 cmd = (f"console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 {grant} "
-                       f"first=2 -- /garden/{service} /garden/{client} /apps/init.bin")
+                       f"first=2 -- /garden/{service} /garden/{client} /garden/_build/apps/init.bin")
                 log = subprocess.check_output(
                     ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmd,
                      "2560", "4", f"share={Path.cwd()}", f"disk={disk}"],
@@ -418,7 +417,6 @@ def byte_output(log, expected, fault):
 def objects(directory, versions):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import objfields
-    subprocess.run(hello.MAKE + ["_build/storeverify"], check=True)
     # Alternate compilers through both interrupted and clean commits,
     # then repeat with the starting compiler reversed.
     for first in range(len(versions)):
@@ -638,7 +636,7 @@ def prepare():
     expected = "b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c"
     if not font.is_file() or sha256(font.read_bytes()).hexdigest() != expected:
         raise SystemExit("Install the pinned emoji font as described in tests/noto/README.md")
-    subprocess.run(["gmake", ORIGIN], check=True)
+    subprocess.run([*hello.MAKE, ORIGIN, hello.BUILD / "offer.bin", "_build/storeverify"], check=True)
 
 
 def home_panel(directory, versions):

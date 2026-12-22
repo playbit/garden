@@ -36,7 +36,10 @@ can now rebuild its own frozen closure through the test port, including
 an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
 The [build suite](../tests/compiler/corpus.py) feeds the same compiler
 stored records for both target profiles, compares complete diagnostics
-for four build refusals and runs the Mac scenarios. The
+for four build refusals and runs both profiles' recorded scenarios on
+the Mac runner. The web runs use the browser test image with web
+companion binaries. Chromium separately builds and runs Hello.
+See the [peak memory measurements](measurements/native-corpus.md). The
 [N8 results](measurements/native-source.md) include the
 rebuild trace, remaining prebuilt objects and diagnostic coverage.
 The host still imports the graph. The [raw frontend

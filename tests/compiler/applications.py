@@ -57,6 +57,7 @@ def build(parent):
 
 
 def exercise():
+    subprocess.run(["gmake", "_build/storeverify"], check=True)
     for name in STANDALONE:
         binary = DIR / f"src.tests.{name}.main.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", binary],
