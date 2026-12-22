@@ -1457,7 +1457,9 @@ checks the admission data. The child gets the source root, stored records
 and link inputs. It checks the pack and returns a read-only executable.
 The selected runtime still uses the checked stream. Change the compiler
 on one store, repeat the selection and roll back. Verify a miss on change
-and zero jobs on hits. Exercise runtime edits and rollback with both
+and zero jobs on hits. Build Home and the source compiler with the full
+graph resident and verify both images after reboot. Exercise runtime
+edits and rollback with both
 application compilers.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise

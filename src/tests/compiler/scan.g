@@ -150,6 +150,7 @@ fn diagnostic direct bool, tx wchan arr byte, message str = {
 -- identities instead. Only one set is live for each request.
 -- The fault-site check requests the linked entry span along with
 -- the flat image. Neither header word belongs to the executable.
+-- Keep one copy of the input through binding, checking and lowering.
 fn packed_source input str, request u32, tx wchan arr byte, job str = {
   use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
@@ -193,9 +194,9 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
     diagnostic direct (clone tx) "too many definitions"
     return
   }
-  var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var tree = compiler.types.Source { input = parse.Input { data, u.tokens[0..u.tokens.len] } }
   var bindings = bind.create count
-  var issue = bind.read bindings s source parser
+  var issue = bind.read bindings s tree.input parser
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var uses = buffer instance.Use
@@ -214,13 +215,13 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   push types.items compiler.types.Type { }
   var scope = compiler.resolve.create u.tokens.len
   scope.with_children = application || op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
-  if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser source
+  if issue.len == 0 then issue = compiler.resolve.check types scope bindings args sites s parser tree.input
   if issue.len == 0 && (runtime || op == 0xffffffff) then {
     for d in s.definitions {
       if !d.unresolved then continue
       var order = buffer u32
       var executable = buffer u32
-      issue = if runtime then "unresolved source name" else reach.mark s bindings parser scope source args[0..args.len] order executable
+      issue = if runtime then "unresolved source name" else reach.mark s bindings parser scope tree.input args[0..args.len] order executable
       break
     }
   }
@@ -230,7 +231,9 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   }
   let slots = 2 * u.tokens.len
   if runtime then {
-    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], scope.refs[0..0] }
+    tree.nodes = parser.nodes[0..parser.nodes.len]
+    tree.definitions = s.definitions[0..s.definitions.len]
+    tree.refs = scope.refs[0..slots]
     var page = arr compiler.arm64.LIMIT byte
     let target = guest.descriptor input[input.len - 34..input.len]
     let size, error = ssa.source.runtime target tree types bindings s page
@@ -250,19 +253,22 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   if op != 0xffffffff then {
     var order = buffer u32
     var executable = buffer u32
-    issue = reach.mark s bindings parser scope source args[0..args.len] order executable
+    issue = reach.mark s bindings parser scope tree.input args[0..args.len] order executable
     if issue.len != 0 then {
       diagnostic direct (clone tx) issue
       return
     }
-    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], order[0..order.len] }
+    tree.nodes = parser.nodes[0..parser.nodes.len]
+    tree.definitions = s.definitions[0..s.definitions.len]
+    tree.refs = scope.refs[0..slots]
+    tree.program = order[0..order.len]
     let error = reach.read manifest tree calls
     if error.len != 0 then {
       diagnostic direct (clone tx) error
       return
     }
     scope.with_children = executable.len != 0
-    fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
+    fold.check types tree scope bindings s parser args[0..args.len] sites[0..sites.len] calls
     var fields = buffer u32
     var q = instance.Queue { }
     var edges = buffer instance.Call
@@ -286,7 +292,7 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
       }
       scope.with_children = false
       tree.program = executable[0..executable.len]
-      fold.check types tree scope bindings s parser source args[0..args.len] sites[0..sites.len] calls
+      fold.check types tree scope bindings s parser args[0..args.len] sites[0..sites.len] calls
       compiler.types.validate types tree
       if types.excess_store && types.error.len == 0 then compiler.types.fail types "inconsistent storage namespace count"
     }

@@ -151,6 +151,7 @@ def identities(runtime, build, profile):
 }
 ''')
     code = first = None
+    large = {}
     tools = set()
     profiles = {}
     with runtime["instance"](profile, build) as (_, console, garden):
@@ -182,11 +183,11 @@ def identities(runtime, build, profile):
                 assert jobs() == after, (jobs(), after)
                 return answer
 
-            def export():
-                return Path(garden("src", "build", app).splitlines()[-1]).read_bytes()
+            def export(name):
+                return Path(garden("src", "build", name).splitlines()[-1]).read_bytes()
 
-            data = job(export, toolchain, not hit)
-            assert job(export, toolchain, False) == data
+            data = job(lambda: export(app), toolchain, not hit)
+            assert job(lambda: export(app), toolchain, False) == data
             assert data[-140:-132] == b"GRNPRG4\0" and data[-132:-100].hex() == code
             assert data[20:24] == (sdk.parent / "target.bin").read_bytes()[:4]
             assert data[24:56] == digest((sdk.parent / "linker/runtime.bin").read_bytes())
@@ -224,11 +225,8 @@ def identities(runtime, build, profile):
                 key = re.findall(runtime["HASH"], garden("src", "hash", "main", name))[1]
                 assert root.digest.hex() == key
 
-                def build_case():
-                    return Path(garden("src", "build", name).splitlines()[-1]).read_bytes()
-
-                artifact = job(build_case, toolchain, not hit, key)
-                assert job(build_case, toolchain, False, key) == artifact
+                artifact = job(lambda: export(name), toolchain, not hit, key)
+                assert job(lambda: export(name), toolchain, False, key) == artifact
                 dependencies.verify(root, artifact)
                 assert struct.unpack_from("<HH", artifact, -68) == (named, direction)
                 flags, = struct.unpack_from("<I", artifact, 4)
@@ -243,9 +241,20 @@ def identities(runtime, build, profile):
                     assert artifact[offset + 16:offset + 81] == b"shared".ljust(65, b"\0")
                 else:
                     assert flags == 0
-            # One flat probe, two linked probes and three entry shapes.
+            # Keep the whole graph resident while the child expands and
+            # lowers the two largest programs. Reopen both after reboot.
+            if version == "frozen":
+                for name, path in (("sys.home.main", "apps/home.g.bin"),
+                                   ("tests.compiler.scan.main", "tests/compiler/scan.g.bin")):
+                    control = (BUILD / path).read_bytes()
+                    key = control[-132:-100].hex()
+                    artifact = job(lambda: export(name), toolchain, not hit, key)
+                    assert artifact[-140:] == control[-140:], name
+                    assert large.setdefault(name, artifact) == artifact, name
+                    print(name, len(artifact), digest(artifact).hex(), flush=True)
+            # One flat probe, two linked probes, three entry shapes and two large builds.
             frozen = console.read_bytes().count(b"native: checking frozen application")
-            assert frozen == (6 if version == "frozen" and not hit else 0), frozen
+            assert frozen == (8 if version == "frozen" and not hit else 0), frozen
             garden("halt")
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),

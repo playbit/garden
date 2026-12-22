@@ -350,13 +350,28 @@ fn pack q ref instance.Queue, t ref types.Table, tree ref types.Source, sites sl
   var roots_data = buffer u32
   var statements_data = buffer u32
   var work_data = buffer Visit
-  var e = Expansion { nodes = nodes_data, tokens = tokens_data, refs = refs_data, extra = ref extra_data, inferred = ref inferred_data, targets = ref targets_data, roots = ref roots_data, work = ref work_data, statements = ref statements_data }
-  expand e q t tree sites inferred targets owners
+  let failure = {
+    var e = Expansion { nodes = nodes_data, tokens = tokens_data, refs = refs_data, extra = ref extra_data, inferred = ref inferred_data, targets = ref targets_data, roots = ref roots_data, work = ref work_data, statements = ref statements_data }
+    expand e q t tree sites inferred targets owners
+    e.error
+  }
   for v in targets_data { push refs_data v }
   for v in inferred_data { push refs_data v }
   for v in roots_data { push refs_data v }
   for v in statements_data { push refs_data v }
-  e.error
+  release extra_data inferred_data targets_data roots_data statements_data work_data
+  failure
+}
+
+-- The last reference to the expansion has gone out of scope.
+-- Return these pages to the cell before allocating the SSA scratch.
+fn release extra_data ref buffer u32, inferred_data ref buffer u32, targets_data ref buffer u32, roots_data ref buffer u32, statements_data ref buffer u32, work_data ref buffer Visit = {
+  trim extra_data
+  trim inferred_data
+  trim targets_data
+  trim roots_data
+  trim statements_data
+  trim work_data
 }
 
 -- Bound SSA growth after expansion. Count descendants and find the
