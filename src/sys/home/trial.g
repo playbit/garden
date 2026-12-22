@@ -11,7 +11,6 @@ global title buffer 512 byte
 global slot int = -1
 global file int
 global arrange bool
-global prior frame.Window
 global cancelled bool
 global starting bool
 global cleanup std.fs.Status
@@ -125,9 +124,6 @@ fn fail text str = {
 fn restore = {
   drawings.preparer.entry = None
   adopted = false
-  let i = frame.index prior.id
-  if prior.id <= frame.SHEET && i >= 0 && files.sheets[frame.SHEET - prior.id].original == origin.id then frame.stack[i] = prior
-  prior = frame.Window { }
   slot = -1
   file = 0
 }
@@ -226,9 +222,6 @@ fn dismiss = {
 
 fn confirm = {
   if phase == Review then {
-    let i = files.attached origin.id
-    let j = frame.index (frame.SHEET - i)
-    position = if i >= 0 && j >= 0 then frame.stack[j] else frame.Window { }
     dismiss ()
     return files.trialrequest files.Update
   } else if phase == Keep then {
@@ -345,32 +338,6 @@ fn dialog = {
   }
 }
 
--- Raise the original beneath the trial and restore its geometry when
--- the comparison ends. Never substitute a different sheet in its slot.
-fn compare = {
-  use std.ui
-  arrange = false
-  if !owns slot then return
-  let other = files.attached origin.id
-  let right = frame.SHEET - other
-  let j = frame.index right
-  let pair = other >= 0 && j >= 0
-  let once = branch.len == 0
-  let width = if once then ui.min 768 (ui.max 320 (ui.min (ui.winw - 32) (ui.winh - 120))) else ui.min 624 (ui.max 320 ((ui.winw - 72) / 2))
-  let height = ui.min (ui.winh - 56) (width + (if once then 64 else 260))
-  let y = frame.BAR + (ui.winh - frame.BAR - height) / 2
-  let x = ui.max 8 ((ui.winw - 2 * width - 128) / 2)
-  if pair then {
-    prior = frame.stack[j]
-    frame.bring right
-    let original = ref frame.stack[frame.count - 1]
-    original.zoom = false
-    original.area = frame.fit (frame.area (ui.winw - x - width) y width height) true
-  }
-  frame.bring (frame.SHEET - slot)
-  frame.stack[frame.count - 1].area = frame.fit (frame.area (if pair then x else (ui.winw - width) / 2) y width height) true
-}
-
 fn panel i int, w int, h int -> int = {
   if branch.len == 0 || file == 0 || !owns i && (origin.id == 0 || files.sheets[i].original != origin.id) || h < 350 || w < 245 then return 0
   if h >= 800 && w >= 460 then 198 else 102
@@ -385,7 +352,7 @@ fn controls i int, w int, panel int, x f32, y f32 = {
   let gap = if large then 24 else 12
   let version = std.base58.encode files.sheets[i].entry
   ui.key (5100 + i)
-  ui.box { overlay = !rail.enabled, w = w, h = panel, offsetx = x, offsety = y + f32 gap } {
+  ui.box { w = w, h = panel, offsetx = x, offsety = y + f32 gap } {
     ui.press 29 { w = w, h = panel - gap, clip = true, color = look.PAPER, radius = 4, border = 0.5, bordercolor = look.OUTLINE, shadow = 16, shadowy = 7, shadowcolor = look.PRESS } {
       if large then ui.box { w = ui.FILL, h = 24, color = look.TITLE, across = ui.Center, along = ui.Center } {
         ui.title (if private then "Sketch   ·   Trial controls" else if adopted then "Sketch   ·   Updated drawing" else "Original drawing") look.MUTED
@@ -426,7 +393,6 @@ global adopted bool
 
 fn canupdate -> bool = origin.id != 0 && !adopted && !std.ap.equal origin.program hash
 
-global position frame.Window
 global placing bool
 global requestid int
 global now buffer 64 byte
@@ -493,23 +459,6 @@ fn outcome action files.Action, status std.fs.Status = {
     fs.Unavailable => "The tested program is unavailable. Check its source and try again. Your trial is still private."
     _ => "Could not update the drawing. Check Personal and review the current program again."
   })
-}
-
--- Replacing an owner may reuse another free slot. Keep the drawing
--- in the same place across the new scene's first frame.
-fn place = {
-  placing = false
-  let i = files.attached origin.id
-  let j = frame.index (frame.SHEET - i)
-  if i < 0 || j < 0 then return
-  if position.area.w > 0 then {
-    frame.stack[j].area = position.area
-    frame.stack[j].zoom = position.zoom
-    if prior.area.w > 0 then prior.id = frame.SHEET - i
-  } else {
-    compare ()
-    frame.bring (frame.SHEET - i)
-  }
 }
 
 fn summary = {

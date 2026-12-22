@@ -10,7 +10,7 @@
 -- A single wrapped literal must leave room for the browsers in front.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
-  use sys.home.sign_in sys.home.source std.scene sys.home.art
+  use sys.home.sign_in sys.home.source std.scene
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
@@ -275,7 +275,6 @@ fn main = {
   assert ui.nout > 100 && ui.nout <= 520 && ui.dropped == 0 && ui.lost == 0
   waits ()
   separators ()
-  art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
   filenames "i⌚" 7 1600
   filenames "a" 248 3200
   filenames "i⌚" 2 3200
@@ -288,30 +287,29 @@ fn main = {
 -- A trial's running revision can itself be customized. Even an
 -- unchanged copy must compare against the other window, never itself.
 fn nestedtrial = {
-  use sys.home.launch sys.home std.ui
+  use sys.home sys.home.launch std.ui
   ui.winw = 1280
   ui.winh = 800
   let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
   let a1 = launch.drafttitle long (sha256 "First") "Pier"
   let a2 = launch.drafttitle long (sha256 "Second") "Pier"
   assert !home.data.same a1[0..12] a2[0..12]
-  launch.base = sha256 "South Pier"
+  let base = sha256 "South Pier"
   launch.windows[1].scene = 2
-  launch.windows[1].hash = launch.base
+  launch.windows[1].hash = base
   launch.windows[1].branch = home.look.words "private-south"
   launch.windows[0].scene = 3
   launch.windows[0].branch = home.look.words "private-harbor"
   for i in 0..2 {
-    use sys.home.frame
+    use sys.home.frame sys.home.rail
     frame.count = 0
     frame.bring (frame.APP - 1)
+    launch.windows[0].hash = if i == 0 then sha256 "Harbor" else base
+    rail.after = launch.beside base 0 frame.NONE
+    assert rail.after == frame.APP - 1
     frame.bring frame.APP
-    launch.windows[0].hash = if i == 0 then sha256 "Harbor" else launch.base
-    launch.arrange = frame.APP
-    launch.compare ()
-    let a = frame.stack[0].area
-    let b = frame.stack[1].area
-    assert frame.front () == frame.APP && a.y + a.h < b.y
+    assert frame.front () == frame.APP && frame.index frame.APP == 1
+    assert rail.left 1 + rail.width 1 <= ui.winw
   }
   print "home_panel: a trial and its private base are both visible\n"
 }
@@ -391,7 +389,7 @@ fn filenames token str, repetitions int, height int = {
   frame.count = files.BROWSERS
   for i in 0..files.BROWSERS {
     let id = frame.FILES - i
-    frame.stack[i] = frame.Window { id = id, zoom = true }
+    frame.stack[i] = frame.Window { id = id, width = 771 }
     files.reveal (files.bywindow id) files.DRAWINGS
   }
   let first = files.bywindow frame.FILES
@@ -403,7 +401,8 @@ fn filenames token str, repetitions int, height int = {
   assert second.place.root == files.DRAWINGS && second.place.id == 2
   assert first.place.root == files.GARDEN && first.place.id == files.DRAWINGS && first.cursor == 1
   files.travel second (-1)
-  ui.describe { for i in 0..frame.count { frame.window i } }
+  home.rail.active = frame.FILES
+  ui.describe { home.rail.desktop () }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
   assert !ui.latin.textcut && files.rows[0].name.len == token.len * repetitions + 2
@@ -546,95 +545,40 @@ fn separators = {
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
--- The same retained frame at every display scale.
--- A drag can leave just the title visible. Restoring the window there
--- keeps the bar in place and the original content size.
 fn pixels = {
-  use sys.home.frame std.scene std.ui
+  use sys.home.rail sys.home.frame std.ui
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
     assert sys.desktop.coordinate pos 1.2 2 1280 == f32 pixel / 2
   }
   assert sys.desktop.coordinate 1279.99998 1.2 2 1280 == 1535.5
-  frame.count = 1
-  frame.stack[0] = frame.Window { id = frame.SHEET, area = frame.Rect { 31, 44, 760, 750 } }
-  describeview ()
-  var title = u32 0
-  for k in 0..2 {
-    let height = if k == 0 then 24 else 12
-    var node = u32 0
-    for i in 1..ui.sent.len {
-      let s = ref ui.sent[i]
-      if s.live && s.drags && s.n.h == f32 height then node = u32 i
-    }
-    assert node != 0
-    if k == 0 then title = node
-    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerDown, button = scene.BUTTON_LEFT, x = 5, y = 5.5 }
-    describeview ()
-    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerMove, x = 5.5, y = 5 }
-    describeview ()
-    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerUp, button = scene.BUTTON_LEFT, x = 5, y = 5.5 }
-    describeview ()
-  }
-  let a = frame.stack[0].area
-  assert a.x == 31.5 && a.y == 43.5 && a.w == 760.5 && a.h == 749.5
-  var clipped = false
-  for s in ui.sent {
-    if !s.live || s.n.kind != scene.Group || s.n.w != a.w || s.n.h != a.h then continue
-    let parent = ui.sent[int s.n.parent].n
-    clipped = parent.x == a.x && parent.y == a.y
-  }
-  assert clipped
-  print "home_panel: every 2x cursor pixel reached, one-pixel drag and resize in the scene\n"
-  for halves in 1..9 {
-    let scale = f32 halves / 2
-    let edge = scene.store.snapedges (float a.x) (float a.y) a.w a.h scale
-    var outline = false
-    var shadow = false
-    var highlight = false
-    for s in ui.sent {
-      if !s.live || s.n.flags & scene.NODE_PIXEL_SHADOW == 0 then continue
-      let b = scene.store.boxedges s.n (float a.x) (float a.y) scale
-      if s.n.color == sys.home.look.TITLE then {
-        highlight = b.left == edge.left && b.right == edge.right && b.top == edge.top + 1
-        continue
-      }
-      assert b.left == edge.left - 1
-      if b.top == edge.top - 1 then outline = b.right == edge.right + 1 && b.bottom == edge.bottom + 1
-      if b.top == edge.top then shadow = b.right == edge.right + 3 && b.bottom == edge.bottom + 4
-    }
-    assert outline && shadow && highlight
-  }
-  print "home_panel: fixed window outline, highlight and hard shadow from 0.5x to 4x\n"
-  let grab = a.w - f32 frame.BAR - 32
-  let press = scene.Pointer { kind = scene.MsgPointer, node = title, what = scene.PointerDown, button = scene.BUTTON_LEFT, x = grab, y = 12 }
-  let release = scene.Pointer { kind = scene.MsgPointer, node = title, what = scene.PointerUp, button = scene.BUTTON_LEFT, x = grab, y = 12 }
-  ui.pointer press
-  describeview ()
-  ui.pointer { kind = scene.MsgPointer, node = title, what = scene.PointerMove, x = -a.x - f32 frame.BAR, y = -a.y }
-  ui.pointer release
-  describeview ()
-  let left = frame.stack[0].area
-  assert left.x + left.w == 40 && left.y == f32 frame.BAR
-  ui.pointer press
-  ui.pointer release
-  describeview ()
-  assert !frame.stack[0].collapsed
-  frame.stack[0].area = frame.Rect { f32 ui.winw, f32 ui.winh, a.w, a.h }
-  frame.stack[0].collapsed = true
-  describeview ()
-  let right = frame.stack[0].area
-  assert right.x == f32 ui.winw - 40 && right.y == f32 (ui.winh - frame.BAR)
-  frame.stack[0].collapsed = false
-  describeview ()
-  let restored = frame.stack[0].area
-  assert restored.x == right.x && restored.y == right.y && restored.w == a.w && restored.h == a.h
-}
-
-fn describeview = {
-  std.ui.describe { sys.home.frame.window 0 }
-  std.ui.changes { _ _ _ _ => }
+  ui.winw = 1280
+  ui.winh = 800
+  frame.count = 2
+  frame.stack[0] = frame.Window { id = frame.FILES, width = 650 }
+  frame.stack[1] = frame.Window { id = frame.HOME, width = 470 }
+  rail.active = frame.HOME
+  rail.railactive = rail.active
+  rail.carried = frame.HOME
+  rail.place { full = true }
+  assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.railactive == frame.FILES
+  rail.carried = frame.FILES
+  rail.place { full = true, rank = 1 }
+  assert rail.nspaces == 2 && rail.railactive == frame.NONE
+  rail.carried = frame.FILES
+  rail.place { full = true }
+  assert rail.spaceof frame.FILES == 1 && rail.spaceof frame.HOME == 2
+  rail.carried = frame.HOME
+  rail.place { }
+  assert !rail.fullscreen && rail.railactive == frame.HOME
+  rail.carried = frame.FILES
+  rail.place { rank = 1 }
+  assert rail.nspaces == 0 && frame.stack[0].id == frame.HOME && rail.width 0 == 470
+  rail.carried = frame.HOME
+  rail.place { rank = 1 }
+  assert frame.stack[1].id == frame.HOME && rail.width 1 == 470 && rail.active == frame.HOME
+  print "home_panel: every 2x cursor pixel reached, map reorders and restores window widths\n"
 }
 
 -- The offer owns the selected version. A dismissed transfer cannot

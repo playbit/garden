@@ -786,7 +786,7 @@ test whose frames are hashed (`tests/ui-gallery.py`).
 ### Who manages windows
 
 **G4 experiment.** Imagine a classic desktop with two overlapping
-windows. I drag Sketch by its title bar. The drawing comes along. I
+windows. I drag Sketch by its caption. The drawing comes along. I
 drag inside the paper and draw a line. I switch to a tiling shell
 and keep drawing in the very same client.
 
@@ -801,7 +801,7 @@ against the frame actually shown. It enforces focus and grabs.
 flowchart LR
   M["Home or a tiler"] -->|"Frame, controls and content bounds"| C["Compositor"]
   V["Sketch"] -->|"Paper and strokes"| C
-  C -->|"Press on the title bar"| M
+  C -->|"Press on the caption"| M
   C -->|"Press on the paper"| V
   C -->|"Composed frame"| D["Display"]
 ```

@@ -464,7 +464,7 @@ fn finish = {
         garden("collect")
         listing = garden("binaries")
         images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
-        # The cache also holds the reachable wallpaper and font catalog.
+        # The cache also holds the reachable font catalog.
         # Match Home to the size of the actual cell from the cold boot.
         home_size = int(re.search(r"#display, (\d+) bytes", cold)[1])
         homes = [h for h, size in images if int(size) == home_size]

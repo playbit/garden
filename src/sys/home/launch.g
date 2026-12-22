@@ -147,12 +147,13 @@ fn open answer opt starter.Started = {
         return note window "Could not open this window. Try again."
       }
     }
+    var anchor = window
     if space != 0 || branch.len > 0 then {
-      base = if space != 0 then look.unhex (sources.node space).tag else (revision.page window).pin
-      arrange = frame.APP - slot
+      let base = if space != 0 then look.unhex (sources.node space).tag else (revision.page window).pin
+      anchor = beside base slot window
     }
     frame.open (frame.APP - slot)
-    if rail.enabled then rail.after = window
+    rail.after = anchor
     return
   }
   note window "The program could not start. Check its source and try again."
@@ -166,46 +167,10 @@ fn close i int = {
   std.ui.again ()
 }
 
--- Arrange a new trial once. Later focus changes keep both window positions.
-global arrange int
-
-global base arr 32 byte
-
-fn compare = {
-  use std.ui
-  let trial = arrange
-  arrange = 0
-  let j = frame.index trial
-  if j < 0 then return
-  let space = windows[frame.APP - trial].space
-  if space != 0 then {
-    for i in 0..frame.count {
-      let old = ref frame.stack[frame.count - 1 - i]
-      if old.id == trial || !frame.isapp old.id || windows[frame.APP - old.id].space != space then continue
-      let r = old.area
-      let x = if r.x >= 24 then r.x - 24 else r.x + 24
-      let y = if r.y + r.h + 24 <= f32 ui.winh then r.y + 24 else r.y - 24
-      frame.stack[j].area = frame.fit frame.Rect { x, y, r.w, r.h } true
-      return
-    }
-  }
-  let vertical = ui.winh >= 680
-  let w = ui.min 444 (if vertical then ui.winw - 40 else (ui.winw - 60) / 2)
-  let h = ui.min 359 (if vertical then (ui.winh - frame.BAR - 60) / 2 else ui.winh - frame.BAR - 40)
-  let x = ui.winw - w - 24
-  let y = frame.BAR + 24
-  var paired = false
+-- A trial belongs beside its running base, even for an unchanged copy.
+fn beside base arr 32 byte, slot int, fallback int -> int = {
   for i in 0..files.VIEWS {
-    let original = frame.APP - i
-    if original == trial || windows[i].scene == 0 || !std.ap.equal windows[i].hash base then continue
-    if frame.index original < 0 then continue
-    frame.bring original
-    let other = ref frame.stack[frame.count - 1]
-    other.zoom = false
-    other.area = frame.fit (frame.area (if vertical then x else x - w - 16) y w h) true
-    paired = true
-    break
+    if i != slot && windows[i].scene != 0 && std.ap.equal windows[i].hash base then return frame.APP - i
   }
-  frame.bring trial
-  frame.stack[frame.count - 1].area = frame.fit (frame.area x (if paired && vertical then y + h + 16 else y) w h) true
+  fallback
 }

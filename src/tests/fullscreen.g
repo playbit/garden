@@ -1,4 +1,4 @@
--- Load as a Home2 client. The row consumes horizontal wheel input.
+-- Load as a Home client. The row consumes horizontal wheel input.
 -- Enter with Shift-Command-F. Press the button to return to the rail.
 fn main startup std.start.Grants = {
   use std.ui

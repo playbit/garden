@@ -6,7 +6,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"
   echo "       $0 dev [background=1]    # Home with a persistent development profile (docs/running.md)"
-  echo "       $0 dev home2 [background=1|offscreen=1]    # horizontal rail prototype with its own profile"
+  echo "       $0 dev home2 [background=1|offscreen=1]    # Drawings workspace with its own profile"
   echo "       $0 dev installed [checkout] [background=1|offscreen=1]    # separate installed profile, or its checkout recovery boot"
   echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [select<cell>=<selection>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."

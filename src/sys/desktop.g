@@ -15,7 +15,6 @@ type Pick = rec
 
 type Local = rec
   replies wchan std.scene.Msg,
-  image std.ui.Asset,
   images rchan std.ui.Asset,
   copies wchan bool,
   picked wchan Pick,
@@ -51,7 +50,6 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
-      try install caps.peers ui.image.desc (clone ui.image.object)
       caps.images = Some (clone ui.images)
       caps.issue = ui.issue
     }
@@ -723,7 +721,7 @@ fn forget k int, hiddenframe int = {
 -- counts before it is a value (docs/lang.md 3).
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   use std.scene.host
-  if home.rail.enabled && !w.end && w.m.kind == u32 std.scene.MsgExitFullscreen && w.gen == host.clients[w.slot].gen && !host.clients[w.slot].gone && !host.clients[w.slot].dropped then {
+  if host.own >= 0 && !w.end && w.m.kind == u32 std.scene.MsgExitFullscreen && w.gen == host.clients[w.slot].gen && !host.clients[w.slot].gone && !host.clients[w.slot].dropped then {
     select {
       send c.picked Pick { scene = host.clients[w.slot].cell, kind = Restore } _ => { }
       default => { }
@@ -1519,7 +1517,7 @@ fn input c ref Caps, r InputRecord = {
       if swiping then finishswipe c true
       return
     }
-    if rail.enabled && swipe c r moved then return
+    if host.own >= 0 && swipe c r moved then return
     if moved == 0 then return
     let held = scrolls[int r.code]
     if held.stopped then return
@@ -1529,7 +1527,7 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     let sc = chained (host.pick pointerx pointery (int r.code))
-    let panning = rail.enabled && pan r sc moved
+    let panning = host.own >= 0 && pan r sc moved
     if panning || sc.slot >= 0 then {
       if !panning then wheel sc (int r.code) moved r
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
@@ -1587,9 +1585,9 @@ fn input c ref Caps, r InputRecord = {
       if r.value == 1 && r.logical == KEY_ESC then endchain ()
       return
     }
-    if rail.enabled && railkey c r then return
+    if host.own >= 0 && railkey c r then return
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
-    if rail.enabled && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
+    if host.own >= 0 && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
       send c.picked Pick { scene = host.cellof focus, kind = Typing } _ => { }
       default => { }
     }
@@ -1843,7 +1841,7 @@ fn summary = {
   print "\n"
 }
 
--- The wallpaper and kit assets are required. A replacement preview can
+-- The kit assets are required. A replacement preview can
 -- fall back to its file icon if its mapping does not fit.
 fn install peers ref std.scene.host.PeerCaps, a std.scene.Resource, object cap Memory -> bool = {
   let r = std.scene.store.Resource { kind = u32 a.kind, w = a.w, h = a.h, format = a.format, size = a.size, hash = a.hash }

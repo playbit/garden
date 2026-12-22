@@ -324,17 +324,11 @@ fn title -> str = if needsupdate then "Update Garden" else name[0..name.len]
 fn label -> str = if error == Unconfirmed then "Account" else "Sign in"
 
 fn control = {
-  use std.ui
-  let p = ui.press 740 { h = look.ROW, padx = 8, along = ui.Center, hover = look.DARKGREY } {
-    if name.len == 0 then ui.label (label ()) look.WHITE 12 true else ui.box { maxw = ui.min 192 (ui.winw / 4) } {
-      ui.cutat (title ()) look.WHITE ui.End (ui.latin.semibold ()) (12 * 64)
-    }
-  }
-  if p.clicked then {
+  if frame.command 740 (if name.len == 0 then label () else title ()) then {
     dialog = true
     wish = 1
-    ui.letgo ()
-    ui.again ()
+    std.ui.letgo ()
+    std.ui.again ()
   }
 }
 

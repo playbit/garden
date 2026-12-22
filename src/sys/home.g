@@ -57,7 +57,6 @@ fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.B
 
 fn client h std.gateway.Home = {
   let w = std.ui.windowon (clone h.out) (clone h.inbox)
-  let _ = std.ui.sendasset (clone w.out) (art.asset ())
   run h w None
 }
 
@@ -79,7 +78,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   files.images = Some assets
   let picked, picks = channel sys.desktop.Pick 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, art.asset (), images, selected, picked, link.issue }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox))
   var w = ui.Window { out = out, inbox = inbox }
@@ -287,9 +286,7 @@ fn draw w ref std.ui.Window = {
   } else {
     let uploading = files.replaceimage
     if uploading then files.publish ()
-    rail.advance ()
     ui.describe { screen () }
-    if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
     if uploading then {
       files.replaceimage = false
       ui.again ()
@@ -330,7 +327,9 @@ fn screen = {
   pursue ()
   arrive ()
   remember ()
+  rail.advance ()
   frame.desktop ()
+  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
   if modal then {
     ui.keyn = buffered
     ui.grabbing = grabbed

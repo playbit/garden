@@ -4,7 +4,7 @@ mode=checkout
 if [ "${1-}" = home2 ]; then
     shift
     instance=home2
-    home=_build/programs/sys/home2.g.bin
+    home=_build/programs/sys/home/drawings.g.bin
 elif [ "${1-}" = installed ]; then
   shift
   instance=dev-installed

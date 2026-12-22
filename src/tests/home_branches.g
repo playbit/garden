@@ -294,6 +294,7 @@ fn preview = {
   frame.count = 2
   frame.stack[0].id = editor
   frame.stack[1].id = window
+  home.rail.active = window
   sources.returnto space
   assert frame.opening == editor
   (files.bywindow window).place.id = space

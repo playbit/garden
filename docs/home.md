@@ -65,59 +65,41 @@ flowchart TB
 
 ## 2) The window
 
-Home [manages windows](scene.md#who-manages-windows) in G. The black
-menu bar stays above the windows. The first menu belongs to the front
-window. It can show Home, inspect an app or close the window. **View**
-zooms or restores the window and toggles Home's panes. **Window**
-brings a window forward, including Home after its last window closes.
+Home [manages windows](scene.md#who-manages-windows) in G. Each window
+occupies a slot on a horizontal [rail](../src/sys/home/rail.g). Its
+content fills the available height. Drag its caption to move it, or
+drag the grip on its right to resize it. Selecting a window keeps its
+slot. The active window has close and fullscreen controls above it.
+Click its caption for commands, including browser navigation, or **+**
+to open a window, switch windows or sign in. An empty rail still has **+**.
 
-New windows open fully on the desktop. You can drag them off either side
-or below the screen. The full height of the title bar stays between the
-menu bar and the bottom edge, with at least 40 units of its width visible.
+**Option-Space** shows a live map. Drag a window along the rail or
+down to a fullscreen space. Drag a fullscreen space up or down to move
+it, or back into a gap on the rail to restore its width. Use the arrows
+to select a window and Return to enter it. Escape cancels an unfinished
+drag and returns to the previous view. See [rail controls](running.md#try-the-home-rail).
 
-Drag a title bar to move a window and its lower right corner to resize.
-Both follow the physical pixel grid. At 2× each step is half a unit.
-Home rounds the inner layout up to whole units and clips the window
-at its exact bounds. The shadows and resize grip follow those edges.
-The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
-and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
-windows have an outline one device pixel wide. Active windows also have
-a one-device-pixel highlight inside the top edge. The hard shadow spreads two
-pixels and shifts one right and two down at every scale. Only the
-blurred shadow uses scene units. The title bar casts a translucent line
-one unit deep over the top of the content.
-
-Double-click the title bar to [collapse a window](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=162-200754)
-or bring its contents back. Pressing the bar raises the window immediately.
-The collapsed bar keeps its width and can still move.
-An active collapsed window casts a shorter shadow with a three-unit spread.
-The inactive shadow stays the same.
-
-Click the square to zoom or restore the window. Hold Alt (Option on Mac)
-to change the square to a collapse button. On a collapsed window the
-square brings the contents back at their previous size and zoom. Both
-buttons work on a background window without raising it. The cross
-closes the presentation. An ordinary client keeps running. **Show Window**
-in the inspector or its name in **Window** brings it back. Terminate
-is a separate inspector action. A named drawing follows its program's
-save and close protocol.
+Closing an ordinary client hides its presentation. **Show Window** in
+the inspector or the **+** menu brings it back. Terminate is a separate
+inspector action. A named drawing follows its program's save and close
+protocol.
 
 ```mermaid
 flowchart LR
-  List["Cells snapshot"] -->|"slot and incarnation"| Stack["Home window order and bounds"]
-  Stack -->|"frame and client rectangle"| Scene["Scene host"]
+  List["Cells snapshot"] -->|"slot and incarnation"| Rail["Home window order and widths"]
+  Rail -->|"drag Sketch down in map"| Space["Fullscreen Sketch"]
+  Space -->|"drop between two windows"| Rail
+  Rail -->|"frame and client rectangle"| Scene["Scene host"]
   Scene -->|"pointer in canvas"| Sketch
-  Scene -->|"client pressed on local display"| Stack
-  Stack -->|"front client"| Keys["Existing keyboard focus request"]
+  Scene -->|"client pressed on local display"| Rail
+  Rail -->|"active client"| Keys["Keyboard focus request"]
 ```
 
-The scene host still hit-tests, captures drags and routes events.
-Home keeps the window order in its own scene. It discards a stale
-window when a slot is reused. A display owner that runs Home as a
-separate client can use the same frames and menus. Only the local
-display owner reports a press inside a client back to Home.
+The scene host hit-tests, captures drags and routes events. Home
+discards a stale window when a slot is reused. Only the local display
+owner reports a press inside a client back to Home.
 
-Under the 24-unit title, a 34-unit toolbar spans the three panes.
+A 34-unit toolbar spans the three panes of the Home window.
 The sidebar takes a fifth of the width, bounded to 212–272 units,
 and the conversation 280–320 units plus a divider. Each collapses
 by its toggle, giving its space to the middle. A side the window has no room for
@@ -874,11 +856,10 @@ character typed while the browser has the keys goes into the composer,
 which takes them from it, so that a person just types; Escape in the
 composer gives them back. Other keys, and keys while the main area
 shows no source, do nothing.
-When the display changes size, Home keeps the title bars reachable. A zoomed
-window fills the area under the menu bar. A press in a client gives it
-the keys. Home also requests the keys for the front client on launch
-and when switching windows. Home keeps the keys while the front window
-is collapsed. A dialog takes the keys while it is open.
+When the display changes size, Home limits each tile to the available
+width. A press in a client gives it the keys. Home also requests the keys
+for the active client on launch and when switching windows. A dialog
+takes the keys while it is open.
 
 **Text.** The kit defaults to an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
@@ -1459,7 +1440,7 @@ check it and choose **Try Once**. Home requests that revision on demand,
 checks the retained entry name and prepares it for the exact `OpenFile`
 argument. Preparation and transfer leave the desktop available. Cancel
 prevents launch even if Source finishes fetching. A successful trial
-opens an empty temporary drawing. **Drawing → Keep as Copy** saves the
+opens an empty temporary drawing. **Caption → Keep as Copy** saves the
 recipient's picture locally. **Show Trial** in Programs returns to the
 view or offers cleanup if it stopped. Even after discarding the picture,
 select the tested revision in **Programs → Sketch** and choose **Keep
@@ -1563,7 +1544,7 @@ workspace. The packaged entry `sys.home.drawings.main` opens the same
 browser in its own workspace. Home uses one of the seven scene slots. Up to six drawings
 can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
-A window keeps its position, size, zoom and pen as focus moves.
+A window keeps its slot, width and pen as focus moves.
 The browsers and Home window can move independently of the drawings.
 The launcher mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
@@ -1586,7 +1567,7 @@ renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
 leads to the existing cell inspector.
 
-**Go → Sources** opens the source graph in the same two-pane browser.
+**Caption → Sources** opens the source graph in the same two-pane browser.
 Choose **Garden → Refs → main → tide_clock → next_high**. Open the
 definition in another window, select `caption` there and use Up to widen
 the root. Each window keeps its own selection, code page and navigation
@@ -1652,11 +1633,11 @@ the existing session and leaves both branch and main commits alone.
 Cancel stops the launch. Running the same revision again raises its
 window. A different revision gets another window.
 
-The **Running draft** row follows the frontmost preview of that program
+The **Running draft** row follows the rightmost preview of that program
 on this branch. **Show Source** there or in the preview's application
 menu opens its read-only revision, including after another edit.
 **Show Branch** returns to the editable work. The short revision in the
-window title distinguishes previews in the Window menu.
+window title distinguishes previews in the **+** menu.
 
 ```mermaid
 sequenceDiagram
@@ -1939,10 +1920,10 @@ raises its target's window. Home keys each open drawing by the resolved
 file ID on the mounted volume, so renaming an alias cannot retitle it.
 Closing a [window](../src/sys/home/frame.g) drains that view's input
 and checks the save before releasing its owner. Other windows remain
-available from the Window menu even when fully covered.
+available from the **+** menu even when offscreen.
 
 **Devices and offline access.** In the Drawings workspace, choose
-**Go → Devices → Offline Drawings**. The list counts each local drawing
+**Caption → Devices → Offline Drawings**. The list counts each local drawing
 once. Aliases follow the target. **Keep Offline** on an on-demand drawing
 asks Source to install the saved revision and its assets. This applies to
 every drawing using that hash. It gives the program no file grant and
@@ -2104,7 +2085,7 @@ In Source, open a program namespace and choose **Edit namespace...**.
 Save the draft, then press **Run**. Home asks Source to build the saved
 `main` in that namespace, even with `service=0`. If the draft changed,
 reopen it before trying again. A failed build leaves the editor open
-with its diagnostic. Use **Window** to switch between the original and a
+with its diagnostic. Use **+** to switch between the original and a
 preview. Each preview gets an empty heap and default store. A preview
 can commit writes during its run. The last close or disk recovery
 discards that data.
@@ -2118,8 +2099,8 @@ while Home runs. The draft itself survives restart in Source.
 
 In a Garden with the system source, open **Source → sys → home → frame**.
 Choose **Edit namespace...**, change `const BAR int = 24` to `36`,
-then **Save draft** and **Run**. The new menu bar and title bars belong
-to the inner desktop. Open **Window** there to try moving and resizing
+then **Save draft** and **Run**. The larger caption controls belong to
+the inner desktop. Open **+** there to try moving and resizing
 sample windows. To try changes to other Home namespaces, save them in
 the same draft and run `sys.home.frame` again.
 

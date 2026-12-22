@@ -1,9 +1,7 @@
--- Home v3. The shared window list is in document order for this entry.
 -- Width belongs to the tile. The scroll box owns the local viewport.
-global enabled bool
+const BUTTON int = frame.BAR
 
-const GAP int = 32
-const BUTTON int = 24
+const GAP int = BUTTON + 8
 const BACKGROUND u64 = 0x3C003A1639E7399C
 const INK u64 = 0x3C002C442B9E2A2A
 
@@ -189,16 +187,22 @@ fn swipe event sys.desktop.Pick = {
 fn insert tile frame.Window = {
   let id = tile.id
   var i = frame.index after
-  if id <= frame.SHEET then i = frame.index files.requester
+  if id <= frame.SHEET then {
+    i = frame.index files.requester
+    if trial.owns (frame.SHEET - id) then {
+      let source = files.attached trial.origin.id
+      if source >= 0 then i = frame.index (frame.SHEET - source)
+    }
+  }
   if i < 0 then i = frame.count - 1
   var j = frame.count
   while j > i + 1 {
     frame.stack[j] = frame.stack[j - 1]
     j = j - 1
   }
-  let w = if id == frame.HOME then 437 else if frame.isbrowser id then 771 else if frame.iscode id then 852 else if id <= frame.SHEET then 608 else 560
+  let w = if id == frame.HOME then if files.available () then 437 else 1192 else if frame.isbrowser id then 771 else if frame.iscode id then 852 else if id <= frame.SHEET then 544 else 560
   frame.stack[j] = tile
-  frame.stack[j].area.w = f32 w
+  frame.stack[j].width = w
   frame.count = frame.count + 1
   choose id
 }
@@ -225,8 +229,10 @@ fn sync = {
     moving = frame.NONE
     return
   }
-  edge ()
-  heldx = sys.desktop.pointerx + viewport () - f32 (GAP + BUTTON) - anchor
+  if std.scene.host.own >= 0 then {
+    edge ()
+    heldx = sys.desktop.pointerx + viewport () - f32 (GAP + BUTTON) - anchor
+  }
   var j = i
   var x = left i
   let step = if heldx < f32 x then -1 else 1
@@ -288,7 +294,7 @@ fn edge = {
 
 fn width i int -> int = {
   let room = std.ui.max 1 (std.ui.winw - 2 * GAP)
-  std.ui.min room (int frame.stack[i].area.w)
+  std.ui.min room frame.stack[i].width
 }
 
 -- The caption strip, gutters and the empty end of the rail all pan
@@ -312,7 +318,7 @@ type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | Space#4 |
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
-  if logical == 32 && mods == scene.MOD_ALT || logical == ui.KEY_ESC && mapping then return Map
+  if logical == 32 && mods == scene.MOD_ALT && scene.host.own >= 0 || logical == ui.KEY_ESC && mapping then return Map
   if overview () then {
     if !mapping || mods != 0 && mods != scene.MOD_ALT then return Unbound
     if logical == ui.KEY_ENTER then return Dive
@@ -373,7 +379,7 @@ fn leave = {
   fullscreen = false
   forget active
   railactive = active
-  frame.menus[0] = false
+  showmenu = false
   transition = true
   sampled = monotime ()
   std.ui.again ()
@@ -448,6 +454,7 @@ fn navigation = {
 -- Record the point in the caption under the pointer. Once the tile
 -- starts moving, use the display position so that motion of the captured
 -- caption cannot feed back into the drag.
+-- A nested Home only receives coordinates relative to its caption.
 fn drag i int, resize bool = {
   use std.ui std.scene
   if ui.sunk != 0 then return
@@ -469,10 +476,11 @@ fn drag i int, resize bool = {
   if resize then {
     let room = ui.winw - 2 * GAP
     if room <= 240 then return
-    tile.area.w = ui.clampf (f32 (width i) + dx + 0.5) 240 (f32 room)
+    tile.width = int (ui.clampf (f32 (width i) + dx + 0.5) 240 (f32 room))
   } else {
     if moving != tile.id && dx <= scene.CLICKNEAR && dx >= -scene.CLICKNEAR then return
     tap = false
+    if scene.host.own < 0 then heldx = (if moving == tile.id then heldx else f32 (left i)) + dx
     moving = tile.id
     slide = moving
   }
@@ -481,26 +489,47 @@ fn drag i int, resize bool = {
 
 global popup int = frame.NONE
 global adding bool
+global showmenu bool
 
 fn options id int, add bool, clicked bool = {
   use std.ui
   if clicked then {
     popup = id
     adding = add
-    frame.menus[0] = true
+    showmenu = true
     ui.again ()
   }
   if popup != id || adding != add then return
-  let shown = frame.menus[0]
-  ui.menu 1 (ref frame.menus[0]) { w = 224, maxh = ui.winh - GAP, scroll = true, pad = 5, radius = 6, color = look.WHITE, shadow = 14, shadowy = 6, shadowcolor = look.PRESS } {
+  let shown = showmenu
+  ui.menu 1 (ref showmenu) { w = 224, maxh = ui.winh - GAP, scroll = true, pad = 5, radius = 6, color = look.WHITE, shadow = 14, shadowy = 6, shadowcolor = look.PRESS } {
     if add then {
       if files.available () && files.freewindow () >= 0 && frame.command 10 "New Browser" then files.separate (files.bywindow frame.FILES)
       if files.available () && frame.command 11 "Find a Program..." then files.home files.FIND
       ui.rect { w = ui.FILL, h = 1, color = look.RULE }
       frame.commands 2 id
-    } else if frame.isbrowser id || id <= frame.SHEET then frame.commands 3 id else if id == frame.HOME then frame.commands 1 id else frame.commands 0 id
+      if data.live then {
+        ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+        sign_in.control ()
+      }
+    } else if frame.isbrowser id then {
+      frame.commands 3 id
+      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.key 31
+      ui.box { w = ui.FILL } { frame.commands 1 id }
+      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.key 32
+      ui.box { w = ui.FILL } {
+        let pane = files.bywindow id
+        var root = pane.place.root
+        while root != 0 && root != files.GARDEN {
+          if frame.command (100 - root) (files.title root) then files.visit pane root pane.place.id
+          root = files.parent root
+        }
+        frame.commands 4 id
+      }
+    } else if id <= frame.SHEET then frame.commands 3 id else if id == frame.HOME then frame.commands 1 id else frame.commands 0 id
   }
-  if shown && !frame.menus[0] && !dialog () then frame.focus active
+  if shown && !showmenu && !dialog () then frame.focus active
 }
 
 -- The inset above each sheet carries the title. Only the active sheet
