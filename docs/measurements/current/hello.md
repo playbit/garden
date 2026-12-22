@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 22, Pi touch input control](../pi5-rail.md#input-and-hello-control).
+One headless VM pair measured 1,098 → 1,019 ns synchronous and
+5 → 5 ns batched.
+
 M5 Max, [Dec 22 local GPU ring control](../pi5-gpu-hello.md). One
 Mac VM pair measured 1,106 → 1,134 ns synchronous and 5 → 5 ns batched.
 

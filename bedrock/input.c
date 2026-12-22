@@ -7,6 +7,7 @@
  * coalesces moves and queues the rest (docs/m5.md 3). */
 #include "bedrock/input.h"
 
+#include "bedrock/bedrock.h"
 #include "bedrock/cell.h"
 #include "bedrock/input_abi.h"
 #include "bedrock/linux.h"
@@ -14,7 +15,6 @@
 #include "bedrock/port.h"
 #include "bedrock/print.h"
 #include "bedrock/time.h"
-#include "bedrock/bedrock.h"
 
 #define NAME_MAX   64
 #define EVENTS_MAX 64 /* events read at a time: a report is a few */
@@ -22,6 +22,23 @@
  * SYS_INPUT_WHEEL): a line of the runtime's font and its gap, as a
  * browser's line is. vzrun's port says pixels itself. */
 #define WHEEL_NOTCH 40
+
+/* Linux type B multitouch, Documentation/input/multi-touch-protocol.rst.
+ * The Goodix controller reports up to ten contacts. Axis values belong
+ * to a slot and can be omitted when unchanged, even across reports. */
+#define CONTACTS 10
+
+struct contact {
+    int32_t x, y;
+    bool    active;
+};
+
+struct contacts {
+    struct contact points[CONTACTS];
+    uint32_t       slot, count;
+    int32_t        x, y, pointer_x, pointer_y;
+    bool           enabled, pressed, scrolling, lifted, changed, dropped;
+};
 
 struct device {
     uint8_t              partial[216]; /* longest garden-input record, including its header */
@@ -32,6 +49,7 @@ struct device {
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
     int                  touch_pending, touch_down;
+    struct contacts      contacts;
 };
 
 struct port_event { /* a record on the port */
@@ -166,6 +184,39 @@ static void say_device(uint32_t i, const char* name, const struct device* d) {
     }
 }
 
+/* Linux input/event-codes.rst, SYN_DROPPED, and linux/input.h,
+ * EVIOCGMTSLOTS. A slot retains its axes even across tracking IDs.
+ * Discard any gesture in progress until all contacts have lifted. */
+static void contacts_restore(struct device* d) {
+    struct contacts*     t = &d->contacts;
+    struct input_absinfo slots;
+    int32_t              x[CONTACTS + 1] = { ABS_MT_POSITION_X };
+    int32_t              y[CONTACTS + 1] = { ABS_MT_POSITION_Y };
+    int32_t              id[CONTACTS + 1] = { ABS_MT_TRACKING_ID };
+    int64_t              rc = linux_ioctl(d->fd, EVIOCGABS(ABS_MT_SLOT), &slots);
+    if (rc == -LINUX_ENODEV)
+        return;
+    if (rc < 0 || slots.minimum != 0 || slots.maximum < 2 || slots.maximum >= CONTACTS
+        || slots.value < 0 || slots.value > slots.maximum)
+        bedrock_die("input: invalid Goodix slots");
+    rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof x), x);
+    if (rc >= 0)
+        rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof y), y);
+    if (rc >= 0)
+        rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof id), id);
+    if (rc == -LINUX_ENODEV)
+        return;
+    if (rc < 0)
+        bedrock_die("input: EVIOCGMTSLOTS failed");
+    *t = (struct contacts){ .enabled = true, .slot = (uint32_t)slots.value };
+    for (int32_t i = 0; i <= slots.maximum; i++) {
+        t->points[i] = (struct contact){ .x = x[i + 1], .y = y[i + 1], .active = id[i + 1] >= 0 };
+        if (t->points[i].active)
+            t->count++;
+    }
+    t->lifted = t->count != 0;
+}
+
 /* Event node i, if it is there and is something a person presses: opened,
  * watched, said. */
 static void look(uint32_t i) {
@@ -208,6 +259,11 @@ static void look(uint32_t i) {
     memset(name, 0, sizeof name);
     if (linux_ioctl(fd, EVIOCGNAME(sizeof name - 1), name) < 0) {
         bedrock_die("input: EVIOCGNAME failed");
+    }
+    if (d->has_abs
+        && !memcmp(name, "Goodix Capacitive TouchScreen", sizeof "Goodix Capacitive TouchScreen"))
+    {
+        contacts_restore(d);
     }
     say_device(i, name, d);
     count++;
@@ -323,7 +379,8 @@ static void scan(void) {
 void input_open(const struct display_mode* mode) {
     width = mode->w;
     height = mode->h;
-    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says (docs/m5.md 3) */
+    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says
+                                         (docs/m5.md 3) */
     pointer_y = (int32_t)(height / 2);
     scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
     if (scan_fd < 0) {
@@ -457,10 +514,159 @@ static void device_record(struct device* d, struct sys_input* r) {
     input_inject(r);
 }
 
+static void contact_axis(struct contacts* t, uint16_t code, int32_t value) {
+    if (code == ABS_MT_SLOT)
+        t->slot = (uint32_t)value;
+    if (t->slot >= CONTACTS)
+        return;
+    struct contact* p = &t->points[t->slot];
+    if (code == ABS_MT_TRACKING_ID) {
+        p->active = value >= 0;
+        t->changed = true;
+    } else if (code == ABS_MT_POSITION_X) {
+        p->x = value;
+    } else if (code == ABS_MT_POSITION_Y) {
+        p->y = value;
+    }
+}
+
+static void contact_event(
+    const struct contacts* t,
+    uint64_t               now,
+    uint32_t               kind,
+    uint32_t               code,
+    int32_t                value,
+    uint32_t               phase) {
+    struct sys_input r = {
+        .time_ns = now, .kind = kind, .code = code, .value = value, .wheel_phase = phase
+    };
+    /* A KVM or paired input record can have moved the shared pointer. */
+    input_pointer_set(t->pointer_x, t->pointer_y);
+    input_pointer(&r.x, &r.y);
+    input_inject(&r);
+}
+
+/* The initial press waits for motion or lift so adding a second finger
+ * does not click whatever is under the first. The scroll target stays
+ * at the initial centroid. Changing fingers never jumps the content. */
+static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int32_t x, int32_t y) {
+    uint32_t old = t->count;
+    bool     changed = t->changed;
+    t->changed = false;
+    t->count = count;
+    if (changed || count != old) {
+        if (old == 1 && !count && !t->lifted && !t->pressed) {
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
+            t->pressed = true;
+        }
+        if (t->pressed)
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
+        if (t->scrolling)
+            contact_event(
+                t,
+                now,
+                SYS_INPUT_WHEEL,
+                old == 3 ? SYS_WHEEL_PAN : 0,
+                0,
+                count ? SYS_WHEEL_CANCEL : SYS_WHEEL_END);
+        t->pressed = t->scrolling = false;
+        t->lifted = count && (t->lifted || count < old || count > 3);
+        if (!count || t->lifted)
+            return;
+        t->x = x;
+        t->y = y;
+        t->pointer_x = x;
+        t->pointer_y = y;
+        contact_event(t, now, SYS_INPUT_MOVE, 0, 0, 0);
+        return;
+    }
+    if (!count || t->lifted)
+        return;
+    int32_t dx = x - t->x, dy = y - t->y;
+    if (count == 3)
+        dy = 0;
+    if (!dx && !dy)
+        return;
+    if (!t->pressed && !t->scrolling && dx > -5 && dx < 5 && dy > -5 && dy < 5)
+        return;
+    t->x = x;
+    t->y = y;
+    if (count == 1) {
+        if (!t->pressed)
+            contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 1, 0);
+        t->pressed = true;
+        t->pointer_x = x;
+        t->pointer_y = y;
+        contact_event(t, now, SYS_INPUT_MOVE, 0, 0, 0);
+    } else {
+        uint32_t phase = t->scrolling ? SYS_WHEEL_CHANGE : SYS_WHEEL_BEGIN;
+        if (dy)
+            contact_event(t, now, SYS_INPUT_WHEEL, 0, dy, phase);
+        if (dx)
+            contact_event(
+                t,
+                now,
+                SYS_INPUT_WHEEL,
+                count == 3 ? SYS_WHEEL_PAN : 1,
+                dx,
+                dy ? SYS_WHEEL_CHANGE : phase);
+        t->scrolling = true;
+    }
+}
+
+static void contacts_sync(struct device* d, uint64_t now) {
+    struct contacts* t = &d->contacts;
+    int64_t          x = 0, y = 0;
+    uint32_t         count = 0;
+    for (uint32_t i = 0; i < CONTACTS; i++) {
+        if (t->points[i].active) {
+            x += t->points[i].x;
+            y += t->points[i].y;
+            count++;
+        }
+    }
+    uint32_t fraction;
+    int32_t  px = count ? scaled((int32_t)(x / count), &d->x, width, 0, &fraction) : 0;
+    int32_t  py = count ? scaled((int32_t)(y / count), &d->y, height, 0, &fraction) : 0;
+    contact_report(t, now, count, px, py);
+}
+
+/* A dropped report loses the association between slots and fingers.
+ * Release any capture and wait for all fingers to leave the glass. */
+static void contacts_cancel(struct contacts* t, uint64_t now) {
+    if (t->pressed)
+        contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
+    if (t->scrolling)
+        contact_event(
+            t, now, SYS_INPUT_WHEEL, t->count == 3 ? SYS_WHEEL_PAN : 0, 0, SYS_WHEEL_CANCEL);
+    memset(t, 0, sizeof *t);
+    t->enabled = t->dropped = true;
+}
+
 static void event(struct device* d, const struct input_event* e, uint64_t now) {
     struct sys_input r;
     memset(&r, 0, sizeof r);
     r.time_ns = now;
+    if (d->contacts.enabled) {
+        if (e->type == EV_SYN && e->code == SYN_DROPPED) {
+            contacts_cancel(&d->contacts, now);
+            return;
+        }
+        if (d->contacts.dropped) {
+            if (e->type == EV_SYN && e->code == SYN_REPORT)
+                contacts_restore(d);
+            return;
+        }
+        if (e->type == EV_KEY && e->code == BTN_TOUCH)
+            return;
+        if (e->type == EV_ABS || e->type == EV_SYN) {
+            if (e->type == EV_ABS)
+                contact_axis(&d->contacts, e->code, e->value);
+            else if (e->code == SYN_REPORT)
+                contacts_sync(d, now);
+            return;
+        }
+    }
     switch (e->type) {
         case EV_ABS:
             if (d->has_abs && e->code == ABS_X) {
@@ -667,6 +873,11 @@ static void input_read(struct device* d) {
     /* evdev returns ENODEV on unplug. Closing retires the epoll watch
      * so losing a USB keyboard leaves the built-in touchscreen usable. */
     if (n == -LINUX_ENODEV) {
+        if (d->contacts.enabled) {
+            bedrock_lock();
+            contacts_cancel(&d->contacts, now);
+            bedrock_unlock();
+        }
         if (linux_close(d->fd) < 0)
             bedrock_die("input: cannot close the departed event device");
         d->fd = -1;

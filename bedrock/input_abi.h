@@ -1,7 +1,7 @@
-/* bedrock/input_abi.h: what Bedrock needs of the kernel's event interface, evdev,
- * mirrored from <linux/input.h> and <linux/input-event-codes.h> as
+/* bedrock/input_abi.h: what Bedrock needs of the kernel's event interface,
+ * evdev, mirrored from <linux/input.h> and <linux/input-event-codes.h> as
  * bedrock/linux.h mirrors KVM (docs/m5.md 2). A device is /dev/input/eventN;
- * reading it gives struct input_event records, and three ioctls say what
+ * reading it gives struct input_event records, and ioctls say what
  * it is. Nothing else in Bedrock names evdev. */
 #ifndef BEDROCK_INPUT_ABI_H
 #define BEDROCK_INPUT_ABI_H
@@ -18,6 +18,8 @@
 #define EVIOCGNAME(len) EVIOC_READ(0x06, len)
 /* Which event types the device has: a bit per EV_* in len bytes; ev 0. */
 #define EVIOCGBIT(ev, len) EVIOC_READ(0x20 + (ev), len)
+/* The first word names the axis, followed by one signed value per slot. */
+#define EVIOCGMTSLOTS(len) EVIOC_READ(0x0a, len)
 /* An absolute axis's range and value: struct input_absinfo. */
 #define EVIOCGABS(abs) EVIOC_READ(0x40 + (abs), sizeof(struct input_absinfo))
 
@@ -47,7 +49,8 @@ struct input_event { /* 24 bytes */
 #define EV_ABS 0x03
 #define EV_MAX 0x1f
 
-#define SYN_REPORT 0
+#define SYN_REPORT  0
+#define SYN_DROPPED 3
 
 #define BTN_LEFT   0x110
 #define BTN_RIGHT  0x111
@@ -58,8 +61,12 @@ struct input_event { /* 24 bytes */
 #define REL_HWHEEL 0x06
 #define REL_WHEEL  0x08
 
-#define ABS_X 0x00
-#define ABS_Y 0x01
+#define ABS_X              0x00
+#define ABS_Y              0x01
+#define ABS_MT_SLOT        0x2f
+#define ABS_MT_POSITION_X  0x35
+#define ABS_MT_POSITION_Y  0x36
+#define ABS_MT_TRACKING_ID 0x39
 
 _Static_assert(sizeof(struct input_absinfo) == 24, "input_absinfo is 24 bytes");
 _Static_assert(sizeof(struct input_event) == 24, "input_event is 24 bytes on arm64");

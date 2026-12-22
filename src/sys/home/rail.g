@@ -597,7 +597,7 @@ fn tile i int, x int, amount f32 = {
   ui.box { row = true, h = ui.winh } {
     if ui.sunk == 0 then ui.els[ui.current].key = ui.mix (u64 (3000 + id)) frame.stack[i].inc
     ui.rect { w = x }
-    ui.box { row = true, w = w + GAP, h = ui.winh, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
+    ui.box { row = true, w = w + GAP, h = ui.winh, keepgroup = moving == id, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
       ui.box { w = w, h = full + GAP } {
         if amount == 1 then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
         let first = ui.count

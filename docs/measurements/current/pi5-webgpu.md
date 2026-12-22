@@ -34,3 +34,10 @@ static scene went from 14.2 to 56.1–57.8 in the two Zstandard trials. The firs
 KMS presentation completed at 4.36 seconds of Linux uptime. Repacking
 the identical image with gzip cost 420 ms in a paired comparison.
 [Live GLES interaction and startup](../pi5-gles-interaction.md)
+
+On the new Home rail the Pi 5 presented 13.6 frames/s while dragging
+one window 40 px on GLES. With retained contents, frame and shadows,
+three runs averaged 49.8 frames/s. Three longer drags crossing the
+edge averaged 51.7. No display copies during the timed intervals.
+
+- [Dec 22, Home rail drags on GLES](../pi5-rail.md)

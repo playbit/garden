@@ -65,6 +65,8 @@ type Scene = rec
   inkw u32,
   inkh u32,
   cached bool,
+  translatedid int,
+  sourcex f32,
   patch std.paint.Texture
 
 global scene Scene = Scene { }
@@ -156,17 +158,30 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
     view = wgpu.texture.createview g texture
   }
   let direct = tosurface && scene.encoded
-  if !direct && (scene.inkw != u32 s.w || scene.inkh != u32 s.h) then {
+  let compact = paint.renderer.present.id != 0 && tosurface && !direct && f.cursor && s.scale == 1 && f.zoom == 1 && std.outline.gpu.compact g
+  let slide = if compact then translation f.frame s else Slide { }
+  let span = s.w + 2 * slide.pad
+  if !direct && (scene.inkw != u32 span || scene.inkh != u32 s.h) then {
     if scene.inkw != 0 then paint.release g scene.ink
-    scene.inkw = u32 s.w
+    scene.inkw = u32 span
     scene.inkh = u32 s.h
     scene.ink = paint.target g scene.inkw scene.inkh
     scene.cached = false
   }
   let ink = if direct then view else scene.ink.view
-  let patch = pointeronly && paint.renderer.present.id != 0 && tosurface && !direct && f.cursor && s.scale == 1 && f.zoom == 1 && std.outline.gpu.compact g
-  if !patch || !scene.cached then {
-    std.scene.store.draw g fonts f.frame s ink
+  var patch = compact && pointeronly
+  var reuse = patch && scene.cached
+  scene.sourcex = 0
+  if slide.pad > 0 then {
+    patch = true
+    reuse = slide.reuse && scene.cached
+    scene.sourcex = if reuse then slide.source else slide.pad
+    scene.translatedid = f.frame.id
+  } else scene.translatedid = 0
+  if !reuse then {
+    use std.scene.store
+    store.preparelayer g (if span == s.w && compact then moving f.frame s else store.Layer { }) slide.pad
+    store.draw g fonts f.frame paint.Screen { span, s.h, s.scale } ink
     if f.cursor && !patch then {
       if f.zoom != 1 then {
         paint.part g ink
@@ -212,12 +227,14 @@ fn pointerframe g ref std.wgpu.Gpu, s std.paint.Screen, view std.wgpu.TextureVie
   if paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
   var none = arr 1 paint.Round
   paint.beginat g paint.Screen { w, h, 1 } left top none[0..0]
-  paint.image k { x = left, y = top, w = w, h = h } paint.Source { left, top, w, h } scene.ink.group paint.FLAG_ENCODED
+  paint.image k { x = left, y = top, w = w, h = h } paint.Source { left + scene.sourcex, top, w, h } scene.ink.group paint.FLAG_ENCODED
   paint.batch.pipes[0] = paint.renderer.copypatch
   cursor.draw scene.cursor k x y
   paint.part g scene.patch.view
   paint.begin g s none[0..0]
-  paint.shade paint.renderer.present (arr 4 f32)
+  var origin = arr 4 f32
+  origin[0] = -scene.sourcex
+  paint.shade paint.renderer.present origin
   let box = paint.Box { w = s.w, h = s.h }
   for i in 0..4 { let _ = paint.quad (paint.strip all k i) box { } scene.ink.group }
   var offset = arr 4 f32
@@ -227,4 +244,123 @@ fn pointerframe g ref std.wgpu.Gpu, s std.paint.Screen, view std.wgpu.TextureVie
   let _ = paint.quad k box { } scene.patch.group
   paint.part g view
   paint.shade { } (arr 4 f32)
+}
+
+-- At scale one a translated, clipped group can keep its rendered pixels.
+-- Check the actual draws from consecutive snapshots, including each
+-- glyph packet and the rounded clips, before reusing the GPU texture.
+-- Compare clip groups before intersecting them with the display.
+-- A partially visible tile can still use the original complete image.
+fn translated a ref std.scene.store.Frame, b ref std.scene.store.Frame, first int, end int, dx f32, width f32 -> bool = {
+  if b.id + 1 != a.id || b.scale != 1 || b.drawn < end then return false
+  for j in first..end {
+    let p = ref a.rows[j]
+    let q = ref b.rows[j]
+    if p.slot != q.slot || p.lifetime != q.lifetime || p.first != q.first || p.resource != q.resource || p.dim != q.dim || p.fade != q.fade then return false
+    if p.tree.node.kind == std.scene.Group && q.tree.node.kind == std.scene.Group then {
+      if (p.tree.node.w == 0 || p.tree.node.h == 0) && (q.tree.node.w == 0 || q.tree.node.h == 0) then continue
+      if !std.ui.same p.tree.node q.tree.node || p.y != q.y then return false
+      if width > 0 && p.tree.node.w == width && p.x == 0 && q.x == 0 then continue
+      if p.x != q.x + float dx then return false
+      continue
+    }
+    if emptybox p.tree.node && emptybox q.tree.node then continue
+    if p.x != q.x + float dx || p.y != q.y || !std.ui.same p.tree.node q.tree.node then return false
+    if width == 0 && j > first + 1 && (p.clip.x0 != q.clip.x0 + dx || p.clip.x1 != q.clip.x1 + dx || p.clip.y0 != q.clip.y0 || p.clip.y1 != q.clip.y1 || p.clip.round != q.clip.round) then return false
+    if p.tree.node.kind == std.scene.GlyphRun then for i in 0..int p.tree.node.textsize {
+      if p.tree.text[i] != q.tree.text[i] then return false
+    }
+  }
+  true
+}
+
+-- The UI emits the opaque background immediately before the matching
+-- clip group. A live canvas, effect, selection or nested pass needs the
+-- ordinary drawing path. Keep just one picture, bounded by the screen.
+fn moving f ref std.scene.store.Frame, s std.paint.Screen -> std.scene.store.Layer = {
+  use std.scene std.scene.store
+  let none = store.Layer { }
+  if f.scale != 1 || s.scale != 1 || s.w > 2048 || s.h > 2048 || f.backdrops != 0 || scene.selection.anchor != scene.selection.head then return none
+  let start, _ = store.occlusion f s
+  if start <= 0 || start + 2 >= f.drawn then return none
+  let r = ref f.rows[start]
+  let c = ref f.rows[start + 1]
+  let n = ref r.tree.node
+  if c.tree.node.kind != scene.Group || c.x != r.x || c.y != r.y || c.tree.node.w != n.w || c.tree.node.h != n.h then return none
+  if r.x < 0 || r.y < 0 || n.w <= 0 || n.h <= 0 || r.x + float n.w > float s.w || r.y + float n.h > float s.h then return none
+  let x = f32 r.x
+  let y = f32 r.y
+  if x < r.clip.x0 || y < r.clip.y0 || x + n.w > r.clip.x1 || y + n.h > r.clip.y1 then return none
+  if r.x != float (int x) || r.y != float (int y) || n.w != f32 (int n.w) || n.h != f32 (int n.h) then return none
+  var end = start + 2
+  while end < f.drawn && f.rows[end].tree.depth > c.tree.depth {
+    let d = ref f.rows[end].tree.node
+    if d.kind == scene.Canvas || d.kind == scene.Cell || d.kind == scene.Surface || d.paint == scene.EffectPaint || d.paint == scene.BackdropPaint then return none
+    end = end + 1
+  }
+  if end <= start + 2 then return none
+  for j in 0..f.scopen { if f.scopes[j].first < end && f.scopes[j].end > start then return none }
+  let old = ref scene.host.snapshots[(f.id + 1) % 2].frame
+  if old.drawn < end then return none
+  let dx = x - f32 old.rows[start].x
+  if dx < -s.w || dx > s.w || dx != f32 (int dx) || !translated f old start end dx 0 then return none
+  let previous = store.layer
+  let reuse = previous.id == old.id && previous.start == start && previous.end == end && previous.w == int n.w && previous.h == int n.h
+  if !reuse && dx == 0 then return none
+  store.Layer { id = f.id, start = start, end = end, x = x, y = y, w = int n.w, h = int n.h, reuse = reuse }
+}
+
+-- A single tile over a solid rail can carry its shadows along with
+-- its contents. Paint the shadow tails beyond the viewport once, then
+-- resolve a moving slice of that texture. All input uses today's tree.
+const PAD f32 = 256
+
+fn emptybox n ref std.scene.Node -> bool = n.kind == std.scene.Box && n.w == 0 && n.h == 0 && n.flags & std.scene.NODE_PIXEL_SHADOW == 0
+
+-- A zero pad uses the normal viewport. A padded frame can either
+-- start a new image or reuse a slice of the preceding one.
+type Slide = rec pad f32, reuse bool, source f32
+
+-- Home's narrow edge shadows can use either a blend or a picture.
+-- Keep their source rectangles intact, including the blur fringe.
+fn translation f ref std.scene.store.Frame, s std.paint.Screen -> Slide = {
+  let none = Slide { }
+  var seed = Slide { pad = PAD }
+  if home.frame.count != 1 || home.rail.moving == home.frame.NONE || home.rail.transition || home.rail.overview () || home.dialog () then return none
+  if f.drawn < 3 || f.backdrops != 0 || std.scene.selection.anchor != std.scene.selection.head || s.w > 2048 || s.h > 2048 then return none
+  for i in 0..2 {
+    let r = ref f.rows[i]
+    let n = ref r.tree.node
+    if n.kind != std.scene.Box || n.paint != std.scene.ColorPaint || n.blur != 0 || n.border != 0 || n.flags & std.scene.NODE_PIXEL_SHADOW != 0 then return none
+    if r.x != 0 || r.y != 0 || n.w != s.w || n.h != s.h then return none
+    if r.clip.round != 0 || r.clip.x0 != 0 || r.clip.y0 != 0 || r.clip.x1 != s.w || r.clip.y1 != s.h then return none
+    for k in 0..4 { if n.radii[k] != 0 then return none }
+  }
+  for i in 2..f.drawn {
+    let r = ref f.rows[i]
+    let n = ref r.tree.node
+    if n.kind == std.scene.Canvas || n.kind == std.scene.Cell || n.kind == std.scene.Surface || n.paint == std.scene.EffectPaint || n.paint == std.scene.BackdropPaint then return none
+    if n.kind != std.scene.Group && !emptybox n && (r.x < 1 || r.x + float n.w >= float s.w) then seed = none
+  }
+  for i in 0..f.scopen {
+    let sc = ref f.scopes[i]
+    if sc.end != sc.first + 2 || sc.end > f.drawn || sc.forced then return none
+    if sc.px <= 0 || sc.px + sc.pw >= int s.w then seed = none
+    let child = ref f.rows[sc.first + 1].tree.node
+    if child.kind != std.scene.Box || child.paint != std.scene.ColorPaint || !sc.direct && !sc.used then return none
+  }
+  let old = ref std.scene.host.snapshots[(f.id + 1) % 2].frame
+  if scene.translatedid != old.id || old.id == 0 || old.drawn != f.drawn || f.scopen != old.scopen then return seed
+  for i in 0..f.scopen {
+    let a = f.scopes[i]
+    let b = old.scopes[i]
+    if a.first != b.first || a.end != b.end || a.blend != b.blend || a.fade != b.fade || a.direct != b.direct then return seed
+  }
+  let row, _ = std.scene.store.occlusion f s
+  if row < 2 || row >= old.drawn then return none
+  let dx = f32 (f.rows[row].x - old.rows[row].x)
+  let source = scene.sourcex - dx
+  if source < 0 || source > 2 * PAD || dx != f32 (int dx) then return seed
+  if !translated f old 0 2 0 s.w || !translated f old 2 f.drawn dx s.w then return seed
+  Slide { pad = PAD, reuse = true, source = source }
 }

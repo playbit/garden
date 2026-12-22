@@ -1496,9 +1496,10 @@
 #define SYS_INPUT_WRITE_MAX  64    /* records one INPUT_WRITE may carry (docs/m6.md 4) */
 #define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
 
-#define SYS_INPUT_MOVE   1 /* x, y: the pointer */
-#define SYS_INPUT_BUTTON 2 /* code: SYS_BUTTON_*; value: 1 down, 0 up */
-#define SYS_INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
+#define SYS_INPUT_MOVE   1  /* x, y: the pointer */
+#define SYS_INPUT_BUTTON 2  /* code: SYS_BUTTON_*; value: 1 down, 0 up */
+#define SYS_INPUT_WHEEL  3  /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
+#define SYS_WHEEL_PAN    2u /* three-finger horizontal wheel, addressed to the desktop */
 /* Wheel phase is zero for unphased devices. Begin, end and cancel can
  * carry zero pixels. Momentum follows lift and belongs to the same scroll. */
 #define SYS_WHEEL_BEGIN    1u
