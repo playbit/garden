@@ -88,7 +88,7 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
 -- The runtime wants the prefix up to its counted tail, plus the
 -- stride of a single tail element. Keep the descriptor format
 -- shared with the checked backend.
-fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.source.Catalog, t ref types.Table, tree ref types.Source, fields slice u32, imports ref ssa.source.Imports -> bool = {
+fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.source.Catalog, t ref types.Table, tree ref types.Source, fields slice u32, imports ref ssa.source.Imports, plans view ssa.source.TaskPlan -> bool = {
   var p = input.Program { }
   layout.primitives p.table
   var i = layout.FIRST
@@ -161,6 +161,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
           continue
         }
         row.size = offset + int part.size
+        if part.shape == placement.SIZED && source.optional_array t child then row.size = offset + 8
         if part.shape == placement.SIZED && child.kind == types.Named then {
           let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
           if extent < 8 then return false
@@ -212,6 +213,13 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
     i = i + 1
   }
   if !layout.finish p.table (catalog.count - layout.FIRST) then return false
+  for j in 0..plans.len {
+    if plans[j].owned_result == 0 then continue
+    let data = ssa.tasks.drop_data p.table pool plans[j].owned_result
+    if data <= 0 then return false
+    plans[j].drops = data
+  }
+  if !catalog.needed then return true
   if !prepare obj p pool then return false
   imports.desc = p.desc
   imports.place = p.place

@@ -169,8 +169,8 @@ def starts(directory, versions):
             print("program dependencies and refusals", *paths, flush=True)
 
 
-def measured(directory, versions):
-    for name in MEASURED:
+def measured(directory, versions, names=MEASURED):
+    for name in names:
         reference = None
         for variant in versions:
             binary = directory / f"src.tests.{name}.main{variant}.bin"
@@ -287,6 +287,11 @@ def offers(directory, versions):
         assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
         print("mailbox offer", client, flush=True)
 
+    grants(directory, versions)
+
+
+def grants(directory, versions):
+    for variant in versions:
         receiver = directory / f"{MAIL_GRANTS}{variant}.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", receiver, "_build/tests/mail_grants.bin"],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)

@@ -1,20 +1,20 @@
 -- Read-only pairs of byte offset and skip distance follow the count.
 -- A zero distance marks a handle. The scheduler never needs type data.
-fn drops f ref Func, s ref Builder, p ref input.Program, pool ref Pool, result int -> int = {
+fn drop_data table ref layout.Table, pool ref Pool, result int -> int = {
   var list = input.tasks.Drops { }
-  let item = p.table.types[result]
+  let item = table.types[result]
   if result == input.CAP then list.n = 1 else if item.pack == layout.PACK then {
     for i in 0..item.count {
-      let field = p.table.fields[item.first + i]
+      let field = table.fields[item.first + i]
       if field.ty == input.CAP then {
         list.items[list.n].offset = field.offset
         list.n = list.n + 1
       }
     }
   } else if !item.flat && item.kind == layout.RECORD && item.shape == 1 then {
-    if !input.tasks.owners p.table result list then return 0
+    if !input.tasks.owners table result list then return -1
   }
-  if list.n == 0 then return aggregate.literal f s 0
+  if list.n == 0 then return 0
   let pos = layout.round pool.n 4
   let end = pos + 4 + list.n * 8
   extend pool (end - pool.n)
@@ -24,7 +24,13 @@ fn drops f ref Func, s ref Builder, p ref input.Program, pool ref Pool, result i
     store pool.bytes (pos + 8 + i * 8) (u32 list.items[i].skip)
   }
   pool.n = end
-  emit f s { op = DATA, ty = PTR, imm = pos }
+  pos + 1
+}
+
+fn drops f ref Func, s ref Builder, data int -> int = {
+  if data < 0 then return 0
+  if data == 0 then return aggregate.literal f s 0
+  emit f s { op = DATA, ty = PTR, imm = data - 1 }
 }
 
 -- Spawn copies the register arguments into the new context. Its
@@ -40,7 +46,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
   let result = sig.result
   var slots = sig.n
   for i in 0..sig.n { if sig.params[i] == input.STR then slots = slots + 1 }
-  let owners = drops f s p pool result
+  let owners = drops f s (drop_data p.table pool result)
   if owners == 0 then return false
   var stride = 0
   if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
@@ -76,12 +82,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
     }
     slots = slots - 1
     if !array && layout.dynamic p.table ty then {
-      put s task
-      put s (aggregate.literal f s slots)
-      put s value
-      put s (aggregate.literal f s (sig.destinations[j] - 1))
-      holder.descriptor f s p ty
-      if !invoke f s p.taskrecord 6 input.UNIT then return false
+      if !bind_record f s p.taskrecord task slots value (sig.destinations[j] - 1) p.desc ty then return false
       continue
     }
     let destination = if array then sig.destinations[j] - 1 else 0
@@ -90,6 +91,16 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
   }
   put s task
   true
+}
+
+fn bind_record f ref Func, s ref Builder, symbol int, task int, slot int, value int, destination int, desc int, ty int -> bool = {
+  put s task
+  put s (aggregate.literal f s slot)
+  put s value
+  put s (aggregate.literal f s destination)
+  put s (emit f s { op = DATA, ty = PTR, imm = desc })
+  put s (aggregate.literal f s ty)
+  invoke f s symbol 6 input.UNIT
 }
 
 fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value int, destination int, width int -> bool = {

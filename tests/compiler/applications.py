@@ -1,6 +1,7 @@
 """N8.5. Link frozen application closures in G and run the service scenarios."""
 from pathlib import Path
 import re
+import subprocess
 import time
 
 import bootstrap
@@ -11,15 +12,23 @@ import gateway_case
 import linker
 import selfhost
 import source
+import suite
 import test
 import vault
 
 DIR = test.BUILD / "applications"
+STANDALONE = ("select_recv", "cell_wait", "room", "stacks_out", "slice_msg",
+              "channel_admission", "compiler_replica")
+MEASURED = ("lend_bench",)
 CASES = desktop_case.CASES | gateway_case.CASES | vault.CASES | {
     "src.sys.home.drawings.main", catalog.BURST, catalog.REPLICATOR,
     catalog.FILESYSTEM, *catalog.FILES, "src.tests.fs_moves.main", "src.tests.fs_cross.main",
     catalog.FUNDED, "src.tests.funded_parent.main", "src.tests.funded_counter.main",
-    "src.tests.entry_empty.main", "src.tests.entry_note.main", "src.tests.entry_bytes.main",
+    *catalog.ENTRY, "src.tests.entry.main", "src.sketch.window.main", catalog.MAIL_GRANTS,
+    "src.tests.channel_home.main", "src.tests.channel_boot.main", "src.tests.fs_training.main",
+    "src.tests.fs_trainer.main", "src.tests.compiler.job.worker", "src.tests.compiler.job.main",
+    "src.tests.compiler.open_file.main",
+    *(f"src.tests.{name}.main" for name in STANDALONE + MEASURED),
 }
 
 
@@ -44,8 +53,15 @@ def build(parent):
 
 
 def exercise():
-    for scenario in (catalog.funded, catalog.files, catalog.backpressure, vault.run,
-                     desktop_case.run, gateway_case.run):
+    for name in STANDALONE:
+        binary = DIR / f"src.tests.{name}.main.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", binary],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        suite.output(log, suite.markers(Path(f"src/tests/{name}.g"), "run"))
+        print(name, "passed")
+    catalog.measured(DIR, ("",), MEASURED)
+    for scenario in (catalog.entries, catalog.grants, catalog.funded, catalog.files,
+                     catalog.backpressure, vault.run, desktop_case.run, gateway_case.run):
         scenario(DIR, ("",))
         print(scenario.__module__, scenario.__name__, "passed")
 

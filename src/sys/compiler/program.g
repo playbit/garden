@@ -67,6 +67,7 @@ fn device_symbols obj ref arm64.object.File, builtin view int = {
   if builtin[input.INPUT_WRITE] != 0 then builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
   if builtin[input.INSTANCE_INSPECT] != 0 then builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
   if builtin[input.INSTANCE_IDENTITY] != 0 then builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
+  if builtin[input.MAIL_OFFER] != 0 then builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   if builtin[input.CLIPBOARD_OPEN] != 0 then builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   if builtin[input.INSTANCE_OPEN_BOOT] != 0 then builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
   if builtin[input.INSTANCE_START] != 0 then builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
@@ -108,7 +109,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   device_symbols obj p.builtin[0..p.builtin.len]
   inventory_symbols obj p.builtin[0..p.builtin.len]
   if p.records then record_symbols obj p.builtin[0..p.builtin.len]
-  if p.builtin[input.MAIL_OFFER] != 0 then p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   p.builtin[input.RANDOM] = object.symbol obj "app_random"
@@ -1044,6 +1044,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     pool.n = pool.n + schema.bytes.len
   }
   var plans = buffer source.TaskPlan
+  var task_owners = false
   if children then {
     imports.start = object.symbol obj "app_child"
     imports.forkcell = object.symbol obj "app_cell_spawn"
@@ -1055,8 +1056,15 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     for i in 0..order.len {
       let height = paths[i + 1].height
       var plan = source.TaskPlan { }
+      if paths[i + 1].task then {
+        let result = instance.outer t (instance.result t functions[order[i]].signature)
+        if source.handle_role result != 0 || source.owns_fields t result || source.optional_handle t result || source.optional_record t result then {
+          plan.owned_result = source.remember catalog t result.plain
+          if plan.owned_result == 0 then return "unsupported task result"
+          task_owners = true
+        }
+      }
       if paths[i + 1].child then {
-        if paths[i + 1].task then return "mixed coroutine and child entry"
         plan.child = source.child_shape t functions[order[i]].signature plan
         if plan.child == 0 then return "unsupported child parameters"
         if templates[paths[i + 1].original].named then {
@@ -1088,14 +1096,15 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.claim = object.symbol obj "app_claim_push"
     imports.newtask = object.symbol obj "app_coro_spawn"
     imports.taskarg = object.symbol obj "app_coro_arg"
+    imports.taskrecord = object.symbol obj "app_task_record"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
     ssa.extend pool 8
     imports.task_bytes = pool.n
     pool.n = pool.n + 8
   }
-  if catalog.needed then {
-    if !holders.from_source obj pool catalog t tree fields imports then return "unsupported record storage"
+  if catalog.needed || task_owners then {
+    if !holders.from_source obj pool catalog t tree fields imports plans[0..plans.len] then return "unsupported record storage"
     imports.descriptors = catalog.ids[0..catalog.ids.len]
   }
   imports.offsets = offsets[0..offsets.len]
