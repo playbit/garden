@@ -8,7 +8,9 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     var at = vec2i(p.xy);
     if (clockwise) {
-        at = vec2i(at.y, i32(textureDimensions(scene, 0).y) - 1 - at.x);
+        let pixel = vec2i(at.y, 719 - at.x);
+        let size = vec2i(textureDimensions(scene, 0));
+        at = ((pixel * 2 + vec2i(1)) * size) / vec2i(2560, 1440);
     }
     let p3 = textureLoad(scene, at, 0).rgb;
     let srgb = mat3x3f(vec3f(1.22494018, -0.04205695, -0.01963755),

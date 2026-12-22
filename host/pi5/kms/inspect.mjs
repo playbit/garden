@@ -8,38 +8,51 @@ export function inspect(panel) {
     const bootMs = () => Math.round(Number(readFileSync("/proc/uptime", "ascii").split(" ")[0]) * 1000);
     const readyMs = bootMs();
     let firstMs, secondMs;
-    let count = 0, last = 0, copies = 0, device, texture;
+    let flips = 0, count = 0, last = 0, copies = 0, device, texture;
     panel.flipped = (gpu, image) => {
-        const now = performance.now();
-        if (panel.presents === 1) firstMs = bootMs();
-        if (panel.presents === 2) secondMs = bootMs();
-        if (last && now - last < 500) times[count++ % times.length] = now - last;
-        last = now;
         device = gpu;
         texture = image;
+        if (!image) return;
+        ++flips;
+        const now = performance.now();
+        if (flips === 1) firstMs = bootMs();
+        if (flips === 2) secondMs = bootMs();
+        if (last && now - last < 500) times[count++ % times.length] = now - last;
+        last = now;
     };
 
     function stats() {
         const a = times.slice(0, Math.min(count, times.length)).sort();
         return Buffer.from(JSON.stringify({
-            readyMs, firstMs, secondMs, flips: panel.presents, copies, intervals: a.length,
+            readyMs, firstMs, secondMs, flips, copies, intervals: a.length,
             medianMs: a[Math.floor(a.length / 2)], p90Ms: a[Math.floor(0.9 * a.length)],
         }));
     }
 
     async function capture() {
         if (!texture) throw Error("no frame yet");
-        const pitch = 1280 * 8, size = pitch * 720;
+        const { width, height } = texture;
+        const pitch = Math.ceil(width / 32) * 256, size = pitch * height;
         const dst = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         try {
             const encoder = device.createCommandEncoder();
-            encoder.copyTextureToBuffer({ texture }, { buffer: dst, bytesPerRow: pitch }, [1280, 720]);
+            encoder.copyTextureToBuffer({ texture }, { buffer: dst, bytesPerRow: pitch }, [width, height]);
             device.queue.submit([encoder.finish()]);
             ++copies;
             await dst.mapAsync(GPUMapMode.READ);
             // Copy out before destroying the mapping. Subsequent frames
             // can render while the Mac receives the linear P3 pixels.
-            return Buffer.from(new Uint8Array(dst.getMappedRange()));
+            const data = dst.getMappedRange();
+            if (width === 1280 && height === 720) return Buffer.from(new Uint8Array(data));
+            // Match the center samples in the panel conversion before rotation.
+            const src = new BigUint64Array(data);
+            const out = new BigUint64Array(1280 * 720);
+            for (let y = 0; y < 720; ++y) {
+                const row = Math.floor((y + 0.5) * height / 720) * (pitch / 8);
+                for (let x = 0; x < 1280; ++x)
+                    out[y * 1280 + x] = src[row + Math.floor((x + 0.5) * width / 1280)];
+            }
+            return Buffer.from(out.buffer);
         } finally {
             dst.destroy();
         }
