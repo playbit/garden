@@ -1623,11 +1623,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             let rhs = tree.nodes[int n.b]
             if rhs.kind == parse.Name && owns_fields t rhs_type then push writes Write { n.b, BORROW_HANDLE }
             if makes_record tree rhs || receive_port tree rhs != 0 then push writes Write { n.b, targets[id] }
-            if (rhs.kind == parse.If || rhs.kind == parse.IfLet) && tree.nodes[int rhs.b].kind == parse.Construct && tree.nodes[int rhs.c].kind == parse.Construct then {
-              pending = instance.save arms pending Write { rhs.c, targets[id] }
-              pending = instance.save arms pending Write { rhs.b, targets[id] }
-              push writes Write { n.b, targets[id] }
-            }
+            if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b targets[id]
           }
           if encoding tree tree.nodes[int n.b] then push writes Write { n.b, targets[id] | ADDRESS }
         }
@@ -2692,6 +2688,10 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       put s s.path.slots[local]
       return ""
     }
+    if stack_record t item && writes[int id] > 0 && writes[int id] <= u32 input.STACKS then {
+      if !place_record f s imports item (int writes[int id]) s.path.slots[local] then return "choice copy capacity"
+      return ""
+    }
     if owns_fields t item then {
       if stack_record t item then put s s.path.slots[local] else {
         let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
@@ -2766,7 +2766,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       }
       let base, _ = global_place f s imports.offsets[member] false
       let item = instance.outer t value
-      if item.kind == types.Buffer then {
+      if stack_record t item then put s (aggregate.read f s base PTR) else if item.kind == types.Buffer then {
         let header = aggregate.read f s base PTR
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
       } else if optional_handle t item then {
@@ -3327,8 +3327,14 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
   for member in tree.program {
     let g = imports.offsets[int member]
     if g.stack == 0 then continue
-    let why = fill_stack f s imports (int g.stack) 0 0 0 false
-    if why.len != 0 then return why
+    let item = instance.outer t inferred[int tree.definitions[int member].node]
+    if stack_record t item then {
+      let descriptor = int imports.descriptors[int item.plain]
+      if descriptor < layout.FIRST || !holder.local f s imports.desc imports.place descriptor (int g.stack - 1) 0 then return "global record capacity"
+    } else {
+      let why = fill_stack f s imports (int g.stack) 0 0 0 false
+      if why.len != 0 then return why
+    }
     let base, _ = global_place f s g true
     aggregate.store_value f s base (take s)
   }
@@ -5442,4 +5448,26 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
     } else if handle_role part == 0 || !release_option f s imports t item base then return false
   } else if !release_record f s imports tree t item base then return false
   true
+}
+
+-- A conditional can initialize its binding directly. Both arms
+-- own the same destination, including a copy from another local.
+fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, arms ref buffer Write, pending int, id u32, home u32 -> int = {
+  let n = tree.nodes[int id]
+  var nodes = arr 2 u32
+  nodes[0] = n.c
+  nodes[1] = n.b
+  for node in nodes {
+    let expr = tree.nodes[int node]
+    if node == 0 || inferred[int node] != inferred[int id] then return pending
+    if expr.kind == parse.Name then {
+      if tree.refs[int expr.token] <= ADDRESS || owns_fields t (instance.outer t inferred[int node]) then return pending
+    } else if expr.kind != parse.Construct && expr.kind != parse.Call then return pending
+  }
+  var depth = pending
+  for node in nodes {
+    if tree.nodes[int node].kind == parse.Name then push writes Write { node, home } else depth = instance.save arms depth Write { node, home }
+  }
+  push writes Write { id, home }
+  depth
 }

@@ -282,8 +282,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
-      if item.kind == types.Buffer then {
-        if source.stride_of t item == 0 then return "unsupported global buffer"
+      if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global && decl.b == 0 then {
+        if item.kind == types.Buffer then {
+          if source.stride_of t item == 0 then return "unsupported global buffer"
+        } else if source.owns_fields t item then return "unsupported global owner"
         stacks = stacks + 1
         offsets[int member].stack = stacks
         alignment = 8
@@ -739,6 +741,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   emit_entry obj pool t tree root q sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
 }
 
+-- A global owns its storage before the first expression runs.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -775,6 +778,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   var children = false
   var catalog = source.Catalog { count = layout.FIRST }
   for _ in t.items { push catalog.ids 0 }
+  for member in tree.program {
+    let global_decl = tree.nodes[int tree.definitions[int member].node]
+    if global_decl.kind != parse.Global || global_decl.b != 0 then continue
+    let id = instance.field_type t tree global_decl 0
+    if source.stack_record t (instance.outer t id) then { let _ = source.remember catalog t id }
+  }
   while index < original.len {
     let item = functions[original[index]]
     specialize q t item sites inferred targets symbols[0..0]

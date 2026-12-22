@@ -399,6 +399,27 @@ def qualify(model_dir, scanners):
         ("cap_block", 'type Ports = rec tx wchan int, rx rchan int\n'
                       'fn run body (fn ref Ports) = { let tx, rx = channel int 1; var p = Ports { tx, rx }; body p }\n'
                       'fn main = run { p => try send p.tx 42; assert try recv p.rx == 42 }'),
+        ("growing_global", 'type Plan = rec n int, data buffer int\n'
+                           'global plan Plan\n'
+                           'fn main = { assert plan.data.len == 0; push plan.data 42; plan.n = 1; '
+                           'assert plan.n == 1 && plan.data[0] == 42 }'),
+        ("growing_ref", 'type Plan = rec n int, data buffer int\n'
+                        'global plan Plan\n'
+                        'fn append p ref Plan = { push p.data 42; p.n = 1 }\n'
+                        'fn main = { append plan; assert plan.n == 1 && plan.data[0] == 42 }'),
+        ("held_global", 'type Item = rec data str\n'
+                        'global value Item\n'
+                        'fn main = { assert value.data.len == 0; value.data = "abc"; assert value.data[1] == 98 }'),
+        ("sized_global", 'type Item = rec data arr byte\n'
+                         'global value Item\n'
+                         'fn main = { assert value.data.len == 0; value.data = copy "abc"; assert value.data[1] == 98 }'),
+        ("held_choice", 'type R = rec name str\n'
+                        'fn make s str -> R = R { s }\n'
+                        'fn get flag bool -> R = { let r = if flag then make "yes" else make "no"; r }\n'
+                        'fn main = { let a = get true; let b = get false; assert a.name[2] == 115 && b.name.len == 2 }'),
+        ("held_choose", 'type R = rec name str\n'
+                        'fn main = { let a = R { "yes" }; let b = R { "no" }; let c = if a.name.len == 3 then a else b; '
+                        'assert c.name[2] == 115 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
