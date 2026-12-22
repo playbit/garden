@@ -149,6 +149,7 @@ def leave_home():
 
 def name(action, text):
     if action == "New Drawing":
+        select_window(garden, "My Garden")
         caption_menu(garden)
     click(action + "...")
     wait('"Cancel"')
@@ -217,7 +218,9 @@ def customize(pin, out):
     click("Discard")
     wait('"Try Privately..."')
     assert '"Trial controls"' not in garden("tree")
-    # Return to the drawing after closing the two source tiles.
+    # Let the other tiles slide into the discarded trial's slot before
+    # targeting their + buttons.
+    time.sleep(.2)
     select_window(garden, "Pen width")
     caption_menu(garden)
     click("Close Window")
@@ -232,7 +235,6 @@ def adopt(out, capture):
     # Bring the original opener back after the availability test.
     select_window(garden, "Private Study")
     close_drawing()
-    select_window(garden, "My Garden")
     name("New Drawing", "Winter")
     wait('"Radius 3"')
     close_drawing()
@@ -613,7 +615,6 @@ def run(out, tree, origin):
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
-    select_window(garden, "My Garden")
     name("New Drawing", "Summer House")
     wait('"Summer House"')
     assert garden("src", "status", pin).startswith("on-demand ")
@@ -727,6 +728,7 @@ def run(out, tree, origin):
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.
     garden("src", "drop", pin)
+    select_window(garden, "My Garden")
     click("Desktop", first=True)
     open_drawing("Cove shortcut")
     wait("The saved program is unavailable")

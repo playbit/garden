@@ -1810,7 +1810,7 @@ the named child `files`. The installed selection includes that program
 and its assets.
 
 1. Choose **New Drawing...** in the active browser’s caption menu, enter a name and press Return. Draw a line.
-2. Choose **Drawing → Show Source**. Open `sketch.client.radius`, click
+2. Choose **Show Source** from the drawing’s caption. Open `sketch.client.radius`, click
    **Customize...** and name the branch **Pen width**.
 3. Choose **Edit Definition**. Change `then 3 else drawing.THICK` to
    `then 5 else drawing.THICK` and choose **Save Draft**.
@@ -1829,7 +1829,7 @@ including the fonts.
 
 **Make the tested pen the default**
 
-From the private trial choose **Drawing → Programs and Defaults...**, or
+From the private trial’s caption choose **Programs and Defaults...**, or
 visit **Programs → Sketch** after closing the trial. Select **Pen width**
 and choose **Make Default for New Drawings...**. Check its hash and confirm.
 Create a drawing and check that the pen uses radius 5. The original still
@@ -1851,8 +1851,8 @@ Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.
 Open a second one to draw side by side.
 Opening the same drawing through its name or an alias raises its window.
-Each drawing keeps its own pen, position and zoom. Use **Drawing →
-Inspect** to select the original file in the browser.
+Each drawing keeps its own pen, slot and width. Choose **Inspect** from
+its caption to select the original file in the browser.
 
 Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
