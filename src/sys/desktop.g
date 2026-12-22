@@ -346,76 +346,67 @@ fn givekeys cell u32 = {
 global keysto u32 = 0
 global keyswanted bool = false
 
--- The next event, waited for, the gpu cell's notes among them and first,
--- so that a tick is not kept waiting by whatever else comes.
-fn waitgpu c ref Caps, g ref std.wgpu.Gpu -> opt InputRecord = {
-  select {
-    recv g.rx n => std.wgpu.heard g (try n)
-    recv c.shown f => onframe c (try f)
-    recv c.commands m => localcommand c (try m)
-    recv c.records r => return Some (try r)
-    recv c.boot message => {
-      var m = try message
-      bootmsg c m true
-    }
-    recv c.fwd message => {
-      var x = try message
-      clientmsg c x
-    }
-  }
-  None
-}
+type Turn = rec
+  shown opt std.scene.host.Shown,
+  record opt InputRecord,
+  boot opt std.scene.host.Boot,
+  client opt std.scene.host.Fwd,
+  command opt std.scene.Msg
 
--- Wait for the first event, then take every event there is until
--- a turn brings no message of init's or a client's. Both waits return an
--- Input record to one handler before taking another event. The forwarders
--- run before each draining turn. What an event ended
--- of the surfaces is told before the next is taken, so that a program
--- hears an end before what the next input sends it (docs/scene.md 3.9), and
--- here alone, since what sends is compiled into each
--- place that tells; an end that did not go is tried again once a turn.
+-- Wait for the first event with GPU notes first. Then drain without
+-- waiting, giving the forwarders another turn after a boot or client
+-- message. The G compiler expands each suspending call at its call site.
+-- Sharing the handlers keeps Home within the guest compiler's memory limit.
+-- Tell surface ends before the next event (docs/scene.md 3.9).
 fn turn c ref Caps, g ref std.wgpu.Gpu = {
-  var record = waitgpu c g
   var first = true
-  var letforwardersrun = true
   var more = false
   var told = false
   loop {
     use std.scene.host
-    if let r = record then {
-      oninput c r
-      record = None
-    }
+    var e = Turn { }
+    var forward = first
     if first then {
-      if std.wgpu.shared.fresh g then host.dirty = true
-      first = false
+      select {
+        recv g.rx n => std.wgpu.heard g (try n)
+        recv c.shown f => e.shown = Some (try f)
+        recv c.commands m => e.command = Some (try m)
+        recv c.records r => e.record = Some (try r)
+        recv c.boot m => e.boot = Some (try m)
+        recv c.fwd m => e.client = Some (try m)
+      }
+    } else {
+      select {
+        recv c.shown f => e.shown = Some (try f)
+        recv c.commands m => e.command = Some (try m)
+        recv c.records r => e.record = Some (try r)
+        recv c.boot m => e.boot = Some (try m)
+        recv c.fwd m => e.client = Some (try m)
+        default => {
+          if !more then break
+          more = false
+          forward = true
+        }
+      }
     }
-    if letforwardersrun then {
-      yield ()
-      letforwardersrun = false
+    if let f = e.shown then onframe c f
+    if let m = e.command then localcommand c m
+    if let r = e.record then oninput c r
+    if let event = e.boot then {
+      var m = event
+      bootmsg c m true
+      if !first then more = true
     }
+    if let event = e.client then {
+      var m = event
+      clientmsg c m
+      if !first then more = true
+    }
+    if first && std.wgpu.shared.fresh g then host.dirty = true
+    first = false
+    if forward then yield ()
     if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
     told = true
-    select {
-      recv c.shown f => onframe c (try f)
-      recv c.commands m => localcommand c (try m)
-      recv c.records r => record = Some (try r)
-      recv c.boot message => {
-        var m = try message
-        bootmsg c m true
-        more = true
-      }
-      recv c.fwd message => {
-        var x = try message
-        clientmsg c x
-        more = true
-      }
-      default => {
-        if !more then break
-        more = false
-        letforwardersrun = true
-      }
-    }
   }
 }
 
