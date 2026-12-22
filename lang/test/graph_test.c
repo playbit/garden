@@ -1105,7 +1105,25 @@ static void kept_reads(void) {
         need(graph_session_snapshot(&ga, sess, &s) == 1, "%s reads", sess);
         struct session moved = s;
         memcpy(moved.root, roots[other], 32);
-        read_counted(READ_LIST, sess, "", 0, fresh, 0); /* the session guard kept the tree */
+        /* Reading a different commit's history, a ref or a session list
+         * must not evict the tree the browser is displaying. */
+        struct into buf = { fresh, 0 };
+        struct out  sink = { into_write, &buf };
+        struct out* saved = ga.out;
+        ga.out = &sink;
+        need(
+            graph_log(&ga, where[other], true) == 0 && buf.len == 65
+                && !memcmp(fresh, where[other], 64) && fresh[64] == '\n',
+            "head returns the selected commit");
+        buf.len = 0;
+        need(
+            graph_log(&ga, where[other], false) == 0 && buf.len > 65
+                && !memcmp(fresh, where[other], 64) && fresh[64] == ' ',
+            "history starts with that commit");
+        buf.len = 0;
+        need(graph_sessions(&ga) == 0, "sessions list");
+        ga.out = saved;
+        read_counted(READ_LIST, sess, "", 0, fresh, 0);
         need(ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0, "%s is kept", sess);
         need(graph_session_put(&ga, &moved), "%s moves to %s's root", sess, where[other]);
         for (uint32_t n = 0; n < NS_N; n++) {

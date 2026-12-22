@@ -216,7 +216,7 @@ int graph_list(struct graph* g, const char* where, const char* ns);
 int graph_find(struct graph* g, const char* where, const char* name, bool refs);
 int graph_check(struct graph* g, const char* where);
 int graph_hash(struct graph* g, const char* where, const char* name);
-int graph_log(struct graph* g, const char* where);
+int graph_log(struct graph* g, const char* where, bool head_only);
 /* A NULL left side means the empty tree of a draft with no base commit. */
 int graph_diff(struct graph* g, const char* a, const char* b);
 /* MIRROR is a tree an import can take back (lang/mirror_format.h); SOURCE
