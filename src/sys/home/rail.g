@@ -900,6 +900,8 @@ fn place slot Gap = {
   ui.again ()
 }
 
+-- The final move and release can arrive together. Commit that sample
+-- before the next description consumes Return or Escape.
 fn atlas = {
   use std.ui
   let t = altitude * altitude * (3 - 2 * altitude)
@@ -923,10 +925,7 @@ fn atlas = {
   let lifted = frame.index carried
   let sourcepage = spaceof carried
   var slot = Gap { }
-  if lifted >= 0 then {
-    slot = gap x y step
-    if ui.held == 0 && ui.dragin.owner == 0 then return place slot
-  }
+  if lifted >= 0 then slot = gap x y step
   ui.key 5000
   ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
   ui.key 5001
@@ -1013,4 +1012,5 @@ fn atlas = {
       pos = pos + f32 (width i + GAP)
     } else destination id column (y + f32 n * step) ui.winw ui.winh radius
   }
+  if carried != frame.NONE && ui.held == 0 then place (gap x y step)
 }
