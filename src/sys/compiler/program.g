@@ -390,6 +390,7 @@ type Usage = rec
   peak int,
   task bool,
   child bool,
+  named bool,
   original int,
   next int,
   relative int,
@@ -637,6 +638,26 @@ fn heights functions slice instance.Function, order slice int, postorder slice u
   }
 }
 
+-- A cell which can launch a program needs its own namespace.
+-- Include spawned functions, which can form cycles even though
+-- direct calls cannot. A name only propagates to callers.
+fn child_names paths view Usage, calls slice ssa.source.Edge = {
+  var changed = true
+  while changed {
+    changed = false
+    for i in 1..paths.len - 1 {
+      let id = paths.len - 1 - i
+      if paths[id].named then continue
+      for edge in calls[paths[id].cursor..paths[id + 1].cursor] {
+        if !paths[int edge.target % ssa.source.SPAWNED].named then continue
+        paths[id].named = true
+        changed = true
+        break
+      }
+    }
+  }
+}
+
 -- The same checked function can be called directly and on several
 -- task stacks. Its stack addresses depend on the root's reservation
 -- and the caller's offset. Share discovery and specialize only code
@@ -852,6 +873,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       param = parameter.b
     }
     let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    templates[index + 1].named = catalog.launcher == index + 1
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
@@ -889,7 +911,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.statements = statements
   imports.builtin = catalog.builtin
   imports.programs = programs
-  if catalog.spawnprog then imports.spawnprog = object.symbol obj "app_program"
+  if catalog.launcher != 0 then imports.spawnprog = object.symbol obj "app_program"
   device_symbols obj imports.builtin[0..imports.builtin.len]
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   if catalog.records then {
@@ -1015,7 +1037,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.start = object.symbol obj "app_child"
     imports.forkcell = object.symbol obj "app_cell_spawn"
   }
-  if children || catalog.spawnprog then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  if children || catalog.launcher != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  if children && catalog.launcher != 0 then child_names templates[0..templates.len] calls[0..calls.len]
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
@@ -1025,6 +1048,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         if paths[i + 1].task then return "mixed coroutine and child entry"
         plan.child = source.child_shape t functions[order[i]].signature plan
         if plan.child == 0 then return "unsupported child parameters"
+        if templates[paths[i + 1].original].named then {
+          plan.child = plan.child + input.CHILD_NAMED
+          plan.member = functions[order[i]].member
+        }
         if plan.payload != 0 then {
           let failure = child_layout obj pool imports tree t plan
           if failure.len != 0 then return failure
@@ -1141,7 +1168,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
-  if obj.writer || catalog.spawnprog then store obj.catalog 72 (u16 1)
+  if obj.writer || catalog.launcher != 0 then store obj.catalog 72 (u16 1)
   store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
   if end > 0 then {
     end = end - 1

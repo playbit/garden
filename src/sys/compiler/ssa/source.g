@@ -55,6 +55,7 @@ fn endpoint item types.Type -> bool = item.kind == types.Send || item.kind == ty
 -- Channel is represented by its typed endpoints. An erased Any
 -- cannot supply a transfer role for a message field.
 fn cap_handle item types.Type -> bool = {
+  if item.kind == types.Program then return true
   if item.kind != types.Cap then return false
   let kind = item.a
   kind == types.capability "Memory" || kind == types.capability "Space" || kind == types.capability "Mailbox" || kind == types.capability "Display" || kind == types.capability "Input" || kind == types.capability "Instance" || kind == types.capability "Clipboard"
@@ -147,6 +148,7 @@ const SPAWNED int = 0x4000
 const CHILD int = 0x8000
 
 type TaskPlan = rec
+  member u32,
   stacks int,
   name int,
   child int,
@@ -219,7 +221,7 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 -- Remember the erased types in expression order, then complete
 -- their fields once all reachable bodies have been discovered.
 type Catalog = rec
-  spawnprog bool,
+  launcher int,
   builtin arr input.BUILTINS int,
   count int,
   needed bool,
@@ -241,7 +243,7 @@ fn remember c ref Catalog, t ref types.Table, value u32 -> int = {
   let item = storage_type t value
   let ty = scalar item.kind
   if ty >= 0 then return ty
-  if item.kind == types.Cap || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
+  if item.kind == types.Cap || item.kind == types.Program || item.kind == types.Send || item.kind == types.Receive || item.kind == types.Task || item.kind == types.Cell then return input.CAP
   if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return input.STR
   let id = int item.plain
   if id == 0 || id >= c.ids.len then return 0
@@ -1483,6 +1485,8 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
 -- These operations lend their handle. Other by-value uses
 -- transfer it, even when another argument is still pending.
 -- A returned record is copied straight into the reserved slot.
+-- The channel payload is a type expression. A generic
+-- application here has no runtime arguments to evaluate.
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -1603,6 +1607,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if array_message t tx && t.parents.len != 0 && t.parents[id] != 0 then {
               let _ = remember catalog t tx.a
             }
+            continue
           }
           let op = intrinsic tree tree.nodes[int n.a]
           if op != 0 then {
@@ -1829,9 +1834,13 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
         if op == lex.Spawn && n.flags == 3 then {
-          catalog.spawnprog = true
+          catalog.launcher = function_index + 1
           let call = resolve.invocation tree.nodes n
           let head = instance.program_head tree call
+          if (instance.outer t inferred[int head]).kind == types.Program then {
+            if tree.nodes[int head].kind != parse.Name then return "expected local prepared program"
+            push writes Write { head, BORROW_HANDLE }
+          }
           if call.b != 0 then depth = instance.save stack depth (int call.b)
           depth = instance.save stack depth (int head)
           continue
@@ -2900,7 +2909,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         return ""
       }
     }
-    if item.kind == types.Cap || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
+    if item.kind == types.Cap || item.kind == types.Program || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
       if item.kind == types.Cap && !cap_handle item then return "unsupported peer use"
       if address || targets[int id] == instance.NARROWED then return "unsupported handle reference"
       put s s.path.slots[local]
@@ -3693,7 +3702,7 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   let call = resolve.invocation tree.nodes n
   let head = instance.program_head tree call
   let target = instance.outer t inferred[int head]
-  if target.kind != types.Prog then return "unsupported program target"
+  if target.kind != types.Prog && target.kind != types.Program then return "unsupported program target"
   if step.phase == 0 then {
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     depth = instance.save stack (copy depth) Step { head, 0 }
@@ -3760,7 +3769,12 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   let dst = aggregate.slot f s 16
   if direction == 0 then put s (aggregate.literal f s 0)
   if s.count < 3 then return "missing program argument"
-  s.extra[s.count - 3] = aggregate.literal f s 0
+  let i = s.count - 3
+  let zero = aggregate.literal f s 0
+  if target.kind == types.Program then {
+    s.extra[i] = s.stack[i]
+    s.stack[i] = zero
+  } else s.extra[i] = zero
   put s (aggregate.literal f s direction)
   put s (aggregate.literal f s width)
   tasks.attachments f s slots
@@ -3833,7 +3847,30 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   if step.phase == 0 then {
     let call = resolve.invocation tree.nodes n
     let original = tree.nodes[int n.a]
-    if original.kind == parse.Call && original.b != call.b then return "unsupported named child"
+    let explicit = original.kind == parse.Call && original.b != call.b
+    if plan.child > input.CHILD_NAMED then {
+      let def = tree.definitions[int plan.member]
+      var word = tree.input.source[def.name..def.end]
+      if explicit then {
+        let given = types.spelling tree tree.nodes[int original.b]
+        if given.len < 3 then return "empty cell name"
+        word = given[1..given.len - 1]
+      } else {
+        var end = word.len
+        while end > 0 && word[end - 1] != 46 { end = end - 1 }
+        if end == 0 then return "missing child namespace"
+        end = end - 1
+        var first = end
+        while first > 0 && word[first - 1] != 46 { first = first - 1 }
+        word = word[first..end]
+      }
+      if word.len == 0 || word.len >= 64 || pool.n > linker.PROGRAM_MAX - 64 then return "child name capacity"
+      extend pool 64
+      std.blit pool.bytes[pool.n..pool.n + word.len] word
+      for i in word.len..64 { pool.bytes[pool.n + i] = 0 }
+      putwide s (emit f s { op = DATA, ty = PTR, imm = pool.n }) (aggregate.literal f s 64)
+      pool.n = pool.n + 64
+    } else if explicit then return "unexpected child name"
     var args = arr 8 u32
     let count = (plan.child - 1) % 16
     var arg = call.b

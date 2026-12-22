@@ -41,13 +41,9 @@ def rebuild():
     DIR.mkdir(exist_ok=True, parents=True)
     bootstrap.DIR.mkdir(exist_ok=True)
     initrd = bootstrap.image()
-    target, sdk, page = entry.inputs(test.BUILD)
-
-    def request(tree, name):
-        root, data, *_ = snapshot.freeze(tree, name)
-        return struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
-
-    stock = request(Path("src"), ROOT)
+    profile = entry.inputs(test.BUILD)
+    target, sdk, page = profile
+    stock = entry.application(Path("src"), ROOT, profile)
     with tempfile.TemporaryDirectory() as tmp:
         tree = shutil.copytree("src", Path(tmp) / "src")
         arm = tree / "sys/compiler/arm64.g"
@@ -56,12 +52,12 @@ def rebuild():
         text = arm.read_text()
         assert text.count(original) == 1
         arm.write_text(text.replace(original, edit))
-        edited = request(tree, ROOT)
+        edited = entry.application(tree, ROOT, profile)
         probe = Path(tmp) / "probe"
         probe.mkdir()
         shutil.copyfile("src/prelude.g", probe / "prelude.g")
         (probe / "probe.g").write_text('fn main = { print 42 "\\n" }\n')
-        sample = request(probe, "probe.main")
+        sample = entry.application(probe, "probe.main", profile)
 
     for label, data in (("seed", SEED.read_bytes()), ("image", initrd.read_bytes()), ("target", target),
                         ("page", page), ("sdk", sdk), ("stock", stock), ("edited", edited), ("probe", sample)):
@@ -112,9 +108,7 @@ def rebuild():
 def driver(stages):
     # Verify the separate typed-job driver with the same frozen input
     # on each compiler, before consulting the checked-stream control.
-    target, sdk, page = entry.inputs(test.BUILD)
-    root, data, *_ = snapshot.freeze(Path("src"), "tests.compiler.rebuild.main")
-    pack = struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
+    pack = entry.application(Path("src"), "tests.compiler.rebuild.main", entry.inputs(test.BUILD))
     outputs = []
 
     def build(peer):

@@ -24,6 +24,12 @@ def inputs(directory):
     return target, sdk, page
 
 
+def application(tree, name, profile):
+    target, sdk, page = profile
+    root, data, *_ = snapshot.freeze(tree, name)
+    return struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
+
+
 def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
