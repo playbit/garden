@@ -87,7 +87,7 @@ diff --git a/src/dawn/node/interop/DawnExtensions.idl b/src/dawn/node/interop/Da
 index 3c6a5e1a3..3cbdbe18f 100644
 --- a/src/dawn/node/interop/DawnExtensions.idl
 +++ b/src/dawn/node/interop/DawnExtensions.idl
-@@ -120,6 +120,7 @@ dictionary GPUResourceTableDescriptor : GPUObjectDescriptorBase {
+@@ -120,5 +120,6 @@ dictionary GPUResourceTableDescriptor : GPUObjectDescriptorBase {
      required GPUSize32 size;
  };
  interface GPUDevice {
