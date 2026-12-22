@@ -1892,6 +1892,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if n.kind == parse.For then {
           let port = instance.outer t inferred[int n.a]
           let kind = port.kind
+          if kind == types.Receive then push writes Write { n.a, BORROW_HANDLE }
           if kind == types.Receive && array_message t port then {
             let _ = remember catalog t (types.intern t types.Optional port.a 0)
             targets[id] = take_stack scopes[0..open] TEMPORARY active need
@@ -2499,12 +2500,8 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
 
 -- A channel loop tests the receive tag at the header. The element
 -- belongs to one turn and must be released on each exit edge.
-fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, slot int, local int, home int, lastset ref arr input.BINDINGS int, start int -> str = {
-  if slot < 1 || slot >= local then return "expected local reader"
+fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, port types.Type, local int, home int, lastset ref arr input.BINDINGS int -> str = {
   let item = instance.outer t port.a
-  s.top = instance.save s.frames s.top Frame { }
-  loophead f s s.frames[s.top - 1] 0 lastset start
-  put s s.path.slots[slot]
   if array_message t port then {
     if home == 0 then return "missing receive destination"
     let issue = receive_array f s pool imports tree t item (imports.base + home) 8
@@ -4100,6 +4097,8 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   if count > 8 then return "coroutine argument capacity"
   var args = arr 8 u32
   var widths = arr 8 int
+  var destinations = arr 8 int
+  var arrays = 0
   var arg = call.b
   var p = t.items[int signature].a
   var slots = count
@@ -4107,8 +4106,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let formal = t.items[int p]
     let ty = representation t formal.a
     if ty == input.STR && tree.nodes[int arg].kind == parse.String then {
-      widths[i] = 1
       slots = slots + 1
+    } else if (instance.outer t formal.a).kind == types.Array then {
+      let element = stride_of t (instance.outer t formal.a)
+      if element == 0 then return "unsupported coroutine array"
+      widths[i] = element
+      destinations[i] = arrays
+      arrays = arrays + 1
     } else if owns_fields t (instance.outer t formal.a) || optional_handle t (instance.outer t formal.a) || optional_record t (instance.outer t formal.a) then {
       let size = inline_size imports tree t (instance.outer t formal.a)
       if size == 0 then return "unsupported coroutine owner"
@@ -4128,7 +4132,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     for i in 0..count { depth = instance.save stack (copy depth) Step { args[count - 1 - i], 0 } }
     return ""
   }
-  let direct = count == 1 && widths[0] == 0
+  let direct = count == 1 && slots == 1 && widths[0] == 0
   let stride = if width == 0 then 0 else -1 - slots
   let owners = aggregate.literal f s 0
   let first = if direct then take s else aggregate.literal f s 0
@@ -4138,14 +4142,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   if task == 0 then return "coroutine capacity"
   if !direct then for i in 0..count {
     let value = take s
-    var size = widths[count - 1 - i]
-    if size == 1 then {
+    let size = widths[count - 1 - i]
+    if size == 0 && s.extra[s.count] != 0 then {
       slots = slots - 1
       if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 0 then return "coroutine argument capacity"
-      size = 0
     }
     slots = slots - 1
-    if !tasks.bind_word f s imports.taskarg task slots value 0 size then return "coroutine argument capacity"
+    if !tasks.bind_word f s imports.taskarg task slots value destinations[count - 1 - i] size then return "coroutine argument capacity"
   }
   put s task
   ""
@@ -4726,6 +4729,8 @@ fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 -- The pending tuple supplies the declared field types to inline_result.
 -- A later send expression may change the optional deadline.
 -- The final expression of a unit callback may itself return a value.
+-- Borrow the current reader after entering the loop. A
+-- preceding iteration may have replaced a record field.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes view u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
@@ -5162,10 +5167,17 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           endfor f s s.frames[s.top]
           continue
         }
-        if phase == 0 && entry == 0 && range.kind == parse.Name && (instance.outer t inferred[int n.a]).kind == types.Receive then {
+        if entry == 0 && (instance.outer t inferred[int n.a]).kind == types.Receive then {
           if locals == limit then return "local capacity"
-          let slot = int tree.refs[int range.token] - 0x80000000
-          let why = receive_loop f s pool imports tree t (instance.outer t inferred[int n.a]) slot (locals + 1) (int targets[int step.node]) lastset (int writes[int step.node])
+          if phase == 0 then {
+            if range.kind != parse.Name && range.kind != parse.Field then return "expected channel binding"
+            s.top = instance.save s.frames s.top Frame { }
+            loophead f s s.frames[s.top - 1] 0 lastset (int writes[int step.node])
+            depth = instance.save stack depth Step { step.node, 1 }
+            depth = instance.save stack depth Step { n.a, 0 }
+            continue
+          }
+          let why = receive_loop f s pool imports tree t (instance.outer t inferred[int n.a]) (locals + 1) (int targets[int step.node]) lastset
           if why.len != 0 then return why
           depth = instance.save stack depth Step { step.node, 5 }
           depth = instance.save stack depth (restore locals 0)

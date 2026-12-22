@@ -847,6 +847,14 @@ def qualify(model_dir, scanners):
         ("return_buffer", 'fn pair s byte -> buffer byte, int = { var b = buffer byte; push b s; b, 42 }\n'
                           'fn main = { var a, n = pair 1; let b, m = pair 2; push a 3; '
                           'assert a[0] == 1 && a[1] == 3 && b[0] == 2 && n == m }'),
+        ("loop_field", 'type Input = rec rx rchan int\n'
+                       'fn sum c ref Input -> int = { var s = 0; for n in c.rx { s = s + n }; s }\n'
+                       'fn main = { let tx, rx = channel int 2; try send tx 41; try send tx 1; drop tx; '
+                       'var c = Input { rx }; assert sum c == 42 }'),
+        ("task_array", 'fn child a arr byte = { assert a.len == 2 && a[0] == 97 }\n'
+                       'fn main = { var a = copy "ab"; let task = spawn coro child a; a[0] = 120; assert await task }'),
+        ("task_pair", 'fn child a arr byte, c byte, b arr byte = { assert a[0] == 97 && c == 42 && b[1] == 100 }\n'
+                      'fn main = { let t = spawn coro child (copy "ab") 42 (copy "cd"); assert await t }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
