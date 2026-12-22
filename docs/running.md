@@ -1451,10 +1451,20 @@ python3 -Bu tests/source-runtime.py
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
+The Mac `source.py` test also signs a disposable Source image with
+`tests.compiler.guest.frozen`. On an application miss, Source independently
+checks the admission data. The child gets the source root, stored records
+and link inputs. It checks the pack and returns a read-only executable.
+The selected runtime still uses the checked stream. Change the compiler
+on one store, repeat the selection and roll back. Verify a miss on change
+and zero jobs on hits. Exercise runtime edits and rollback with both
+application compilers.
+
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
-[explicit preparation](system.md#preparing-and-starting-software) with all four
-C/native launcher and editor combinations. Source builds each editor and
-its worker together. Each pairing gets a fresh store and checks cold builds,
+all four C and source-compiled [typed starts](../tests/start/typed.g)
+and all nine [explicit preparation](system.md#preparing-and-starting-software)
+pairings of C, checked-stream and frozen-source builds. Source builds
+each editor and its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.

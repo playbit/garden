@@ -67,7 +67,7 @@ def typed():
 def main():
     subprocess.run([*source.MAKE, test.BUILD / "snapshot"], check=True)
     typed()
-    with source.fixture() as (runtime, build):
+    with source.fixture(frozen=True) as (runtime, build):
         toolchain = source.image(build, source.MAC, "normal")
         native = launcher(runtime, build, toolchain)
         direct = (build / "direct.bin").relative_to(source.ROOT)
@@ -75,8 +75,11 @@ def main():
         test.session(lambda peer: direct.write_bytes(test.exchange(peer, request, linker.PROGRAM_MAX)),
                      parent="_build/tests/compiler/scan.g.bin")
         assert direct.read_bytes()[-140:] == native.read_bytes()[-140:]
-        for caller, path in (("C", prepare.LAUNCHER), ("native", native), ("source", direct)):
-            for editor, guest in (("C", None), ("native", build)):
+        for editor in ("C", "native", "source"):
+            if editor == "source":
+                source.image(build, source.MAC, "frozen")
+            guest = None if editor == "C" else build
+            for caller, path in (("C", prepare.LAUNCHER), ("native", native), ("source", direct)):
                 print("prepare launcher", caller, "editor and worker", editor, flush=True)
                 prepare.exercise(path, native_source=guest)
 

@@ -138,30 +138,37 @@ fn instances out ref buffer byte, programs ref buffer sys.compiler.hash.Identity
   }
 }
 
+-- A Source job has room for one reply. The differential test port
+-- streams a length followed by chunks on the same channel.
+fn diagnostic direct bool, tx wchan arr byte, message str = {
+  if direct then try send tx (copy message) else sendbytes tx message
+}
+
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 -- A snapshot lists storage schemas. An executable needs program
 -- identities instead. Only one set is live for each request.
 -- The fault-site check requests the linked entry span along with
 -- the flat image. Neither header word belongs to the executable.
-fn packed_source input str, request u32, tx wchan arr byte = {
+fn packed_source input str, request u32, tx wchan arr byte, job str = {
   use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
   var s = snapshot.create ()
+  let direct = job.len != 0
   let span = request == 0xfffffff7
   let standalone = request == 0xfffffff6
   let op = if span || standalone then u32 0xfffffff8 else request
   let runtime = op == 0xfffffff9
   let application = op == 0xfffffff8
   let roots_end = if standalone then 36 + int (load u32 input 32) else 32
-  let pack_start = if application then roots_end + 4 else 32
+  let pack_start = if application && !direct then roots_end + 4 else 32
   if pack_start > input.len then {
-    sendbytes (clone tx) "short initializer list"
+    diagnostic direct (clone tx) "short initializer list"
     return
   }
-  let pack_end = if application then pack_start + int (load u32 input roots_end) else if runtime then input.len - 34 else input.len
+  let pack_end = if direct then input.len else if application then pack_start + int (load u32 input roots_end) else if runtime then input.len - 34 else input.len
   if pack_end > input.len then {
-    sendbytes (clone tx) "short source pack"
+    diagnostic direct (clone tx) "short source pack"
     return
   }
   let data = input[pack_start..pack_end]
@@ -173,17 +180,17 @@ fn packed_source input str, request u32, tx wchan arr byte = {
   if parser.fault != parse.OK then {
     var source = parse.Input { data, u.tokens[0..u.tokens.len] }
     let message = parse.diagnostic parser source
-    sendbytes (clone tx) message[0..message.len]
+    diagnostic direct (clone tx) message[0..message.len]
     return
   }
   if why.len > 0 then {
-    sendbytes (clone tx) why
+    diagnostic direct (clone tx) why
     return
   }
   var count = s.definitions.len
   for n in parser.nodes { if n.kind == parse.Variant then count = count + 1 }
   if count > 65535 then {
-    sendbytes (clone tx) "too many definitions"
+    diagnostic direct (clone tx) "too many definitions"
     return
   }
   var source = parse.Input { data, u.tokens[0..u.tokens.len] }
@@ -218,7 +225,7 @@ fn packed_source input str, request u32, tx wchan arr byte = {
     }
   }
   if issue.len != 0 then {
-    sendbytes (clone tx) issue
+    diagnostic direct (clone tx) issue
     return
   }
   let slots = 2 * u.tokens.len
@@ -228,7 +235,7 @@ fn packed_source input str, request u32, tx wchan arr byte = {
     let target = guest.descriptor input[input.len - 34..input.len]
     let size, error = ssa.source.runtime target tree types bindings s page
     if error.len != 0 then {
-      sendbytes (clone tx) error
+      diagnostic direct (clone tx) error
       return
     }
     try send tx (copy header[0..4])
@@ -245,13 +252,13 @@ fn packed_source input str, request u32, tx wchan arr byte = {
     var executable = buffer u32
     issue = reach.mark s bindings parser scope source args[0..args.len] order executable
     if issue.len != 0 then {
-      sendbytes (clone tx) issue
+      diagnostic direct (clone tx) issue
       return
     }
     var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..slots], order[0..order.len] }
     let error = reach.read manifest tree calls
     if error.len != 0 then {
-      sendbytes (clone tx) error
+      diagnostic direct (clone tx) error
       return
     }
     scope.with_children = executable.len != 0
@@ -285,14 +292,14 @@ fn packed_source input str, request u32, tx wchan arr byte = {
     }
     if types.error.len != 0 then {
       let message = compiler.types.diagnostic types tree
-      sendbytes (clone tx) message[0..message.len]
+      diagnostic direct (clone tx) message[0..message.len]
       return
     }
     if application then {
       use sys.compiler.linker
-      let support = input[pack_end..input.len]
-      if support.len < 38 || int (load u32 support 34) > support.len - 38 then {
-        sendbytes (clone tx) "invalid application support"
+      let support = if direct then job else input[pack_end..input.len]
+      if !direct && (support.len < 38 || int (load u32 support 34) > support.len - 38) then {
+        diagnostic direct (clone tx) "invalid application support"
         return
       }
       var obj = compiler.arm64.object.create false
@@ -303,17 +310,33 @@ fn packed_source input str, request u32, tx wchan arr byte = {
       }
       let failure = compiler.program.entry obj pool types tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
-        sendbytes (clone tx) failure
+        diagnostic direct (clone tx) failure
         return
       }
       let prefix = if span then 16 else 0
       let output = try memcreate (linker.PROGRAM_MAX + (if span then 4096 else 0))
       let dst = try map output
       var link = linker.Link { }
-      let split = 38 + int (load u32 support 34)
-      let err = linker.flat link dst[prefix..prefix + linker.PROGRAM_MAX] support[split..support.len] obj pool.bytes[0..pool.n] (guest.descriptor support) support[38..split] { writer = obj.writer }
+      if direct && obj.writer != (job[35] == 1) then {
+        diagnostic direct (clone tx) "bad program interface"
+        return
+      }
+      let page_start = if direct then 104 + input.len else 38
+      let split = page_start + int (load u32 support (if direct then 40 else 34))
+      let sdk = support[split..support.len]
+      let literals = pool.bytes[0..pool.n]
+      let target = guest.descriptor support
+      let meta = linker.Metadata { writer = obj.writer }
+      let err = if direct && job[34] == 2 then linker.linked link dst sdk obj literals target job[48..72] job[72..104] meta else linker.flat link dst[prefix..prefix + linker.PROGRAM_MAX] sdk obj literals target support[page_start..split] meta
       if err.len != 0 then {
-        sendbytes (clone tx) err
+        diagnostic direct (clone tx) err
+        return
+      }
+      if direct then {
+        store header 0 (u32 link.size)
+        var reply = clone tx
+        var result = clone output
+        assert std.mailbox.share reply header result >= 0
         return
       }
       try send tx (copy header[0..4])
@@ -466,7 +489,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 40 && (op == 0xfffffff8 || op == 0xfffffff7 || op == 0xfffffff6) || n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 40 && (op == 0xfffffff8 || op == 0xfffffff7 || op == 0xfffffff6) || n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) "" else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

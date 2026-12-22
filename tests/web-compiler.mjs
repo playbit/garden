@@ -161,6 +161,7 @@ try {
 	assert.doesNotMatch(run.stdout, /Compiler test failed:/);
 	assert.match(run.stdout, /^done: halt 0$/m);
 	if (native) {
+		assert.match(run.stdout, /native: checking frozen application/);
 		assert.equal((run.stdout.match(/native: build /g) || []).length, 1, "expected one native compiler job");
 		assert.doesNotMatch(run.stdout, /cc-service: build /);
 	} else {

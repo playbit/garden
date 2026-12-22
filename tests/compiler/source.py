@@ -109,7 +109,7 @@ def browser():
     (WEB / "identity").write_bytes(sdk_id(WEB, (WEB / "cc-service").read_bytes(), b""))
     # Only this test's bootstrap binaries differ. Reuse the checked role
     # identities. As in the Mac test, no G bootstrap binary is started.
-    hashes = [digest(p.read_bytes()) for p in (web / "bedrock", WEB / "init.bin", WEB / "browser.bin")]
+    hashes = [digest(p.read_bytes()) for p in (web / "bedrock", WEB / "init.bin", WEB / "frozen.bin")]
     grants = (BUILD / "build-grants").read_bytes()
     assert len(grants) == 224
     (WEB / "grants").write_bytes(b"".join(hashes) + grants[96:])
@@ -121,7 +121,7 @@ def browser():
         "/build-grants": WEB / "grants",
         "/garden/_build/apps/init.bin": WEB / "init.bin",
         "/garden/_build/apps/gateway.g.bin": WEB / "gateway.bin",
-        "/garden/_build/apps/source.bin": WEB / "browser.bin",
+        "/garden/_build/apps/source.bin": WEB / "frozen.bin",
     }
     lines = ["nod /dev/console 0600 0 0 c 5 1"]
     dirs = {"/dev", "/proc", "/cc/job"}
@@ -154,7 +154,10 @@ def identities(runtime, build, profile):
     tools = set()
     profiles = {}
     with runtime["instance"](profile, build) as (_, console, garden):
-        for sdk, version in ((MAC, "normal"), (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
+        # Change the application compiler, repeat the new selection and
+        # roll back to the original compiler with the same store.
+        for sdk, version in ((MAC, "normal"), (MAC, "frozen"), (MAC, "frozen"),
+                             (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
             toolchain = image(build, sdk, version)
             hit = toolchain in tools
             tools.add(toolchain)
@@ -240,19 +243,22 @@ def identities(runtime, build, profile):
                     assert artifact[offset + 16:offset + 81] == b"shared".ljust(65, b"\0")
                 else:
                     assert flags == 0
+            # One flat probe, two linked probes and three entry shapes.
+            frozen = console.read_bytes().count(b"native: checking frozen application")
+            assert frozen == (6 if version == "frozen" and not hit else 0), frozen
             garden("halt")
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
                   "hit" if hit else "miss", flush=True)
-    assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
+    assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
 
 
 @contextmanager
-def fixture(*, measured=False):
+def fixture(*, measured=False, frozen=False):
     targets = ["_build/native/measure-bedrock"] if measured else []
     subprocess.run([*MAKE, "_build/native/export", "guest-input", *targets], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
-    subprocess.run([*MAKE, "guest-compiler"], check=True)
+    subprocess.run([*MAKE, "guest-frozen" if frozen else "guest-compiler"], check=True)
     sys.path.insert(0, str(ROOT / "tests"))
     runtime = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
     with tempfile.TemporaryDirectory(dir=BUILD) as private:
@@ -266,16 +272,17 @@ def fixture(*, measured=False):
 
 
 def main():
-    with fixture() as (runtime, build):
+    with fixture(frozen=True) as (runtime, build):
         with tempfile.TemporaryDirectory() as tmp:
             dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
-        # for the same cache key to authenticate all four boots.
+        # for the same cache key to authenticate all six boots.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             identities(runtime, build, Path(profile))
-        image(build, MAC, "normal")
-        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
-            runtime["exercise"](Path(profile), build, native=True)
+        for version in ("normal", "frozen"):
+            image(build, MAC, version)
+            with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+                runtime["exercise"](Path(profile), build, native=True)
 
 
 if __name__ == "__main__":

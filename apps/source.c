@@ -787,6 +787,16 @@ static int compile_program(
         out_put(g->err, "source: graph workspace is too small for emitted C\n");
         return 2;
     }
+#ifdef NATIVE_FROZEN
+    /* build_files can reuse the graph model as output space. */
+    uint8_t root[32];
+    if (name) {
+        const uint8_t* id = graph_model_source(g, name);
+        if (!id)
+            return 2;
+        memcpy(root, id, sizeof root);
+    }
+#endif
     status = build_files(g);
     if (private_build && lookup_expired())
         goto expired;
@@ -797,7 +807,12 @@ static int compile_program(
 #ifdef NATIVE_GUEST
     bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
-    status = native_checked(g, &sink, runtime, name, &request);
+    #ifdef NATIVE_FROZEN
+    if (!runtime)
+        status = native_frozen(g, name, root, &request);
+    else
+    #endif
+        status = native_checked(g, &sink, runtime, name, &request);
     if (runtime && !status)
         goto submit;
 #else
