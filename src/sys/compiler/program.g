@@ -246,9 +246,9 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
 -- The schema digest alone cannot describe an earlier stored layout.
 fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, member u32, prefix str, ty u32, g ref ssa.source.Global -> str = {
   let space, key = placement.key tree prefix member
-  if space.len != 0 then return "unsupported bound storage"
+  if space.len != 0 && g.space == 0 then return "missing bound storage"
   let row = t.layouts[int ty]
-  if row.shape == placement.HELD || row.flags & (placement.SLICE | placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
+  if row.flags & (placement.OBJECT | placement.LINK | placement.HANDLE | placement.REFERENCE) != 0 then return "unsupported persistent layout"
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
@@ -294,6 +294,13 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         offsets[int member].mapped = true
         alignment = 8
         size = 8
+      } else if decl.kind == parse.Persist && t.layouts[int item.plain].flags & placement.SLICE != 0 then {
+        stacks = stacks + 1
+        offsets[int member].stack = stacks
+        offsets[int member].descriptor = if item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then input.STR else int imports.descriptors[int item.plain]
+        if offsets[int member].descriptor == 0 then return "missing root descriptor"
+        alignment = 8
+        size = 8
       } else if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global && decl.b == 0 then {
         if item.kind == types.Buffer then {
           if source.stride_of t item == 0 then return "unsupported global buffer"
@@ -329,9 +336,10 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if size == 0 then return "unsupported application global"
       let global_slot = ref offsets[int member]
       if decl.kind == parse.Persist then {
+        if decl.b != 0 then global_slot.space = source.namespace_mask tree imports.spaces decl.b
         let why = persistent pool tree t member prefix item.plain global_slot
         if why.len != 0 then return why
-        imports.roots = imports.roots + 1
+        if decl.b == 0 then imports.roots = imports.roots + 1
       } else if decl.b != 0 then {
         global_slot.name = u32 pool.n
         let word = source.fault_name tree decl
@@ -385,6 +393,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
+  reads u32,
   first_write int,
   base int,
   need int,
@@ -642,22 +651,28 @@ fn heights functions slice instance.Function, order slice int, postorder slice u
   }
 }
 
--- A cell which can launch a program needs its own namespace.
--- Include spawned functions, which can form cycles even though
--- direct calls cannot. A name only propagates to callers.
-fn child_names paths view Usage, calls slice ssa.source.Edge = {
+-- Calls and tasks run in this cell. A child has its own table.
+-- A named child also needs named ancestors. Propagate both facts
+-- to a fixed point, including cycles through spawn.
+fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, first_body_call int = {
+  var startup = initial
   var changed = true
   while changed {
     changed = false
+    for call in calls[0..first_body_call] { startup = startup | paths[int call.target].reads }
     for i in 1..paths.len - 1 {
       let id = paths.len - 1 - i
-      if paths[id].named then continue
+      var reads = paths[id].reads | startup
+      var named = paths[id].named
       for edge in calls[paths[id].cursor..paths[id + 1].cursor] {
-        if !paths[int edge.target % ssa.source.SPAWNED].named then continue
-        paths[id].named = true
-        changed = true
-        break
+        let target = paths[int edge.target % ssa.source.SPAWNED]
+        if int edge.target < ssa.source.CHILD then reads = reads | target.reads
+        if target.named then named = true
       }
+      if reads != 0 then named = true
+      if reads != paths[id].reads || named != paths[id].named then changed = true
+      paths[id].reads = reads
+      paths[id].named = named
     }
   }
 }
@@ -812,6 +827,38 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
 }
 
 -- A global owns its storage before the first expression runs.
+-- The binary carries one access row per entry tag. A child opens
+-- only its own table and the snapshots named by its reachable reads.
+fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, names slice u32, paths slice Usage, templates slice Usage -> bool = {
+  var entries = 1
+  for i in 2..paths.len - 1 { if paths[i].child then entries = i + 1 }
+  var pos = 8 + entries * 8
+  let bytes = layout.round (pos + names.len * 65) 4
+  if bytes > 4096 || pool.n > linker.PROGRAM_MAX - bytes then return false
+  ssa.extend pool bytes
+  let table = pool.bytes[pool.n..pool.n + bytes]
+  for i in 0..bytes { table[i] = 0 }
+  store table 0 (u32 (names.len + 1))
+  store table 4 (u32 entries)
+  for i in 0..entries {
+    if i == 1 || i != 0 && !paths[i].child then continue
+    let path = templates[paths[if i == 0 then 1 else i].original]
+    if i != 0 && !path.named then continue
+    store table (8 + i * 8) (path.reads | 1)
+    store table (12 + i * 8) (u32 1)
+  }
+  for token in names {
+    let name = parse.spelling tree.input (int token)
+    if name.len > 64 then return false
+    std.blit table[pos..pos + name.len] name
+    pos = pos + 65
+  }
+  if !linker.access table then return false
+  obj.spaces = bytes
+  pool.n = pool.n + bytes
+  true
+}
+
 -- A child needs a store name exactly when its reachable calls
 -- use private records or start a program. Keep siblings separate.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
@@ -852,6 +899,20 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   for _ in t.items { push catalog.ids 0 }
   for member in tree.program {
     let global_decl = tree.nodes[int tree.definitions[int member].node]
+    if global_decl.kind == parse.Persist then {
+      catalog.persistent = true
+      if source.namespace_mask tree catalog.spaces[0..catalog.spaces.len] global_decl.b == 0 then {
+        if catalog.spaces.len == 31 then return "namespace capacity"
+        push catalog.spaces global_decl.b
+      }
+    }
+    if global_decl.kind == parse.Persist then {
+      let id = instance.outer t (instance.field_type t tree global_decl 0)
+      if t.layouts[int id.plain].flags & placement.SLICE != 0 then {
+        catalog.needed = true
+        let _ = source.remember catalog t id.plain
+      }
+    }
     if global_decl.kind != parse.Global || global_decl.b != 0 then continue
     let id = instance.field_type t tree global_decl 0
     if source.stack_record t (instance.outer t id) || source.split_buffer t (instance.outer t id) then {
@@ -876,9 +937,11 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       if instance.stack_sequence value.kind || source.stack_record t value then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
+    catalog.reads = 0
     let previous = catalog.records
     catalog.records = false
     let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
     swap_operands t item inferred
@@ -1002,15 +1065,25 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       if printers[i] != 0 then imports.local_printers[i] = templates[int symbols[printers[i]]].next
     }
   }
+  if catalog.persistent || children && (catalog.records || catalog.launcher != 0) then {
+    child_names templates[0..templates.len] calls[0..calls.len] catalog.initial first_body_call
+    imports.reads = templates[1].reads
+  }
+  if catalog.spaces.len != 0 then {
+    imports.spaces = catalog.spaces[0..catalog.spaces.len]
+    if !access_table obj pool tree imports.spaces paths[0..paths.len] templates[0..templates.len] then return "invalid namespace table"
+    imports.snapshot = object.symbol obj "app_snapshot_begin"
+    imports.snapshot_end = object.symbol obj "app_snapshot_end"
+  }
   let entry_name = tree.input.source[d.name..d.end]
   var end = entry_name.len
   while end > 0 && entry_name[end - 1] != 46 { end = end - 1 }
+  imports.descriptors = catalog.ids[0..catalog.ids.len]
   let issue = globals obj pool tree t imports offsets inferred entry_name[0..end]
   if issue.len != 0 then return issue
-  if imports.roots != 0 then {
+  if catalog.persistent then {
     if catalog.records then return "private records and persistent roots need separate stores"
-    if children then return "unsupported persistent child"
-    obj.writer = true
+    obj.writer = obj.spaces == 0
     imports.is_root = object.symbol obj "app_is_root"
     imports.rootread = object.symbol obj "app_root_read"
     imports.commit = object.symbol obj "app_commit"
@@ -1050,7 +1123,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.forkcell = object.symbol obj "app_cell_spawn"
   }
   if children || catalog.launcher != 0 || imports.builtin[input.INSTANCE_START] != 0 || imports.builtin[input.INSTANCE_START_PROGRAM] != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
-  if children && (catalog.records || catalog.launcher != 0) then child_names templates[0..templates.len] calls[0..calls.len]
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
@@ -1072,6 +1144,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         if templates[paths[i + 1].original].named then {
           plan.child = plan.child + input.CHILD_NAMED
           plan.member = functions[order[i]].member
+          plan.reads = templates[paths[i + 1].original].reads
         }
         if plan.payload != 0 then {
           let failure = child_layout obj pool imports tree t plan

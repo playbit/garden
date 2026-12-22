@@ -126,6 +126,8 @@ fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u
 -- immediately after their storage. Even taking the address
 -- before initialization faults at the access site.
 type Global = rec
+  descriptor int,
+  space u32,
   mapped bool,
   size u32,
   length u16,
@@ -149,6 +151,7 @@ const SPAWNED int = 0x4000
 const CHILD int = 0x8000
 
 type TaskPlan = rec
+  reads u32,
   member u32,
   owned_result int,
   drops int,
@@ -168,6 +171,10 @@ type Imports = rec
   spawnprog int,
   statements slice u32,
   roots int,
+  snapshot int,
+  snapshot_end int,
+  spaces slice u32,
+  reads u32,
   objects int,
   rootread int,
   is_root int,
@@ -228,6 +235,10 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 -- Remember the erased types in expression order, then complete
 -- their fields once all reachable bodies have been discovered.
 type Catalog = rec
+  reads u32,
+  initial u32,
+  persistent bool,
+  spaces buffer 31 u32,
   launcher int,
   builtin arr input.BUILTINS int,
   count int,
@@ -1690,6 +1701,27 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
   arg, ""
 }
 
+fn namespace_mask tree ref types.Source, names slice u32, token u32 -> u32 = {
+  if token == 0 then return 1
+  let name = parse.spelling tree.input (int token)
+  for i in 0..names.len {
+    if lex.same name (parse.spelling tree.input (int names[i])) then return u32 1 << u32 (i + 1)
+  }
+  0
+}
+
+fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializing bool = {
+  let use_node = if n.kind == parse.Assign then types.operand tree n.a else n
+  if use_node.kind != parse.Name then return
+  let member = compiler.fold.declaration tree use_node
+  if member < 0 then return
+  let decl = tree.nodes[int tree.definitions[member].node]
+  if decl.kind != parse.Persist then return
+  let mask = namespace_mask tree catalog.spaces[0..catalog.spaces.len] decl.b
+  catalog.reads = catalog.reads | mask
+  if initializing then catalog.initial = catalog.initial | mask
+}
+
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -1770,6 +1802,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       initializing = false
     }
     let form = tree.nodes[id]
+    if catalog.persistent then note_root catalog tree (types.operand tree (u32 id)) initializing
     let spawn_task = form.kind == parse.Prefix && (form.flags == 1 || form.flags == 2)
     let n = if spawn_task then resolve.invocation tree.nodes form else form
     if n.kind == parse.Let then {
@@ -3307,6 +3340,12 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if constant.kind == parse.Global || constant.kind == parse.Persist then {
       let offset = int imports.offsets[member].offset
       if offset == 0 then return "unsupported application global"
+      if ty == input.STR && constant.kind == parse.Persist then {
+        let base, _ = global_place f s imports.offsets[member] false
+        put s (aggregate.read f s base PTR)
+        if !invoke f s imports.borrow 1 input.STR then return "root slice capacity"
+        return ""
+      }
       if ty == input.STR then {
         var ptr = 0
         var length = 0
@@ -3900,6 +3939,10 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     if target.kind == types.Slice then {
+      if imports.offsets[member].schema_len != 0 then {
+        if !holder.keep_slice f s imports.keep (aggregate.read f s base PTR) value s.extra[s.count] (stride_of t target) then return "slice root store capacity"
+        return ""
+      }
       if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string assignment"
       return ""
     }
@@ -4047,7 +4090,7 @@ fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table
 fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int -> str = {
   for member in tree.program {
     let g = imports.offsets[int member]
-    if g.stack == 0 then continue
+    if g.stack == 0 || g.schema_len != 0 then continue
     let item = instance.outer t inferred[int tree.definitions[int member].node]
     if stack_record t item || split_buffer t item then {
       let descriptor = int imports.descriptors[int item.plain]
@@ -4298,14 +4341,18 @@ fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
   shape + count + 1
 }
 
-fn children f ref Func, s ref Builder, imports ref Imports, boot int -> bool = {
+fn children f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, boot int -> bool = {
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
     var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
     var slots = plan.slots
     if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
-    let _ = take s
+    if plan.child > input.CHILD_NAMED && imports.rootread != 0 then {
+      if !read_roots f s imports tree boot plan.reads then return false
+    } else {
+      let _ = take s
+    }
   }
   true
 }
@@ -4315,6 +4362,15 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   if target <= 1 || target >= imports.plans.len then return "unsupported child target"
   let plan = imports.plans[target]
   if plan.child == 0 then return "missing child shape"
+  var supplied = u32 0
+  var binding = n.b
+  while binding != 0 {
+    let mask = namespace_mask tree imports.spaces tree.nodes[int binding].token
+    if mask == 0 || supplied & mask != 0 then return "invalid child binding"
+    supplied = supplied | mask
+    binding = tree.nodes[int binding].next
+  }
+  if supplied != plan.reads & 0xfffffffe then return "missing child binding"
   if step.phase == 0 then {
     let call = resolve.invocation tree.nodes n
     let original = tree.nodes[int n.a]
@@ -4372,7 +4428,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     return ""
   }
   let dst = aggregate.slot f s 16
-  var sig = input.Signature { task_name = plan.name }
+  var sig = input.Signature { task_name = plan.name, reads = plan.reads }
   var slots = plan.slots
   if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
   ""
@@ -5166,8 +5222,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       put s (aggregate.literal f s imports.assets)
       if !invoke f s imports.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
     }
-    if imports.start != 0 && !children f s imports boot_arg then return "child dispatch capacity"
-    if imports.roots != 0 && !read_roots f s imports tree boot_arg then return "root read capacity"
+    if imports.start != 0 && !children f s imports tree boot_arg then return "child dispatch capacity"
+    if imports.rootread != 0 then {
+      put s boot_arg
+      if !invoke f s imports.is_root 1 BOOL || !read_roots f s imports tree boot_arg imports.reads then return "root read capacity"
+    }
     if imports.grants != 0 then {
       message = message_argument f s imports boot_arg
       if message == 0 then return "program value capacity"
@@ -5987,24 +6046,44 @@ fn offer_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
 -- For a mapped object the runtime installs its value pointer at
 -- this address and divides the mapping among all object roots.
 fn persistent_root f ref Func, s ref Builder, imports ref Imports, g Global, left int, symbol int -> bool = {
-  let place, _ = global_place f s g false
-  let info = input.Global { slot = (if g.mapped then -1 else 0), name = int g.name, length = int g.length, schema = int g.name + int g.length + 1, schema_len = int g.schema_len }
+  let base, _ = global_place f s g false
+  var place = base
+  if g.stack != 0 then {
+    if symbol == imports.rootread then {
+      if !holder.local f s imports.desc imports.place g.descriptor (int g.stack - 1) 0 then return false
+      place = take s
+      aggregate.store_value f s base place
+    } else place = aggregate.read f s base PTR
+  }
+  let info = input.Global { slot = (if g.mapped then -1 else int g.stack), name = int g.name, length = int g.length, schema = int g.name + int g.length + 1, schema_len = int g.schema_len }
   aggregate.root_call f s info place (if g.mapped then imports.objects else int g.size) left symbol
 }
 
 -- A zero countdown ends the transaction. Load in declaration order
 -- before initializers run, commit in the order written by the caller.
-fn read_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, boot int -> bool = {
-  put s boot
-  if !invoke f s imports.is_root 1 BOOL then return false
+fn read_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, boot int, reads u32 -> bool = {
   var frame = Frame { }
   branch f s (ref frame) input.UNIT
   var left = imports.roots
   for member in tree.program {
     let g = imports.offsets[int member]
-    if g.schema_len == 0 then continue
+    if g.schema_len == 0 || g.space != 0 then continue
     left = left - 1
-    if !persistent_root f s imports g left imports.rootread then return false
+    if !persistent_root f s imports g (if left == 0 && reads > 1 then -1 else left) imports.rootread then return false
+  }
+  if left != 0 then return false
+  if reads > 1 then {
+    for g in imports.offsets { if g.space & reads != 0 then left = left + 1 }
+    if left == 0 then return false
+    put s boot
+    if !invoke f s imports.snapshot 1 input.UNIT then return false
+    for member in tree.program {
+      let g = imports.offsets[int member]
+      if g.space & reads == 0 then continue
+      left = left - 1
+      if !persistent_root f s imports g left imports.rootread then return false
+    }
+    if !invoke f s imports.snapshot_end 0 input.UNIT then return false
   }
   other f s (ref frame)
   join f s (ref frame)
@@ -6024,6 +6103,7 @@ fn commit_roots f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     let member = compiler.fold.declaration tree arg
     if member < 0 || imports.offsets[member].schema_len == 0 then return "missing persistent root"
     left = left - 1
+    if imports.offsets[member].space != 0 then return "cannot commit a bound root"
     if !persistent_root f s imports imports.offsets[member] left imports.commit then return "root commit capacity"
     id = arg.next
   }
@@ -6176,7 +6256,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     let target = instance.outer t inferred[int n.a]
     let through_ref = target.kind == types.Ref && (instance.outer t target.a).kind == types.Optional && (instance.outer t inferred[int n.b]).kind != types.Ref
-    depth = schedule_value t inferred stack (copy depth) n.b (if through_ref then target.a else inferred[int n.a])
+    if target.kind == types.Slice then depth = schedule_field tree t inferred stack (copy depth) n.b inferred[int n.a] else depth = schedule_value t inferred stack (copy depth) n.b (if through_ref then target.a else inferred[int n.a])
   } else {
     let why = store_name f s imports tree t inferred writes n place locals
     if why.len != 0 then return why
