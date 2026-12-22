@@ -50,9 +50,24 @@ fn record_symbols obj ref arm64.object.File, builtin view int = {
 
 fn device_symbols obj ref arm64.object.File, builtin view int = {
   use arm64.object
+  if builtin[input.REPLICA_ADAPT] != 0 then builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
+  if builtin[input.REPLICA_IDENTIFY] != 0 then builtin[input.REPLICA_IDENTIFY] = object.symbol obj "cell_replica_identify"
+  if builtin[input.REPLICA_RESTRICT] != 0 then builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
+  if builtin[input.REPLICA_SELECTED] != 0 then builtin[input.REPLICA_SELECTED] = object.symbol obj "cell_replica_selected"
+  if builtin[input.REPLICA_UNWATCH] != 0 then builtin[input.REPLICA_UNWATCH] = object.symbol obj "cell_replica_unwatch"
+  if builtin[input.REPLICA_LIMITS] != 0 then builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
+  if builtin[input.REPLICA_RETIRE] != 0 then builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"
+  if builtin[input.REPLICA_OPEN] != 0 then builtin[input.REPLICA_OPEN] = object.symbol obj "cell_replica_open"
+  if builtin[input.REPLICA_FLUSH] != 0 then builtin[input.REPLICA_FLUSH] = object.symbol obj "cell_replica_flush"
+  if builtin[input.REPLICA_READ] != 0 then builtin[input.REPLICA_READ] = object.symbol obj "cell_replica_read"
+  if builtin[input.REPLICA_WRITE] != 0 then builtin[input.REPLICA_WRITE] = object.symbol obj "cell_replica_write"
+  if builtin[input.REPLICA_PUBLISH] != 0 then builtin[input.REPLICA_PUBLISH] = object.symbol obj "app_replica_publish"
+  if builtin[input.REPLICA_USAGE] != 0 then builtin[input.REPLICA_USAGE] = object.symbol obj "cell_replica_usage"
+  if builtin[input.REPLICA_ROOT] != 0 then builtin[input.REPLICA_ROOT] = object.symbol obj "cell_replica_root"
   if builtin[input.INPUT_WRITE] != 0 then builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
   if builtin[input.INSTANCE_INSPECT] != 0 then builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
   if builtin[input.INSTANCE_IDENTITY] != 0 then builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
+  if builtin[input.CLIPBOARD_OPEN] != 0 then builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   if builtin[input.INSTANCE_STOP] != 0 then builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
   if builtin[input.INSTANCE_SPACES] != 0 then builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
   if builtin[input.INSTANCE_CHANGES] != 0 then builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
@@ -92,22 +107,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.INSTANCE_START_PROGRAM] != 0 then p.builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
   device_symbols obj p.builtin[0..p.builtin.len]
   inventory_symbols obj p.builtin[0..p.builtin.len]
-  if p.builtin[input.REPLICA_ADAPT] != 0 then p.builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
-  if p.builtin[input.REPLICA_IDENTIFY] != 0 then p.builtin[input.REPLICA_IDENTIFY] = object.symbol obj "cell_replica_identify"
-  if p.builtin[input.REPLICA_RESTRICT] != 0 then p.builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
-  if p.builtin[input.REPLICA_SELECTED] != 0 then p.builtin[input.REPLICA_SELECTED] = object.symbol obj "cell_replica_selected"
-  if p.builtin[input.REPLICA_UNWATCH] != 0 then p.builtin[input.REPLICA_UNWATCH] = object.symbol obj "cell_replica_unwatch"
-  if p.replica then {
-    p.builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
-    p.builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"
-    p.builtin[input.REPLICA_OPEN] = object.symbol obj "cell_replica_open"
-    p.builtin[input.REPLICA_FLUSH] = object.symbol obj "cell_replica_flush"
-    p.builtin[input.REPLICA_READ] = object.symbol obj "cell_replica_read"
-    p.builtin[input.REPLICA_WRITE] = object.symbol obj "cell_replica_write"
-    p.builtin[input.REPLICA_PUBLISH] = object.symbol obj "app_replica_publish"
-    p.builtin[input.REPLICA_USAGE] = object.symbol obj "cell_replica_usage"
-    p.builtin[input.REPLICA_ROOT] = object.symbol obj "cell_replica_root"
-  }
   if p.records then record_symbols obj p.builtin[0..p.builtin.len]
   if p.builtin[input.MAIL_OFFER] != 0 then p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
@@ -174,7 +173,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
   p.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
-  if p.builtin[input.CLIPBOARD_OPEN] != 0 then p.builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   if p.builtin[input.SELECT_SIZED] != 0 then p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
   p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"

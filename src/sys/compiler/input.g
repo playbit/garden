@@ -403,7 +403,6 @@ type Program = rec
   tasks bool,
   task_bytes int,
   records bool,
-  replica bool,
   builtin arr BUILTINS int,
   children bool,
   printers arr 15 int,
@@ -589,7 +588,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
   if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START || id >= SPACE_READ && id <= INSTANCE_START_PROGRAM then {
     if id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
       if !record.replica s p.table x then return false
-      p.replica = true
+      p.builtin[id] = -1
     } else if id >= DISPLAY_INFO then {
       if !memory.device s p.table x then return false
       p.builtin[id] = -1

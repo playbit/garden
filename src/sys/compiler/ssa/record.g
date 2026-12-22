@@ -62,18 +62,18 @@ fn access f ref Func, s ref Builder, fnid int, id int, n int, unpack int, clear 
 -- The first operand is a borrowed string except for publish, which
 -- takes a port, generation and string. Usage and root return their
 -- second word through an out pointer.
-fn replica f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let id = op.id
-  let symbol = p.builtin[id]
+fn replica_op id int -> bool = id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT || id >= input.REPLICA_ADAPT && id <= input.REPLICA_UNWATCH
+
+fn replica f ref Func, s ref Builder, symbol int, id int, count int, unpack int -> bool = {
   if id == input.REPLICA_FLUSH then return invoke f s symbol 0 INT
-  if id != input.REPLICA_PUBLISH && !holder.unpack f s p (s.count - op.imm) then return false
+  if id != input.REPLICA_PUBLISH && !holder.unpack_with f s unpack (s.count - count) then return false
   if id == input.REPLICA_WRITE || id == input.REPLICA_PUBLISH then {
-    if !holder.unpack f s p (s.count - 1) then return false
+    if !holder.unpack_with f s unpack (s.count - 1) then return false
   }
-  if id != input.REPLICA_USAGE && id != input.REPLICA_ROOT then return invoke f s symbol op.imm INT
+  if id != input.REPLICA_USAGE && id != input.REPLICA_ROOT then return invoke f s symbol count INT
   let dst = aggregate.slot f s 16
   put s (aggregate.address f s dst 8)
-  if !invoke f s symbol (op.imm + 1) INT then return false
+  if !invoke f s symbol (count + 1) INT then return false
   aggregate.store_value f s dst (take s)
   put s dst
   true

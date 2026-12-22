@@ -446,7 +446,7 @@ fn sequence_ref t ref types.Table, value types.Type -> bool = {
 fn supported_ref imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Ref then return false
   let target = instance.outer t item.a
-  input.scalar (scalar target.kind) || stack_record t target || (target.kind == types.Named || target.kind == types.Fixed || target.kind == types.Optional) && inline_size imports tree t target != 0
+  endpoint target || target.kind == types.Cap && target.a == types.capability "Clipboard" || input.scalar (scalar target.kind) || stack_record t target || (target.kind == types.Named || target.kind == types.Fixed || target.kind == types.Optional) && inline_size imports tree t target != 0
 }
 
 -- A fixed option stores the tag followed by its aligned payload.
@@ -1336,11 +1336,27 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.kvts.reset" then return input.KVTS_RESET
   if lex.same name "std.kvts.insert" then return input.KVTS_INSERT
   if lex.same name "std.kvts.begin" then return input.KVTS_BEGIN
+  if lex.same name "std.kvts.selected" then return input.KVTS_SELECTED
   if lex.same name "std.kvts.next" then return input.KVTS_NEXT
   if lex.same name "std.kvts.pull" then return input.KVTS_PULL
   if lex.same name "std.kvts.snapshot" then return input.KVTS_SNAPSHOT
   if lex.same name "std.kvts.feed" then return input.KVTS_FEED
   if lex.same name "std.kvts.cancel" then return input.KVTS_CANCEL
+  if lex.same name "std.clipboard.device.open" then return input.CLIPBOARD_OPEN
+  if lex.same name "std.replica.limits" then return input.REPLICA_LIMITS
+  if lex.same name "std.replica.retire" then return input.REPLICA_RETIRE
+  if lex.same name "std.replica.open" then return input.REPLICA_OPEN
+  if lex.same name "std.replica.flush" then return input.REPLICA_FLUSH
+  if lex.same name "std.replica.read" then return input.REPLICA_READ
+  if lex.same name "std.replica.write" then return input.REPLICA_WRITE
+  if lex.same name "std.replica.publish" then return input.REPLICA_PUBLISH
+  if lex.same name "std.replica.usage" then return input.REPLICA_USAGE
+  if lex.same name "std.replica.root" then return input.REPLICA_ROOT
+  if lex.same name "std.replica.adapt" then return input.REPLICA_ADAPT
+  if lex.same name "std.replica.identify" then return input.REPLICA_IDENTIFY
+  if lex.same name "std.replica.restrict" then return input.REPLICA_RESTRICT
+  if lex.same name "std.replica.selected" then return input.REPLICA_SELECTED
+  if lex.same name "std.replica.unwatch" then return input.REPLICA_UNWATCH
   if lex.same name "std.mailbox.post" then return input.POST_RECORD
   if lex.same name "std.mailbox.valid" then return input.MAIL_VALID
   if lex.same name "std.mailbox.submit" then return input.MAIL_SUBMIT
@@ -1361,14 +1377,14 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
 -- order. The byte address is taken after the offset and values.
 fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 7 u32 = {
   var args = arr 7 u32
-  if op == input.INSTANCE_CHANGES || op == input.INSTANCE_IDENTITY || op == input.FENCE || op == input.DISPLAY_FRAMES || op == input.INPUT_EVENTS then return args
+  if op == input.REPLICA_FLUSH || op == input.REPLICA_UNWATCH || op == input.INSTANCE_CHANGES || op == input.INSTANCE_IDENTITY || op == input.FENCE || op == input.DISPLAY_FRAMES || op == input.INPUT_EVENTS then return args
   var data = first
   if op == input.DISPLAY_INFO then {
     while tree.nodes[int data].next != 0 { data = tree.nodes[int data].next }
     args[0] = data
     return args
   }
-  if op == input.CACHE_READ || op == input.CACHE_ASSETS || memory.management op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || record.replica_op op || memory.management op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1423,6 +1439,12 @@ type Edge = rec node u32, target u16
 
 fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes ref buffer Write, id u32 -> str = {
   let value = instance.outer t inferred[int id]
+  if endpoint value || value.kind == types.Cap && (value.a == types.capability "Clipboard" || value.a == types.capability "Space") then {
+    let place = types.operand tree id
+    if place.kind != parse.Name && place.kind != parse.Field then return "expected borrowed endpoint"
+    push writes Write { id, ADDRESS }
+    return ""
+  }
   if counted value.kind || sequence_ref t value then {
     let actual = types.operand tree id
     if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Ref then return ""
@@ -1454,7 +1476,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
-  if op == input.CACHE_READ || op == input.CACHE_ASSETS || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
+  if op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
     if bytes == 0 then return "missing byte view"
@@ -1468,6 +1490,11 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
+      if child == first && (op == input.REPLICA_PUBLISH || op == input.KVTS_SELECTED) && item.kind != types.Ref then {
+        let issue = address_use tree t inferred targets writes child
+        if issue.len != 0 then return issue
+      }
+      if child == first && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT || op == input.REPLICA_SELECTED) then push writes Write { child, BORROW_HANDLE }
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
       if op == input.CACHE_READ && (arg.kind == parse.Name || arg.kind == parse.Field) then push writes Write { child, ADDRESS }
       if op == input.CACHE_ASSETS && (child == args[0] || child == args[2]) then push writes Write { child, BORROW_HANDLE }
@@ -1475,7 +1502,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
         if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected capability binding"
         push writes Write { child, BORROW_HANDLE }
       }
-      if input.mailbox_call op && (endpoint item || memory_handle item) || op == input.POST_RECORD && child == first then {
+      if input.mailbox_call op && (endpoint item || memory_handle item || item.kind == types.Ref && endpoint (instance.outer t item.a)) || op == input.POST_RECORD && child == first then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -3071,8 +3098,18 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         return ""
       }
     }
+    if item.kind == types.Ref && (endpoint (instance.outer t item.a) || cap_handle (instance.outer t item.a)) && writes[int id] == BORROW_HANDLE then {
+      put s (aggregate.read f s s.path.slots[local] input.CAP)
+      return ""
+    }
     if item.kind == types.Cap || item.kind == types.Program || endpoint item || item.kind == types.Task || item.kind == types.Cell then {
       if item.kind == types.Cap && !cap_handle item then return "unsupported peer use"
+      if address && (endpoint item || item.kind == types.Cap && (item.a == types.capability "Clipboard" || item.a == types.capability "Space")) then {
+        let dst = aggregate.slot f s 8
+        aggregate.store_value f s dst s.path.slots[local]
+        put s dst
+        return ""
+      }
       if address || targets[int id] == instance.NARROWED then return "unsupported handle reference"
       put s s.path.slots[local]
       if writes[int id] != BORROW_HANDLE then s.path.slots[local] = emit f s { op = CONST, ty = input.CAP }
@@ -3311,6 +3348,34 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
+    if service_id == input.CLIPBOARD_OPEN then {
+      let dst = aggregate.slot f s 32
+      put s dst
+      if !invoke f s imports.builtin[service_id] 2 input.UNIT then return "clipboard open capacity"
+      put s dst
+      return ""
+    }
+    if record.replica_op service_id then {
+      let symbol = imports.builtin[service_id]
+      let count = int (boot.count tree n.b)
+      if service_id <= input.REPLICA_ROOT then {
+        if !record.replica f s symbol service_id count imports.unpack then return "replica call capacity"
+      } else if service_id == input.REPLICA_UNWATCH then {
+        if !invoke f s symbol 0 input.UNIT then return "replica watch capacity"
+      } else if service_id == input.REPLICA_SELECTED then {
+        if !invoke f s symbol count INT then return "replica read capacity"
+      } else {
+        if service_id == input.REPLICA_ADAPT then {
+          if !invoke f s symbol 1 input.CAP then return "replica adapter capacity"
+        } else {
+          let result = instance.outer t inferred[int step.node]
+          let width, offset = option_layout t result
+          if width == 0 || !record.pair f s symbol BOOL (width + offset) offset imports.clear imports.move then return "replica result capacity"
+        }
+        if !move_field f s tree n.b then return "expected replica owner"
+      }
+      return ""
+    }
     if service_id == input.CACHE_READ then {
       let result = instance.outer t inferred[int step.node]
       let digest = instance.outer t inferred[int n.b]
@@ -3340,6 +3405,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if result.kind != types.Receive || (instance.outer t result.a).kind != types.Bool then return "invalid changes channel"
       } else if result.kind != types.Int then return "invalid instance result"
       if !memory.manage f s imports.builtin[service_id] service_id imports.unpack then return "instance call capacity"
+      if service_id == input.INSTANCE_IDENTITY then return inline_result f s imports targets tree stack[0..copy depth] t result (take s) false
       return ""
     }
     if service_id >= input.DISPLAY_INFO && service_id <= input.INPUT_CARET then {
@@ -4416,6 +4482,10 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       } else put s saved
     }
   } else if endpoint part || cap_handle part then {
+    if address && endpoint part then {
+      put s addr
+      return ""
+    }
     if use_flags != BORROW_HANDLE then return "unsupported handle transfer"
     put s (aggregate.read f s addr input.CAP)
   } else if part.kind == types.Slice && item.kind == types.Named then {

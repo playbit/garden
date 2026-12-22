@@ -937,6 +937,8 @@ def qualify(model_dir, scanners):
                         'fn worker = stage ()\n'
                         'fn main = { let p = try spawn cell idle; assert try await p == 0; '
                         'let w = try spawn cell worker "data"; assert try await w == 0 }'),
+        ("identity_copy", 'fn main = { var b = arr 16 byte; std.blit b (std.instance.identity ()); '
+                          'let id = std.instance.identity (); assert b[15] == id[15] }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
@@ -1922,7 +1924,10 @@ def qualify(model_dir, scanners):
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
             if name in ("custom_print", "custom_call", "custom_literal"):
                 (tree / "prelude.g").write_text("fn printint n int = { assert n == 42 }\nfn printflush = { }\n")
-            if name in ("bytes_blit", "bytes_bad_blit"):
+            if name == "identity_copy":
+                (tree / "std").mkdir()
+                (tree / "std/instance.g").write_bytes(Path("src/std/instance.g").read_bytes())
+            if name in ("bytes_blit", "bytes_bad_blit", "identity_copy"):
                 (tree / "std.g").write_text(Path("src/std.g").read_text())
             if name.startswith("split_") or name == "mail_bytes":
                 (tree / "std").mkdir()

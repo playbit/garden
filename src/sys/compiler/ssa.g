@@ -624,7 +624,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   }
   if id == input.INSTANCE_START || id == input.INSTANCE_START_PROGRAM then return tasks.admit f s p op
   if id >= input.RECORD_MOUNT && id <= input.MAIL_OFFER then return record.lower f s p op
-  if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p op
+  if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p.builtin[id] id op.imm p.unpack
   if id == input.GET_BLOB then {
     put s (aggregate.literal f s op.imm)
     return invoke f s p.builtin[id] 1 input.STR
