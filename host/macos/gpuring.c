@@ -27,6 +27,11 @@
 #include "../../cell/gpu.h"
 #include "dawn.h"
 
+#ifdef __linux__
+extern void panel_poll(uint64_t now, int wants_tick);
+extern int  panel_wait(struct pollfd*, int, int);
+#endif
+
 _Static_assert(GPURING_PIECES == GPU_PIECES, "the bridging header's count is cell/gpu.h's");
 _Static_assert(GPURING_PIECE_BYTES == GPU_PIECE, "the bridging header's size is cell/gpu.h's");
 _Static_assert(
@@ -299,6 +304,12 @@ static int take_frame(
     uint32_t            max) {
     struct gpu_ring* ring = s->ring;
     uint64_t         start = now_ns();
+#ifdef __linux__
+    // A continuously nonempty ring never reaches the sleep path.
+    panel_poll(start, s->vsyncs != 0);
+    if (s->vsyncs && tick_due(s))
+        return TICK;
+#endif
     for (;;) {
         if (__atomic_load_n(&releasing, __ATOMIC_SEQ_CST) != 0) {
             return ENDED;
@@ -341,8 +352,7 @@ static int take_frame(
         };
 #ifdef __linux__
         // The Pi services the panel and inspector on the ring thread.
-        extern int panel_wait(struct pollfd*, int, int);
-        int        ready = panel_wait(on, s->vsyncs != 0, s->more);
+        int ready = panel_wait(on, s->vsyncs != 0, s->more);
 #else
         int ready = poll(on, 2, s->more ? LOOK_MS : -1);
 #endif

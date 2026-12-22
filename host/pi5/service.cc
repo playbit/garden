@@ -691,26 +691,38 @@ void start_inspector() {
         fail("bind inspector");
     timing.ready = now();
 }
+// A page flip supplies one tick. Return the wait in ms until the
+// next tick, or zero when this call supplied one.
+int tick(uint64_t t) {
+    static uint64_t lastTick, count;
+    if (timing.last <= lastTick && t < lastTick + period)
+        return int((lastTick + period - t + 999999) / 1000000);
+    lastTick = t;
+    count = std::max(count + 1, t / period);
+    gpuring_tick(count, count);
+    return 0;
+}
 } // namespace
 
-// A page flip supplies one tick. With no new page, wake only when a
-// stream asks, advancing at the panel period. No periodic idle wakeup.
+extern "C" void panel_poll(uint64_t t, int wantsTick) {
+    static uint64_t nextInspection;
+    if (inspector >= 0 && t >= nextInspection) {
+        nextInspection = t + 1000000;
+        inspect(); // Nonblocking accept, at most once per ms on a busy ring.
+    }
+    if (wantsTick)
+        tick(t);
+}
+
 extern "C" int panel_wait(pollfd* fds, int wantsTick, int more) {
-    static uint64_t lastTick, count;
     pollfd          all[3] = { fds[0], fds[1], { inspector, POLLIN, 0 } };
     int             timeout = more ? 1 : -1;
     if (wantsTick) {
-        uint64_t t = now();
-        if (timing.last > lastTick || t >= lastTick + period) {
-            lastTick = t;
-            // An actual flip can land just before the nominal period.
-            // Always advance once and count longer gaps in full periods.
-            count = std::max(count + 1, t / period);
-            gpuring_tick(count, count);
+        int delay = tick(now());
+        if (!delay)
             return 0;
-        }
         if (!more)
-            timeout = int((lastTick + period - t + 999999) / 1000000);
+            timeout = delay;
     }
     int n = poll(all, 3, timeout);
     if (n < 0)

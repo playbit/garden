@@ -54,3 +54,6 @@ On the M5 Max with live Cell inspection, medians over three pairs were
 M5 Max with other builds active. The baseline measured 5,062 ns
 synchronous and 8 ns batched. Two subsequent smoke boots measured
 2,867 and 1,703 ns synchronous, 14 and 9 ns batched.
+
+M5 Max, [Pi event polling control](../pi5-native-dawn.md#ring-review-control).
+One headless pair measured 1,228 → 1,109 ns synchronous and 6 → 5 ns batched.

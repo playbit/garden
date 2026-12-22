@@ -164,3 +164,11 @@ earlier activity. The [whole-window translation](../../src/sys/desktop/gpu.g)
 requires exactly one Home frame. The smaller layer cache also excludes
 partially clipped windows and embedded cells within the layer. The
 single-window result does not extend to this scene.
+
+## Ring review control
+
+Repeat the headless Mac hello control around the Pi event polling
+change on the same M5 Max with main through #754. One million operations
+each. Before, 1,228 ns synchronous and 6 ns batched. After, 1,109 ns
+and 5 ns. The new poll runs only on Linux hosts. These numbers check
+the shared transport build and do not measure Pi scheduling.
