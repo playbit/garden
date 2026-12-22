@@ -746,8 +746,9 @@ Control-Command-F for the Mac window's own fullscreen mode.
 Hold Option and swipe vertically with two fingers to switch spaces.
 Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
-Control-Up/Down switches spaces. If macOS takes the shortcut, use
-Option-Control-Up/Down. Each space holds a rail or a fullscreen
+Outside Skyview, Option-Command-Up/Down switches spaces.
+Control-Up/Down and Option-Control-Up/Down also work when macOS
+passes them through. Each space holds a rail or a fullscreen
 window. Each rail remembers its active window and scroll position. A pull
 past either end stretches the space and springs back on release.
 

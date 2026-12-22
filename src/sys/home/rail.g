@@ -381,7 +381,7 @@ fn shortcut logical u32, mods u32 -> Shortcut = {
     if mods == scene.MOD_META | scene.MOD_ALT then return Step
   }
   if logical == ui.KEY_UP || logical == ui.KEY_DOWN then {
-    if mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return ChangeSpace
+    if mods == scene.MOD_META | scene.MOD_ALT || mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return ChangeSpace
   }
   if logical == ui.edit.KEY_TAB && mods & (0xFFFFFFFF ^ scene.MOD_SHIFT) == scene.MOD_META then return Step
   if mods == scene.MOD_META && logical == u32 "w"[0] then return Close
