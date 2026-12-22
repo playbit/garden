@@ -225,6 +225,17 @@ def qualify(model_dir, scanners):
                          'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
                          'let reply = Reply { out }; select { send tx reply _ => panic "sent"; default => {} }; '
                          'if let _ = recv input then panic "bad"; drop rx }'),
+        ("array_send", 'fn main = { let tx, rx = channel arr u32 1; var a = arr 2 u32; a[1] = 42; '
+                       'try send tx (copy a[0..2]); let data = try recv rx; assert data.len == 2 && data[1] == 42 }'),
+        ("array_select", 'type Point = rec x u16, y u16\n'
+                         'fn main = { let tx, rx = channel arr Point 1; var a = arr 2 Point; a[1] = Point { 17, 23 }; '
+                         'select { send tx (copy a[0..2]) ok => assert ok }; '
+                         'select { recv rx batch => { let data = try batch; assert data.len == 2 && data[1].x == 17 } } }'),
+        ("array_recv", 'fn main = { let tx, rx = channel arr int 1; var a = arr 2 int; a[1] = 42; '
+                       'try send tx (copy a[0..2]); if let data = recv rx then assert data[1] == 42 else panic "missing" }'),
+        ("array_receive_loop", 'fn main = { let tx, rx = channel arr int 1; var a = arr 2 int; a[1] = 42; '
+                       'try send tx (copy a[0..2]); drop tx; var sum = 0; for data in rx { sum = sum + data[1] }; '
+                       'assert sum == 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
