@@ -148,24 +148,33 @@ def exercise(profile, shots, home):
         click("Run")
         # Allow the compiler's 120-second job limit plus the usual UI wait.
         wait(lambda: cell_records(name).keys() - before.keys(), "inner Home", timeout=150)
-        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
-        print(f"Confirmed {root}, preview in {time.monotonic() - start:.3f} s, compiler jobs {jobs}", flush=True)
-        assert jobs == 1
         after = cell_records(name)
         added, = after.keys() - before.keys()
         assert added.startswith("preview-") and before.items() <= after.items()
         slot, incarnation = after[added]
-        caps = garden("caps", str(slot))
-        assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
-        assert caps.count(": Channel ") == 2, caps  # scene writer and reader
         # The preview gets its own caption and controls, inside a rail tile.
         outer = before[HOME][0]
 
         def preview():
             return re.search(rf"cell/{slot}/node/\d+ box at (\d+),(\d+) 44x36 visible", garden("tree"))
 
-        x, y = map(int, wait(preview, "inner + button").groups())
-        assert re.search(rf"cell/{outer}/node/\d+ box at \S+ 24x32 visible", garden("tree"))
+        wait(preview, "inner + button")
+        seconds = time.monotonic() - start
+        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
+        print(f"Confirmed {root}, preview in {seconds:.3f} s, compiler jobs {jobs}", flush=True)
+        assert jobs == 1
+        caps = garden("caps", str(slot))
+        assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
+        assert caps.count(": Channel ") == 2, caps  # scene writer and reader
+        # The first frame may arrive while the rail slides into view.
+        # Wait for the outer and inner caption heights (32 + 44).
+        def settled():
+            button = preview()
+            return button if button and int(button[2]) == 32 + 44 else None
+
+        button = wait(settled, "settled preview")
+        x, y = map(int, button.groups())
+        assert re.search(rf"cell/{outer}/node/\d+ box at \S+ 24x32 visible", button.string)
         garden("input", f"move {x + 20} {y + 18}", "down left", "up left")
         click("Notes")
         wait(lambda: locate("The picture of Notes"), "sample window")
