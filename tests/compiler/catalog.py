@@ -90,12 +90,12 @@ def run(directory, control=False):
     funded(directory, versions)
     objects(directory, versions)
     devices(directory, versions)
-    measured(directory, versions)
+    observations = measured(directory, versions)
     vault.run(directory, versions)
     models.unavailable(directory, versions)
     backpressure(directory, versions)
-    home_panel(directory, versions)
-    desktop_case.run(directory, versions)
+    observations[HOME_PANEL] = home_panel(directory, versions)
+    observations[desktop_case.SKETCH] = desktop_case.run(directory, versions)
     gateway_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
@@ -103,8 +103,9 @@ def run(directory, control=False):
     links(directory, versions)
     direct(directory, versions)
     services(directory, versions)
-    scenes(directory, versions)
+    observations.update(scenes(directory, versions))
     starts(directory, versions)
+    return observations
 
 
 def selection(caller, *workers, index=0):
@@ -170,6 +171,7 @@ def starts(directory, versions):
 
 
 def measured(directory, versions, names=MEASURED):
+    observations = {}
     for name in names:
         reference = None
         for variant in versions:
@@ -201,6 +203,8 @@ def measured(directory, versions, names=MEASURED):
                 reference = readings
             assert readings == reference, (binary, readings)
             print("program checks", binary, flush=True)
+        observations[f"src.tests.{name}.main"] = reference
+    return observations
 
 
 def first_device(directory, versions):
@@ -278,7 +282,6 @@ def framebuffer(directory, versions):
 def offers(directory, versions):
     # A raw control message carries the peer's new duplex endpoint.
     observer = hello.BUILD / "offer.bin"
-    subprocess.run(hello.MAKE + [observer], check=True)
     for variant in versions:
         client = directory / f"{OFFER}{variant}.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", client, observer],
@@ -379,7 +382,7 @@ def files(directory, versions):
             ):
                 client = directory / f"src.tests.{name}.main{variant}.bin"
                 cmd = (f"console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 {grant} "
-                       f"first=2 -- /garden/{service} /garden/{client} /apps/init.bin")
+                       f"first=2 -- /garden/{service} /garden/{client} /garden/_build/apps/init.bin")
                 log = subprocess.check_output(
                     ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmd,
                      "2560", "4", f"share={Path.cwd()}", f"disk={disk}"],
@@ -418,7 +421,6 @@ def byte_output(log, expected, fault):
 def objects(directory, versions):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import objfields
-    subprocess.run(hello.MAKE + ["_build/storeverify"], check=True)
     # Alternate compilers through both interrupted and clean commits,
     # then repeat with the starting compiler reversed.
     for first in range(len(versions)):
@@ -510,6 +512,7 @@ def entries(directory, versions):
 
 
 def scenes(directory, versions, names=SCENES):
+    digests = {}
     for name in names:
         source = Path("src/tests", *name.split(".")).with_suffix(".g")
         expected = re.findall(r"^-- run: (.*)$", source.read_text(), re.M)
@@ -590,6 +593,9 @@ def scenes(directory, versions, names=SCENES):
             pattern = pattern.replace("<GiB/s>", r"\d+\.\d+").replace("<hex>", r"[a-f0-9]{64}")
             pattern = pattern.replace(re.escape("<Dawn's message>"), ".+")
             assert expected and re.fullmatch(pattern, "\n".join(lines)), (client, lines)
+        if reference is not None:
+            digests[f"src.tests.{name}.main"] = reference
+    return digests
 
 
 def direct(directory, versions):
@@ -638,7 +644,7 @@ def prepare():
     expected = "b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c"
     if not font.is_file() or sha256(font.read_bytes()).hexdigest() != expected:
         raise SystemExit("Install the pinned emoji font as described in tests/noto/README.md")
-    subprocess.run(["gmake", ORIGIN], check=True)
+    subprocess.run([*hello.MAKE, ORIGIN, hello.BUILD / "offer.bin", "_build/storeverify"], check=True)
 
 
 def home_panel(directory, versions):
@@ -650,8 +656,8 @@ def home_panel(directory, versions):
             stderr=subprocess.STDOUT, text=True, timeout=90)
         assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
         lines = [line for line in log.splitlines() if line.startswith("home_panel:")]
-        assert len(lines) == 24, lines
-        assert lines[-5].startswith("home_panel: fixed window outline, highlight and hard shadow"), lines
+        assert len(lines) == 23, lines
+        assert lines[-5] == "home_panel: 2x cursor, map order, multiple rails and fullscreen return slots", lines
         assert lines[-4].startswith("home_panel: Share holds the selected hash"), lines
         assert lines[-3].startswith("home_panel: drawing review tracks identities"), lines
         assert lines[-2].startswith("home_panel: a pin matching Original"), lines
@@ -660,3 +666,4 @@ def home_panel(directory, versions):
             assert lines == reference, lines
         reference = lines
         print("home_panel", binary, len(lines), "checks")
+    return reference

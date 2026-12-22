@@ -90,6 +90,11 @@ def image(build, sdk, version, *, measured=False):
     listing.write_text("\n".join(lines) + "\n")
     with (build / "initramfs.cpio").open("wb") as out:
         subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
+    sign(build)
+    return digest(b"garden-g2-v1" + digest(source) + identity)
+
+
+def sign(build):
     # Reuse the built runner and sign only its test copy. Both checks in
     # compilerboot.swift (runner kernel and initrd) therefore apply.
     b = build.relative_to(ROOT)
@@ -97,7 +102,6 @@ def image(build, sdk, version, *, measured=False):
     subprocess.run(["gmake", "-s", "B=" + str(b), "-o", b / "initramfs.cpio",
                     "-W", b / "initramfs.cpio", "-o", c / "GardenVM", "-o", c / "garden",
                     b / "Garden.app.ok"], check=True)
-    return digest(b"garden-g2-v1" + digest(source) + identity)
 
 
 def browser():

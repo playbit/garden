@@ -1865,17 +1865,27 @@ Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
-of its initialized globals. A rebuilt G compiler checks and links each
-pack for the Mac and web targets. Run the Mac scenarios, including
-restart, migration, model admission and Home. Read the separate reports
-in `_build/native/corpus/{,web/}results.json`. A linked program can also
-be counted as executed. Web here means cross-linking on the Mac.
+of its initialized globals. The suite freezes installed programs for each
+target to capture its Bedrock, Source and C program identities. A rebuilt
+G compiler checks and links each pack. The suite checks every image's ISA
+and runtime page and compares all installed trailers using each target's
+program manifest. It runs the recorded scenarios on both profiles, including
+restarts, migrations, model admission and Home. It compares normalized
+benchmark and model output, panel checks, frame hashes and Sketch pixels
+across targets. See the separate reports in
+`_build/native/corpus/{,web/}results.json`. Executed cases also count as
+linked. Four build refusals compare complete diagnostics for a loan
+across cells, two persistent program launches and the 65th stack.
+The raw frontend comparison below covers check-only inputs.
+
+Both profiles use the Mac runner. The web runs use the private browser
+compiler image and a separate share with web binaries, launch fixtures
+and a disposable disk. They require the musl sysroot used by
+`tests/compiler/source.py browser`. Run the separate
+[Chromium test](web.md#compiling-in-the-browser) for the browser host.
 For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
-The same run checks the diagnostic code and site for a loan across
-cells, two persistent program launches and the 65th stack. Report these
-separately from links and executions. The full file and tree diagnostics
-and check-only reports in `suite.py` still use the C control.
+Include the full set to exercise scenarios that need several programs.
 
 Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
 source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
