@@ -127,7 +127,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         let ty = source.remember catalog t field
         if ty == 0 || int child.plain >= t.layouts.len then return false
         let part = t.layouts[int child.plain]
-        let width = if instance.stack_sequence child.kind then 8 else int part.alignment
+        let width = if instance.stack_sequence child.kind || part.shape >= placement.SIZED then 8 else int part.alignment
         if width == 0 then return false
         var offset = layout.round row.size width
         if variant then {
@@ -139,6 +139,11 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         p.table.fields[p.table.used] = layout.Field { ty, offset, width }
         p.table.used = p.table.used + 1
         row.size = offset + int part.size
+        if part.shape == placement.SIZED && child.kind == types.Named then {
+          let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
+          if extent < 8 then return false
+          row.size = offset + extent - 8
+        }
       }
       if tag != 0 then row.count = row.count + 1
       if info.shape < placement.SIZED then row.size = int info.size

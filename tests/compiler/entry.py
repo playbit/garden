@@ -307,6 +307,29 @@ def qualify(model_dir, scanners):
         ("if_mem", 'type Job = rec data cap Memory\n'
                    'fn main = { let tx, rx = channel Job 1; try send tx Job { try memcreate 4096 }; '
                    'if let job = recv rx then assert memsize job.data == 4096 else panic "missing" }'),
+        ("sized_msg", 'type E = rec id u16, body arr byte\n'
+                      'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; let v = try recv rx; '
+                      'assert v.id == 42 && v.body.len == 2 }'),
+        ("sized_name", 'type E = rec id u16, body arr byte\n'
+                       'fn main = { let tx, rx = channel E 1; let data = E { 42, copy "hi" }; try send tx data; '
+                       'let v = try recv rx; assert v.body[1] == 105 }'),
+        ("sized_direct", 'type E = rec id u16, body arr byte\n'
+                         'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; '
+                         'assert (try recv rx).id == 42 }'),
+        ("sized_bind", 'type E = rec id u16, body arr byte\n'
+                       'fn main = { let tx, rx = channel E 1; try send tx E { 42, copy "hi" }; '
+                       'if let v = recv rx then assert v.id == 42 else panic "bad" }'),
+        ("sized_select", 'type E = rec id u16, body arr byte\n'
+                         'fn main = { let tx, rx = channel E 1; select { send tx E { 42, copy "hi" } ok => assert ok }; '
+                         'select { recv rx m => { let v = try m; assert v.id == 42 && v.body[1] == 105 } } }'),
+        ("sized_offer", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; let e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok }; let v = try recv rx; assert v.body.len == 2 }'),
+        ("sized_order", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
+                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
+                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
