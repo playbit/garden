@@ -279,8 +279,10 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
 
 -- The display loop consumes this layout when it receives PRESENT.
 -- Only the frame after admission may refer to the new image.
+-- A description can repeat before layout. Step motion only once per frame.
 fn draw w ref std.ui.Window = {
   use std.ui
+  rail.advance ()
   if std.scene.host.home < 0 then ui.frame w {
     screen ()
   } else {
@@ -293,6 +295,7 @@ fn draw w ref std.ui.Window = {
     }
     ui.present w
   }
+  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
 }
 
 -- ---- The window ----
@@ -327,9 +330,7 @@ fn screen = {
   pursue ()
   arrive ()
   remember ()
-  rail.advance ()
   frame.desktop ()
-  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
   if modal then {
     ui.keyn = buffered
     ui.grabbing = grabbed

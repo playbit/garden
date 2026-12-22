@@ -134,7 +134,7 @@ fn activate event sys.desktop.Pick = {
   if event.kind == desktop.Swipe || event.kind == desktop.Lift || event.kind == desktop.AbortSwipe then return rail.swipe event
   if event.kind == desktop.PreviousSpace then return rail.switchspace (-1)
   if event.kind == desktop.NextSpace then return rail.switchspace 1
-  if event.kind == desktop.Restore && event.scene == 0 then {
+  if event.kind == desktop.RestoreActive then {
     if rail.fullscreen then rail.leave ()
     return
   }
@@ -209,7 +209,7 @@ fn remaining -> int = {
   for i in 0..files.BROWSERS {
     let id = FILES - i
     let j = index id
-    if j > here then room = room + 64 + files.listcost (files.bywindow id)
+    if j > here || j >= 0 && id == rail.active then room = room + 64 + files.listcost (files.bywindow id)
   }
   if rail.showmenu then room = room + 12 + 3 * data.ncells
   room

@@ -579,6 +579,8 @@ fn plus id int = {
 -- tile gets a second, tighter edge just outside its rounded clip.
 -- Keep the motion group even at rest so a single large move can
 -- animate directly from the previous slot.
+-- Each tile appears once. Its local scroll groups and fields keep
+-- their identity when the map or a drag changes its parent.
 fn tile i int, x int, amount f32 = {
   use std.ui
   let id = frame.stack[i].id
@@ -592,8 +594,8 @@ fn tile i int, x int, amount f32 = {
   let lift = phase * phase * (3 - 2 * phase)
   let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
   origin = id
-  ui.key (3000 + id)
   ui.box { row = true, h = ui.winh } {
+    if ui.sunk == 0 then ui.els[ui.current].key = ui.mix (u64 (3000 + id)) frame.stack[i].inc
     ui.rect { w = x }
     ui.box { row = true, w = w + GAP, h = ui.winh, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
       ui.box { w = w, h = full + GAP } {
@@ -692,11 +694,12 @@ fn desktop = {
 
 -- Two live, independently clipped pages slide together. The outgoing
 -- page keeps its key until it has left the screen, even on reversal.
+-- Paint the active surface above the soft shadows of its neighbors.
 fn page current bool, window int, dy f32 = {
   use std.ui
   let full = window != frame.NONE
   let amount = if transition then phase * phase * (3 - 2 * phase) else 0
-  let lifted = if transition then active else slide
+  let lifted = if transition || slide == frame.NONE then active else slide
   let off = if current then scroll else parked
   ui.key (if current == alternate then 2901 else 2900)
   ui.box { overlay = true, w = ui.winw, h = ui.winh, row = true, clip = true, scroll = !full, scrollto = off, offsety = dy, padx = GAP, color = BACKGROUND } {
@@ -732,6 +735,8 @@ global maprail int = frame.NONE
 global carried int = frame.NONE
 global gripx f32
 global gripy f32
+global dragx f32
+global dragy f32
 
 const HIGHLIGHT u64 = 0x3C00371B33CC2E66
 
@@ -788,6 +793,8 @@ fn dive id int, confirm bool = {
 
 -- A single hit layer over the live clients keeps a map click out of
 -- their content. Keyboard input is reserved until the dive ends.
+-- Use ordered drag samples from this fixed hit target. The display
+-- pointer can already have moved past the release by the next frame.
 fn destination id int, x f32, y f32, w int, h int, radius int = {
   use std.ui
   ui.key (6000 + id)
@@ -801,11 +808,13 @@ fn destination id int, x f32, y f32, w int, h int, radius int = {
         gripx = ui.pressin.x
         gripy = ui.pressin.y
       }
-      if ui.dragin.owner == key && carried == frame.NONE && !flying () then {
+      if ui.dragin.owner == key && !flying () then {
         let dx = (ui.dragin.x - gripx) * zoom
         let dy = (ui.dragin.y - gripy) * zoom
-        if dx * dx + dy * dy > std.scene.CLICKNEAR * std.scene.CLICKNEAR then {
+        if carried == id || dx * dx + dy * dy > std.scene.CLICKNEAR * std.scene.CLICKNEAR then {
           carried = id
+          dragx = x + ui.dragin.x
+          dragy = y + ui.dragin.y
           ui.again ()
         }
       }
@@ -819,10 +828,10 @@ fn destination id int, x f32, y f32, w int, h int, radius int = {
 type Gap = rec full bool, rank int, x int
 
 fn gap x f32, y f32, step f32 -> Gap = {
-  var slot = Gap { full = sys.desktop.pointery >= y + f32 std.ui.winh }
+  var slot = Gap { full = dragy >= y + f32 std.ui.winh }
   if slot.full then {
     for i in 0..nspaces {
-      if sys.desktop.pointery < y + f32 (i + 1) * step + f32 std.ui.winh / 2 then break
+      if dragy < y + f32 (i + 1) * step + f32 std.ui.winh / 2 then break
       if spaces[i] != carried then slot.rank = slot.rank + 1
     }
   } else {
@@ -830,7 +839,7 @@ fn gap x f32, y f32, step f32 -> Gap = {
     for i in 0..frame.count {
       if !visible i then continue
       let w = width i
-      if sys.desktop.pointerx < x + f32 pos + f32 w / 2 then break
+      if dragx < x + f32 pos + f32 w / 2 then break
       pos = pos + w + GAP
       if frame.stack[i].id == carried then continue
       slot.x = slot.x + w + GAP
@@ -916,7 +925,7 @@ fn atlas = {
   var slot = Gap { }
   if lifted >= 0 then {
     slot = gap x y step
-    if ui.held == 0 then return place slot
+    if ui.held == 0 && ui.dragin.owner == 0 then return place slot
   }
   ui.key 5000
   ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
@@ -955,8 +964,8 @@ fn atlas = {
     let tw = if inset == 0 then ui.winw else width lifted
     let th = ui.winh - 2 * inset
     let r = if inset == 0 then radius else 4
-    let px = sys.desktop.pointerx - (if compact then gripx * f32 tw / w else gripx)
-    let py = sys.desktop.pointery - (if compact then gripy * f32 th / h else gripy)
+    let px = dragx - (if compact then gripx * f32 tw / w else gripx)
+    let py = dragy - (if compact then gripy * f32 th / h else gripy)
     ui.key 5004
     ui.box { overlay = true, offsetx = px, offsety = py, fade = 0.14 } {
       ui.box { w = tw, h = th, clip = true, radius = r, shadow = 16 / zoom, shadowy = 6 / zoom, shadowcolor = ui.half 0.38 << 48 } {

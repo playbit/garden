@@ -5,7 +5,7 @@ fn run startup cap Mailbox = {
   drive boot out None None
 }
 
-type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7
+type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7 | RestoreActive#8
 
 type Pick = rec
   scene u32,
@@ -1576,7 +1576,7 @@ fn input c ref Caps, r InputRecord = {
       if host.chain () then endchain ()
       railheld[int r.code] = RailPress { held = true }
       if let pick = c.picked then {
-        try send pick Pick { kind = Restore }
+        try send pick Pick { kind = RestoreActive }
         c.picked = Some pick
       }
       return

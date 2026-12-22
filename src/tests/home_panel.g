@@ -545,14 +545,15 @@ fn separators = {
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
+-- An ordinary client at cell zero cannot restore another client's space.
 fn pixels = {
-  use sys.home.rail sys.home.frame std.ui
+  use sys.home.rail sys.home sys.home.frame sys.desktop std.ui
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
-    assert sys.desktop.coordinate pos 1.2 2 1280 == f32 pixel / 2
+    assert desktop.coordinate pos 1.2 2 1280 == f32 pixel / 2
   }
-  assert sys.desktop.coordinate 1279.99998 1.2 2 1280 == 1535.5
+  assert desktop.coordinate 1279.99998 1.2 2 1280 == 1535.5
   ui.winw = 1280
   ui.winh = 800
   frame.count = 2
@@ -578,6 +579,16 @@ fn pixels = {
   rail.carried = frame.HOME
   rail.place { rank = 1 }
   assert frame.stack[1].id == frame.HOME && rail.width 1 == 470 && rail.active == frame.HOME
+  frame.stack[0].id = 0
+  rail.carried = 0
+  rail.place { full = true }
+  rail.carried = frame.HOME
+  rail.place { full = true }
+  frame.activate { scene = 0, kind = desktop.Restore }
+  assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.spaceof 0 == 0
+  frame.activate { kind = desktop.RestoreActive }
+  assert !rail.fullscreen && rail.nspaces == 0
+  rail.transition = false
   print "home_panel: every 2x cursor pixel reached, map reorders and restores window widths\n"
 }
 
