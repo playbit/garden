@@ -278,6 +278,21 @@ def qualify(model_dir, scanners):
                        'assert try recv b == 42; port = None; if let _ = recv b then panic "open" }'),
         ("port_memory", 'fn main = { var m = Some (try memcreate 4096); m = Some (try memcreate 8192); let block = try m; '
                         'assert memsize block == 8192 }'),
+        ("index_global", 'global ports buffer 1 wchan int\n'
+                         'fn main = { let tx, rx = channel int 1; push ports tx; '
+                         'select { send ports[0] 42 ok => assert ok }; assert try recv rx == 42; trim ports; '
+                         'if let _ = recv rx then panic "open" }'),
+        ("index_local", 'fn main = { var ports = buffer 1 wchan int; let tx, rx = channel int 1; push ports tx; '
+                        'try send ports[0] 42; assert try recv rx == 42 }'),
+        ("index_trim", 'fn main = { var ports = buffer 2 wchan int; let tx, rx = channel int 1; push ports (clone tx); '
+                       'push ports tx; trim ports; if let _ = recv rx then panic "open" }'),
+        ("index_reader", 'fn main = { let tx, rx = channel int 1; var ports = buffer 1 rchan int; push ports rx; '
+                         'try send tx 42; select { recv ports[0] got => assert try got == 42 }; trim ports; '
+                         'assert !(send tx 1) }'),
+        ("index_scene", 'global ports buffer 1 wchan arr byte\n'
+                        'fn main = { let tx, rx = channel arr byte 1; push ports (clone tx); '
+                        'select { send ports[0] (encode (u32 42)) ok => assert ok }; let data = try recv rx; '
+                        'assert try decode u32 data == 42; trim ports }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

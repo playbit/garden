@@ -68,7 +68,12 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
     }
   } else {
     let word = types.spelling tree head
-    if lex.same word "drop" then return
+    if lex.same word "drop" || lex.same word "trim" then return
+    if lex.same word "push" then {
+      let _ = join g n.b id
+      let _ = join g n.b call
+      return
+    }
     if lex.same word "recv" then {
       if ty.kind == types.Receive && instance.contains g tree ty.a instance.Handles then {
         let _ = join g call id

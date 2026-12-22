@@ -353,14 +353,18 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
   placement.array_bytes item (u32 stride)
 }
 
-fn task_buffer t ref types.Table, item types.Type -> bool = item.kind == types.Bound && (instance.outer t item.a).kind == types.Task
+fn handle_buffer t ref types.Table, item types.Type -> bool = {
+  if item.kind != types.Bound then return false
+  let part = instance.outer t item.a
+  part.kind == types.Task || endpoint part
+}
 
 -- The stack copy, push, index and iterator must agree on
 -- the stride. A fixed record travels by address, including
 -- its padding. A holder would need a deep copy.
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
-  if task_buffer t seq then return 8
+  if handle_buffer t seq then return 8
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
   if item.kind != types.Named && item.kind != types.Fixed then return 0
@@ -1715,7 +1719,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let op = tree.input.tokens[int n.token].kind
         let port = receive tree n
         if port != 0 && u32 id == initializer && (array_message t (instance.outer t inferred[int port]) || stack_record t (instance.outer t inferred[id])) then {
-          if tree.nodes[int port].kind != parse.Name && tree.nodes[int port].kind != parse.Field then return "expected handle binding"
+          if tree.nodes[int port].kind != parse.Name && tree.nodes[int port].kind != parse.Field && tree.nodes[int port].kind != parse.Index then return "expected handle binding"
           push writes Write { port, BORROW_HANDLE }
           depth = instance.save stack depth (int port)
           continue
@@ -1791,7 +1795,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   locals = locals + 1
   lastset[locals] = if inline_value t item then 0 else int (writes[int head] & ADDRESS - 1)
   if inline_value t item then {
-    let owner = owns_fields t item || optional_handle t item || task_buffer t item
+    let owner = owns_fields t item || optional_handle t item || handle_buffer t item
     if tree.input.tokens[int tree.nodes[int head].token].kind == lex.Blank && !owner then return ""
     let bytes = if optional_handle t item then 16 else inline_size imports tree t item
     let base = aggregate.slot f s bytes
@@ -1880,7 +1884,7 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   while param != 0 {
     let item = t.items[int param]
     let value = storage_type t item.a
-    if task_buffer t value then return "unsupported task buffer parameter"
+    if handle_buffer t value then return "unsupported handle buffer parameter"
     let indirect = stack_record t value || inline_value t value && inline_size imports tree t value != 0 || supported_ref imports tree t value || sequence_ref t value || instance.stack_sequence value.kind
     let ty = representation t item.a
     if !indirect && ty <= input.UNIT || copy locals == input.PARAMETERS then return "unsupported parameter"
@@ -1998,7 +2002,12 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     header = if seq.kind == types.Bound then base else aggregate.read f s base PTR
   }
   if dst.next == 0 then {
-    if task_buffer t seq then return "unsupported task trim"
+    if handle_buffer t seq then {
+      let bytes = inline_size imports tree t seq
+      if bytes <= 0 || bytes > 4080 then return "unsupported handle buffer size"
+      let snapshot = aggregate.slot f s bytes
+      if !aggregate.transfer_bytes f s snapshot header bytes imports.clear imports.move || !release_buffer f s imports snapshot then return "trim capacity"
+    }
     if seq.kind == types.Bound then aggregate.store_value f s header (aggregate.literal f s 0) else {
       put s header
       put s (aggregate.literal f s 0)
@@ -2285,9 +2294,9 @@ fn retain f ref Func, s ref Builder, imports ref Imports, local int, id u32 = {
   s.path.slots[local + input.LOCALS] = emit f s { op = CONST, ty = BOOL, imm = 1 }
 }
 
--- A bounded task buffer owns its initialized prefix. Await only
+-- A bounded handle buffer owns its initialized prefix. Await only
 -- borrows a task, so even completed tasks are dropped at scope exit.
-fn release_tasks f ref Func, s ref Builder, imports ref Imports, header int -> bool = {
+fn release_buffer f ref Func, s ref Builder, imports ref Imports, header int -> bool = {
   var index = input.LOCALS
   while index > 0 && (s.path.slots[index] != 0 || s.path.slots[index + input.LOCALS] != 0) {
     index = index - 1
@@ -2340,8 +2349,8 @@ fn release_fields f ref Func, s ref Builder, imports ref Imports, tree ref types
   put s live
   s.top = instance.save s.frames s.top Frame { }
   branch f s s.frames[s.top - 1] input.UNIT
-  if task_buffer t item then {
-    if !release_tasks f s imports base then return false
+  if handle_buffer t item then {
+    if !release_buffer f s imports base then return false
   } else if item.kind == types.Optional then {
     let part = instance.outer t item.a
     if owns_fields t part then {
@@ -2654,6 +2663,11 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   let address = writes.len != 0 && writes[int id] & ADDRESS != 0
   let ty = representation t value
   let slot = tree.refs[int n.token]
+  if handle_buffer t (instance.outer t value) then {
+    if stack.len == 0 then return "unsupported handle buffer result"
+    let parent = tree.nodes[int stack[stack.len - 1].node]
+    if parent.kind != parse.Index && parent.kind != parse.Field then return "unsupported handle buffer use"
+  }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
@@ -2670,11 +2684,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if writes[int id] != BORROW_HANDLE && parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
       put s s.path.slots[local]
       return ""
-    }
-    if task_buffer t item then {
-      if stack.len == 0 then return "unsupported task buffer result"
-      let parent = tree.nodes[int stack[stack.len - 1].node]
-      if parent.kind != parse.Index && parent.kind != parse.Field then return "unsupported task buffer use"
     }
     if owns_fields t item then {
       if stack_record t item then put s s.path.slots[local] else {
@@ -3092,6 +3101,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let source = instance.outer t inferred[int n.b]
   let destination = instance.through t inferred[int n.a]
   let item = if destination.kind == types.Optional && source.kind != types.Ref then destination else source
+  if handle_buffer t item then return "unsupported handle buffer replacement"
   var base = 0
   if optional_handle t item then {
     if writes[int (raw_operand tree n.b)] == BORROW_HANDLE && !move_field f s tree n.b then return "expected option owner"
@@ -3114,7 +3124,6 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
-    if task_buffer t item then return "unsupported task buffer replacement"
     if owns_fields t item then {
       if target.kind == types.Ref then return "unsupported owner replacement"
       let size = inline_size imports tree t item
@@ -3215,8 +3224,11 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       let seq = instance.through t inferred[int place.a]
       let length = if seq.kind == types.Fixed && (instance.outer t inferred[int place.a]).kind == types.Ref then aggregate.literal f s (int seq.b) else s.extra[s.count]
       let part = instance.outer t seq.a
-      if task_buffer t seq && (storing || tree.nodes[int place.b].kind == parse.Range || copy depth == 0 || tree.nodes[int stack[copy depth - 1].node].kind != parse.Await) then return "unsupported task access"
-      let element = if task_buffer t seq then input.CAP else scalar part.kind
+      if handle_buffer t seq then {
+        let waiting = part.kind == types.Task && copy depth != 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Await
+        if storing || tree.nodes[int place.b].kind == parse.Range || !waiting && writes[int step.node] != BORROW_HANDLE then return "unsupported handle buffer access"
+      }
+      let element = if handle_buffer t seq then input.CAP else scalar part.kind
       let held = seq.kind == types.Fixed && stack_record t part && t.layouts[int part.plain].shape == placement.HELD
       let stride = if held then int t.layouts[int part.plain].size else stride_of t seq
       if stride == 0 then return "unsupported indexed element"
@@ -3896,7 +3908,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     lastset[locals] = int (writes[int n.a] & ADDRESS - 1)
     s.path.slots[locals] = take s
   } else if phase == 0 then {
-    if task_buffer t item && (init.kind != parse.Call || tree.refs[int tree.nodes[int init.a].token] != 0 || !lex.same (types.spelling tree tree.nodes[int init.a]) "buffer") then return "expected task buffer initializer"
+    if handle_buffer t item && (init.kind != parse.Call || tree.refs[int tree.nodes[int init.a].token] != 0 || !lex.same (types.spelling tree tree.nodes[int init.a]) "buffer") then return "expected handle buffer initializer"
     if if inline_value t item then !optional_handle t item && inline_size imports tree t item == 0 else representation t inferred[int n.b] <= input.UNIT && !supported_ref imports tree t item && !sequence_ref t item && !nullable t item then return "unsupported local"
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     depth = instance.save stack (copy depth) Step { n.b, 0 }
@@ -4555,7 +4567,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
             let _ = remember catalog t head.a
           }
         }
-        if tree.nodes[int arm.a].kind != parse.Name && tree.nodes[int arm.a].kind != parse.Field then return "expected select handle"
+        if tree.nodes[int arm.a].kind != parse.Name && tree.nodes[int arm.a].kind != parse.Field && tree.nodes[int arm.a].kind != parse.Index then return "expected select handle"
         push writes Write { arm.a, BORROW_HANDLE }
       }
       let _ = remember catalog t inferred[int arm.a]
@@ -4877,7 +4889,7 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
     if op == input.MEM_MAP then {
       while tree.nodes[int handle].next != 0 { handle = tree.nodes[int handle].next }
     }
-    if tree.nodes[int handle].kind != parse.Name && tree.nodes[int handle].kind != parse.Field then return "expected handle binding"
+    if tree.nodes[int handle].kind != parse.Name && tree.nodes[int handle].kind != parse.Field && tree.nodes[int handle].kind != parse.Index then return "expected handle binding"
     push writes Write { handle, BORROW_HANDLE }
     if op == input.SEND_RAW then {
       let gift = raw_operand tree tree.nodes[int tree.nodes[int handle].next].next
