@@ -754,6 +754,13 @@ def qualify(model_dir, scanners):
         ("opt_offer_end", 'fn main = { let tx, rx = channel wchan int 1; let active = Some tx; '
                           'let out, inbox = channel int 1; select { send active out ok => assert ok }; '
                           'let got = try recv rx; try send got 42; assert try recv inbox == 42 }'),
+        ("tail_assign", 'type R = rec a arr byte\n'
+                        'fn set r ref R, b arr byte = { r.a = b }\n'
+                        'fn main = { var r = R { copy "a" }; var a = copy "abc"; set r a; a[0] = 1; '
+                        'assert r.a.len == 3 && r.a[0] == 97 }'),
+        ("recv_blank", 'type Msg = rec a int, gift opt cap Memory\n'
+                       'fn main = { let tx, rx = channel Msg 1; let m = try memcreate 4096; '
+                       'try send tx Msg { 1, Some m }; let _ = recv rx }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

@@ -1741,6 +1741,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
         }
         if n.kind == parse.Assign && (tree.nodes[int n.a].kind == parse.Index || (types.operand tree n.a).kind == parse.Field) then {
+          if (types.operand tree n.a).kind == parse.Field && instance.stack_sequence rhs_type.kind && tree.nodes[int n.b].kind == parse.Name then push writes Write { n.b, ADDRESS }
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
         } else if n.kind == parse.Assign then {
           let place = types.operand tree n.a
@@ -3299,7 +3300,9 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.RECV_WORD && (owns_fields t (instance.outer t port.a) || handle_role (instance.outer t port.a) != 0 || optional_handle t (instance.outer t port.a)) then {
           if copy depth == 0 then return "unsupported owning receive"
           let parent = tree.nodes[int stack[copy depth - 1].node]
-          let binding = parent.kind == parse.IfLet && parent.a == step.node
+          let option = instance.outer t inferred[int step.node]
+          let local = parent.kind == parse.Let && parent.b == step.node && (optional_record t option || optional_handle t option)
+          let binding = local || parent.kind == parse.IfLet && parent.a == step.node
           if !binding && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported owning receive"
         }
         if op == input.SEND_WORD && optional_handle t (instance.outer t port.a) then {
@@ -4276,6 +4279,8 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
       let port = receive tree rhs
       if port != 0 && array_message t (instance.outer t inferred[int port]) && (instance.outer t target.a).kind == types.Byte then {
         depth = instance.save stack (copy depth) Step { port, 0 }
+      } else if rhs.kind == parse.Name && !owned_array t target && (instance.outer t inferred[int n.b]).plain == target.plain then {
+        depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else {
         if rhs.kind != parse.Prefix || tree.input.tokens[int rhs.token].kind != lex.Copy || representation t inferred[int rhs.a] != input.STR then return "unsupported tail assignment"
         depth = instance.save stack (copy depth) Step { rhs.a, 0 }
@@ -4307,6 +4312,9 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
         put s addr
         if !tasks.receive_bytes f s imports.builtin[input.RECV_BYTES] imports.stack 0 0 then return "receive capacity"
         let _ = take s
+      } else if tree.nodes[int n.b].kind == parse.Name then {
+        let ty = int imports.descriptors[int part.plain]
+        if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty addr (take s) then return "array field capacity"
       } else if !holder.copy_tail f s imports.unpack imports.stackcopy addr (stride_of t part) then return "tail assignment capacity"
     } else if part.kind == types.Slice then {
       let value = take s
