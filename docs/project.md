@@ -2,7 +2,8 @@
 
 Garden is an aarch64 operating system for building desktops, games and apps.
 It runs on Apple silicon through Virtualization.framework and in a browser
-through unkernel. Raspberry Pi 5 is a planned hardware target.
+through unkernel. A [trial image](running.md#raspberry-pi-5) boots
+natively on Raspberry Pi 5.
 
 ## The vision
 
@@ -120,7 +121,9 @@ leaves, opens the invitation again and sees what we drew.
 - Capability-based kernel, like Playbit's runtime (handle tables, rights masks,
   one scalar call convention, explicit errors).
 - Target Apple silicon VMs and Raspberry Pi 5 hardware. The Mac VM and
-  browser host run today. Pi boot and scanout remain open.
+  browser host run today. The Pi boots headless or runs Home on a Touch
+  Display 2. The experimental desktop renders on V3D and copies each
+  finished frame to the panel. Direct GPU presentation remains open.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
 - Apps interoperate through capabilities.
 
@@ -263,19 +266,17 @@ flowchart TB
 6. **WebGPU, by Dawn, remoted over its wire.** WebGPU was designed to be
    remoted across a privilege boundary (Chrome encodes in the renderer,
    executes in the GPU process over `dawn_wire`), which is exactly cell to
-   host GPU service. The implementation is Dawn, a prebuilt static library
-   from a contained build, not a subset of our own: its validation is the
-   boundary toward an untrusted cell, and it compiles WGSL at run time. On
-   the Mac it runs on Metal inside `vzrun`, since the Linux host there has
-   no Vulkan; on the Pi 5 it will run on V3DV (Vulkan 1.3, Mesa 24.3+) in
-   a process beside Bedrock. A cell reaches it through the `gpu` cell, which
+   host GPU service. Dawn validates requests from untrusted cells and
+   compiles WGSL at run time. The Mac links Dawn into `vzrun` and uses
+   Metal. On the Pi 5 the [trial](running.md#raspberry-pi-5) runs the web
+   host's wire server in Node with Dawn over OpenGL ES on V3D, in a
+   process beside Bedrock. A cell reaches it through the `gpu` cell, which
    holds the ring to it and relays (docs/m7.md decisions 2 and 7). The
    compositor is such a cell, and draws everything that is on screen this
    way: there is no software renderer, and on the Mac no display device
    in the guest, the window showing what the compositor draws on its
-   WebGPU surface. Dawn and Mesa are the third-party code that
-   cannot be avoided; they stay behind the wire, outside Bedrock and outside
-   every cell, and do not shape the system. The plan is
+   WebGPU surface. Third-party graphics code stays behind the wire,
+   outside Bedrock and outside every cell. The plan is
    [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** Init can [replace a running app by
    label](source_plan.md#g3-the-loop-end-to-end) and give the new binary
@@ -442,8 +443,8 @@ lists dependencies, target selection and boot commands.
 
 1. `gmake` succeeds with `-Werror`.
 2. `./run.sh _build/tests/hello.bin` prints the greeting and both latency
-   numbers and exits 0, on the Garden image on the Mac. A Pi 5
-   (native) waits for the Pi's milestone.
+   numbers and exits 0, on the Garden image on the Mac. The same test
+   [also passes on the Pi 5](measurements/pi5-hello.md).
 3. A deliberate fault in the app (load from address 0) prints a fault record
    with a sensible `ELR` and exits non-zero.
 4. `_build/bedrock` is static with no undefined symbols and no interpreter.
@@ -692,10 +693,12 @@ beyond the clone rights decision remains open.
 - **Mac on Apple silicon (macOS 27 or later):** the Linux kernel and initramfs
   run under Virtualization.framework. The store is a disk image.
   Bedrock and the launcher are static arm64 Linux executables.
-- **Raspberry Pi 5, later:** the Linux kernel + initramfs on the SD card, named
-  in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
-  the Raspberry Pi kernel tree with a Pi-specific config. Keep this
-  [foundation reusable](system.md#reusable-boot-media) across root changes.
+- **Raspberry Pi 5** boots a [one-shot image](running.md#raspberry-pi-5)
+  from the SD card using `tryboot.txt`. The kernel comes from the Raspberry
+  Pi tree. The initramfs carries Bedrock, the launcher and either hello,
+  the panel test with init, or the Home desktop with init and a GPU service. The store lives in RAM. Keep the
+  [foundation reusable](system.md#reusable-boot-media)
+  across root changes.
 - **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)
   for the other tools used on the Mac.
 

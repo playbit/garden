@@ -1650,7 +1650,7 @@ static void roles(void) {
             fail("a Home display owner needs gpu=");
         display_owner = home_cell;
     }
-    if ((gateway != NONE && agent == 0)
+    if ((gateway != NONE && agent == 0 && home_cell == NONE)
         || ((peer_cell != NONE || (replicator != NONE && !ap_client)) && peer == 0)
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
     {
@@ -2194,8 +2194,11 @@ static void start_gateway(void) {
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     if (!agent)
         drop(input_write);
+    say_cell(
+        gateway,
+        agent ? "is the gateway: the agent port, the Instance and the Input"
+              : "is the local gateway for Home");
     agent = input_write = tree_read = 0;
-    say_cell(gateway, "is the gateway: the agent port, the Instance and the Input");
 }
 
 /* Mark the GPU clients while the role indices still name binaries.
@@ -3022,7 +3025,10 @@ static void prepare_roles(void) {
         memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
     }
     system_labels();
-    if (display_owner != NONE && gateway != NONE) {
+    /* A local Home gateway has no inspector. Without this loan the
+     * compositor can skip the tree and the second, HDR readback.
+     * The source supervisor still receives the pair of devices. */
+    if (display_owner != NONE && gateway != NONE && (agent || system_root.ready)) {
         tree = cell_mem_create(SYS_TREE_SIZE);
         tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (tree_read < 0) {

@@ -19,6 +19,7 @@
 #include "bedrock/cap.h"
 #include "bedrock/cell.h"
 #include "bedrock/linux.h"
+#include "bedrock/gpu.h"
 #include "bedrock/mem.h"
 #include "bedrock/print.h"
 #include "bedrock/bedrock.h"
@@ -247,6 +248,9 @@ static int open_node(uint32_t which, uint32_t node) {
     int     local = which == PORT_BUILD;
     if (local) {
         r = open_worker(&p->writer);
+    } else if (which == PORT_GPU && gpu_local) {
+        r = gpu_local_port();
+        memcpy(path, "/dev/local", sizeof "/dev/local");
     } else if (node == WEB_BLOB_VSOCK)
         r = vsock_open(node, LINUX_O_RDWR, path);
     else
@@ -485,6 +489,8 @@ int port_readable(int64_t which, uint32_t events) {
             continue;
         }
         bedrock_lock();
+        if (i == PORT_GPU && gpu_local && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
+            bedrock_die("gpu: local service disconnected");
         if ((events & LINUX_EPOLLOUT) != 0) {
             flush_out(p);
         }

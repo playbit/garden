@@ -1,5 +1,13 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 22 local GPU ring control](../pi5-gpu-hello.md). One
+Mac VM pair measured 1,106 → 1,134 ns synchronous and 5 → 5 ns batched.
+
+Raspberry Pi 5, one native boot with a RAM store. One synchronous round
+trip took 2,979 ns on average and a batched operation took 21 ns.
+
+- [Dec 21, native Pi 5 boot](../pi5-hello.md)
+
 M4 Pro, six alternating pairs without CI. Synchronous 1,060 → 1,054 ns
 and batched 5 → 5 ns per operation, medians.
 

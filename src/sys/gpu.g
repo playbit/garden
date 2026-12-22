@@ -494,7 +494,7 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
     if !ready && atomic.load u32 ring 0 == MAGIC then {
       if load u32 ring 4 != VERSION || load u32 ring 12 != std.wgpu.DAWN then ringfailed caps "a ring of another version"
       ready = true
-      print "gpu: the ring is mapped and vzrun said hello: " expected " clients\n"
+      print "gpu: the ring is mapped and the host said hello: " expected " clients\n"
     }
     var closes = false
     if ready then {

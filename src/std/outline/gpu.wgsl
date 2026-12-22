@@ -158,6 +158,15 @@ fn events(base: u32, uv: vec2f, span: vec2f, scale: vec2f, after: f32) -> Cuts {
 }
 fn coverage(base: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
     let span = max(abs(dx) + abs(dy), vec2f(0.00000001));
+    // Four horizontal slices instead of the full event sweep on small GPUs.
+    if (COMPACT_COVERAGE) {
+        var sum = 0.;
+        for (var i = 0u; i < 4u; i++) {
+            let y = (f32(i) - 1.5) * .25 * span.y;
+            sum += ray(base, uv + vec2f(0., y), 1. / span.x, .125 * span.y);
+        }
+        return .25 * sum;
+    }
     let scale = 1. / span;
     var lower = -.5;
     var area = 0.;

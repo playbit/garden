@@ -4,6 +4,7 @@
 #include "cell/sys.h"
 #include "linux/task-map.h"
 #include "bedrock/linux.h"
+#include "bedrock/gpu.h"
 #include "bedrock/print.h"
 #include "bedrock/bedrock.h"
 #include "bedrock/vm.h"
@@ -28,7 +29,7 @@ int64_t task_memory_init(void) {
     int64_t fd = linux_call6(
         279 /* memfd_create */,
         (intptr_t)"cell pages",
-        0x11 /* MFD_CLOEXEC | MFD_EXEC */,
+        0x11 /* MFD_CLOEXEC | MFD_EXEC */ | (gpu_local ? 2 /* MFD_ALLOW_SEALING */ : 0),
         0,
         0,
         0,

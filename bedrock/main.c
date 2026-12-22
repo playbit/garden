@@ -82,6 +82,18 @@ _Noreturn void bedrock_exit(int64_t code) {
             if (n != 1 || ack != 1)
                 print_str(BEDROCK_STDOUT, "bedrock: boot report was not acknowledged\n");
         }
+        /* A one-shot panel desktop returns to the regular system on exit. */
+        if (gpu_local) {
+            (void)linux_call6(
+                LINUX_NR_reboot,
+                LINUX_REBOOT_MAGIC1,
+                LINUX_REBOOT_MAGIC2,
+                0x01234567 /* LINUX_REBOOT_CMD_RESTART */,
+                0,
+                0,
+                0);
+            print_str(BEDROCK_STDERR, "bedrock: reboot(RESTART) returned\n");
+        }
         (void)linux_reboot_power_off();
         print_str(BEDROCK_STDERR, "bedrock: reboot(POWER_OFF) returned\n");
     }
@@ -2782,9 +2794,6 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     if (first != argc - 2) {
         bedrock_die("first=: init is the last binary of the line");
     }
-    if (env_value(envp, "gateway=") != NULL && !port_open(PORT_AGENT)) {
-        bedrock_die("gateway=: no agent port: run with agent=1");
-    }
     if (raw_peer(envp) && !port_open(PORT_PEER))
         bedrock_die("peer=, replicator=: no peer port: vzrun needs peer=<socket>");
     if (env_value(envp, "gpu=") != NULL && !port_open(PORT_GPU)) {
@@ -2936,11 +2945,16 @@ static void boot_first(const char** envp, const char** argv, uint32_t first) {
     init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
+    /* Home has its own channel to the gateway. An agent port is
+     * necessary only when there is no such local client. */
+    int agent = env_value(envp, "gateway=") != NULL && port_open(PORT_AGENT);
+    if (env_value(envp, "gateway=") != NULL && !agent && !env_value(envp, "home="))
+        bedrock_die("gateway=: no agent port: run with agent=1");
     give_init(
         init,
         envp,
         binaries,
-        env_value(envp, "gateway=") != NULL,
+        agent,
         raw_peer(envp),
         env_value(envp, "gpu=") != NULL,
         env_value(envp, "vault=") != NULL && vault_port_open());
@@ -2958,7 +2972,7 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
  * the open ports, the GPU ring with its port for gpu= or a source root,
  * and the boot space and the selected slot (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
-    int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
+    int agent = port_open(PORT_AGENT);
     int peer = !boot_root_role("gardenap=", 9) && port_open(PORT_PEER);
     /* A source root chooses the GPU program itself. Offer the device to
      * its bootstrap whenever the host furnished the port. */
@@ -3020,23 +3034,25 @@ static void devices_open(const char** envp) {
         }
         time_open();
     }
-    /* The display (docs/m4.md 2), in memory; frames=<n> dumps the first n
-     * presented frames. */
+    /* panel=1 sends the Display to the Pi's Touch Display 2 and opens evdev. */
+    const char* panel = env_value(envp, "panel=");
+    if (panel != NULL && (panel[0] != '1' || panel[1] != 0))
+        bedrock_die("panel= expects 1");
     const char* frames_word = env_value(envp, "frames=");
-    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
+    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="), panel != NULL);
     watch(display_fd());
     /* window=1, which vzrun puts on the line when it shows a window: the
      * window's keyboard and pointer come on the input port (docs/m5.md 2,
      * docs/vzrun.md 1). The port's node is made after init starts, so the
-     * layer keeps looking for a while. Without the word there is no
-     * window and nothing is looked for. */
+     * layer keeps looking for a while. */
     const char* window_word = env_value(envp, "window=");
     if (window_word != NULL) {
         if (window_word[0] != '1' || window_word[1] != 0) {
             bedrock_die("window=: 1, or no word for a run without a window");
         }
-        input_open(display_mode());
     }
+    if (window_word != NULL || panel != NULL)
+        input_open(display_mode());
     /* input=<file>: scripted records through the same path (docs/m5.md 2). */
     const char* input_word = env_value(envp, "input=");
     if (input_word != NULL) {
@@ -3154,6 +3170,7 @@ static void init_start(uint64_t argc, const char** envp) {
         bedrock_boot_report = true;
     }
     mount_proc();
+    gpu_local = env_value(envp, "panel=") != NULL && env_value(envp, "gpu=") != NULL;
     room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     /* The disk vzrun attaches, or the one store=<path> names on a host
      * whose disk is another device (unkernel's kwblk, /dev/wda). */

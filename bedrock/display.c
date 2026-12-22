@@ -4,6 +4,7 @@
 #include "bedrock/display.h"
 
 #include "cell/sys.h"
+#include "bedrock/fb_abi.h"
 #include "bedrock/linux.h"
 #include "bedrock/mem.h"
 #include "bedrock/png.h"
@@ -18,6 +19,15 @@
 #define MEMORY_W      1280
 #define MEMORY_H      800
 #define MEMORY_PERIOD 16666667
+
+/* The 7-inch Touch Display 2 scans portrait. Keep the device and the
+ * rotation buffer private to Bedrock, outside both Display grants. */
+#define PANEL_W     720
+#define PANEL_H     1280
+#define PANEL_BYTES (PANEL_W * PANEL_H * 4)
+_Static_assert(PANEL_H % 16 == 0, "whole columns in a rotation tile");
+static int64_t  panel_fd = -1;
+static uint8_t* panel_pixels;
 
 static struct display_mode mode;
 static uint8_t*            buffers[BUFFERS];
@@ -42,17 +52,70 @@ static uint64_t round_up(uint64_t n, uint64_t to) {
     return (n + to - 1) / to * to;
 }
 
-void display_open(uint64_t frames) {
-    mode.w = MEMORY_W;
-    mode.h = MEMORY_H;
-    mode.pitch = MEMORY_W * 4;
+static void panel_open(void) {
+    /* The DRM client can finish probing after init starts. */
+    for (uint32_t i = 0; i < 50; i++) {
+        panel_fd = linux_openat(LINUX_AT_FDCWD, "/dev/fb0", LINUX_O_RDWR | LINUX_O_CLOEXEC);
+        if (panel_fd != -LINUX_ENOENT)
+            break;
+        struct linux_timespec wait = { .nsec = 100000000 };
+        if (linux_ppoll(NULL, 0, &wait) < 0)
+            bedrock_die("display: waiting for fb0 failed");
+    }
+    if (panel_fd < 0)
+        bedrock_die("display: cannot open /dev/fb0");
+    struct fb_var_screeninfo v;
+    struct fb_fix_screeninfo f;
+    if (linux_ioctl(panel_fd, FBIOGET_VSCREENINFO, &v) < 0
+        || linux_ioctl(panel_fd, FBIOGET_FSCREENINFO, &f) < 0)
+        bedrock_die("display: cannot read fb0 mode");
+    if (v.xres != PANEL_W || v.yres != PANEL_H || v.xoffset || v.yoffset || v.bits_per_pixel != 32
+        || v.nonstd || v.grayscale || v.transp.length || v.red.offset != 16 || v.green.offset != 8
+        || v.blue.offset != 0 || v.red.length != 8 || v.green.length != 8 || v.blue.length != 8
+        || v.red.msb_right || v.green.msb_right || v.blue.msb_right
+        || f.type != FB_TYPE_PACKED_PIXELS || f.visual != FB_VISUAL_TRUECOLOR
+        || f.line_length != PANEL_W * 4 || f.smem_len < PANEL_BYTES)
+        bedrock_die("display: fb0 must be packed 720x1280 XRGB8888");
+    /* There is no fbcon to perform the initial modeset. Pan to the
+     * existing origin once: Linux drm_fb_helper_pan_display commits the
+     * framebuffer to the connector, even when both offsets are zero. */
+    if (linux_ioctl(panel_fd, FBIOPAN_DISPLAY, &v) < 0)
+        bedrock_die("display: cannot activate fb0");
+    uint64_t bytes = round_up(PANEL_BYTES, SYS_MAP_ALIGN);
+    if (vm_alloc_host(bytes, &panel_pixels) < 0)
+        bedrock_die("display: cannot allocate panel buffer");
+    room_own(panel_pixels, bytes, true);
+    print_str(BEDROCK_STDERR, "bedrock: display: fb0, 1280x720 landscape on 720x1280 XRGB8888\n");
+}
+
+/* Rotate clockwise in tiles so the source rows stay hot. The paired
+ * touchscreen overlay in linux/build.sh inverts X before swapping axes. */
+static void panel_present(const uint32_t* src) {
+    uint32_t* dst = (uint32_t*)panel_pixels;
+    for (uint32_t x = 0; x < PANEL_H; x += 16) {
+        for (uint32_t y = 0; y < PANEL_W; y++) {
+            for (uint32_t k = x; k < x + 16; k++)
+                dst[k * PANEL_W + (PANEL_W - 1 - y)] = src[y * PANEL_H + k];
+        }
+    }
+    if (linux_pwrite64(panel_fd, dst, PANEL_BYTES, 0) != PANEL_BYTES)
+        bedrock_die("display: incomplete frame written to fb0");
+}
+
+void display_open(uint64_t frames, int panel) {
+    mode.w = panel ? PANEL_H : MEMORY_W;
+    mode.h = panel ? PANEL_W : MEMORY_H;
+    mode.pitch = mode.w * 4;
     mode.period_ns = MEMORY_PERIOD;
     vblank_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC | LINUX_O_NONBLOCK);
     if (vblank_fd < 0) {
         bedrock_die("display: timerfd_create failed");
     }
     vblank_epoch = bedrock_now_ns();
-    print_str(BEDROCK_STDERR, "bedrock: display: memory, 1280x800 at 60 Hz\n");
+    if (panel)
+        panel_open();
+    else
+        print_str(BEDROCK_STDERR, "bedrock: display: memory, 1280x800 at 60 Hz\n");
     /* The holder maps these shared buffers in whole Garden blocks. */
     buffer_size = round_up((uint64_t)mode.pitch * mode.h, SYS_BLOCK_SIZE);
     for (uint32_t i = 0; i < BUFFERS; i++) {
@@ -176,6 +239,11 @@ static void dump(uint32_t i, uint64_t n) {
 uint64_t display_present(uint32_t i) {
     if (i >= BUFFERS || in_flight != 0) {
         bedrock_die("bug: a present while one is in flight");
+    }
+    if (panel_fd >= 0) {
+        panel_present((const uint32_t*)buffers[i]);
+        if (presented == 0)
+            print_str(BEDROCK_STDERR, "bedrock: display: first frame written to fb0\n");
     }
     presented++;
     presented_buffer = i;

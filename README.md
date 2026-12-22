@@ -47,8 +47,10 @@ account. People on separate accounts can use it to share a program by hash.
 Once you fetch and pin the source, you can build and run it with the author
 offline. Native Garden instances build with Clang and LLD inside the guest. [Sharing a program](docs/sharing.md)
 
-Syncing an account’s full source index across machines and booting on a
-Raspberry Pi 5 are planned.
+The [Raspberry Pi 5 trials](docs/running.md#raspberry-pi-5) boot Garden
+on hardware with a RAM store. Choose headless `tests/hello`, the Touch
+Display 2 test, or an experimental Home desktop with local V3D rendering.
+Syncing an account’s full source index across machines is planned.
 [Milestones](docs/project.md#6-milestones-after-m0)
 
 ## Build and run

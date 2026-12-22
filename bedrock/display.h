@@ -1,8 +1,8 @@
 /* bedrock/display.h: the Display's frames, the "present" of docs/project.md
  * decision 2 (docs/m4.md 2): two buffers in Bedrock's memory, one present in
  * flight, a vblank that is a timer at 60 Hz, and the dump of presented
- * frames as PNG files. It is in memory and nowhere else: what a window
- * shows is drawn on the window's WebGPU surface by the compositor
+ * frames as PNG files. On the Pi, panel=1 copies each present to fb0. What a
+ * Mac window shows is drawn on the window's WebGPU surface by the compositor
  * (docs/m7.md 7), which presents here only without a window, the frames
  * read back from the GPU. Every call is under Bedrock's lock or from the main
  * thread. */
@@ -17,10 +17,10 @@ struct display_mode {
     uint64_t period_ns; /* the frame period */
 };
 
-/* Opens the display: 1280 x 800 in memory, at 60 Hz. With frames nonzero,
- * that many presented frames are written as PNG files and their hashes
- * printed (docs/m4.md 2, "The dump"). */
-void                       display_open(uint64_t frames);
+/* Opens the display at 60 Hz, 1280 x 800 in memory or 1280 x 720 on the panel.
+ * With frames nonzero, that many presented frames are written as PNG files and
+ * their hashes printed (docs/m4.md 2, "The dump"). */
+void                       display_open(uint64_t frames, int panel);
 const struct display_mode* display_mode(void);
 /* Buffer i, 0 or 1: SYS_BLOCK_SIZE-aligned host memory of
  * display_buffer_size() bytes, a multiple of SYS_BLOCK_SIZE, the first

@@ -217,6 +217,100 @@ static int ring_export(const uint8_t* ring) {
     return 1;
 }
 
+/* A panel boot has no hypervisor. The port is a local socket carrying
+ * knocks only. Its peer and a dma-buf for exactly the ring survive exec.
+ * The service never gets the file containing the rest of the cells. */
+static int32_t service_socket = -1;
+static int64_t service_ring = -1;
+bool           gpu_local;
+
+int64_t gpu_local_port(void) {
+    int32_t pair[2];
+    /* Linux asm-generic/unistd.h, socketpair(AF_UNIX, SOCK_STREAM). */
+    if (linux_call6(199, 1, 1 | LINUX_O_CLOEXEC, 0, (intptr_t)pair, 0, 0) < 0
+        || linux_call6(25, pair[0], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0)
+        bedrock_die("gpu: cannot open the local port");
+    service_socket = pair[1];
+    return pair[0];
+}
+
+/* Linux UAPI linux/udmabuf.h, linux/fcntl.h. The export pins pages of
+ * the sealed range until the service exits. Only the two CPUs share it,
+ * never a DMA device. mmap_udmabuf maps normal, cacheable RAM. */
+static int64_t local_export(const uint8_t* ring) {
+    struct {
+        uint32_t memfd, flags;
+        uint64_t offset, size;
+    } range = { (uint32_t)task_memory_fd(), 1 /* CLOEXEC */, (uintptr_t)ring, GPU_RING_SIZE };
+    _Static_assert(sizeof range == 24, "udmabuf_create");
+    int64_t dev = linux_openat(LINUX_AT_FDCWD, "/dev/udmabuf", LINUX_O_RDWR | LINUX_O_CLOEXEC);
+    if (dev < 0
+        || linux_call6(
+               25,
+               range.memfd,
+               1033 /* F_ADD_SEALS */,
+               3 /* F_SEAL_SHRINK | F_SEAL_SEAL */,
+               0,
+               0,
+               0)
+               < 0)
+        bedrock_die("gpu: cannot prepare the dma-buf export");
+    int64_t fd = linux_ioctl(dev, 0x40187542 /* UDMABUF_CREATE */, &range);
+    if (linux_close(dev) < 0 || fd < 0)
+        bedrock_die("gpu: cannot export the ring");
+    return fd;
+}
+
+static void exec_gpu(void* unused) {
+    (void)unused;
+    const char* const argv[] = { "/gpu/node", "/gpu/service.mjs", NULL };
+    const char* const env[] = {
+        "LD_LIBRARY_PATH=/lib",
+        "LIBGL_DRIVERS_PATH=/lib/dri",
+        "EGL_PLATFORM=surfaceless",
+        "__EGL_VENDOR_LIBRARY_FILENAMES=/gpu/mesa.json",
+        "MESA_SHADER_CACHE_DISABLE=true",
+        "HOME=/tmp",
+        NULL
+    };
+    /* Linux asm-generic/unistd.h. No supplementary groups from PID 1.
+     * Use the console for diagnostics, no access to its input. */
+    if (service_socket > 4 && service_ring > 4 && linux_close(0) == 0
+        && linux_dup3(service_socket, 3, 0) == 3 && linux_dup3(service_ring, 4, 0) == 4
+        && linux_call6(436 /* close_range */, 5, UINT32_MAX, 0, 0, 0, 0) == 0
+        && linux_call6(144 /* setgid */, 65534, 0, 0, 0, 0, 0) == 0
+        && linux_call6(146 /* setuid */, 65534, 0, 0, 0, 0, 0) == 0)
+        (void)linux_execve(argv[0], argv, env);
+    print_str(BEDROCK_STDERR, "gpu: cannot execute local service\n");
+    linux_exit_thread(1);
+}
+
+static void local_start(void) {
+    static _Alignas(16) uint8_t stack[8192];
+    /* Mesa enumerates devices via sysfs. Only the render node belongs
+     * to the service, never the modesetting device or input. */
+    if (linux_mount("sysfs", "/sys", "sysfs", 0, NULL) < 0
+        || linux_call6(
+               54 /* fchownat */,
+               LINUX_AT_FDCWD,
+               (intptr_t)"/dev/dri/renderD128",
+               65534,
+               65534,
+               0,
+               0)
+               < 0)
+        bedrock_die("gpu: cannot prepare V3D render node");
+    if (linux_clone_thread(
+            LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
+            stack + sizeof stack,
+            0,
+            exec_gpu,
+            NULL)
+            < 0
+        || linux_close(service_socket) < 0 || linux_close(service_ring) < 0)
+        bedrock_die("gpu: cannot start local service");
+}
+
 uint32_t gpu_ring_create(uint64_t host_page) {
     if (created) {
         bedrock_die("bug: the GPU ring made twice");
@@ -227,7 +321,8 @@ uint32_t gpu_ring_create(uint64_t host_page) {
     if (host_page != SYS_PAGE_SIZE) {
         bedrock_die("gpu: the ring needs a host of 4 KiB pages");
     }
-    ring_port_open();
+    if (!gpu_local)
+        ring_port_open();
     int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_BEDROCK, NULL);
     if (object < 0) {
         bedrock_die("gpu: no room for the ring");
@@ -240,6 +335,11 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         bedrock_die("bug: an object of blocks that does not start on one");
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
+    if (gpu_local) {
+        service_ring = local_export(ring);
+        created = 1;
+        return (uint32_t)object;
+    }
     if (ring_export(ring)) {
         created = 1;
         return (uint32_t)object;
@@ -280,6 +380,10 @@ void gpu_ring_announce(void) {
     if (!created) {
         bedrock_die("bug: the GPU ring announced before it was made");
     }
+    if (gpu_local) {
+        local_start();
+        return;
+    }
     struct gpu_control c;
     memset(&c, 0, sizeof c);
     c.magic = GPU_MAGIC;
@@ -300,6 +404,8 @@ int gpu_ring_made(void) {
 }
 
 bool gpu_ring_release(void) {
+    if (gpu_local)
+        return false; /* local service lasts until reboot, no in-place restart */
     if (!created || ring_port < 0) {
         bedrock_die("bug: the GPU ring released before it was made");
     }

@@ -19,8 +19,8 @@
 
 /* Opens every event device there is and joins the main thread's wait with
  * each; the kernel enumerates USB after init starts, so a timer looks
- * again every INPUT_SCAN_NS for INPUT_SCAN_TRIES, until a keyboard and a
- * pointer are found. Says on the console what each is; keeps the
+ * again every INPUT_SCAN_NS for INPUT_SCAN_TRIES or until the table is
+ * full. The Mac port needs no further scan. Says what each is and keeps the
  * pointer's axes scaled to the mode. Without devices Bedrock runs on. */
 void input_open(const struct display_mode* mode);
 /* A descriptor of the main thread's wait is readable: a device's events,
