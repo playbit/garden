@@ -932,6 +932,11 @@ def qualify(model_dir, scanners):
                        'assert s.start == 1 && s.bytes.len == 0 }'),
         ("trim_after_push", 'fn main = { var a = buffer 8 byte; push a 42; var b = buffer 8 byte; push b a[0]; '
                             'let s = copy a[0..1]; trim a; assert b[0] == 42 && s[0] == 42 }'),
+        ("child_store", 'fn idle = exit 0\n'
+                        'fn stage = { assert recordstage 16 == 0; exit 0 }\n'
+                        'fn worker = stage ()\n'
+                        'fn main = { let p = try spawn cell idle; assert try await p == 0; '
+                        'let w = try spawn cell worker "data"; assert try await w == 0 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
@@ -2182,7 +2187,7 @@ def qualify(model_dir, scanners):
                 linker.link(peer, target, checked, sdk, page, error=why)
         for name, (_, checked) in cases.items():
             for target, sdk, page in profiles:
-                expected[name, target] = linker.link(peer, target, checked, sdk, page, writer=name in stored)
+                expected[name, target] = linker.link(peer, target, checked, sdk, page, writer=name in stored or name == "child_store")
 
     test.session(control)
     images = {}

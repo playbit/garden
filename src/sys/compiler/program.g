@@ -814,6 +814,8 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
 }
 
 -- A global owns its storage before the first expression runs.
+-- A child needs a store name exactly when its reachable calls
+-- use private records or start a program. Keep siblings separate.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -876,8 +878,11 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       if instance.stack_sequence value.kind || source.stack_record t value then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
+    let previous = catalog.records
+    catalog.records = false
     let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
-    templates[index + 1].named = catalog.launcher == index + 1
+    templates[index + 1].named = catalog.records || catalog.launcher == index + 1
+    catalog.records = previous || catalog.records
     swap_operands t item inferred
     if error.len != 0 then return error
     index = index + 1
@@ -1042,7 +1047,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.forkcell = object.symbol obj "app_cell_spawn"
   }
   if children || catalog.launcher != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
-  if children && catalog.launcher != 0 then child_names templates[0..templates.len] calls[0..calls.len]
+  if children && (catalog.records || catalog.launcher != 0) then child_names templates[0..templates.len] calls[0..calls.len]
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
