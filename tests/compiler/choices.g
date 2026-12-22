@@ -14,7 +14,20 @@ fn disabled tx opt wchan int = {
     default => print "select: skipped disabled send\n"
   }
 }
+-- Moving a borrowed writer into Some must transfer the endpoint in its slot.
+fn borrow tx ref wchan int = { }
+fn forwarded = {
+  let tx, rx = channel int 1
+  var writer = tx
+  borrow writer
+  var port = Some writer
+  select { send port 42 ok => assert ok }
+  assert try recv rx == 42
+  port = None
+  if let _ = recv rx then panic "writer still open"
+}
 fn main = {
+  forwarded ()
   disabled None
   let atx, arx = channel int 1
   let btx, brx = channel int 1

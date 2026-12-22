@@ -23,7 +23,7 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
-**Implemented through N8.0 in a test image.** The [standalone backend
+**Test image progress.** The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
 The installed compiler still uses C and LLVM. In a test image the
@@ -34,7 +34,10 @@ from those packs. It compares complete Mac and web images with a
 checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
 can now rebuild its own frozen closure through the test port, including
 an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
-Full corpus coverage and installed builds still require the C frontend.
+The [positive build suite](../tests/compiler/corpus.py) feeds the same
+compiler stored records for both target profiles and runs the Mac
+scenarios. The host still imports the graph. The complete check-only
+and rejection suite and installed builds still use the C frontend.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app

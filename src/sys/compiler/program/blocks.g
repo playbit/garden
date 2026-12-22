@@ -235,7 +235,7 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
       if slot > 0x80000000 then {
         let b = lookup e scope slot
         node.token = token e node.token (0x80000000 + u32 b.slot) b.name
-        if target != instance.NARROWED then target = b.name
+        if target & instance.NARROWED == 0 then target = b.name
       }
     }
     parse.Block | parse.Let => {

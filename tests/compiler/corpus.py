@@ -1,0 +1,189 @@
+"""N8.5. Freeze positive fixtures, then link them from source in Garden."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+
+import catalog
+import entry
+import lex
+import linker
+import models
+import selfhost
+import snapshot
+import source
+import suite
+import test
+
+DIR = test.BUILD / "corpus"
+
+
+def freeze(case, scratch):
+    tree = Path(case.args[0])
+    standalone = tree.is_file()
+    if standalone:
+        # The file form shares the prelude namespace. Match standalone_entry
+        # in lang/dir.c without importing the rest of the installation.
+        (scratch / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes() + b"\n" + tree.read_bytes())
+        tree, name = scratch, "main"
+    else:
+        _, name = case.args
+    root, pack, extra = snapshot.source(tree, name, standalone)
+    if extra:
+        assert not case.output or case.output[-1] != suite.PANIC
+        return struct.pack("<I", 0xfffffff6) + root + lex.unit(extra) + lex.unit(pack)
+    op = 0xfffffff7 if case.output and case.output[-1] == suite.PANIC else 0xfffffff8
+    return struct.pack("<I", op) + root + lex.unit(pack)
+
+
+def fixtures(names):
+    with tempfile.TemporaryDirectory(dir=DIR) as tmp:
+        scratch = Path(tmp)
+        for unit in ("atomic", "display", "input", "instance", "clipboard/device", "mailbox"):
+            path = Path("std") / (unit + ".g")
+            (scratch / path.parent).mkdir(exist_ok=True, parents=True)
+            shutil.copyfile("src" / path, scratch / path)
+        cases = chain(suite.language(), suite.scalars(), suite.floats(), suite.byte_ops(), suite.memory(),
+                      suite.tasks(), suite.layouts(), suite.scale(),
+                      suite.model_cases() if not names or any(n.startswith("model.") for n in names) else ())
+        frozen = {}
+        for case in cases:
+            if case.code or case.check_only or names and case.name not in names:
+                continue
+            assert case.name not in frozen, case
+            frozen[case.name] = case, freeze(case, scratch)
+        if not names or any(n.startswith("src.") for n in names):
+            programs = [c for c in suite.programs() if not names or c.name in names]
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                for case, request in zip(programs, pool.map(lambda c: freeze(c, scratch), programs)):
+                    assert case.name not in frozen, case
+                    frozen[case.name] = case, request
+        assert not names - frozen.keys(), sorted(names - frozen.keys())
+        return frozen
+
+
+def link(parent, frozen, profile, directory):
+    directory.mkdir(exist_ok=True)
+    target, sdk, page = profile
+    support = target + lex.unit(page) + sdk
+    rows = {}
+
+    def build(peer):
+        for name in batch:
+            case, request = frozen[name]
+            path = directory / (name + ".bin")
+            try:
+                binary = test.exchange(peer, request + support, linker.PROGRAM_MAX + 16)
+            except AssertionError as problem:
+                if not problem.args or not isinstance(problem.args[0], bytes):
+                    raise
+                rows[name] = dict(status="failed", reason=str(problem))
+                print("FAILED", name, problem, flush=True)
+                continue
+            row = rows[name] = dict(status="linked")
+            if case.output and case.output[-1] == suite.PANIC:
+                row["entry"] = struct.unpack_from("<QQ", binary)
+                binary = binary[16:]
+                assert row["entry"][0] < row["entry"][1]
+            assert 0 < len(binary) <= linker.PROGRAM_MAX
+            # Compare the complete installed interface, including the
+            # namespace flag and implicit word outside the two hashes.
+            if name.startswith("src.") and name.endswith(".main"):
+                parts = name.split(".")[1:-1]
+                if parts[0] == "sys":
+                    parts[0] = "apps"
+                control = Path("_build", *parts).with_suffix(".g.bin")
+                if control.is_file():
+                    assert binary[-140:] == control.read_bytes()[-140:], (name, "program trailer")
+                    row["trailer"] = str(control)
+            row["bytes"] = len(binary)
+            path.write_bytes(binary)
+
+    # Close the compiler cell between batches to reclaim the mappings.
+    # Give each Home build the full guest memory budget.
+    large = [name for name in frozen if name.startswith("src.sys.home.")]
+    rest = [name for name in frozen if name not in large]
+    for batch in chain((rest[i:i + 16] for i in range(0, len(rest), 16)), ([name] for name in large)):
+        test.session(build, parent=parent, batch=True)
+    return rows
+
+
+def exercise(frozen, rows):
+    for name, (case, _) in frozen.items():
+        row = rows[name]
+        if row["status"] != "linked" or name in suite.MIGRATIONS or name in catalog.CASES:
+            continue
+        binary = DIR / (name + ".bin")
+        try:
+            if name.startswith("model.") or name.removeprefix("src.") in models.MAINS:
+                models.run(name, binary, DIR)
+                if not name.startswith("model."):
+                    row["admission"] = "refused without model"
+                    continue
+            elif not case.output:
+                continue
+            elif suite.restart(case.output):
+                suite.boots([binary] * 2, case.output)
+            else:
+                log = subprocess.check_output(["./run.sh", "incognito=1", binary],
+                                              text=True, stderr=subprocess.STDOUT, timeout=90)
+                suite.output(log, case.output, row.get("entry"), source=True)
+            row["status"] = "ran"
+        except (AssertionError, subprocess.SubprocessError) as problem:
+            row.update(status="failed", reason=str(problem))
+            print("FAILED", name, str(problem)[-900:], flush=True)
+
+    linked = {name for name, row in rows.items() if row["status"] == "linked"}
+    if suite.MIGRATIONS.keys() <= linked:
+        suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
+    if catalog.CASES <= linked:
+        catalog.run(DIR)
+        for name in catalog.CASES:
+            if name in models.SERVICES:
+                rows[name]["admission"] = "refused without model"
+            else:
+                rows[name]["status"] = "ran"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, help="use an already rebuilt compiler")
+    parser.add_argument("names", nargs="*", help="restrict to named positive build cases")
+    args = parser.parse_args()
+    suite.OUT = DIR
+    DIR.mkdir(parents=True, exist_ok=True)
+    if args.compiler:
+        subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot"], check=True)
+    parent = args.compiler or selfhost.rebuild()[0][-1]
+    subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
+    if not args.names:
+        catalog.prepare()
+    profiles = [entry.inputs(directory) for directory in (test.BUILD, linker.WEB)]
+    frozen = fixtures(set(args.names))
+    if not args.names:
+        assert suite.MIGRATIONS.keys() <= frozen.keys()
+        assert catalog.CASES <= frozen.keys()
+    print(len(frozen), "positive programs frozen", flush=True)
+    failed = 0
+    for profile, directory in zip(profiles, (DIR, DIR / "web")):
+        rows = link(parent, frozen, profile, directory)
+        report = directory / "results.json"
+        report.write_text(json.dumps(rows, indent=2) + "\n")
+        if directory == DIR:
+            exercise(frozen, rows)
+            report.write_text(json.dumps(rows, indent=2) + "\n")
+        counts = Counter(row["status"] for row in rows.values())
+        linked = sum("bytes" in row for row in rows.values())
+        print(directory, linked, "linked,", counts["ran"], "executed,", counts["failed"], "failed", flush=True)
+        failed += counts["failed"]
+    assert not failed, failed
+
+
+if __name__ == "__main__":
+    main()

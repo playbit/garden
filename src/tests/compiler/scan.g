@@ -142,20 +142,30 @@ fn instances out ref buffer byte, programs ref buffer sys.compiler.hash.Identity
 -- and the lexical boundaries of each definition independently.
 -- A snapshot lists storage schemas. An executable needs program
 -- identities instead. Only one set is live for each request.
-fn packed_source input str, op u32, tx wchan arr byte = {
+-- The fault-site check requests the linked entry span along with
+-- the flat image. Neither header word belongs to the executable.
+fn packed_source input str, request u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
   var s = snapshot.create ()
+  let span = request == 0xfffffff7
+  let standalone = request == 0xfffffff6
+  let op = if span || standalone then u32 0xfffffff8 else request
   let runtime = op == 0xfffffff9
   let application = op == 0xfffffff8
-  let pack_start = if application then 36 else 32
-  let pack_end = if application then pack_start + int (load u32 input 32) else if runtime then input.len - 34 else input.len
+  let roots_end = if standalone then 36 + int (load u32 input 32) else 32
+  let pack_start = if application then roots_end + 4 else 32
+  if pack_start > input.len then {
+    sendbytes (clone tx) "short initializer list"
+    return
+  }
+  let pack_end = if application then pack_start + int (load u32 input roots_end) else if runtime then input.len - 34 else input.len
   if pack_end > input.len then {
     sendbytes (clone tx) "short source pack"
     return
   }
   let data = input[pack_start..pack_end]
-  var why = snapshot.read s data input[0..32]
+  var why = snapshot.read s data input[0..32] input[(if standalone then 36 else 32)..roots_end]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
   var parser = parse.Parser { }
@@ -279,6 +289,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
       return
     }
     if application then {
+      use sys.compiler.linker
       let support = input[pack_end..input.len]
       if support.len < 38 || int (load u32 support 34) > support.len - 38 then {
         sendbytes (clone tx) "invalid application support"
@@ -295,17 +306,24 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         sendbytes (clone tx) failure
         return
       }
-      let output = try memcreate compiler.linker.PROGRAM_MAX
+      let prefix = if span then 16 else 0
+      let output = try memcreate (linker.PROGRAM_MAX + (if span then 4096 else 0))
       let dst = try map output
-      var link = compiler.linker.Link { }
+      var link = linker.Link { }
       let split = 38 + int (load u32 support 34)
-      let err = compiler.linker.flat link dst support[split..support.len] obj pool.bytes[0..pool.n] (guest.descriptor support) support[38..split] { writer = obj.writer }
+      let err = linker.flat link dst[prefix..prefix + linker.PROGRAM_MAX] support[split..support.len] obj pool.bytes[0..pool.n] (guest.descriptor support) support[38..split] { writer = obj.writer }
       if err.len != 0 then {
         sendbytes (clone tx) err
         return
       }
       try send tx (copy header[0..4])
-      sendbytes (clone tx) dst[0..link.size]
+      if span then {
+        let entry = obj.symbols[1]
+        let start = linker.BASE + link.sections[link.app].output + entry.offset
+        store dst 0 start
+        store dst 8 (start + entry.size)
+      }
+      sendbytes (clone tx) dst[0..prefix + link.size]
       return
     }
   }
@@ -448,7 +466,7 @@ fn main port cap Mailbox = {
     drop mem
     let bytes = map slice byte frozen
     let op = if n >= 4 then load u32 bytes 0 else u32 0
-    if n >= 40 && op == 0xfffffff8 || n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 40 && (op == 0xfffffff8 || op == 0xfffffff7 || op == 0xfffffff6) || n >= 70 && op == 0xfffffff9 || n >= 36 && (op == 0xffffffff || op == 0xfffffffd || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa) then packed_source bytes[4..n] op (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }

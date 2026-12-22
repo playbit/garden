@@ -26,7 +26,7 @@ def inputs(directory):
 
 def application(tree, name, profile):
     target, sdk, page = profile
-    root, data, *_ = snapshot.freeze(tree, name)
+    root, data, _ = snapshot.source(tree, name)
     return struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
 
 

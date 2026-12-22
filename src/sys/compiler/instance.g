@@ -919,6 +919,7 @@ type Frame = rec
   expected u32,
   mark int,
   fields u32,
+  deferred_field u32,
   owner_token u32,
   given arr 4 u64,
   literal bool,
@@ -1014,6 +1015,8 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32, storage bool -> 
 
 -- The name identifies the field list. Its owner supplies both the
 -- type parameters and the nominal result, also for an enum variant.
+-- A counted tail is built after the fixed operands even if it
+-- was written first. In particular a fixed operand may end a loan.
 fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, expected u32 = {
   let token = tree.refs[int n.token]
   if token == 0 || token >= 0x80000000 then {
@@ -1090,7 +1093,25 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
   }
   if want.kind == types.Named && want.a == def then { let _ = unify t frame.call vars want.b }
   frame.fields = fields
-  if n.kind == parse.Construct then frame.arg = n.a
+  if n.kind != parse.Construct then return
+  frame.arg = n.a
+  if n.a == 0 || tree.nodes[int n.a].kind != parse.Named || vars != 0 then return
+  var last = fields
+  if last == 0 then return
+  while tree.nodes[int last].next != 0 { last = tree.nodes[int last].next }
+  let tail = tree.nodes[int last]
+  if !stack_sequence (outer t (field_type t tree tail 0)).kind then return
+  var named = n.a
+  while named != 0 {
+    let arg = tree.nodes[int named]
+    if lex.same (types.spelling tree tail) (types.spelling tree arg) then {
+      frame.deferred_field = named
+      if named == n.a then frame.arg = arg.next
+      break
+    }
+    named = arg.next
+  }
+  if frame.arg == 0 then frame.arg = frame.deferred_field
 }
 
 fn next_field t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32 -> u32 = {
@@ -1228,6 +1249,14 @@ const LENGTH u32 = 0xffffffff
 -- The binding still stores the option after a guard. Its narrowed
 -- uses read the payload, even when that payload is itself an address.
 const NARROWED u32 = 0x40000000
+
+-- A second guard can expose a payload behind several tags. Preserve
+-- the original type so reads and stores can walk the same layout.
+fn narrowing t ref types.Table, declared u32 -> u32 = {
+  let item = outer t declared
+  if item.kind == types.Optional && (outer t item.a).kind == types.Optional then return NARROWED | declared
+  NARROWED
+}
 
 -- A mapped view and the handle that owns its storage
 -- are initialized together. Neither may be retargeted.
@@ -2558,7 +2587,7 @@ fn place_operand tree ref types.Source, stack slice Frame, node u32 -> bool = {
 
 -- A plain assignment does not read its local. Check other places
 -- as expressions before giving the right side its context.
-fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32, arity int -> u32, u32 = {
+fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, locals slice Local, facts slice Narrowing, inferred opt view u32, calls ref buffer u32, arity int -> u32, u32 = {
   let target = types.operand tree n.a
   if target.kind != parse.Name then return n.a, 0
   let index = fold.declaration tree target
@@ -2576,6 +2605,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   frame.access.loan = locals[slot].loan
   frame.param = refined tree facts n.a locals[slot].ty
   if let result_types = inferred then {
+    if frame.param != locals[slot].ty then calls[int n.a] = narrowing t locals[slot].ty
     record_slot t tree target frame.mark
     record_operand t result_types arity n.a frame.param
   }
@@ -4618,13 +4648,13 @@ fn counted_use t ref types.Table, tree ref types.Source, stack slice Frame, id u
       let head = tree.nodes[int n.a]
       if tree.refs[int head.token] == 0 then {
         let name = types.spelling tree head
-        if lex.same name "print" || lex.same name "sha256" then return
+        if lex.same name "print" || lex.same name "sha256" || lex.same name "sendraw" then return
         if lex.same name "push" && n.b != operand && parent.kind == parse.Index && tree.nodes[int parent.b].kind != parse.Range && numeric (outer t seq.a).kind then return
       }
       break
     }
     if n.a != operand then break
-    if n.kind == parse.Index || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
+    if n.kind == parse.Index || n.kind == parse.Field || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Ref then {
       operand = frame.node
     } else break
   }
@@ -4714,7 +4744,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     counted_use t tree stack frame.node locals[slot] buffers slot
   }
   let value = refined tree facts frame.node locals[slot].ty
-  if calls.len != 0 then calls[int frame.node] = if value == locals[slot].ty then locals[slot].declaration else NARROWED
+  if calls.len != 0 then calls[int frame.node] = if value == locals[slot].ty then locals[slot].declaration else narrowing t locals[slot].ty
   value, local_access t locals[slot] slot inputs value access
 }
 
@@ -5038,7 +5068,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Assign => {
           if tree.nodes[int n.a].kind != parse.Name then moves.target tracking t frame locals[0..count]
-          let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred fnc.arity
+          let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred calls fnc.arity
           if t.error.len != 0 then return
           depth = save stack depth frame
           id = next
@@ -5610,7 +5640,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           accept_field t tree frame value access locals[0..count]
           if t.error.len != 0 then return
           if t.recording_body then range_count = save ranges range_count FieldUse { frame.subject, frame.param, u32 t.uses.len - frame.use_split }
-          frame.arg = tree.nodes[int frame.arg].next
+          if frame.arg == frame.deferred_field then frame.arg = 0 else {
+            frame.arg = tree.nodes[int frame.arg].next
+            if frame.arg != 0 && frame.arg == frame.deferred_field then frame.arg = tree.nodes[int frame.arg].next
+            if frame.arg == 0 then frame.arg = frame.deferred_field
+          }
         }
         if frame.arg != 0 then {
           frame.use_split = u32 t.uses.len

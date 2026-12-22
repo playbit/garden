@@ -57,7 +57,7 @@ def typed():
                 images[name] = {"C": control, "source": image}
 
         test.session(compile_all, parent="_build/tests/compiler/scan.g.bin", batch=True)
-        for caller, workers in (("C", "source"), ("source", "C"), ("source", "source")):
+        for caller, workers in (("C", "C"), ("C", "source"), ("source", "C"), ("source", "source")):
             print("typed starts", caller, "to", workers, flush=True)
             for name, versions in images.items():
                 (directory / (name + ".bin")).write_bytes(versions[caller if name == "typed" else workers])

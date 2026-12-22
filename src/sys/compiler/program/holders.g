@@ -113,7 +113,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       }
       let tag = if option then input.BOOL else source.enum_tag tree item
       let variant = !option && tag != 0
-      let sized = variant && info.shape == placement.SIZED
+      let sized = variant && info.shape >= placement.SIZED
       if variant && !sized && info.shape != placement.FIXED then return false
       row.kind = if variant then layout.VARIANT else layout.RECORD
       if info.parts != 0 then row.pack = if option then layout.OPTIONAL_PACK else layout.PACK
@@ -164,8 +164,8 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
           continue
         }
         row.size = offset + int part.size
-        if part.shape == placement.SIZED && source.optional_array t child then row.size = offset + 8
-        if part.shape == placement.SIZED && child.kind == types.Named then {
+        if part.shape >= placement.SIZED && source.optional_array t child then row.size = offset + 8
+        if part.shape >= placement.SIZED && child.kind == types.Named then {
           let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
           if extent < 8 then return false
           row.size = if source.enum_tag tree child != 0 then offset else offset + extent - 8

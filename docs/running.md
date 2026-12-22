@@ -1594,6 +1594,19 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+[pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
+programs. The host imports the trees and freezes stored records without
+requesting a checked manifest. A standalone file also supplies the roots
+of its initialized globals. A rebuilt G compiler checks and links each
+pack for the Mac and web targets. Run the Mac scenarios, including
+restart, migration, model admission and Home. Read the separate reports
+in `_build/native/corpus/{,web/}results.json`. A linked program can also
+be counted as executed. Web here means cross-linking on the Mac.
+For a focused rerun with an existing compiler use
+`python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
+The check-only and rejection fixtures in `suite.py` are outside these counts.
+
 Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
 source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
 once. Starting with the C-built G seed, use each output as the next

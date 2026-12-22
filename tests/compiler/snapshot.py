@@ -22,6 +22,20 @@ def freeze(tree, name):
     return unpack(subprocess.check_output([test.BUILD / "snapshot", tree, name]))
 
 
+def source(tree, name, standalone=False):
+    """Read the frozen closure without requesting a checked manifest."""
+    mode = "--standalone" if standalone else "--source"
+    data = subprocess.check_output([test.BUILD / "snapshot", tree, name, mode])
+    count, = struct.unpack_from("<I", data)
+    end = 4 + 32 * count
+    assert 0 < count and end < len(data) and (standalone or count == 1)
+    pack = data[end:]
+    if count > 1:
+        # Overlapping initializer closures can carry the same record.
+        pack = lex.unit(*dict.fromkeys(record for _, record in records(pack)))
+    return data[4:36], pack, data[36:end]
+
+
 def unpack(data):
     boot, data = data[:32], data[32:]
     count, = struct.unpack_from("<I", data)

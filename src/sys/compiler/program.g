@@ -304,7 +304,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       } else if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global && decl.b == 0 then {
         if item.kind == types.Buffer then {
           if source.stride_of t item == 0 then return "unsupported global buffer"
-        } else if source.owns_fields t item then return "unsupported global owner"
+        }
         stacks = stacks + 1
         offsets[int member].stack = stacks
         alignment = 8
@@ -898,6 +898,8 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
 -- use private records or start a program. Keep siblings separate.
 -- A task may forward a synchronous helper's buffers. The scheduler
 -- needs a private stack per result part until the awaiter copies it.
+-- A namespace table needs a place in the parent chain even when
+-- the program has no default writer grant.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -1284,7 +1286,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
-  if obj.writer || catalog.launcher != 0 then store obj.catalog 72 (u16 1)
+  if obj.spaces != 0 || obj.writer || catalog.launcher != 0 then store obj.catalog 72 (u16 1)
   store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
   if end > 0 then {
     end = end - 1
