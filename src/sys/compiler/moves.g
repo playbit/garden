@@ -12,9 +12,14 @@ type Effect = rec
 type Path = rec slot int, before Effect, after Effect
 
 fn owner t ref types.Table, ty u32 -> bool = {
-  let item = instance.outer t ty
-  let kind = if item.kind == types.Optional then (instance.outer t item.a).kind else item.kind
-  kind == types.Named || kind == types.Send || kind == types.Receive || kind == types.Cell || kind == types.Task || kind == types.Cap
+  var item = instance.outer t ty
+  loop {
+    match item.kind {
+      types.Optional | types.Fixed | types.Array | types.Bound | types.Buffer | types.Packed => item = instance.outer t item.a
+      types.Named | types.Tuple | types.Send | types.Receive | types.Cell | types.Task | types.Cap | types.Program | types.Opened => return true
+      _ => return false
+    }
+  }
 }
 
 fn begin q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice instance.Local = {
@@ -78,8 +83,9 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     if local.effect.lent then types.reject t 27 "handle is lent"
   }
   if !drop_call && usage != instance.Move then return
-  if instance.payload_kind t local.ty == types.Named && !instance.contains t tree local.ty instance.Handles then return
+  if !instance.contains t tree local.ty instance.Handles then return
   let enclosing = instance.loop_depth tree stack
+  if enclosing < 0 && slot < stack[-enclosing - 1].outer_locals then types.reject t 27 "handle moved in a block"
   if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.reject t 27 "handle moved in a loop"
   if local.pending_move != 0 then {
     types.reject t 27 "handle already supplied to constructor"

@@ -2156,6 +2156,18 @@ def qualify(model_dir, scanners):
                 rejected.append((checked.read_bytes(), why))
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
+    for text, site in [
+        ("fn main p cap prog0 = { drop p; drop p }", 2),
+        ("fn twice f (fn) = { f (); f () }\nfn main = { let tx, _ = channel int; twice { drop tx } }", 2),
+        ("fn main = { var a = buffer wchan int; let _ = a; drop a }", 3),
+        ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 3),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E027 probe.main:{site} "))
+
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.
     with tempfile.TemporaryDirectory() as tmp:

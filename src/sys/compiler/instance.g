@@ -2774,12 +2774,13 @@ fn awaited t ref types.Table, tree ref types.Source, arg u32, single bool, value
   0
 }
 
--- A callback is a separate body. Its caller may enter it repeatedly.
+-- Negative depth marks a callback. Its caller may enter it repeatedly,
+-- but break and continue cannot cross its boundary.
 fn loop_depth tree ref types.Source, stack slice Frame -> int = {
   var i = stack.len
   while i != 0 {
     let kind = tree.nodes[int stack[i - 1].node].kind
-    if stack[i - 1].callbacks then return -1
+    if stack[i - 1].callbacks then return -i
     if kind == parse.Loop || kind == parse.While || kind == parse.For then return i
     i = i - 1
   }
