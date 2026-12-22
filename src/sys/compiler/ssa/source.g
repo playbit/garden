@@ -2036,7 +2036,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   locals = locals + 1
   lastset[locals] = if inline_value t item then 0 else int (writes[int head] & ADDRESS - 1)
   if inline_value t item then {
-    let owner = owns_fields t item || optional_record t item || optional_handle t item || handle_buffer t item || owned_array t item
+    let owner = owns_fields t item || optional_record t item || optional_handle t item || item.kind == types.Optional && (instance.outer t item.a).kind == types.Task || handle_buffer t item || owned_array t item
     if tree.input.tokens[int tree.nodes[int head].token].kind == lex.Blank && !owner then return ""
     let bytes = if optional_handle t item then 16 else inline_size imports tree t item
     let base = aggregate.slot f s bytes
@@ -3049,13 +3049,13 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       while consumer > 0 && stack[consumer].phase == 0 { consumer = consumer - 1 }
       let origin = tree.nodes[int stack[consumer].node]
       let store = resolve.invocation tree.nodes origin
-      if origin.kind == parse.Prefix && origin.flags == 1 && n.next == 0 && writes[int id] != BORROW_HANDLE then {
+      if (origin.kind == parse.Prefix && origin.flags == 1 && n.next == 0 || store.kind == parse.Let && store.b == id) && writes[int id] != BORROW_HANDLE then {
         put s s.path.slots[local]
         s.path.slots[local + input.LOCALS] = emit f s { op = CONST, ty = BOOL }
         return ""
       }
       let argument = store.kind == parse.Call && tree.refs[int tree.nodes[int store.a].token] != 0 && writes[int id] != BORROW_HANDLE
-      if store.kind == parse.Construct || argument || store.kind == parse.Assign && store.b == id && optional_record t item then {
+      if store.kind == parse.Construct || argument || store.kind == parse.Assign && store.b == id && (optional_record t item || optional_handle t item && tree.nodes[int store.a].kind == parse.Field) then {
         let bytes = option_size t item
         if bytes == 0 then return "missing option size"
         let saved = aggregate.slot f s bytes
@@ -3556,7 +3556,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       let slot = int tree.refs[int operand.token] - 0x80000000
       if slot < 1 || slot > locals then return "unsupported drop"
       let owner = instance.outer t inferred[int n.b]
-      if owns_fields t owner || optional_handle t owner || optional_record t owner then {
+      if owns_fields t owner || optional_handle t owner || optional_record t owner || owner.kind == types.Optional && (instance.outer t owner.a).kind == types.Task then {
         let size = int t.layouts[int owner.plain].size
         var base = s.path.slots[slot]
         if !stack_record t owner then {
@@ -4362,7 +4362,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if !aggregate.transfer_bytes f s saved addr extent imports.clear imports.move then return "option field capacity"
       let empty = aggregate.slot f s extent
       if !aggregate.transfer_bytes f s empty 0 extent imports.clear imports.move || !aggregate.transfer_bytes f s addr empty extent imports.clear imports.move then return "option field capacity"
-      if assigning && tree.nodes[int pending.a].kind == parse.Field || pending.kind == parse.Construct && next != stack.len then {
+      if assigning && tree.nodes[int pending.a].kind == parse.Field || pending.kind == parse.Construct && next != stack.len || pending.kind == parse.Call && tree.refs[int tree.nodes[int pending.a].token] != 0 then {
         let rhs = aggregate.slot f s extent
         if !aggregate.transfer_bytes f s rhs saved extent imports.clear imports.move then return "option field capacity"
         put s rhs
@@ -6457,6 +6457,10 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
   if next == 0 then return "missing array consumer"
   let parent = tree.nodes[int stack[next - 1].node]
   if parent.kind == parse.Field then {
+    put s ptr
+    return ""
+  }
+  if part.kind == types.Optional && (instance.outer t part.a).kind == types.Task && parent.kind == parse.If then {
     put s ptr
     return ""
   }

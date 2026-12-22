@@ -899,6 +899,22 @@ def qualify(model_dir, scanners):
                          'type Box = rec a arr 2 R\n'
                          'fn save b ref Box, x ref R = { b.a[1] = copy x }\n'
                          'fn main = { var b = Box { }; var x = R { "abc" }; save b x; assert b.a[1].title[2] == 99 }'),
+        ("port_arg", 'type R = rec tx opt wchan int\n'
+                     'fn put port opt wchan int = { if let p = port then try send p 42 }\n'
+                     'fn main = { let tx, rx = channel int 1; var r = R { Some tx }; put r.tx; '
+                     'assert try recv rx == 42; if let _ = recv rx then panic "open" }'),
+        ("port_store", 'type R = rec port opt wchan int\n'
+                       'fn main = { let tx, rx = channel int 1; let p = Some tx; var r = R { }; r.port = p; '
+                       'try send (try r.port) 42; assert try recv rx == 42 }'),
+        ("task_drop", 'fn work out wchan int -> int = { let _ = send out 42; 0 }\n'
+                      'fn main = { let tx, rx = channel int; let worker = Some (spawn coro work tx); yield (); drop worker; '
+                      'if let _ = recv rx then panic "leak" }'),
+        ("let_option", 'fn main = { let tx, rx = channel int 1; let a = Some tx; let b = a; '
+                       'if let port = b then try send port 42; assert try recv rx == 42 }'),
+        ("task_tag", 'type Set = rec slots arr 2 opt task int\n'
+                     'fn work out wchan int -> int = { try send out 42; 0 }\n'
+                     'fn main = { let tx, rx = channel int; var q = Set { }; q.slots[0] = Some (spawn coro work tx); '
+                     'if q.slots[0] then { if q.slots[0] then assert try recv rx == 42 else panic "gone" } else panic "missing"; q.slots[0] = None }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
