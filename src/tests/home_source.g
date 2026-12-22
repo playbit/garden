@@ -84,6 +84,7 @@ fn main = {
   discovery ()
   admission ()
   windowtrial ()
+  inspectors ()
   print "home_source: old and current AP source links resolved\n"
 }
 
@@ -575,4 +576,52 @@ fn windowtrial = {
   sharing.answer pending 0 "installed 0 objects" ""
   assert sharing.phase == sharing.Closed && home.launch.owner == 0
   print "home_source: private window trials follow the exact entry and draft\n"
+}
+
+-- A slot is reusable before the inspector's log and capability replies
+-- arrive. Neither Back nor a late reply may select the new occupant.
+fn inspectors = {
+  use sys.home sys.home.data sys.home.real sys.home.files sys.home.frame sys.home.running
+  use sys.home.cell std.gateway
+  data.live = true
+  real.nfresh = 0
+  real.cell { index = 5, state = gateway.Waiting, incarnation = 11 }
+  real.cell { index = 8, state = gateway.Waiting, incarnation = 15 }
+  real.cells 2
+  let first = files.bywindow frame.FILES
+  let other = files.bywindow (frame.FILES - 1)
+  let old = data.cells[0].key
+  files.reveal first old
+  files.reveal other data.cells[1].key
+  let a = running.page first
+  let b = running.page other
+  assert a.id == 5 && a.inc == 11 && b.id == 8 && b.inc == 15
+  assert files.expanded first files.CELLS && files.depth old files.INSTANCES == 3
+  a.state = data.Asked
+  b.state = data.Asked
+  real.nfreshcaps = 1
+  cell.capabilitiesread 5 11 1
+  cell.capabilitiesread 8 15 1
+  assert a.state == data.Asked && a.checking
+  a.confirm = true
+  frame.started = true
+  frame.open 5
+  real.nfresh = 0
+  real.cell { index = 5, state = gateway.Waiting, incarnation = 12, flags = real.CLIENT }
+  real.cell { index = 8, state = gateway.Waiting, incarnation = 15 }
+  real.cells 2
+  data.cells[0].presented = true
+  frame.sync ()
+  assert frame.index 5 < 0
+  cell.verify 2
+  assert a.state == data.Refused && b.state == data.Filled
+  assert running.row old == -1 && running.row other.place.id == 1
+  files.reveal first data.cells[0].key
+  assert a.inc == 12 && !a.confirm && a.ncaps == 0
+  assert !cell.readlog 5 11 (-1) "" && !a.unavailable && !b.unavailable
+  files.travel first (-1)
+  assert first.place.id == old && a.inc == 11 && running.row old == -1
+  assert cell.readlog 5 11 (-1) "" && a.unavailable && !b.unavailable
+  assert b.id == 8 && b.inc == 15 && b.state == data.Filled
+  print "home_source: inspector history and late replies respect cell incarnations\n"
 }
