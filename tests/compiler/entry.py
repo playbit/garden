@@ -330,6 +330,23 @@ def qualify(model_dir, scanners):
                         'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
                         'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
                         'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
+        ("event_enum", 'type Device = rec id u32\n'
+                       'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; try send tx Error { Device { 7 }, 1, copy "error" }; let e = try recv rx; match e { Error d k m => assert d.id == 7 && k == 1 && m[4] == 114; _ => panic "wrong" } }'),
+        ("event_lost", 'type Device = rec id u32\n'
+                       'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; let lost = Lost { Device { 9 }, 2, copy "lost" }; select { send tx lost ok => try ok }; if let e = recv rx then match e { Lost d k m => assert d.id == 9 && k == 2 && m[3] == 116; _ => panic "wrong" } else panic "missing" }'),
+        ("event_scalar", 'type Msg = enum A id int, data arr byte | B id int, len u32, data arr byte\n'
+                         'fn main = { let tx, rx = channel Msg 1; try send tx B { 12, 2, copy "hi" }; '
+                         'let v = select { recv rx packet => try packet }; '
+                         'match v { B id n m => assert id == 12 && n == 2 && m.len == 2; _ => panic "wrong" } }'),
+        ("event_fixed", 'type Msg = enum A data arr byte | B id int\n'
+                        'fn main = { let tx, rx = channel Msg 1; try send tx B { 42 }; let v = try recv rx; '
+                        'match v { B id => assert id == 42; _ => panic "wrong" } }'),
+        ("event_tag", 'type Msg = enum A data arr byte | B\n'
+                      'fn main = { let tx, rx = channel Msg 1; try send tx B; let v = try recv rx; match v { B => { }; '
+                      '_ => panic "wrong" } }'),
+        ("event_copy", 'type Msg = enum A data arr byte | B id int\n'
+                       'fn main = { var x = A { copy "data" }; match x { A m => { x = B { 42 }; '
+                       'assert m.len == 4 && m[1] == 97 }; _ => panic "wrong" } }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
@@ -1649,6 +1666,10 @@ def qualify(model_dir, scanners):
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
+    # The source and checked paths number the Packet and Event
+    # descriptors differently. Compare whole images across stages.
+    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
+    sized = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -1679,6 +1700,8 @@ def qualify(model_dir, scanners):
             actual = test.exchange(peer, data, linker.PROGRAM_MAX)
             first = images.setdefault(("large", target), actual)
             assert len(actual) > 2**21 and actual == first
+            actual = test.exchange(peer, sized + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
+            assert actual and images.setdefault(("compiler.sized", target), actual) == actual
         for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
                 why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -1824,6 +1847,7 @@ def qualify(model_dir, scanners):
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
+                          "compiler.sized": b"typed queues: 42\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
@@ -1870,7 +1894,7 @@ def qualify(model_dir, scanners):
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
-                for name in [*cases, "large"]:
+                for name in [*cases, "large", "compiler.sized"]:
                     start = console.stat().st_size
                     # These cases have no persistent state. Reuse one label to stay within 64 pins.
                     result = garden("start", "-w", "60", push(images[name, target]), "entry")

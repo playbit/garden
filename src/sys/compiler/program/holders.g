@@ -110,7 +110,8 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       }
       let tag = if option then input.BOOL else source.enum_tag tree item
       let variant = !option && tag != 0
-      if variant && info.shape != placement.FIXED then return false
+      let sized = variant && info.shape == placement.SIZED
+      if variant && !sized && info.shape != placement.FIXED then return false
       row.kind = if variant then layout.VARIANT else layout.RECORD
       row.shape = int info.shape + 1
       row.count = if option then 1 else int item.count
@@ -119,6 +120,21 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         p.table.fields[p.table.used] = layout.Field { tag, 0, p.table.types[tag].alignment }
         p.table.used = p.table.used + 1
         row.size = p.table.types[tag].size
+      }
+      if sized then {
+        row.start = p.table.tags
+        var arm = tree.nodes[int tree.nodes[int item.a].a].a
+        var first = p.table.used
+        while arm != 0 {
+          if p.table.tags == p.table.cases.len then return false
+          let v = tree.nodes[int arm]
+          let count = int (boot.count tree v.a)
+          p.table.cases[p.table.tags] = layout.Case { tag = source.variant_tag tree v, first = first, count = count }
+          p.table.tags = p.table.tags + 1
+          row.cases = row.cases + 1
+          first = first + count
+          arm = v.next
+        }
       }
       if row.count > p.table.fields.len - p.table.used then return false
       for j in 0..row.count {
@@ -142,11 +158,11 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         if part.shape == placement.SIZED && child.kind == types.Named then {
           let extent, _, _ = source.field_layout imports tree t child t.items[int child.plain].count
           if extent < 8 then return false
-          row.size = offset + extent - 8
+          row.size = if source.enum_tag tree child != 0 then offset else offset + extent - 8
         }
       }
       if tag != 0 then row.count = row.count + 1
-      if info.shape < placement.SIZED then row.size = int info.size
+      if info.shape < placement.SIZED || sized then row.size = int info.size
     } else {
       if p.table.used == p.table.fields.len then return false
       row.count = 1
