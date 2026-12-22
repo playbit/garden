@@ -29,6 +29,25 @@ fn inventory_symbols obj ref arm64.object.File, builtin view int = {
   if builtin[input.KVTS_CANCEL] != 0 then builtin[input.KVTS_CANCEL] = object.symbol obj "cell_kvts_cancel"
 }
 
+fn record_symbols obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  builtin[input.RECORD_MOUNT] = object.symbol obj "cell_record_mount"
+  builtin[input.RECORD_STAGE] = object.symbol obj "cell_record_stage"
+  builtin[input.RECORD_EDIT] = object.symbol obj "cell_record_edit"
+  builtin[input.RECORD_EDIT_READ] = object.symbol obj "cell_record_edit_read"
+  builtin[input.RECORD_ADOPT] = object.symbol obj "cell_record_adopt"
+  builtin[input.RECORD_WRITE] = object.symbol obj "cell_record_write"
+  builtin[input.RECORD_READ] = object.symbol obj "cell_record_read"
+  builtin[input.RECORD_HASH] = object.symbol obj "cell_record_hash"
+  builtin[input.RECORD_HASH_STEP] = object.symbol obj "cell_record_hash_step"
+  builtin[input.RECORD_FINISH] = object.symbol obj "cell_record_finish"
+  builtin[input.RECORD_PUBLISH] = builtin[input.RECORD_FINISH]
+  builtin[input.RECORD_RETRY] = object.symbol obj "cell_record_retry"
+  builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
+  builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
+  builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
+}
+
 fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
@@ -84,23 +103,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
     p.builtin[input.REPLICA_USAGE] = object.symbol obj "cell_replica_usage"
     p.builtin[input.REPLICA_ROOT] = object.symbol obj "cell_replica_root"
   }
-  if p.records then {
-    p.builtin[input.RECORD_MOUNT] = object.symbol obj "cell_record_mount"
-    p.builtin[input.RECORD_STAGE] = object.symbol obj "cell_record_stage"
-    p.builtin[input.RECORD_EDIT] = object.symbol obj "cell_record_edit"
-    p.builtin[input.RECORD_EDIT_READ] = object.symbol obj "cell_record_edit_read"
-    p.builtin[input.RECORD_ADOPT] = object.symbol obj "cell_record_adopt"
-    p.builtin[input.RECORD_WRITE] = object.symbol obj "cell_record_write"
-    p.builtin[input.RECORD_READ] = object.symbol obj "cell_record_read"
-    p.builtin[input.RECORD_HASH] = object.symbol obj "cell_record_hash"
-    p.builtin[input.RECORD_HASH_STEP] = object.symbol obj "cell_record_hash_step"
-    p.builtin[input.RECORD_FINISH] = object.symbol obj "cell_record_finish"
-    p.builtin[input.RECORD_PUBLISH] = p.builtin[input.RECORD_FINISH]
-    p.builtin[input.RECORD_RETRY] = object.symbol obj "cell_record_retry"
-    p.builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
-    p.builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
-    p.builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
-  }
+  if p.records then record_symbols obj p.builtin[0..p.builtin.len]
   if p.builtin[input.MAIL_OFFER] != 0 then p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
@@ -859,6 +862,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.statements = statements
   imports.builtin = catalog.builtin
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
+  if catalog.records then {
+    record_symbols obj imports.builtin[0..imports.builtin.len]
+    obj.writer = true
+  }
   imports.builtin[input.SHA] = object.symbol obj "sha256"
   imports.builtin[input.AES] = object.symbol obj "aes_encrypt"
   imports.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
@@ -941,6 +948,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   let issue = globals obj pool tree t imports offsets inferred entry_name[0..end]
   if issue.len != 0 then return issue
   if imports.roots != 0 then {
+    if catalog.records then return "private records and persistent roots need separate stores"
     if children then return "unsupported persistent child"
     obj.writer = true
     imports.is_root = object.symbol obj "app_is_root"
@@ -1097,7 +1105,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
-  if imports.roots != 0 then store obj.catalog 72 (u16 1)
+  if obj.writer then store obj.catalog 72 (u16 1)
   store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
   if end > 0 then {
     end = end - 1

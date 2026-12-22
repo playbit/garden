@@ -211,6 +211,7 @@ type Catalog = rec
   builtin arr input.BUILTINS int,
   count int,
   needed bool,
+  records bool,
   order arr layout.TYPES u32,
   ids buffer u16
 
@@ -1231,6 +1232,21 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   let refid = tree.refs[int head.token]
   if refid == 0 then {
     let word = types.spelling tree head
+    if lex.same word "recordmount" then return input.RECORD_MOUNT
+    if lex.same word "recordstage" then return input.RECORD_STAGE
+    if lex.same word "recordedit" then return input.RECORD_EDIT
+    if lex.same word "recordeditread" then return input.RECORD_EDIT_READ
+    if lex.same word "recordadopt" then return input.RECORD_ADOPT
+    if lex.same word "recordwrite" then return input.RECORD_WRITE
+    if lex.same word "recordread" then return input.RECORD_READ
+    if lex.same word "recordhash" then return input.RECORD_HASH
+    if lex.same word "recordhashstep" then return input.RECORD_HASH_STEP
+    if lex.same word "recordfinish" then return input.RECORD_FINISH
+    if lex.same word "recordpublish" then return input.RECORD_PUBLISH
+    if lex.same word "recordretry" then return input.RECORD_RETRY
+    if lex.same word "recorddrop" then return input.RECORD_DROP
+    if lex.same word "recordgrant" then return input.RECORD_GRANT
+    if lex.same word "recordmap" then return input.RECORD_MAP
     if lex.same word "memread" then return input.MEM_READ
     if lex.same word "memwrite" then return input.MEM_WRITE
     if lex.same word "sha256" then return input.SHA
@@ -1270,11 +1286,11 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
 
 -- Discovery and emission visit the same expressions in the same
 -- order. The byte address is taken after the offset and values.
-fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
-  var args = arr 4 u32
+fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 5 u32 = {
+  var args = arr 5 u32
   if op == input.FENCE then return args
   var data = first
-  if op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1355,6 +1371,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 }
 
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
+  if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
   if record.inventory_op op then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
@@ -1369,6 +1386,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
+      if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
       if (op == input.MEM_READ || op == input.MEM_WRITE) && child == first then {
         if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected memory binding"
         push writes Write { child, BORROW_HANDLE }
@@ -2993,6 +3011,19 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
         depth = schedule_value t inferred stack (copy depth) child 0
       }
+      return ""
+    }
+    if service_id >= input.RECORD_MOUNT && service_id <= input.RECORD_MAP then {
+      var size = 0
+      var field = 0
+      if service_id == input.RECORD_GRANT || service_id == input.RECORD_HASH || service_id == input.RECORD_MAP then {
+        let width, offset, _ = field_layout imports tree t (instance.outer t inferred[int step.node]) 2
+        if width == 0 then return "unsupported record result"
+        size = width
+        field = offset
+      }
+      if !record.access f s imports.builtin[service_id] service_id (int (boot.count tree n.b)) imports.unpack imports.clear imports.move size field 8 then return "record call capacity"
+      if (service_id == input.RECORD_MAP || service_id == input.RECORD_MOUNT) && !move_field f s tree n.b then return "expected record owner"
       return ""
     }
     if service_id == input.MEM_READ || service_id == input.MEM_WRITE then {

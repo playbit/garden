@@ -675,6 +675,13 @@ def qualify(model_dir, scanners):
                        'assert memwrite b.m 100 a; push a 0; assert memread b.m 100 a[1..2]; assert a[1] == 42 }'),
         ("memio_dyn", 'fn main = { let m = try memcreate 4096; var a = buffer byte; push a 42; assert memwrite m 0 a; '
                       'a[0] = 0; assert memread m 0 a; assert a[0] == 42 }'),
+        ("records", 'fn main = { let key = sha256 "probe"; var dst = arr 3 byte; '
+                    'if recordread key 64 dst == -66 then { assert recordstage 67 == 0; '
+                    'assert recordwrite 64 "abc" == 0; assert recordfinish key >= 0; print "staged\\n"; return }; '
+                    'assert recordread key 64 dst == 67 && dst[0] == 97; let code, digest = recordhash key 64 3; '
+                    'assert code >= 0 && digest[0] == 186; let size, grant = recordgrant key; '
+                    'if let space = grant then { let status, bytes = recordmap space size; '
+                    'assert status == 0 && bytes.len == 3 && bytes[2] == 99 } else panic "missing"; print "mapped\\n" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
@@ -1696,6 +1703,7 @@ def qualify(model_dir, scanners):
     stored = ("counter", "settings", "user_old", "user_bad", "user")
     for name in stored:
         frozen(name, Path("src"), f"tests.{name}.main")
+    stored += ("records",)
     frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("guest", Path("src"), "tests.compiler.guest.main")
@@ -1967,6 +1975,7 @@ def qualify(model_dir, scanners):
                         ("settings", ["settings: start 1, brush.size 0.5", "settings: start 2, brush.size 1.0"])):
         suite.sequence([model_dir / name] * 2, [(line,) for line in lines])
     for old, new in (("", ".checked"), (".checked", "")):
+        suite.sequence([model_dir / ("records" + suffix) for suffix in (old, new)], [("staged",), ("mapped",)])
         series = suite.SCENARIOS["user"]
         suite.sequence([model_dir / (name + (old if name == "user_old" else new)) for name, _ in series],
                        [lines for _, lines in series])
