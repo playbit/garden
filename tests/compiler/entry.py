@@ -420,6 +420,17 @@ def qualify(model_dir, scanners):
         ("held_choose", 'type R = rec name str\n'
                         'fn main = { let a = R { "yes" }; let b = R { "no" }; let c = if a.name.len == 3 then a else b; '
                         'assert c.name[2] == 115 }'),
+        ("asset_global", 'type A = rec id int, obj cap Memory\n'
+                         'global assets buffer 2 A\n'
+                         'fn main = { let a = A { 42, try memcreate 4096 }; push assets a; let m = clone assets[0].obj; '
+                         'assert memsize m == 4096 && assets[0].id == 42; trim assets; assert assets.len == 0 }'),
+        ("asset_drop", 'type A = rec tx wchan int, id int\n'
+                       'fn main = { let tx, rx = channel int 1; { var a = buffer 2 A; push a A { tx, 42 }; '
+                       'try send a[0].tx a[0].id }; assert try recv rx == 42; if let _ = recv rx then panic "leak" }'),
+        ("asset_trim", 'type A = rec tx wchan int, id int\n'
+                       'global a buffer 1 A\n'
+                       'fn main = { let tx, rx = channel int 1; push a A { tx, 42 }; trim a; '
+                       'if let _ = recv rx then panic "leak" }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

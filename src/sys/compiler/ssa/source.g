@@ -369,7 +369,7 @@ fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, it
 fn handle_buffer t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Bound then return false
   let part = instance.outer t item.a
-  part.kind == types.Task || endpoint part
+  part.kind == types.Task || endpoint part || cap_handle part || owns_fields t part
 }
 
 -- The stack copy, push, index and iterator must agree on
@@ -377,7 +377,12 @@ fn handle_buffer t ref types.Table, item types.Type -> bool = {
 -- its padding. A holder would need a deep copy.
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
-  if handle_buffer t seq then return 8
+  if handle_buffer t seq then {
+    if !owns_fields t item then return 8
+    let row = t.layouts[int item.plain]
+    if row.shape != placement.FIXED || row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return 0
+    return int row.size
+  }
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
   if item.kind != types.Named && item.kind != types.Fixed then return 0
@@ -2014,7 +2019,7 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
       let bytes = inline_size imports tree t seq
       if bytes <= 0 || bytes > 4080 then return "unsupported handle buffer size"
       let snapshot = aggregate.slot f s bytes
-      if !aggregate.transfer_bytes f s snapshot header bytes imports.clear imports.move || !release_buffer f s imports snapshot then return "trim capacity"
+      if !aggregate.transfer_bytes f s snapshot header bytes imports.clear imports.move || !release_buffer f s imports tree t seq snapshot then return "trim capacity"
     }
     if seq.kind == types.Bound then aggregate.store_value f s header (aggregate.literal f s 0) else {
       put s header
@@ -2316,7 +2321,7 @@ fn retain f ref Func, s ref Builder, imports ref Imports, local int, id u32 = {
 
 -- A bounded handle buffer owns its initialized prefix. Await only
 -- borrows a task, so even completed tasks are dropped at scope exit.
-fn release_buffer f ref Func, s ref Builder, imports ref Imports, header int -> bool = {
+fn release_buffer f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, seq types.Type, header int -> bool = {
   var index = input.LOCALS
   while index > 0 && (s.path.slots[index] != 0 || s.path.slots[index + input.LOCALS] != 0) {
     index = index - 1
@@ -2331,9 +2336,18 @@ fn release_buffer f ref Func, s ref Builder, imports ref Imports, header int -> 
   looptest f s s.frames[s.top - 1] cond
   put s s.path.slots[index]
   let data, length = aggregate.counted f s header
-  let address = aggregate.element f s data length 8
-  put s (aggregate.read f s address input.CAP)
-  if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+  let stride = stride_of t seq
+  if stride == 0 then return false
+  let address = aggregate.element f s data length stride
+  let part = instance.outer t seq.a
+  if owns_fields t part then {
+    let saved = aggregate.slot f s stride
+    if !aggregate.transfer_bytes f s saved address stride imports.clear imports.move then return false
+    if !release_record f s imports tree t part saved then return false
+  } else {
+    put s (aggregate.read f s address input.CAP)
+    if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+  }
   s.top = s.top - 1
   endfor f s s.frames[s.top]
   true
@@ -3250,7 +3264,8 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       let part = instance.outer t seq.a
       if handle_buffer t seq then {
         let waiting = part.kind == types.Task && copy depth != 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Await
-        if storing || tree.nodes[int place.b].kind == parse.Range || !waiting && writes[int step.node] != BORROW_HANDLE then return "unsupported handle buffer access"
+        let field = owns_fields t part && copy depth != 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Field
+        if storing || tree.nodes[int place.b].kind == parse.Range || !field && !waiting && writes[int step.node] != BORROW_HANDLE then return "unsupported handle buffer access"
       }
       let element = if handle_buffer t seq then input.CAP else scalar part.kind
       let held = seq.kind == types.Fixed && stack_record t part && t.layouts[int part.plain].shape == placement.HELD
@@ -5430,7 +5445,7 @@ fn optional_record t ref types.Table, item types.Type -> bool = item.kind == typ
 
 fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, base int -> bool = {
   if handle_buffer t item then {
-    if !release_buffer f s imports base then return false
+    if !release_buffer f s imports tree t item base then return false
   } else if item.kind == types.Optional then {
     let part = instance.outer t item.a
     if owns_fields t part then {
