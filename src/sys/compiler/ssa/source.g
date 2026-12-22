@@ -413,7 +413,7 @@ fn handle_buffer t ref types.Table, item types.Type -> bool = {
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   if (seq.kind == types.Fixed || seq.kind == types.View) && item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return 16
-  if split_buffer t seq then return int t.layouts[int item.plain].size
+  if split_buffer t seq || (seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
   if owned_array t seq then {
     let info = t.layouts[int item.plain]
     if info.shape != placement.FIXED || info.flags & (placement.OBJECT | placement.SLICE | placement.LINK) != 0 then return 0
@@ -2114,7 +2114,12 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   } else return "unsupported buffer initializer"
   if split_buffer t item then {
     let descriptor = int imports.descriptors[int item.plain]
-    if home <= 0 || descriptor < layout.FIRST || from_view then return "unsupported holder buffer destination"
+    if descriptor < layout.FIRST || from_view then return "unsupported holder buffer destination"
+    if home == 0 then {
+      if !holder.assign_with f s imports.desc imports.assign descriptor current source then return "holder assignment capacity"
+      put s current
+      return ""
+    }
     if !holder.local f s imports.desc imports.place descriptor (home - 1) source then return "holder buffer capacity"
     return ""
   }
@@ -3757,7 +3762,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         if storing || tree.nodes[int place.b].kind == parse.Range || !field && !waiting && writes[int step.node] != BORROW_HANDLE then return "unsupported handle buffer access"
       }
       let element = if handle_buffer t seq then input.CAP else scalar part.kind
-      let held = split_buffer t seq || seq.kind == types.Fixed && stack_record t part && t.layouts[int part.plain].shape == placement.HELD
+      let held = split_buffer t seq || (seq.kind == types.Fixed || seq.kind == types.View || seq.kind == types.Slice) && stack_record t part && t.layouts[int part.plain].shape == placement.HELD
       let stride = if held then int t.layouts[int part.plain].size else stride_of t seq
       if stride == 0 then return "unsupported indexed element"
       if tree.nodes[int place.b].kind == parse.Range then {
@@ -4242,6 +4247,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
         put s (aggregate.read f s (take s) ty)
         return ""
       }
+      if stack_record t item then return ""
       let why = inline_result f s imports targets tree stack[0..copy depth] t item (take s) false
       if why.len != 0 then return why
     }

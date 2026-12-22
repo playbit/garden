@@ -891,6 +891,14 @@ def qualify(model_dir, scanners):
         ("large_fixed", 'type Frame = rec data arr 4096 byte\n'
                         'fn main = { let tx, rx = channel Frame 1; var f = Frame { }; f.data[4095] = 42; try send tx f; '
                         'let v = try recv rx; assert v.data[4095] == 42 }'),
+        ("rows_replace", 'type R = rec title str\n'
+                         'fn rows src view R, dst ref buffer R = { var next = buffer R; push next src[0]; dst = next }\n'
+                         'fn main = { var a = buffer R; push a R { "abc" }; var b = buffer R; rows a b; trim a; '
+                         'assert b[0].title[2] == 99 }'),
+        ("held_copyref", 'type R = rec title str\n'
+                         'type Box = rec a arr 2 R\n'
+                         'fn save b ref Box, x ref R = { b.a[1] = copy x }\n'
+                         'fn main = { var b = Box { }; var x = R { "abc" }; save b x; assert b.a[1].title[2] == 99 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
