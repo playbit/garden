@@ -147,7 +147,7 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
         let ty = source.remember catalog t field
         if ty == 0 || int child.plain >= t.layouts.len then return false
         let part = t.layouts[int child.plain]
-        let width = if instance.stack_sequence child.kind || part.shape >= placement.SIZED then 8 else int part.alignment
+        let width = if child.kind == types.Packed then int t.layouts[int (instance.outer t child.a).plain].alignment else if instance.stack_sequence child.kind || part.shape >= placement.SIZED then 8 else int part.alignment
         if width == 0 then return false
         var offset = layout.round row.size width
         if variant then {

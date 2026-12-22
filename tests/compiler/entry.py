@@ -1072,6 +1072,8 @@ def qualify(model_dir, scanners):
         ("tuple_match", "global a arr 2 byte\nfn pair x int -> view byte, int = "
                         "match x { 1 => { a, 0 }; _ => { a, 1 } }\n"
                         "fn main = { let s, n = pair 2; s[n] = 42; assert a[1] == 42 }"),
+        ("interrupted_strings", "fn f a buffer str, n int = { assert a.len == n }\n"
+                                "fn main = f (buffer str) (if true then return else return)"),
         ("tuple_buffer", "fn pair b ref buffer byte -> str, int = b, b.len\n"
                          "fn main = { var b = buffer byte; push b 42; let s, n = pair b; "
                          "assert s.len == n && s[0] == 42 }"),
@@ -2143,8 +2145,6 @@ def qualify(model_dir, scanners):
         ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
          "expected local array reference"),
         ("fn main x int = { }", "unsupported application entry"),
-        ("fn f a buffer str, n int = { assert a.len == n }\n"
-         "fn main = f (buffer str) (if true then return else return)", "unsupported temporary element"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)

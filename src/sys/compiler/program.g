@@ -807,6 +807,38 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
   emit_entry obj pool t tree root q programs sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
 }
 
+-- The entry receives a checked first message before binding its
+-- parameter. Describe its byte layout and the attached owners together.
+fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, record u32 -> str = {
+  let row = t.layouts[int record]
+  if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
+  if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
+  if row.shape == placement.HELD then {
+    imports.message_type = ssa.source.remember catalog t record
+    if imports.message_type < layout.FIRST then return "missing entry descriptor"
+  }
+  if row.flags & placement.HANDLE != 0 then {
+    var slots = arr input.MESSAGE_FIELDS int
+    var checked = false
+    let roles = ssa.source.attachments imports tree t record slots true checked
+    if roles == 0 then return "unsupported entry attachments"
+    imports.slots = slots
+    imports.direction = roles
+    imports.owner = record
+  }
+  var schema = shape.Writer { message = true }
+  shape.write schema t tree record false
+  if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
+  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  imports.message_size = int row.size
+  imports.schema = pool.n
+  imports.schema_len = schema.bytes.len
+  ssa.extend pool schema.bytes.len
+  std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
+  pool.n = pool.n + schema.bytes.len
+  ""
+}
+
 -- A child can receive one inline aggregate in addition to its words.
 -- Its schema and endpoint offsets must agree at spawn and dispatch.
 fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, plan ref ssa.source.TaskPlan -> str = {
@@ -880,7 +912,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let param = t.items[int signature.a]
     let arg = instance.outer t param.a
     if param.b != 0 then return "unsupported application entry"
-    if arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+    if arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
       record = arg.plain
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
@@ -912,7 +944,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       }
       let id = instance.outer t (instance.field_type t tree global_decl 0)
       if t.layouts[int id.plain].flags & placement.OBJECT != 0 then catalog.documents = true
-      if t.layouts[int id.plain].flags & placement.SLICE != 0 then {
+      if t.layouts[int id.plain].flags & placement.SLICE != 0 || source.stack_record t id then {
         catalog.needed = true
         let _ = source.remember catalog t id.plain
       }
@@ -1099,32 +1131,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.commit = object.symbol obj (if imports.documents then "app_owner_commit" else "app_commit")
   }
   if record != 0 then {
-    let row = t.layouts[int record]
-    if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
-    if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
-    if row.shape == placement.HELD then {
-      imports.message_type = source.remember catalog t record
-      if imports.message_type < layout.FIRST then return "missing entry descriptor"
-    }
-    if row.flags & placement.HANDLE != 0 then {
-      var slots = arr input.MESSAGE_FIELDS int
-      var checked = false
-      let roles = source.attachments imports tree t record slots true checked
-      if roles == 0 then return "unsupported entry attachments"
-      imports.slots = slots
-      imports.direction = roles
-      imports.owner = record
-    }
-    var schema = shape.Writer { message = true }
-    shape.write schema t tree record false
-    if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
-    if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
-    imports.message_size = int row.size
-    imports.schema = pool.n
-    imports.schema_len = schema.bytes.len
-    ssa.extend pool schema.bytes.len
-    std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
-    pool.n = pool.n + schema.bytes.len
+    let error = entry_layout pool imports tree t catalog record
+    if error.len != 0 then return error
   }
   var plans = buffer source.TaskPlan
   var task_owners = false
