@@ -52,7 +52,30 @@ static uint64_t round_up(uint64_t n, uint64_t to) {
     return (n + to - 1) / to * to;
 }
 
-static void panel_open(void) {
+/* Seed fb0 before its first modeset. This is outside the Display frame
+ * sequence and requires neither the store nor the GPU service. */
+static void panel_logo(void) {
+    enum { SIDE = 160 };
+    uint32_t row[SIDE];
+    int64_t  fd = linux_openat(LINUX_AT_FDCWD, "/logo.xrgb", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    if (fd < 0) {
+        print_str(BEDROCK_STDERR, "display: cannot open boot logo\n");
+        return;
+    }
+    for (uint32_t y = 0; y < SIDE; y++) {
+        uint32_t at = ((PANEL_H - SIDE) / 2 + y) * PANEL_W + (PANEL_W - SIDE) / 2;
+        if (linux_read(fd, row, sizeof row) != sizeof row
+            || linux_pwrite64(panel_fd, row, sizeof row, at * sizeof(uint32_t)) != sizeof row)
+        {
+            print_str(BEDROCK_STDERR, "display: incomplete boot logo\n");
+            break;
+        }
+    }
+    if (linux_close(fd) < 0)
+        bedrock_die("display: cannot close boot logo");
+}
+
+void display_panel_open(int logo) {
     /* The DRM client can finish probing after init starts. */
     for (uint32_t i = 0; i < 50; i++) {
         panel_fd = linux_openat(LINUX_AT_FDCWD, "/dev/fb0", LINUX_O_RDWR | LINUX_O_CLOEXEC);
@@ -76,15 +99,13 @@ static void panel_open(void) {
         || f.type != FB_TYPE_PACKED_PIXELS || f.visual != FB_VISUAL_TRUECOLOR
         || f.line_length != PANEL_W * 4 || f.smem_len < PANEL_BYTES)
         bedrock_die("display: fb0 must be packed 720x1280 XRGB8888");
+    if (logo)
+        panel_logo();
     /* There is no fbcon to perform the initial modeset. Pan to the
      * existing origin once: Linux drm_fb_helper_pan_display commits the
      * framebuffer to the connector, even when both offsets are zero. */
     if (linux_ioctl(panel_fd, FBIOPAN_DISPLAY, &v) < 0)
         bedrock_die("display: cannot activate fb0");
-    uint64_t bytes = round_up(PANEL_BYTES, SYS_MAP_ALIGN);
-    if (vm_alloc_host(bytes, &panel_pixels) < 0)
-        bedrock_die("display: cannot allocate panel buffer");
-    room_own(panel_pixels, bytes, true);
     print_str(BEDROCK_STDERR, "bedrock: display: fb0, 1280x720 landscape on 720x1280 XRGB8888\n");
 }
 
@@ -102,7 +123,8 @@ static void panel_present(const uint32_t* src) {
         bedrock_die("display: incomplete frame written to fb0");
 }
 
-void display_open(uint64_t frames, int panel) {
+void display_open(uint64_t frames) {
+    int panel = panel_fd >= 0;
     mode.w = panel ? PANEL_H : MEMORY_W;
     mode.h = panel ? PANEL_W : MEMORY_H;
     mode.pitch = mode.w * 4;
@@ -112,9 +134,12 @@ void display_open(uint64_t frames, int panel) {
         bedrock_die("display: timerfd_create failed");
     }
     vblank_epoch = bedrock_now_ns();
-    if (panel)
-        panel_open();
-    else
+    if (panel) {
+        uint64_t bytes = round_up(PANEL_BYTES, SYS_MAP_ALIGN);
+        if (vm_alloc_host(bytes, &panel_pixels) < 0)
+            bedrock_die("display: cannot allocate panel buffer");
+        room_own(panel_pixels, bytes, true);
+    } else
         print_str(BEDROCK_STDERR, "bedrock: display: memory, 1280x800 at 60 Hz\n");
     /* The holder maps these shared buffers in whole Garden blocks. */
     buffer_size = round_up((uint64_t)mode.pitch * mode.h, SYS_BLOCK_SIZE);

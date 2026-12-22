@@ -1,6 +1,7 @@
 // Pi 5 GPU service. FD 3 carries wakeups, FD 4 maps only the GPU ring.
-// The compositor reads back to Display and Bedrock drives the DSI panel.
+// The KMS helper supplies two DMA buffers and a flip socket on fds 5–7.
 import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import { Socket } from "node:net";
 import { GpuHost } from "./gpu.js";
 
@@ -34,7 +35,9 @@ const file = {
     },
 };
 const socket = new Socket({ fd: 3, readable: true, writable: true });
-const host = new GpuHost({ log: console.log, file, knock: {
+const panel = process.argv[2] === "kms" ? new (await import("./panel.mjs")).Panel() : null;
+if (panel && existsSync("/gpu/inspect.mjs")) (await import("./inspect.mjs")).inspect(panel);
+const host = new GpuHost({ log: console.log, file, panel, knock: {
     async write(bytes) { socket.write(bytes); },
 } });
 socket.on("data", () => host.knocked());

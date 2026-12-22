@@ -33,6 +33,7 @@ const SHARE_SIDE_MAX = 8192;
 const [GONE_NO_SERVICE, GONE_PROTOCOL, GONE_WIRE, GONE_NO_STREAM] = [1, 2, 3, 4];
 const [RING_RELEASE, RING_RELEASED, RING_EXPORT] = [2, 3, 4];
 const GPU_SURFACE_ASLEEP = 1;
+const GPU_SURFACE_HOST_CAPTURE = 2;
 const GPU_MODE_SDR_SRGB = 1;
 const GPU_MODE_EDR_LINEAR_P3 = 2;
 const GPU_VSYNC_DRAWABLE = 1;
@@ -242,10 +243,10 @@ export class GpuHost {
 	// vm: unkernel's instance, made with shm. vsock: the page's end of the
 	// guest's vsock (index.html). canvas: the window's surface, or null for
 	// none. log: a line for the page.
-	constructor({ vm, vsock, canvas, log, file, knock }) {
+	constructor({ vm, vsock, canvas, log, file, knock, panel }) {
 		this.#vm = vm;
 		this.#log = log;
-		this.#surface = canvas ? new Surface(canvas) : null;
+		this.#surface = canvas ? new Surface(canvas) : panel ?? null;
 		// A native service already holds the export and the connected port.
 		if (file) {
 			this.#knock = knock;
@@ -985,7 +986,7 @@ export class GpuHost {
 			// now that a program has the surface, and said if it is off by
 			// a fifth, as a period the frames after ticks correct is (#refine).
 			const before = this.#period;
-			this.#measure().then(() => {
+			if (!this.#surface.tick) this.#measure().then(() => {
 				if (Math.abs(this.#period - before) <= before / 5) {
 					this.#period = before;
 				}
@@ -1024,9 +1025,10 @@ export class GpuHost {
 		into.setUint32(0, now.width, true);
 		into.setUint32(4, now.height, true);
 		into.setUint32(8, Math.round(this.#period * 1e6), true);
-		into.setUint32(12, now.asleep ? GPU_SURFACE_ASLEEP : 0, true);
+		into.setUint32(12, (now.asleep ? GPU_SURFACE_ASLEEP : 0) |
+			(now.hostCapture ? GPU_SURFACE_HOST_CAPTURE : 0), true);
 		into.setUint32(16, now.scale, true);
-		into.setUint32(20, GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3, true);
+		into.setUint32(20, this.#surface.tick ? GPU_MODE_EDR_LINEAR_P3 : GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3, true);
 		into.setFloat32(24, 1, true);
 		this.#said = this.#saying(now);
 	}
@@ -1123,14 +1125,14 @@ export class GpuHost {
 			return;
 		}
 		this.#ticking = true;
-		requestAnimationFrame((t) => {
+		const frame = (t) => {
 			this.#ticking = false;
 			// Ticks are counted on from the last by the time since it, so
 			// that a period measured anew does not move their numbers.
 			const since = this.#lastFrame === 0 ? 0 : t - this.#lastFrame;
 			this.#lastTick = this.#lastFrame === 0 ? Math.round(t / this.#period) : this.#lastTick + Math.max(1, Math.round(since / this.#period));
 			this.#lastFrame = t;
-			requestAnimationFrame((next) => this.#refine(next - t));
+			if (!this.#surface.tick) requestAnimationFrame((next) => this.#refine(next - t));
 			for (const [stream, s] of this.#streams) {
 				if (s.tickAfter === null || this.#lastTick <= s.tickAfter) {
 					continue;
@@ -1144,6 +1146,8 @@ export class GpuHost {
 				this.#emit(GPU_VSYNC, stream, new Uint8Array(v.buffer));
 			}
 			this.#tick();
-		});
+		};
+		if (this.#surface.tick) this.#surface.tick(frame);
+		else requestAnimationFrame(frame);
 	}
 }

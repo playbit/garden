@@ -13,3 +13,24 @@ subsequent interval was 106.66 ms. On Garden the first display readback
 arrived about 7.3 s after kernel start with the netconsole hold removed.
 
 - [Dec 22, Home and window movement on GLES](../pi5-gles-home.md)
+
+With the same 14 output images in three pairs of Pi OS GLES replays,
+skipping hidden boxes and simplifying clip interiors reduced the median
+frame interval from 121.41 to 69.79 ms. The separate direct KMS trial
+on Garden completed 212 presentations with zero display maps on the
+GPU wire. During touch interaction the 186 intervals shorter than
+500 ms had a median of 50 ms and a mean of 91 ms.
+
+- [Dec 22, direct presentation and paint cost](../pi5-kms.md)
+
+With paired control, two at-rest inspector captures took 132–140 ms.
+With host capture, 40 presentations and two screenshot requests made
+exactly two copies. Both screenshots matched the previous PNGs.
+[Paired Ethernet measurements](../pi5-kms.md#paired-ethernet-control)
+
+On the physical panel, five-second title drags went from 14.0 to
+18.4–18.8 completed presentations per second. Pointer motion over a
+static scene went from 14.2 to 56.1–57.8 in the two Zstandard trials. The first
+KMS presentation completed at 4.36 seconds of Linux uptime. Repacking
+the identical image with gzip cost 420 ms in a paired comparison.
+[Live GLES interaction and startup](../pi5-gles-interaction.md)

@@ -17,10 +17,13 @@ struct display_mode {
     uint64_t period_ns; /* the frame period */
 };
 
+/* Activate the Pi panel before the store opens. The desktop boot has a logo. */
+void display_panel_open(int logo);
+
 /* Opens the display at 60 Hz, 1280 x 800 in memory or 1280 x 720 on the panel.
  * With frames nonzero, that many presented frames are written as PNG files and
  * their hashes printed (docs/m4.md 2, "The dump"). */
-void                       display_open(uint64_t frames, int panel);
+void                       display_open(uint64_t frames);
 const struct display_mode* display_mode(void);
 /* Buffer i, 0 or 1: SYS_BLOCK_SIZE-aligned host memory of
  * display_buffer_size() bytes, a multiple of SYS_BLOCK_SIZE, the first

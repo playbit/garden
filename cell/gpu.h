@@ -296,9 +296,11 @@ struct gpu_open {
  * without a new ask no further tick comes. A frame that says the sleep
  * and a new size says the size for the wake: the client configures the
  * surface when the display is awake, since the tick it waits for after a
- * configure does not come before. The other bits of flags are 0, and a
+ * configure does not come before. The host capture bit is fixed for the life of the
+ * surface. The other bits of flags are 0, and a
  * client ignores them. */
-#define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
+#define GPU_SURFACE_ASLEEP       1u /* the display sleeps */
+#define GPU_SURFACE_HOST_CAPTURE 2u /* the host supplies inspector pictures on request */
 /* SurfaceConfigure selects the advertised mode in its format field. The
  * host installs the corresponding color space before giving out drawables. */
 #define GPU_MODE_SDR_SRGB      1u /* BGRA8Unorm, display-encoded sRGB, SDR */

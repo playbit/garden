@@ -223,6 +223,7 @@ static int ring_export(const uint8_t* ring) {
 static int32_t service_socket = -1;
 static int64_t service_ring = -1;
 bool           gpu_local;
+bool           gpu_kms;
 
 int64_t gpu_local_port(void) {
     int32_t pair[2];
@@ -261,9 +262,37 @@ static int64_t local_export(const uint8_t* ring) {
     return fd;
 }
 
-static void exec_gpu(void* unused) {
-    (void)unused;
-    const char* const argv[] = { "/gpu/node", "/gpu/service.mjs", NULL };
+/* Linux UAPI drm/drm.h, DRM_IOCTL_VERSION. Device numbers depend on
+ * probe order. Only the RP1 DSI helper may receive a primary node. */
+static int64_t panel_card(void) {
+    char              path[] = "/dev/dri/card0";
+    static const char driver[] = "drm-rp1-dsi";
+    for (uint32_t i = 0; i < 4; i++) {
+        path[sizeof path - 2] = (char)('0' + i);
+        int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
+        if (fd == -LINUX_ENOENT)
+            continue;
+        if (fd < 0)
+            bedrock_die("gpu: cannot open DRM card");
+        char name[sizeof driver] = { 0 };
+        struct {
+            int32_t  major, minor, patch, pad;
+            uint64_t name_len, name, date_len, date, desc_len, desc;
+        } v = { .name_len = sizeof name, .name = (uintptr_t)name };
+        _Static_assert(sizeof v == 64, "drm_version");
+        if (linux_ioctl(fd, 0xc0406400, &v) < 0)
+            bedrock_die("gpu: DRM_IOCTL_VERSION failed");
+        if (v.name_len == sizeof driver - 1 && !memcmp(name, driver, sizeof driver - 1))
+            return fd;
+        if (linux_close(fd) < 0)
+            bedrock_die("gpu: cannot close DRM card");
+    }
+    bedrock_die("gpu: no RP1 DSI card");
+}
+
+static void exec_gpu(void* arg) {
+    int64_t           card = (intptr_t)arg;
+    const char* const argv[] = { gpu_kms ? "/gpu/panel" : "/gpu/node", "/gpu/service.mjs", NULL };
     const char* const env[] = {
         "LD_LIBRARY_PATH=/lib",
         "LIBGL_DRIVERS_PATH=/lib/dri",
@@ -277,7 +306,8 @@ static void exec_gpu(void* unused) {
      * Use the console for diagnostics, no access to its input. */
     if (service_socket > 4 && service_ring > 4 && linux_close(0) == 0
         && linux_dup3(service_socket, 3, 0) == 3 && linux_dup3(service_ring, 4, 0) == 4
-        && linux_call6(436 /* close_range */, 5, UINT32_MAX, 0, 0, 0, 0) == 0
+        && (!gpu_kms || (card > 5 && linux_dup3(card, 5, 0) == 5))
+        && linux_call6(436 /* close_range */, gpu_kms ? 6 : 5, UINT32_MAX, 0, 0, 0, 0) == 0
         && linux_call6(144 /* setgid */, 65534, 0, 0, 0, 0, 0) == 0
         && linux_call6(146 /* setuid */, 65534, 0, 0, 0, 0, 0) == 0)
         (void)linux_execve(argv[0], argv, env);
@@ -287,27 +317,22 @@ static void exec_gpu(void* unused) {
 
 static void local_start(void) {
     static _Alignas(16) uint8_t stack[8192];
-    /* Mesa enumerates devices via sysfs. Only the render node belongs
-     * to the service, never the modesetting device or input. */
-    if (linux_mount("sysfs", "/sys", "sysfs", 0, NULL) < 0
-        || linux_call6(
-               54 /* fchownat */,
-               LINUX_AT_FDCWD,
-               (intptr_t)"/dev/dri/renderD128",
-               65534,
-               65534,
-               0,
-               0)
-               < 0)
+    /* Only the render node changes owner. The presenter receives an
+     * open descriptor for the DSI device. */
+    if (linux_call6(
+            54 /* fchownat */, LINUX_AT_FDCWD, (intptr_t)"/dev/dri/renderD128", 65534, 65534, 0, 0)
+        < 0)
         bedrock_die("gpu: cannot prepare V3D render node");
+    int64_t card = gpu_kms ? panel_card() : -1;
     if (linux_clone_thread(
             LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
             stack + sizeof stack,
             0,
             exec_gpu,
-            NULL)
+            (void*)(intptr_t)card)
             < 0
-        || linux_close(service_socket) < 0 || linux_close(service_ring) < 0)
+        || (gpu_kms && linux_close(card) < 0) || linux_close(service_socket) < 0
+        || linux_close(service_ring) < 0)
         bedrock_die("gpu: cannot start local service");
 }
 

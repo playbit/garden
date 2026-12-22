@@ -244,6 +244,49 @@ static void look_port(void) {
     caret_flush();
 }
 
+/* The Touch Display 2 overlay on DSI1 puts the GT911 on I2C 11.
+ * Its first probe can fail before panel power settles. Once the panel
+ * is up, give an unbound controller one more probe. Linux drivers/base/
+ * bus.c, drivers_probe_store: a successful write can still leave the
+ * device unbound. Check the link. USB input works independently. */
+void input_probe_panel(void) {
+    static const char device[] = "11-005d";
+    int64_t           dir = linux_openat(
+        LINUX_AT_FDCWD, "/sys/bus/i2c/devices/11-005d", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    if (dir < 0) {
+        print_str(BEDROCK_STDERR, "input: panel touch controller missing\n");
+        return;
+    }
+    char    name[8];
+    int64_t id = linux_openat(dir, "name", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    bool panel = id >= 0 && linux_read(id, name, sizeof name) == 6 && !memcmp(name, "gt911\n", 6);
+    if (id >= 0 && linux_close(id) < 0)
+        bedrock_die("input: cannot close touch controller name");
+    if (!panel)
+        print_str(BEDROCK_STDERR, "input: expected GT911 on DSI1\n");
+    for (uint32_t attempt = 0; panel && attempt < 2; attempt++) {
+        int64_t driver = linux_openat(dir, "driver", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+        if (driver >= 0) {
+            if (linux_close(driver) < 0)
+                bedrock_die("input: cannot close touch driver");
+            break;
+        }
+        if (attempt || driver != -LINUX_ENOENT) {
+            print_str(BEDROCK_STDERR, "input: panel touch driver unavailable\n");
+            break;
+        }
+        print_str(BEDROCK_STDERR, "input: retrying panel touch probe\n");
+        int64_t fd = linux_openat(
+            LINUX_AT_FDCWD, "/sys/bus/i2c/drivers_probe", LINUX_O_WRONLY | LINUX_O_CLOEXEC);
+        if (fd < 0 || linux_write(fd, device, sizeof device - 1) != sizeof device - 1)
+            print_str(BEDROCK_STDERR, "input: touch probe request failed\n");
+        if (fd >= 0 && linux_close(fd) < 0)
+            bedrock_die("input: cannot close touch probe");
+    }
+    if (linux_close(dir) < 0)
+        bedrock_die("input: cannot close touch controller");
+}
+
 /* The Mac port is complete on arrival. On hardware a USB mouse and
  * keyboard can both precede the panel's touch controller. */
 static void scan(void) {

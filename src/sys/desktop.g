@@ -117,7 +117,8 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
 -- is drawn anew. A compositor whose last client went while the display
 -- sleeps ends without the frame that would show the empty tile.
 --
--- On the surface the compositor keeps the desktop's picture for the
+-- When the host supplies captures, publish only the tree. Otherwise
+-- on the surface the compositor keeps the desktop's picture for the
 -- inspector in the tree object (takepicture), since the Display shows
 -- nothing of it: when the scene comes to rest after a frame, at a tick
 -- REST after the last at which a frame was in flight or one was to
@@ -187,8 +188,9 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       host.dirty = true
       ready = false
     }
-    let owed = window && treeheld && captured != host.snapshots[host.visible].frame.id && fits ()
-    if window && (inflight || (host.dirty || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
+    let pictures = window && treeheld && !g.window.hostcapture
+    let owed = pictures && captured != host.snapshots[host.visible].frame.id && fits ()
+    if window && (inflight || (host.dirty || movedcursor || waving) && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
     turn c g
     var rest = false
@@ -202,29 +204,31 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         rest = true
       }
     }
-    var draw = !window && (host.dirty || waving) && !inflight
+    var draw = !window && (host.dirty || movedcursor || waving) && !inflight
     if window then {
       if let t = std.wgpu.ticked g then {
         tickheard = cpuTicks ()
-        quiet = if host.dirty || inflight && !waved then 0 else quiet + 1
+        quiet = if host.dirty || movedcursor || inflight && !waved then 0 else quiet + 1
         for k in 0..host.CLIENTS { host.clients[k].heard = false }
         if inflight then onframe c host.Shown { u64 store.composited, u64 (monotime ()), host.mode.period }
         ready = t.drawable
         if u64 quiet * host.mode.period >= REST then rest = true
       }
-      draw = (host.dirty || waving) && ready && !inflight && !g.window.asleep && !waits ()
+      draw = (host.dirty || movedcursor || waving) && ready && !inflight && !g.window.asleep && !waits ()
     }
     let visible = ref host.snapshots[host.visible]
-    let held = window && treeheld && rest && int (std.paint.sdr.pitchof visible.w) * int visible.h <= host.PICTURE_MAX
-    let capturing = held && !draw && captured != visible.frame.id && (g.window.asleep || !inflight && !host.dirty && !waving)
-    let wavepicture = held && draw && !host.dirty && captured < changed
+    let held = pictures && rest && int (std.paint.sdr.pitchof visible.w) * int visible.h <= host.PICTURE_MAX
+    let capturing = held && !draw && captured != visible.frame.id && (g.window.asleep || !inflight && !host.dirty && !movedcursor && !waving)
+    let wavepicture = held && draw && !host.dirty && !movedcursor && captured < changed
     if draw || capturing then {
       let k = store.composited % BUFFERS
       let offscreenpicture = !window && treeheld && fits ()
       if capturing || wavepicture then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
       var t0 = cpuTicks ()
+      let pointeronly = movedcursor && !host.dirty && !waving
       if draw then {
-        waved = !host.dirty
+        waved = !host.dirty && !movedcursor
+        movedcursor = false
         same = waved && !host.unseen
         host.unseen = false
         if !waved then changed = store.composited + 1
@@ -244,7 +248,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         let picture = capturing || pass == 1
         let target = if picture then gpu.PictureTarget else if window then gpu.SurfaceTarget else gpu.DisplayTarget
         if picture then gpu.maketarget g target host.snapshots[snap].w host.snapshots[snap].h
-        gpu.frame g c.fonts host.snapshots[snap] target
+        gpu.frame g c.fonts host.snapshots[snap] target pointeronly
         if picture then {
           takepicture c g target host.snapshots[snap].frame.id
           pictured host.snapshots[snap].frame.id t0 (cpuTicks ())
@@ -469,6 +473,11 @@ global inputrecords int = 0
 global inputsent int = 0
 global inputlost int = 0
 global cursorshown bool = false
+
+-- Keep pointer motion separate from changes to the underlying scene.
+-- Hover, selection, scrolling and client updates still dirty that scene.
+global movedcursor bool = false
+
 global pointerx f32 = 0
 global pointery f32 = 0
 
@@ -1426,7 +1435,8 @@ fn input c ref Caps, r InputRecord = {
   rawy = y
   mapinput ()
   if hidden || pointerx != oldx || pointery != oldy then {
-    host.dirty = true
+    movedcursor = true
+    if selection.dragging then host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
   }
   if r.kind == Move then {

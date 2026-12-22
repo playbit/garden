@@ -48,6 +48,16 @@ case ${1-} in
     SHA256=55b896f490d60f95cee209f5d6de2ea61d9651aa4f7e0e58bcaaa405bcf9dbde
     URL="https://codeload.github.com/raspberrypi/linux/tar.gz/$VERSION"
     OUT="$REPO/_build/linux-pi5"
+    if [ -n "${PI5_DEBUG-}" ]; then
+      if [ "$PI5_DEBUG" != 1 ] || [ "${2-}" != kms ]; then
+        echo 'PI5_DEBUG=1 requires pi5-kms' >&2
+        exit 1
+      fi
+      # The debug initramfs contains a private per-pair key. Keep every
+      # copy separate from the ordinary image and its boot directory.
+      umask 077
+      test -f "$REPO/_build/kms/debug.key" || { echo 'Run node host/pi5/debug.mjs pair first' >&2; exit 1; }
+    fi
     TARBALL="$OUT/linux-$VERSION.tar.gz"
     CONFIG="$OUT/pi5.config"
     ;;
@@ -174,6 +184,10 @@ export MACOSX_DEPLOYMENT_TARGET=27.0
 export KBUILD_BUILD_USER=garden KBUILD_BUILD_HOST=garden
 export HOSTCFLAGS="-I$REPO/linux/host -I$TREE/include/uapi -D_UUID_T -D__GETHOSTUUID_H -DO_LARGEFILE=0 -D'copy_file_range(in,inoff,out,outoff,len,flags)=(-1)'"
 MAKE="make -j$(sysctl -n hw.ncpu)"
+if [ "${1-}" = pi5 ] && [ "${PI5_DEBUG-}" = 1 ]; then
+  OUT="$OUT/debug"
+  mkdir -p "$OUT"
+fi
 if [ -n "${1-}" ]; then
   # Kbuild manages its own parallelism and flags.
   unset MAKEFLAGS
@@ -192,15 +206,22 @@ if [ "${1-}" = pi5 ]; then
       bins="/tests/panel.g.bin /apps/init.bin"
       devices="panel=1 compositor=0 first=1"
       ;;
-    home)
+    home|kms)
+      xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb"
+      panel=1
+      if [ "$2" = kms ]; then
+        panel=2
+        need /opt/homebrew/bin/zstd "brew install zstd"
+      fi
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
-      devices="panel=1 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
+      devices="panel=$panel home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
       disk=/initial.store
       awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/pi-gpu/cc-files" >> "$OUT/root.list"
       cat >> "$OUT/root.list" <<EOF
 dir /sys 0755 0 0
 dir /tmp 1777 0 0
 dir /gpu 0755 0 0
+file /logo.xrgb $OUT/logo.xrgb 0444 0 0
 file /system-assets $REPO/_build/system-assets 0444 0 0
 file /build-grants $REPO/_build/build-grants 0400 0 0
 file /gpu/service.mjs $REPO/host/pi5/service.mjs 0444 0 0
@@ -209,9 +230,26 @@ file /gpu/ring.node $REPO/_build/pi-gpu/ring.node 0444 0 0
 file /gpu/gpu.js $REPO/host/web/gpu.js 0444 0 0
 file /gpu/wire.js $REPO/host/web/wire.js 0444 0 0
 EOF
+      if [ "$2" = kms ]; then
+        cat >> "$OUT/root.list" <<EOF
+file /gpu/panel $REPO/_build/kms/panel 0755 0 0
+file /gpu/panel.mjs $REPO/host/pi5/kms/panel.mjs 0444 0 0
+file /gpu/sdr.wgsl $REPO/src/std/paint/sdr.wgsl 0444 0 0
+EOF
+        if [ "${PI5_DEBUG-}" = 1 ]; then
+          devices="$devices pi5debug=1"
+          cat >> "$OUT/root.list" <<EOF
+file /debug $REPO/_build/kms/debug 0700 0 0
+file /debug.key $REPO/_build/kms/debug.key 0400 65533 65533
+file /debug.mjs $REPO/host/pi5/debug.mjs 0444 0 0
+file /gpu/inspect.mjs $REPO/host/pi5/kms/inspect.mjs 0444 0 0
+dir /metrics 0750 65534 65533
+EOF
+        fi
+      fi
       ;;
     "") bins=/tests/hello.bin; devices="" ;;
-    *) echo "usage: linux/build.sh pi5 [display|home]" >&2; exit 1 ;;
+    *) echo "usage: linux/build.sh pi5 [display|home|kms]" >&2; exit 1 ;;
   esac
   echo "dir /tests 0755 0 0" >> "$OUT/root.list"
   echo "dir /apps 0755 0 0" >> "$OUT/root.list"
@@ -219,7 +257,7 @@ EOF
     echo "file $bin $REPO/_build$bin 0644 0 0" >> "$OUT/root.list"
   done
   # Keep the shared cell and store requirements, omit VM-only devices.
-  grep -Ev '^# CONFIG_RD_GZIP |^CONFIG_(.*VIRTIO.*|HVC_DRIVER|PCI_HOST_GENERIC|FUSE_FS|IP_PNP.*)=' \
+  grep -Ev '^# CONFIG_RD_(GZIP|ZSTD) |^CONFIG_(.*VIRTIO.*|HVC_DRIVER|PCI_HOST_GENERIC|FUSE_FS|IP_PNP.*)=' \
     "$REPO/linux/garden.config" > "$CONFIG"
   cat "$REPO/linux/pi5.config" >> "$CONFIG"
 elif [ "${1-}" = virt ]; then
@@ -298,13 +336,18 @@ kernel=garden8.img
 cmdline=garden.txt
 initramfs garden.cpio followkernel
 EOF
-  if [ "${2-}" = home ]; then
+  if [ "${2-}" = home ] || [ "${2-}" = kms ]; then
     # Compress the compiler and system assets too. Keep the cached GPU
-    # runtime in its own gzip member so a new Home needn't recompress it.
+    # runtime in its own compressed stream so a new Home needn't recompress it.
     echo "file /initial.store $REPO/_build/pi-gpu/initial.store 0600 0 0" > "$OUT/store.list"
     "$REPO/_build/linux/gen_init_cpio" "$OUT/store.list" > "$OUT/store.cpio"
-    gzip -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
-    cat "$REPO/_build/pi-gpu/runtime.gz" >> "$OUT/boot/garden.cpio"
+    if [ "$2" = kms ]; then
+      /opt/homebrew/bin/zstd -q -T4 -8 -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
+      cat "$REPO/_build/kms/runtime.zst" >> "$OUT/boot/garden.cpio"
+    else
+      gzip -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
+      cat "$REPO/_build/pi-gpu/runtime.gz" >> "$OUT/boot/garden.cpio"
+    fi
   else
     cp "$OUT/root.cpio" "$OUT/boot/garden.cpio"
   fi

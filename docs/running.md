@@ -260,6 +260,97 @@ Look for `gpu: Dawn OpenGL ES on v3d-`, `home: on screen` and
 `bedrock: display: first frame written to fb0`. Home stays up. On exit
 Bedrock requests a restart into the normal system.
 
+### Experimental direct presentation
+
+`gmake pi5-kms` builds a separate Home trial with the same four boot
+filenames. Keep a copy of the previous files before building. Use the
+same one-shot installation below. The KMS target needs CMake, Ninja,
+Go, Zstandard (`brew install zstd`) and an arm64 Linux sysroot under
+`_build/kms/sysroot`. The KMS kernel unpacks Zstandard archives for
+the root, seed store and GPU runtime. The development
+build uses Debian trixie with libc6-dev, linux-libc-dev, libstdc++-14-dev,
+libdrm-dev, libegl-dev and their dependencies. Preserve the sysroot's
+`lib -> usr/lib` symlink. The [build script](../host/pi5/kms/dawn.sh)
+builds a private Dawn 7895 Node module with EGL image import. The
+standard `pi5-home` target keeps using the npm module.
+
+With `panel=2`, the DSI presenter imports no cell memory. It exports
+two scanout buffers to the renderer, which converts the linear scene
+to SDR and rotates it on V3D. The first KMS frame sets the CRTC.
+Subsequent frames wait for page flip completion before reusing the
+previous buffer. Look for `panel: KMS frame 2` on the console.
+
+The Pi desktop images show the Garden mark when Bedrock first activates
+the panel, before opening the store. Firmware, kernel startup and
+initramfs unpacking precede the mark. The build rasterizes the Mac
+icon's white SVG on black. The first desktop frame replaces it.
+
+The desktop expects the Touch Display 2 on DSI1. After display setup
+it checks the GT911 at `11-005d` and asks Linux to probe once more
+if it has no driver. A USB pointer can register independently. Check
+for the Goodix input device when diagnosing missing touch.
+
+### Paired Pi 5 development image
+
+Use a direct Ethernet cable. On the Mac, find the adapter's link-local
+IPv4 address with `ifconfig` and choose a different unused address in
+169.254/16 for the Pi. With the KMS prerequisites installed, run from
+the repository root, substituting your two addresses in Pi, Mac order.
+Use Node 25 on the Mac for the screenshot converter.
+
+```sh
+mkdir -p _build/kms
+node host/pi5/debug.mjs pair 169.254.199.55 169.254.134.177
+gmake pi5-kms PI5_DEBUG=1
+```
+
+Pair once. The command refuses to overwrite `_build/kms/debug.key`.
+Keep both that file and `_build/linux-pi5/debug/` private. The debug
+initramfs contains the same key in plaintext, including its copy on
+the Pi's FAT boot partition. Anyone who can read it can impersonate
+either end. Use a trusted Pi and cable. To retire a pairing, replace
+the trial on the card with an ordinary build and discard the private
+build and key. Pair again if the adapter address changes.
+
+Follow the one-shot installation below with `_build/linux-pi5/debug/boot`
+as the source directory. Run the ping within three minutes of bridge
+startup. Retry while Ethernet comes back up. The optional kernel
+netconsole is a separate, unencrypted diagnostic and is unnecessary here.
+
+```sh
+node host/pi5/debug.mjs ping
+node host/pi5/debug.mjs stats
+node host/pi5/debug.mjs cells
+node host/pi5/debug.mjs log 0
+node host/pi5/debug.mjs tree
+node host/pi5/debug.mjs shot _build/home.png
+node host/pi5/debug.mjs tap 120 163
+node host/pi5/debug.mjs drag 630 56 658 70
+node host/pi5/debug.mjs move 600 300
+node host/pi5/debug.mjs key 1
+node host/pi5/debug.mjs reboot
+```
+
+Coordinates are landscape pixels from the top left. A tap sends a
+left-button click. Keys use Linux input codes (1 is Escape). Screenshots
+require a new filename. Stats count completed presentations, requested
+surface copies and up to 256 recent intervals under 500 ms. The logo
+check compares the centered fbdev pixels before KMS takes over.
+The paired renderer samples Linux uptime when its inspector starts
+(`readyMs`) and when the first two KMS presentations complete
+(`firstMs`, `secondMs`). These millisecond readings have 10 ms
+resolution and exclude firmware and time spent loading the kernel
+and initramfs before Linux starts. They don't time Ethernet setup.
+
+Reboot ends the temporary session and returns to Pi OS. The helper exits
+if no ping succeeds in time or a gateway command takes over 30 seconds.
+Bedrock restarts the trial machine when the helper disconnects. When
+`watchdog` is true the helper also feeds the Linux hardware watchdog.
+A failure before it starts can still require a power cycle.
+[How the bridge works](m6.md#paired-pi-5).
+
+### One-shot installation
+
 Start with a Pi 5 that boots Raspberry Pi OS from an SD card, with the
 usual single boot partition mounted at `/boot/firmware`. Keep its firmware
 and board device tree. For a serial console, disconnect power and connect

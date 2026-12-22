@@ -122,8 +122,9 @@ leaves, opens the invitation again and sees what we drew.
   one scalar call convention, explicit errors).
 - Target Apple silicon VMs and Raspberry Pi 5 hardware. The Mac VM and
   browser host run today. The Pi boots headless or runs Home on a Touch
-  Display 2. The experimental desktop renders on V3D and copies each
-  finished frame to the panel. Direct GPU presentation remains open.
+  Display 2. The experimental desktop renders on V3D. The
+  [KMS trial](running.md#raspberry-pi-5) presents GPU-written buffers
+  directly on the panel. The framebuffer trial copies each frame.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
 - Apps interoperate through capabilities.
 

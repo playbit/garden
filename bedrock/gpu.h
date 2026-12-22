@@ -12,6 +12,7 @@
 /* The panel's local GPU process uses a socket and a dma-buf in
  * place of the VM ports and physical addresses. Set before vm_init. */
 extern bool gpu_local;
+extern bool gpu_kms;
 int64_t     gpu_local_port(void);
 
 /* The ring: a Memory object of GPU_RING_SIZE, its pages present, each of
