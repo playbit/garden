@@ -1649,9 +1649,18 @@ text byte for byte and reparse changed renderings. The frozen reader
 separately checks that each definition reproduces its stored bytes.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
-compares Hello, Home startup and opening Sketch. Both scripts alternate
-the order and print ten pairs after warm-up. Use
+verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
+installed and frozen-source compilers on the same Hello and Home
+snapshots. Sample zero warms the two images and seeds their separate
+authenticated caches. Each compiler gets ten cold builds, ten first
+hits after reboot and ten immediate repeats per program. Keep the
+profile outside the shared checkout for the installed runner.
+
+After the program suite, `python3 -Bu tests/compiler/execution.py`
+compares Hello, Home startup and opening Sketch. After the source
+corpus, use `python3 -Bu tests/compiler/execution.py --source` to
+compare its prebuilt images with the ones from `gmake`. The execution
+test alternates the order and prints ten pairs after warm-up. Use
 `python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 
 ### Sketch
