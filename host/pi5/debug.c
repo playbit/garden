@@ -72,7 +72,9 @@ static int logo_matches(void) {
 enum { STATS = 0, AGENT = 3, MAX_REPLY = 12 << 20 };
 static unsigned char secret[32], reply[MAX_REPLY];
 static int           watchdog, logo;
-static atomic_bool   connected, gateway_busy;
+static atomic_bool   connected;
+// Only the serving thread advances this counter. Odd during an exchange.
+static atomic_uint gateway_epoch;
 
 static unsigned int paired(SSL* ssl, const char* id, unsigned char* out, unsigned int capacity) {
     (void)ssl;
@@ -86,16 +88,18 @@ static unsigned int paired(SSL* ssl, const char* id, unsigned char* out, unsigne
 // boot after three minutes, or a stalled gateway after thirty seconds.
 static void* keep_alive(void* unused) {
     (void)unused;
-    unsigned startup = 0, busy = 0;
+    unsigned startup = 0, busy = 0, previous = 0;
     for (;;) {
         if (watchdog >= 0 && write(watchdog, "K", 1) != 1)
             fail("debug: watchdog");
         if (!connected && startup++ >= 90)
             _Exit(1);
-        if (!gateway_busy)
+        unsigned epoch = atomic_load(&gateway_epoch);
+        if (!(epoch & 1) || epoch != previous)
             busy = 0;
-        else if (++busy > 15)
+        else if (++busy >= 15)
             _Exit(1);
+        previous = epoch;
         sleep(2);
     }
 }
@@ -185,7 +189,7 @@ static void read_agent(unsigned char* data, size_t size) {
 }
 
 static size_t exchange(uint32_t type, unsigned char* request, size_t size) {
-    gateway_busy = 1;
+    atomic_fetch_add(&gateway_epoch, 1);
     while (size) {
         ssize_t n = write(AGENT, request, size);
         if (n <= 0)
@@ -209,7 +213,7 @@ static size_t exchange(uint32_t type, unsigned char* request, size_t size) {
             connected = 1;
         else if (h.type != AGENT_DONE && h.type != AGENT_ERROR)
             continue;
-        gateway_busy = 0;
+        atomic_fetch_add(&gateway_epoch, 1);
         return used;
     }
 }

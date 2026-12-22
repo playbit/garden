@@ -161,8 +161,8 @@ def main(cmd, *args):
         a, b = end
         event(1, 0, 0, a, b)
         u, v = x, y
-        request(INPUT, move + down)
         try:
+            request(INPUT, move + down)
             for i in range(1, 17):
                 time.sleep(.06)
                 u, v = round(x + (a-x)*i/16), round(y + (b-y)*i/16)
