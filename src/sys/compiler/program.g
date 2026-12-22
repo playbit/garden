@@ -868,6 +868,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.builtin[input.LEND] = object.symbol obj "app_offer"
   imports.builtin[input.WAIT_LOAN] = object.symbol obj "app_wait_loan"
   imports.builtin[input.MEM_SIZE] = object.symbol obj "app_mem_size"
+  imports.builtin[input.MEM_READ] = object.symbol obj "app_mem_read"
+  imports.builtin[input.MEM_WRITE] = object.symbol obj "app_mem_write"
   imports.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   imports.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   imports.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"

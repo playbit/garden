@@ -668,6 +668,13 @@ def qualify(model_dir, scanners):
         ("local_tuple", 'fn pair body (fn -> int) -> int, arr 2 int = { var a = arr 2 int; a[0] = body (); return 7, a }\n'
                         'fn outer -> int, bool = { let x, y = pair { 42 }; x, y[0] == 42 }\n'
                         'fn main = { let n, ok = outer (); assert n == 7 && ok }'),
+        ("memio", 'fn main = { let m = try memcreate 4096; assert memwrite m 4 "abc"; var a = arr 3 byte; '
+                  'assert memread m 4 a; assert a[1] == 98; assert memsize m == 4096 }'),
+        ("memio_part", 'type B = rec m cap Memory\n'
+                       'fn main = { let b = B { try memcreate 4096 }; var a = buffer 2 byte; push a 42; '
+                       'assert memwrite b.m 100 a; push a 0; assert memread b.m 100 a[1..2]; assert a[1] == 42 }'),
+        ("memio_dyn", 'fn main = { let m = try memcreate 4096; var a = buffer byte; push a 42; assert memwrite m 0 a; '
+                      'a[0] = 0; assert memread m 0 a; assert a[0] == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"

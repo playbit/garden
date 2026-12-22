@@ -1231,6 +1231,8 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   let refid = tree.refs[int head.token]
   if refid == 0 then {
     let word = types.spelling tree head
+    if lex.same word "memread" then return input.MEM_READ
+    if lex.same word "memwrite" then return input.MEM_WRITE
     if lex.same word "sha256" then return input.SHA
     if lex.same word "load" then return input.READ_BYTES
     if lex.same word "store" then return input.WRITE_BYTES
@@ -1272,7 +1274,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 4 u32 = {
   var args = arr 4 u32
   if op == input.FENCE then return args
   var data = first
-  if op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1367,6 +1369,10 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
+      if (op == input.MEM_READ || op == input.MEM_WRITE) && child == first then {
+        if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected memory binding"
+        push writes Write { child, BORROW_HANDLE }
+      }
       if input.mailbox_call op && (endpoint item || memory_handle item) || op == input.POST_RECORD && child == first then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected mailbox binding"
         push writes Write { child, BORROW_HANDLE }
@@ -2987,6 +2993,11 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if temporary || arg.kind == parse.Prefix && sequence_ref t item then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[int child] }
         depth = schedule_value t inferred stack (copy depth) child 0
       }
+      return ""
+    }
+    if service_id == input.MEM_READ || service_id == input.MEM_WRITE then {
+      if service_id == input.MEM_WRITE && !holder.unpack_with f s imports.unpack (s.count - 1) then return "memory slice capacity"
+      if !invoke f s imports.builtin[service_id] 3 BOOL then return "memory transfer capacity"
       return ""
     }
     if service_id == input.POST_RECORD then {
