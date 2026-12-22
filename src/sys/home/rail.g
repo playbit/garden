@@ -666,12 +666,15 @@ fn tile i int, x int, amount f32 = {
         let press = ui.pressin.owner
         ui.key 2
         ui.box { w = w, h = h, gap = -h } {
-          if amount < 1 && !overview () then {
+          let radius = if overview () then int (4 / zoom + 0.5) else 4
+          if overview () && id != carried then {
+            ui.rect { w = w, h = h, radius = radius, shadow = 6 / zoom, shadowy = 4 / zoom, shadowcolor = ui.half 0.25 << 48 }
+          } else if amount < 1 && !overview () then {
             ui.rect { w = w, h = h, radius = 4, shadow = 22, shadowy = 18, shadowcolor = ui.half 0.30 << 48 }
             if active == id then ui.rect { w = w, h = h, radius = 4, shadow = 0.5, shadowy = 0.5, spread = 1, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.20 << 48 }
             ui.rect { w = w, h = h, radius = 4, spread = 0.5, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.15 << 48 }
           }
-          ui.press 4 { w = w, h = h, clip = true, radius = (if overview () then int (4 / zoom + 0.5) else 4), color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
+          ui.press 4 { w = w, h = h, clip = true, radius = radius, color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
             frame.contents id w h
           }
         }
@@ -1240,6 +1243,8 @@ fn legend n int, m Map = {
   }
 }
 
+-- Only a scrolled rail needs a clip at the names. Leave room
+-- above and below its windows for their shadows.
 fn rowview n int, y f32, m Map, lifted int, slot Gap = {
   use std.ui
   let space = spaces[n]
@@ -1252,17 +1257,17 @@ fn rowview n int, y f32, m Map, lifted int, slot Gap = {
     if moving then ui.rect { w = m.wide, h = ui.winh, color = 0x31003C003C003C00, radius = int (6 / zoom) }
     if !flying () then legend n m
     let left = int m.left
-    ui.box { offsetx = m.left, w = m.wide - left, h = ui.winh, clip = true } {
+    let clipped = !space.full && start r m < m.left
+    let bleed = if clipped then int (24 / zoom) else 0
+    ui.box { offsetx = m.left, offsety = -f32 bleed, w = m.wide - left, h = ui.winh + 2 * bleed, clip = clipped } {
       if space.full then {
-        ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = int (4 / zoom) } {
-          tile (frame.index r) 0 1
-        }
+        ui.box { w = ui.winw, h = ui.winh, padx = GAP } { tile (frame.index r) 0 1 }
       } else if rails[r].last == frame.NONE then {
         ui.rect { w = ui.winw, h = height, color = 0x32663C003C003C00, radius = int (4 / zoom) }
       } else {
         let shift = start r m - m.left + f32 GAP * (1 - m.fade)
         let inset = f32 GAP * (1 - m.fade)
-        ui.box { offsetx = shift, offsety = inset - f32 GAP, w = ui.winw, h = ui.winh, gap = -ui.winh } {
+        ui.box { offsetx = shift, offsety = inset - f32 GAP + f32 bleed, w = ui.winw, h = ui.winh, gap = -ui.winh } {
           var pos = 0
           var rank = 0
           for i in 0..frame.count {
