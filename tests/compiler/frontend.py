@@ -54,6 +54,12 @@ def regressions():
     # Vary the scope around the same input. Each check compares the
     # complete report or diagnostic stream, including the exit code.
     for name, text, root, build in (
+        ("size", "fn main x buffer int = {}", None, True),
+        ("globals", "".join(f"global buf{i} buffer int\n" for i in range(65)), None, False),
+        ("called", "fn bad x T = { missing () }\nfn main = { bad 1 }", None, False),
+        ("local", "fn main = { let x = 1; print missing }", None, False),
+        ("suspend", "global gxs buffer int\nfn worker = yield ()\nfn test = { let r = ref gxs[0]; "
+                    "let t = spawn coro worker (); let _ = await t; print r }", "", False),
         ("result", "fn main -> int = 42", None, True),
         ("argument", "fn main x slice int = {}", None, True),
         ("generic", "fn main x T = {}", "app.main", True),

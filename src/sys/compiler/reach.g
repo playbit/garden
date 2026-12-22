@@ -253,9 +253,8 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
     }
   }
   if r.exhausted then return "too many printer projections"
-  for i in 0..s.definitions.len {
-    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
-  }
+  let mask = resolve.LIVE | resolve.PROGRAM | resolve.BINARY | (if r.collect then resolve.CALLED else 0)
+  for i in 0..s.definitions.len { s.definitions[i].roles = s.definitions[i].roles & mask }
   ""
 }
 

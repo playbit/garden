@@ -1270,8 +1270,8 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
 fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
   var peak = 0
   var member = types.NO_MEMBER
-  let entry = q.functions[0]
-  let initial = if graph[int entry.vertex - 1].effects & instance.SUSPENDS != 0 then 0 else q.entry_stacks
+  var initial = 0
+  if q.functions.len != 0 && graph[int q.functions[0].vertex - 1].effects & instance.SUSPENDS == 0 then initial = q.entry_stacks
   for i in 0..order.len {
     let index = int order[order.len - 1 - i]
     let f = q.functions[index]

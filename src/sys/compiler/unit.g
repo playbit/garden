@@ -890,6 +890,11 @@ fn application_error t ref types.Table, tree ref types.Source = {
 
 fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
   let message = t.error[0..t.error.len]
+  if t.member == types.NO_MEMBER && t.code == 26 then {
+    parse.put out "E026 ?:0 Stacks "
+    let _ = transfer out tree t message
+    return
+  }
   if t.code == 0 || t.member == types.NO_MEMBER then {
     let text = types.diagnostic t tree
     parse.put out text[0..text.len]
@@ -906,7 +911,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   if borrow_diagnostic out tree t message || link_diagnostic out tree t message || movement out tree t message || application_diagnostic out t tree message || layout_diagnostic out t tree message then return
   if lex.same message "suspended borrow" then {
     let root = tree.definitions[int t.subject - 1]
-    parse.put out tree.input.source[root.name..root.end]
+    parse.put out (parse.spelling tree.input root.token)
     parse.put out " under "
     if t.expected != 0 then parse.put out (instance.local_name tree t.expected) else if t.actual == 0 then parse.put out "a reference into it held elsewhere" else {
       parse.put out "argument "
@@ -978,7 +983,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " has a "
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " tag, and a persistent root holds an enum#u32 or an ordinary enum"
-  } else if lex.same message "atomic load arity" then parse.put out "std.atomic.load takes a type, the bytes and an offset" else if lex.same message "deprecated field" then {
+  } else if lex.same message "wrong number of arguments to std.atomic.load" then parse.put out "std.atomic.load takes a type, the bytes and an offset" else if lex.same message "deprecated field" then {
     if t.actual != 0 then {
       parse.put out (parse.spelling tree.input (int t.actual))
       parse.put out " has the deprecated field "
@@ -1711,6 +1716,20 @@ fn layout_issue tree ref types.Source, item types.Issue -> bool = {
   kind == parse.Type || kind == parse.Persist || kind == parse.Global
 }
 
+-- Unused locals are diagnosed when their block closes. An arm
+-- closes inside its statement, the function block after the last.
+fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
+  let decl = tree.nodes[int tree.definitions[int issue.member].node]
+  if decl.kind != parse.Function || tree.nodes[int decl.c].kind != parse.Block then return false
+  var id = tree.nodes[int decl.c].b
+  while id != 0 {
+    let n = tree.nodes[int id]
+    if n.kind == parse.Let && tree.nodes[int n.a].token == issue.subject then return true
+    id = n.next
+  }
+  false
+}
+
 -- Limits from expanding concrete instances follow declaration checks.
 fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> bool = {
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
@@ -1725,6 +1744,8 @@ fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> boo
   }
   let a = if prior.order != 0 then prior.order else prior.member
   let b = if item.order != 0 then item.order else item.member
+  if a == b && prior.code == 38 && item.code == 0 && outer_binding tree prior then return true
+  if a == b && prior.code == 0 && item.code == 38 && outer_binding tree item then return false
   if a == b then return prior.statement > item.statement
   a > b
 }
@@ -1777,7 +1798,7 @@ fn emit out ref buffer byte, mode Mode, diagnostics ref buffer types.Issue, name
       var repeated = false
       for j in 0..i {
         let prior = diagnostics[j]
-        if prior.member == item.member && (prior.code != 38 || prior.subject == item.subject) then repeated = true
+        if prior.member == item.member && prior.code != 0 && (prior.code != 38 || prior.subject == item.subject) then repeated = true
       }
       if repeated then continue
     }
@@ -1889,7 +1910,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let node = p.nodes[int d.node]
       if !s.standalone && d.ns == 1 && node.kind == parse.Function && node.c == 0 then continue
       if d.roles & resolve.LIVE == 0 then continue
-      if d.deferred && decl.kind == parse.Function && item.bare then continue
+      if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && item.bare then continue
       if item.start == item.end && !item.dependent then continue
       if mode == Whole && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
         let next = parse.spelling input (parse.after input item.token)
@@ -1970,7 +1991,9 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
         t.member = u32 s.root
         t.statement = 0
         var seen = buffer 256 u32
-        placement.check_message t tree fields t.layouts seen t.items[int t.items[int first].a].plain
+        let argument = t.items[int t.items[int first].a].plain
+        placement.check_message t tree fields t.layouts seen argument
+        if t.error.len == 0 then placement.mailbox_message t tree fields t.layouts argument
         if t.error.len != 0 then {
           diagnostic out cycles[0..cycles.len] s tree t
           push out 10

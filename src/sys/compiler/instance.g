@@ -1626,7 +1626,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   if head.kind == parse.Field then {
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.detail t 8 "atomic load takes an integer type" 0 0 ty
-      if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "atomic load arity"
+      if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments to std.atomic.load"
     } else if t.recording_body then {
       let kind = if lex.same word "std.mailbox.split" then MailboxMessage else Message
       push t.uses (use_site t.statement ty kind)
@@ -5692,9 +5692,14 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 
 -- Only an outer statement boundary can discard all the unfinished
 -- expression frames. Never resume a partially checked expression.
-fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame -> bool = {
+fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals slice Local -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
-  if t.error.len == 0 then return true
+  if t.error.len == 0 then {
+    if tree.nodes[int stack[0].arg].next == 0 then {
+      let _ = close_bindings t locals[stack[0].mark..stack[0].outer_locals] "unused binding" (-1) 0 0
+    }
+    return true
+  }
   let message = t.error[0..t.error.len]
   let statement = lex.same message "commit is a statement" || lex.same message "print is a statement"
   if !types.collect_type t then return false
@@ -5728,7 +5733,19 @@ fn builtin_result q ref Queue, t ref types.Table, tree ref types.Source, stack s
   result, 0, 0, consumed
 }
 
-fn copies_object t ref types.Table, tree ref types.Source, stack slice Frame, completed u32, value u32 -> bool = t.objects && value != 0 && !place_operand tree stack completed && contains t tree value Objects
+fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame, depth int, locals view Local, completed u32, value u32, access ref Access, body_result u32, global_init bool, held ref int -> bool = {
+  if value == 0 then return true
+  if t.objects && !place_operand tree stack[0..depth] completed && contains t tree value Objects then {
+    types.reject t 19 "cannot copy an owned object"
+    return false
+  }
+  join_result t tree.nodes[int completed].kind value
+  if types.recovering t then holds.result t tree stack[0..depth] locals completed value (copy access) body_result
+  held = hold_temporary t tree stack depth completed value global_init body_result (copy held)
+  if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
+  if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
+  true
+}
 
 -- An unresolved name has already been reported by the binding pass.
 -- Resume at the next outer statement just as for a type error.
@@ -5786,7 +5803,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var context = body_result
   loop {
     if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
-      if global_init || !recover_statement t tree stack[0..depth] then return
+      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] then return
       id = tree.nodes[int stack[0].arg].next
       if id == 0 then return
       depth = 1
@@ -6026,17 +6043,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
     }
     if t.error.len != 0 then continue
-    if copies_object t tree stack[0..depth] completed value then {
-      types.reject t 19 "cannot copy an owned object"
-      return
-    }
-    if value != 0 then {
-      join_result t tree.nodes[int completed].kind value
-      if types.recovering t then holds.result t tree stack[0..depth] locals[0..count] completed value access body_result
-      held = hold_temporary t tree stack depth completed value global_init body_result held
-      if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
-      if t.recording_body && access.pins == 0 then access.pins = stored_pins t tree value access.origin
-    }
+    if !track_result t tree stack depth locals[0..count] completed value access body_result global_init held then return
     if let result_types = inferred then infer t tree result_types fnc.arity stack[0..depth] completed value borrowed locals[0..count]
     if depth == 0 then {
       if buffers.trims && borrowed then q.unchecked_trim = true
@@ -7284,7 +7291,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     let ns = s.spaces[s.definitions[s.root].ns]
     placement.keys t tree tree.input.source[ns.start..ns.end] schemas[0..schemas.len]
   }
-  if t.error.len != 0 || q.functions.len == 0 then return
+  if t.error.len != 0 then return
+  if q.functions.len == 0 then {
+    placement.stack_bases q t tree graph[0..graph.len] functions[0..functions.len] sites[0..sites.len]
+    return
+  }
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
   var effects = buffer u64
