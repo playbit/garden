@@ -443,7 +443,6 @@ fn view pane ref files.Browser, w int = {
   }
 }
 
--- Return the owning namespace for either its row or its main function.
 -- Use the frontmost preview of this entry. Its program stays pinned
 -- even if the branch changes again.
 fn running space int, w int = {
@@ -469,10 +468,20 @@ fn running space int, w int = {
 -- The original browser may have moved on since the program started.
 fn returnto space int = {
   let root = (node (node space).root).parent
-  for i in 0..files.BROWSERS {
-    let id = frame.FILES - i
-    if frame.index id >= 0 && files.depth (files.bywindow id).place.id root >= 0 then return frame.open id
+  var program = frame.NONE
+  var fallback = frame.NONE
+  for i in 0..frame.count {
+    let id = frame.stack[frame.count - 1 - i].id
+    if !frame.isbrowser id then continue
+    let selected = (files.bywindow id).place.id
+    if files.depth selected root < 0 then continue
+    let p = branch.page id
+    if p.step == branch.Editing || p.step == branch.Save then return frame.open id
+    if program == frame.NONE && runnable selected == space then program = id
+    if fallback == frame.NONE then fallback = id
   }
+  if program != frame.NONE then return frame.open program
+  if fallback != frame.NONE then return frame.open fallback
   let slot = files.freewindow ()
   if slot < 0 then {
     trim revision.warning
@@ -485,6 +494,8 @@ fn returnto space int = {
   frame.open id
 }
 
+-- A branch definition can run its namespace's draft. Other snapshots
+-- offer Run Snapshot only on the namespace and its main function.
 fn runnable id int -> int = {
   if !dynamic id then return 0
   let item = node id

@@ -238,7 +238,8 @@ fn editing = {
 -- Run Draft uses this session revision, never the snapshot or a later
 -- edit. Cancelling a request also retires its queued gateway replies.
 fn preview = {
-  use sys.home sys.home.real sys.home.data sys.home.sharing sys.home.sources std.gateway
+  use sys.home sys.home.real sys.home.data sys.home.sources sys.home.sharing sys.home.frame
+  use sys.home.files sys.home.branch std.gateway
   let t = data.start "North pier" "main"
   let code = home.work.ensure t - 3
   let pin = "1020304050607080900010203040506070809000102030405060708090000000"
@@ -248,7 +249,7 @@ fn preview = {
   let space = sources.key (sources.node code).first
   sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn main startup std.start.Grants\n1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n"
   assert sources.runnable (sources.key (sources.node space).first - 1) == space
-  let window = home.frame.FILES
+  let window = frame.FILES
   real.nasks = 0
   real.nsent = 0
   sharing.rundraft window space ""
@@ -286,4 +287,19 @@ fn preview = {
   assert real.asks[4].kind == real.AskStatus && data.same real.asks[4].where entry
   assert data.same (sources.node space).tag pin
   home.finder.leave window
+  let editor = window - 1
+  let root = (sources.node code).parent
+  (files.bywindow window).place = files.Place { root, root - 1 }
+  (files.bywindow editor).place = files.Place { root, space }
+  frame.count = 2
+  frame.stack[0].id = editor
+  frame.stack[1].id = window
+  sources.returnto space
+  assert frame.opening == editor
+  (files.bywindow window).place.id = space
+  sources.returnto space
+  assert frame.opening == window
+  (branch.page editor).step = branch.Editing
+  sources.returnto space
+  assert frame.opening == editor && (branch.page editor).step == branch.Editing
 }

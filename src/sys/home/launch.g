@@ -91,6 +91,29 @@ fn ready answer opt Prepared = {
   note window "Preparation failed. Check the source and that the entry accepts std.start.Grants."
 }
 
+-- Keep the revision visible in the Window menu, even if the entire
+-- program name would fill the title or push the hash past the cut.
+-- Of 222 points, leave 28 for menu and row padding and 20 for ellipsis.
+fn drafttitle name str, entry arr 32 byte, branchname str -> buffer 64 byte = {
+  let pin = std.base58.encode entry
+  var label = look.words name
+  data.add (ref label) "  ·  Draft "
+  data.add (ref label) pin[0..6]
+  if label.len == 64 || std.ui.wide label > 174 then {
+    label = look.words "Draft "
+    data.add (ref label) pin[0..6]
+    data.add (ref label) "  ·  "
+    var end = look.min name.len (64 - label.len)
+    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
+    data.add (ref label) name[0..end]
+  }
+  if label.len + 3 + branchname.len <= 64 then {
+    data.add (ref label) " / "
+    data.add (ref label) branchname
+  }
+  label
+}
+
 fn open answer opt starter.Started = {
   let window = owner
   if window == 0 then return
@@ -111,13 +134,7 @@ fn open answer opt starter.Started = {
     var branch = buffer 64 byte
     if space != 0 then {
       let t = (sources.node (sources.node space).root).thread
-      let pin = std.base58.encode hash
-      data.add (ref label) "  ·  Draft "
-      data.add (ref label) pin[0..6]
-      if label.len + 3 + data.threads[t].name.len <= 64 then {
-        data.add (ref label) " / "
-        data.add (ref label) data.threads[t].name
-      }
+      label = drafttitle title hash data.threads[t].name
     } else if frame.iscode window then {
       branch = (revision.page window).branch
       data.add (ref label) "   ·   Trial   /   "

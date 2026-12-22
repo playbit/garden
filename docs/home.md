@@ -1643,8 +1643,9 @@ that definition. If the session changed, the editor keeps the unsaved
 text. **Changes** also opens the editor for a changed definition.
 
 **Run Draft** opens the saved branch version in a separate window.
-Choose it immediately after saving, or select the program's namespace
-or one of its definitions under Code. The namespace in the snapshot
+Choose it after saving an edit started in **Code**. From **Changes**,
+return to Code and select the program’s namespace or one of its
+definitions to run the saved draft. The namespace in the snapshot
 must have a window entry. Home checks the saved session before resolving
 that entry, then uses its exact program hash for preparation. This uses
 the existing session and leaves both branch and main commits alone.
