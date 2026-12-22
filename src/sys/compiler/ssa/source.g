@@ -4533,15 +4533,15 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     let part = instance.outer t inferred[int n.a]
     if optional_handle t part && !move_field f s tree n.b then return "expected option owner"
     let addr = aggregate.address f s (take s) offset
-    if optional_record t part then {
-      let extent = option_size t part
-      if extent == 0 then return "option field size"
+    if optional_record t part || owns_fields t part && !stack_record t part then {
+      let extent = inline_size imports tree t part
+      if extent == 0 then return "owner field size"
       let old = aggregate.slot f s extent
       if !aggregate.transfer_bytes f s old addr extent imports.clear imports.move || !release_value f s imports tree t part old then return "record field release capacity"
       if !aggregate.transfer_bytes f s addr (take s) extent imports.clear imports.move then return "record field capacity"
       return ""
     }
-    if optional_handle t part then {
+    if optional_handle t part || part.kind == types.Optional && (instance.outer t part.a).kind == types.Task then {
       if !release_previous f s imports t part addr then return "field handle release capacity"
       if !aggregate.transfer_bytes f s addr (take s) 16 imports.clear imports.move then return "field handle store capacity"
       return ""

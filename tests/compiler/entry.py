@@ -864,6 +864,14 @@ def qualify(model_dir, scanners):
                          'fn main = { var names = arr 2 str; names[0] = "x"; assert useall names == 4 && names[1][2] == 99 }'),
         ("stored_strings", 'fn main = { var a = arr 2 str; var b = copy "abcdef0123456789abcd"; a[0] = b[0..b.len]; '
                            'b[1] = 99; assert a[0][1] == 98 }'),
+        ("task_replace", 'type Queue = rec worker opt task int\n'
+                         'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
+                         'fn main = { var q = Queue { }; let tx, rx = channel int; '
+                         'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
+        ("record_retire", 'type R = rec reply opt wchan int\n'
+                          'type State = rec r R\n'
+                          'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
+                          'if let _ = recv rx then panic "open" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
