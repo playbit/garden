@@ -9,14 +9,14 @@ global active int = frame.NONE
 global fullscreen bool
 
 -- A rail has a stable slot even as fullscreen spaces move past it.
--- The zero-initialized first space is the permanent first rail.
+-- Rail zero always exists, at any position in the list.
 type Space = rec full bool, id int
 
 type Rail = rec
   last int,
   choice int,
   off f32,
-  width int
+  sky f32
 
 const RAILS int = frame.WINDOWS + 1
 const SPACES int = RAILS + frame.WINDOWS
@@ -63,8 +63,8 @@ fn railindex r int -> int = {
 }
 
 fn expanded id int -> int = {
-  for i in 1..nspaces + 1 { if spaces[i].full && spaces[i].id == id then return i }
-  0
+  for i in 0..nspaces + 1 { if spaces[i].full && spaces[i].id == id then return i }
+  -1
 }
 
 fn owner id int -> int = {
@@ -74,10 +74,10 @@ fn owner id int -> int = {
 
 fn spaceof id int -> int = {
   let n = expanded id
-  if n != 0 then n else railindex (owner id)
+  if n >= 0 then n else railindex (owner id)
 }
 
-fn onrail i int, r int -> bool = frame.stack[i].rail == r && expanded frame.stack[i].id == 0
+fn onrail i int, r int -> bool = frame.stack[i].rail == r && expanded frame.stack[i].id < 0
 
 fn stopslide = {
   direction = 0
@@ -86,7 +86,8 @@ fn stopslide = {
 }
 
 fn erase n int = {
-  if n <= 0 then return
+  if n < 0 then return
+  if movingrow == n then movingrow = -1 else if movingrow > n then movingrow = movingrow - 1
   if spaces[n].full && (outgoing.full && spaces[n].id == outgoing.id || spaces[n].id == active) then stopslide ()
   for i in n..nspaces { spaces[i] = spaces[i + 1] }
   nspaces = nspaces - 1
@@ -161,7 +162,7 @@ fn activate id int = visit id (owner id)
 -- window Escape returns to stays put for as long as it exists.
 fn choose id int = {
   let r = owner id
-  if expanded id == 0 && rails[r].last == frame.NONE then {
+  if expanded id < 0 && rails[r].last == frame.NONE then {
     rails[r].last = id
     rails[r].choice = id
   }
@@ -173,6 +174,7 @@ fn choose id int = {
 
 fn removed id int, i int, r int = {
   if carried == id then carried = frame.NONE
+  if context == id then context = frame.NONE
   erase (expanded id)
   vacate r id i
   if active == id then {
@@ -426,6 +428,9 @@ fn advance = {
 
 fn leave = {
   carried = frame.NONE
+  movingrow = -1
+  context = frame.NONE
+  holdkey = 0
   mapping = false
   altitude = 0
   stopslide ()
@@ -442,7 +447,7 @@ fn leave = {
 -- the one the user is looking at.
 fn restore id int = {
   let n = expanded id
-  if n == 0 then return
+  if n < 0 then return
   if id == active then return leave ()
   let r = owner id
   erase n
@@ -479,7 +484,11 @@ fn navigation = {
     let k = ui.keyevents[i]
     let step = if k.logical == ui.KEY_UP || k.logical == ui.KEY_LEFT || k.logical == ui.edit.KEY_TAB && k.modifiers & std.scene.MOD_SHIFT != 0 then -1 else 1
     let action = shortcut k.logical k.modifiers
-    if carried != frame.NONE && action != ToggleMap then continue
+    if (carried != frame.NONE || movingrow >= 0) && action != ToggleMap then continue
+    if context != frame.NONE then {
+      context = frame.NONE
+      if action == ToggleMap && k.logical == ui.KEY_ESC then continue
+    }
     if overview () && action == Unbound then continue
     match action {
       ToggleMap => if mapping then dive active false else climb ()
@@ -652,17 +661,17 @@ fn tile i int, x int, amount f32 = {
     ui.rect { w = x }
     ui.box { row = true, w = w + GAP, h = ui.winh, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
       ui.box { w = w, h = full + GAP } {
-        if amount == 1 then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
+        if amount == 1 || overview () then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
         let first = ui.count
         let press = ui.pressin.owner
         ui.key 2
         ui.box { w = w, h = h, gap = -h } {
-          if amount < 1 then {
+          if amount < 1 && !overview () then {
             ui.rect { w = w, h = h, radius = 4, shadow = 22, shadowy = 18, shadowcolor = ui.half 0.30 << 48 }
             if active == id then ui.rect { w = w, h = h, radius = 4, shadow = 0.5, shadowy = 0.5, spread = 1, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.20 << 48 }
             ui.rect { w = w, h = h, radius = 4, spread = 0.5, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.15 << 48 }
           }
-          ui.press 4 { w = w, h = h, clip = true, radius = 4, color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
+          ui.press 4 { w = w, h = h, clip = true, radius = (if overview () then int (4 / zoom + 0.5) else 4), color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
             frame.contents id w h
           }
         }
@@ -682,7 +691,7 @@ fn tile i int, x int, amount f32 = {
           ui.reveal ()
         }
       }
-      if amount == 0 && moving != id then {
+      if !overview () && amount == 0 && moving != id then {
         ui.key (4000 + id)
         ui.box { w = GAP, h = full, offsety = f32 GAP } {
           plus id
@@ -786,12 +795,34 @@ global zoom f32 = 1
 global mapdesk int
 global mapchoice int = frame.NONE
 global carried int = frame.NONE
+global movingrow int = -1
+global scrolltop f32
+global sweeping bool
+global seek bool
+global context int = frame.NONE
+global menux f32
+global menuy f32
+global holdkey u64
+global holdstart MonoTime
+
+const HOLD Duration = 500ms
+
+fn deadline other opt MonoTime -> opt MonoTime = {
+  if holdkey == 0 || std.ui.inflight then return other
+  let end = holdstart + HOLD
+  if let t = other then { if t < end then return other }
+  Some end
+}
+
+global fromx f32
+global fromy f32
 global gripx f32
 global gripy f32
 global dragx f32
 global dragy f32
 
-const HIGHLIGHT u64 = 0x3C00371B33CC2E66
+const HIGHLIGHT u64 = 0x3C003C00389F0000
+const SKY u64 = 0x3C00365935523411
 
 fn overview -> bool = mapping || altitude > 0
 fn flying -> bool = if mapping then altitude < 1 else altitude > 0
@@ -800,6 +831,7 @@ fn climb = {
   if dialog () || moving != frame.NONE || resizing || transition then return
   for i in 0..rails.len { rails[i].choice = rails[i].last }
   stopslide ()
+  seek = true
   mapping = true
   mapchoice = active
   mapdesk = desk
@@ -811,15 +843,16 @@ fn climb = {
 -- Browse without changing focus or the viewport. Remember the last
 -- rail tile while visiting fullscreen spaces, even if it isn't active.
 fn browse horizontal bool, step int = {
+  seek = true
   let n = expanded mapchoice
   if horizontal then {
-    if n != 0 then return
+    if n >= 0 then return
     let i = neighbor mapdesk (frame.index mapchoice) step
     if i < 0 then return
     mapchoice = frame.stack[i].id
     rails[mapdesk].choice = mapchoice
   } else {
-    let next = (if n == 0 then railindex mapdesk else n) + step
+    let next = (if n < 0 then railindex mapdesk else n) + step
     if next < 0 || next > nspaces then return
     let dest = spaces[next]
     mapdesk = if dest.full then owner dest.id else dest.id
@@ -837,6 +870,9 @@ fn showtile r int, id int = {
 fn dive id int, confirm bool = {
   if !mapping || id != frame.NONE && frame.index id < 0 then return
   carried = frame.NONE
+  movingrow = -1
+  context = frame.NONE
+  holdkey = 0
   mapping = false
   mapchoice = id
   visit id (if confirm && id == frame.NONE then mapdesk else owner id)
@@ -849,43 +885,18 @@ fn dive id int, confirm bool = {
   std.ui.again ()
 }
 
--- A single hit layer over the live clients keeps a map click out of
--- their content. Keyboard input is reserved until the dive ends.
--- Use ordered drag samples from this fixed hit target. The display
--- pointer can already have moved past the release by the next frame.
-fn destination id int, r int, x f32, y f32, w int, h int, radius int = {
-  use std.ui
-  ui.key (if id == frame.NONE then 10000 + r else 6000 + id)
-  ui.box { overlay = true, offsetx = x, offsety = y } {
-    let edge = if carried == frame.NONE && mapchoice == id && mapdesk == r then HIGHLIGHT else 0
-    ui.press 1 { w = w, h = h, radius = radius, border = 3 / zoom, bordercolor = edge } { hit =>
-      if !mapping || ui.sunk != 0 then return
-      let key = ui.els[ui.current].key
-      ui.els[ui.current].drags = id != frame.NONE
-      if ui.pressin.owner == key then {
-        gripx = ui.pressin.x
-        gripy = ui.pressin.y
-      }
-      if ui.dragin.owner == key && !flying () then {
-        let dx = (ui.dragin.x - gripx) * zoom
-        let dy = (ui.dragin.y - gripy) * zoom
-        if carried == id || dx * dx + dy * dy > std.scene.CLICKNEAR * std.scene.CLICKNEAR then {
-          carried = id
-          dragx = x + ui.dragin.x
-          dragy = y + ui.dragin.y
-          ui.again ()
-        }
-      }
-      if hit.clicked && carried == frame.NONE then {
-        mapdesk = r
-        dive id true
-      }
-    }
-  }
-}
+-- Skyview uses the same coordinate system as the live tiles. Keep
+-- separate scroll offsets here so Escape need not reconstruct the desktop.
+type Map = rec
+  top f32,
+  step f32,
+  left f32,
+  gap int,
+  wide int,
+  tall int,
+  button f32,
+  fade f32
 
--- The map uses a common scale, but centers each rail independently.
--- Keep the hit geometry fixed while tiles slide into the proposed gap.
 type Gap = rec
   full bool,
   create bool,
@@ -893,44 +904,215 @@ type Gap = rec
   rank int,
   x int
 
-type Map = rec
-  top f32,
-  step f32,
-  fade f32,
-  scale f32,
-  button f32
+fn preview full bool -> int = if full then std.ui.winh else std.ui.winh - 2 * GAP
+fn line m Map, n int -> f32 = m.top + f32 n * m.step
+fn start r int, m Map -> f32 = m.left - rails[r].sky * m.fade - rails[r].off * (1 - m.fade)
 
-fn start r int, m Map -> f32 = {
-  let row = ref rails[r]
-  ((f32 std.ui.winw - f32 row.width * m.scale) / 2 * m.fade - row.off * (1 - m.fade)) / zoom
+fn span r int, gap int -> int = {
+  var x = 0
+  for i in 0..frame.count { if onrail i r then x = x + width i + gap }
+  x
 }
 
-fn gap m Map -> Gap = {
+fn selection -> int = {
+  let n = expanded mapchoice
+  if n < 0 then railindex mapdesk else n
+}
+
+-- In Skyview the edges are measured on screen and the offsets in
+-- unscaled space. A held space only pans vertically.
+fn edgepan pos f32, lo f32, hi f32 -> f32 = {
+  let margin = 48 / zoom
+  let speed = std.ui.clampf ((pos - hi + margin) / margin) 0 1 - std.ui.clampf ((lo + margin - pos) / margin) 0 1
+  speed * 860 * elapsed / zoom
+}
+
+-- Rail previews omit the two strips of desktop chrome. Reserve the
+-- full height for every row when a fullscreen preview needs it.
+fn layout -> Map = {
+  use std.ui std.paint
+  let t = altitude * altitude * (3 - 2 * altitude)
+  let w = f32 ui.winw
+  let h = f32 ui.winh
+  let count = ui.min 4 (nspaces + 1)
+  let margin = f32 (ui.min 259 (ui.winw / 5))
+  let gutter = if count <= 2 then f32 24 else f32 16
+  var body = f32 (ui.max 1 (ui.winh - 2 * GAP))
+  for i in 0..nspaces + 1 { if spaces[i].full then body = h }
+  let fit = paint.low ((h - 52) / f32 count - gutter) (h * 0.422)
+  let target = ui.clampf (paint.low (fit / body) ((w - margin - 16) / w)) 0.05 1
+  zoom = 1 - (1 - target) * t
+  let step = h + (body - h + gutter / zoom) * t
+  let top = 24 / zoom
+  let tall = int (h / zoom)
+  let wide = int (w / zoom)
+  let left = margin * t / zoom
+  let gap = int (f32 GAP * (1 - t) + t * gutter / zoom + 0.5)
+  let last = f32 (nspaces + 1) * step
+  let bottom = if nspaces < 4 then f32 0 else paint.high 0 (top + last + 32 / zoom - f32 tall)
+  if mapping && !flying () then {
+    if seek then {
+      let n = selection ()
+      scrolltop = if n == nspaces then bottom else -ui.shown (f32 n * step) step (-scrolltop) (f32 tall - top)
+      if expanded mapchoice < 0 && mapchoice != frame.NONE then {
+        var pos = 0
+        for i in 0..frame.count {
+          if !onrail i mapdesk then continue
+          if frame.stack[i].id == mapchoice then {
+            rails[mapdesk].sky = -ui.shown (f32 pos) (f32 (width i + gap)) (-rails[mapdesk].sky) (f32 wide - left)
+            break
+          }
+          pos = pos + width i + gap
+        }
+      }
+      seek = false
+    }
+    let pan = !panning && ui.held != 0 && (movingrow >= 0 || carried != frame.NONE)
+    let dy = if pan then edgepan dragy 0 (f32 tall) else 0
+    let next = ui.clampf (scrolltop + dy) 0 bottom
+    if dy != 0 && next != scrolltop then panning = true
+    scrolltop = next
+    for i in 0..nspaces + 1 {
+      if spaces[i].full then continue
+      let r = spaces[i].id
+      let y = top + f32 i * step - scrolltop
+      let dx = if pan && movingrow < 0 && dragy >= y && dragy < y + body then edgepan dragx left (f32 wide) else 0
+      let x = ui.clampf (rails[r].sky + dx) 0 (paint.high 0 (f32 (span r gap - wide) + left))
+      if dx != 0 && x != rails[r].sky then panning = true
+      rails[r].sky = x
+    }
+  }
+  let y = (top - scrolltop) * t - f32 (spaceof active) * h * (1 - t)
+  Map { top = y, step = step, left = left, gap = gap, wide = wide, tall = tall, button = y + last, fade = t }
+}
+
+-- Pointer and wheel coordinates come from the frame that was hit,
+-- including its zoom. Never scroll a client underneath Skyview.
+fn mapinput event sys.desktop.Pick = {
+  if !mapping || flying () || movingrow >= 0 || carried != frame.NONE then return
+  let m = layout ()
+  std.ui.again ()
+  context = frame.NONE
+  holdkey = 0
+  if event.kind == sys.desktop.SkyVertical then {
+    scrolltop = scrolltop - event.delta
+    return
+  }
+  if event.y < m.top then return
+  let n = int ((event.y - m.top) / m.step)
+  if n > nspaces || event.y >= line m n + f32 (preview spaces[n].full) then return
+  let space = spaces[n]
+  if event.kind == sys.desktop.SkyHorizontal then {
+    if !space.full then rails[space.id].sky = rails[space.id].sky - event.delta
+    return
+  }
+  if event.x < m.left then return
+  if space.full then {
+    if event.x < m.left + f32 std.ui.winw then menu space.id event.x event.y
+  } else {
+    var x = start space.id m
+    for i in 0..frame.count {
+      if !onrail i space.id then continue
+      if event.x >= x && event.x < x + f32 (width i) then return menu frame.stack[i].id event.x event.y
+      x = x + f32 (width i + m.gap)
+    }
+  }
+}
+
+fn menu id int, x f32, y f32 = {
+  context = id
+  mapdesk = owner id
+  mapchoice = id
+  if expanded id < 0 then rails[mapdesk].choice = id
+  menux = x
+  menuy = y
+  holdkey = 0
+  std.ui.again ()
+}
+
+-- The original hit layer stays put during the drag. A space is
+-- captured by its numbered label, a single window by its picture.
+fn destination id int, r int, n int, x f32, y f32, w int, h int = {
   use std.ui
-  if dragy >= m.button && dragx * zoom > f32 ui.winw / 2 - 66 && dragx * zoom < f32 ui.winw / 2 + 66 && canadd () then return Gap { create = true }
+  let label = n >= 0
+  ui.key (if label then 13000 + n else if id == frame.NONE then 10000 + r else 6000 + id)
+  ui.box { overlay = true, offsetx = x, offsety = y } {
+    let edge = if !label && movingrow < 0 && carried == frame.NONE && mapchoice == id && mapdesk == r then HIGHLIGHT else 0
+    ui.press 1 { w = w, h = h, radius = int (4 / zoom + 0.5), border = 3 / zoom, bordercolor = edge } { hit =>
+      if !mapping || ui.sunk != 0 || context != frame.NONE then return
+      let key = ui.els[ui.current].key
+      ui.els[ui.current].drags = label || id != frame.NONE
+      if ui.pressin.owner == key then {
+        gripx = ui.pressin.x
+        gripy = ui.pressin.y
+        fromx = x
+        fromy = y
+        holdstart = monotime ()
+        holdkey = if label || id == frame.NONE then 0 else key
+      }
+      if ui.dragin.owner == key && !flying () then {
+        let dx = (ui.dragin.x - gripx) * zoom
+        let dy = (ui.dragin.y - gripy) * zoom
+        if movingrow >= 0 || carried != frame.NONE || dx * dx + dy * dy > std.scene.CLICKNEAR * std.scene.CLICKNEAR then {
+          holdkey = 0
+          if label then movingrow = n else carried = id
+          dragx = fromx + ui.dragin.x
+          dragy = fromy + ui.dragin.y
+          ui.again ()
+        }
+      }
+      if holdkey == key && hit.held && monotime () - holdstart >= HOLD then return menu id (x + gripx) (y + gripy)
+      if hit.clicked && carried == frame.NONE && movingrow < 0 then {
+        mapdesk = r
+        dive id true
+      }
+    }
+  }
+}
+
+-- Rank counts the surviving rows before the proposed insertion,
+-- including row zero. A fullscreen space can be above every rail.
+fn gap m Map -> Gap = {
+  if movingrow < 0 && dragy >= m.button && dragy < m.button + 24 / zoom && dragx >= m.left && dragx < m.left + 40 / zoom && canadd () then return Gap { create = true }
   var slot = Gap { full = true }
   for n in 0..nspaces + 1 {
     let space = spaces[n]
-    let y = m.top + f32 n * m.step
-    if !space.full && dragy < y + f32 ui.winh && (n == 0 || dragy >= y) then {
+    let y = line m n
+    if movingrow < 0 && !space.full && dragy >= y && dragy < y + f32 (preview false) then {
       let r = space.id
       let x = start r m
       slot = Gap { rail = r }
-      var pos = GAP
+      var pos = 0
       for i in 0..frame.count {
         if !onrail i r then continue
         let w = width i
         if dragx < x + f32 pos + f32 w / 2 then break
-        pos = pos + w + GAP
+        pos = pos + w + m.gap
         if frame.stack[i].id == carried then continue
-        slot.x = slot.x + w + GAP
+        slot.x = slot.x + w + m.gap
         slot.rank = slot.rank + 1
       }
       return slot
     }
-    if n > 0 && dragy >= y + f32 ui.winh / 2 && (!space.full || space.id != carried) then slot.rank = slot.rank + 1
+    if n != movingrow && dragy >= y + f32 (preview space.full) / 2 && (!space.full || space.id != carried) then slot.rank = slot.rank + 1
   }
   slot
+}
+
+fn moveplace rank int = {
+  let space = spaces[movingrow]
+  var i = movingrow
+  movingrow = -1
+  while i != rank {
+    let next = if i < rank then i + 1 else i - 1
+    spaces[i] = spaces[next]
+    i = next
+  }
+  spaces[i] = space
+  mapdesk = if space.full then owner space.id else space.id
+  mapchoice = if space.full then space.id else rails[space.id].choice
+  seek = true
+  std.ui.again ()
 }
 
 fn canadd -> bool = {
@@ -946,6 +1128,7 @@ fn addrail -> int = {
     nspaces = nspaces + 1
     spaces[nspaces] = Space { id = r }
     mapdesk = r
+    seek = true
     mapchoice = frame.NONE
     std.ui.again ()
     return r
@@ -985,7 +1168,7 @@ fn place slot Gap = {
   erase (expanded id)
   if slot.full then {
     var j = nspaces + 1
-    while j > slot.rank + 1 {
+    while j > slot.rank {
       spaces[j] = spaces[j - 1]
       j = j - 1
     }
@@ -1020,180 +1203,262 @@ fn place slot Gap = {
   showtile source rails[source].last
   if dest != source then showtile dest rails[dest].last
   mapdesk = dest
+  seek = true
   mapchoice = id
   slide = frame.NONE
   std.ui.again ()
 }
 
--- Describe one row of the map. While dragging, the source and target
--- positions used for input stay put even as the other tiles move.
-fn strip r int, x f32, y f32, radius int, lifted int, slot Gap = {
+-- Draw the live contents once. The names and the hit layer use the
+-- same rail order but stay independent of window widths and scrolling.
+fn name id int -> buffer 64 byte = {
+  if id <= frame.SHEET then return look.words (files.sheetname (frame.SHEET - id))
+  frame.label id
+}
+
+fn legend n int, m Map = {
   use std.ui
-  let row = ref rails[r]
-  ui.key (50000 + r)
-  ui.box { overlay = true, offsetx = x, offsety = y, curve = (if flying () then std.scene.NoCurve else std.scene.EaseOut), duration = SLIDE } {
-    ui.box { w = row.width, h = ui.winh, padx = GAP, gap = -ui.winh, clip = true, color = BACKGROUND, radius = radius } {
-      if row.last == frame.NONE then plus frame.NONE
-      var pos = 0
-      var rank = 0
-      for i in 0..frame.count {
-        if !onrail i r || i == lifted then continue
-        if lifted >= 0 && frame.stack[lifted].rail == r && expanded carried == 0 && !slot.full && !slot.create && slot.rail == r && rank == slot.rank then pos = pos + width lifted + GAP
-        tile i pos 0
-        pos = pos + width i + GAP
-        rank = rank + 1
+  let space = spaces[n]
+  let height = int (16 / zoom)
+  let label = int (57 / zoom)
+  let number = look.num "" (n + 1)
+  ui.box { offsetx = 12 / zoom, offsety = -6 / zoom, w = int (34 / zoom), h = ui.winh, across = ui.Center } {
+    ui.label number look.WHITE (int (33 / zoom)) false
+  }
+  ui.box { offsetx = f32 label, w = ui.max 1 (int m.left - label - int (10 / zoom)), h = ui.winh, clip = true } {
+    if space.full || rails[space.id].last == frame.NONE then {
+      ui.box { w = ui.FILL, h = height, along = ui.Center } {
+        let title = if space.full then name space.id else look.words "Empty rail"
+        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
+      }
+    } else for i in 0..frame.count {
+      if !onrail i space.id then continue
+      ui.box { w = ui.FILL, h = height, along = ui.Center } {
+        ui.cutat (name frame.stack[i].id) look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
       }
     }
   }
 }
 
--- Commit the final ordered sample before consuming Return or Escape.
--- When the target is a rail, keep it under the pointer until
--- release. Only a fullscreen reorder shifts whole rows.
--- Consume the final move before a queued Return or Escape.
-fn atlas = {
+fn rowview n int, y f32, m Map, lifted int, slot Gap = {
   use std.ui
-  let t = altitude * altitude * (3 - 2 * altitude)
-  let w = f32 ui.winw
-  let h = f32 ui.winh
-  var widest = ui.winw
-  for i in 0..nspaces + 1 {
-    if spaces[i].full then continue
-    let r = spaces[i].id
-    rails[r].width = ui.max ui.winw (before r frame.count + GAP)
-    widest = ui.max widest rails[r].width
-  }
-  let stride = ui.winh + 2 * GAP
-  let height = ui.winh + nspaces * stride
-  let room = ui.max 1 (ui.winh - 56)
-  let fit = std.paint.low (w / f32 (widest + 2 * GAP)) (f32 room / f32 (height + 2 * GAP))
-  let target = std.paint.low 0.82 fit
-  zoom = 1 - (1 - target) * t
-  let radius = int (6 / zoom + 0.5)
-  let current = spaceof active
-  let top = (f32 room - f32 height * target) / 2
-  let y = (top * t - f32 current * h * (1 - t)) / zoom
-  let column = (w - w * target) / 2 * t / zoom
-  let step = (f32 stride * target * t + h * (1 - t)) / zoom
-  let wide = int (w / zoom) + 1
-  let tall = int (h / zoom) + 1
-  let m = Map { top = y, step = step, fade = t, scale = target, button = (h - 48) / zoom }
-  let lifted = frame.index carried
-  let full = expanded carried != 0
-  var slot = Gap { }
-  if lifted >= 0 then slot = gap m
-  ui.key 5000
-  ui.box { overlay = true } { ui.rect { w = wide, h = tall, color = 0x3C0031C031003040 } }
-  var row = 0
-  for i in 0..nspaces + 1 {
-    let space = spaces[i]
-    let id = space.id
-    if space.full && id == carried then {
-      if !slot.full then row = row + 1
-      continue
-    }
-    if full && slot.full && row == slot.rank + 1 then row = row + 1
-    let line = y + f32 row * step
-    row = row + 1
-    if !space.full then strip id (start id m) line radius lifted slot else {
-      ui.key (8000 + id)
-      ui.box { overlay = true, offsetx = column, offsety = line, curve = (if flying () then std.scene.NoCurve else std.scene.EaseOut), duration = SLIDE } {
-        ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = radius, color = BACKGROUND } {
-          tile (frame.index id) 0 1
+  let space = spaces[n]
+  let r = space.id
+  let moving = n == movingrow
+  let height = preview space.full
+  let curve = if !moving && (movingrow >= 0 || expanded carried >= 0) then std.scene.EaseOut else std.scene.NoCurve
+  ui.key (if space.full then 8000 + r else 50000 + r)
+  ui.box { overlay = true, w = m.wide, h = ui.winh, gap = -ui.winh, offsety = y, curve = curve, duration = SLIDE, fade = (if moving then 0.1 else 0) } {
+    if moving then ui.rect { w = m.wide, h = ui.winh, color = 0x31003C003C003C00, radius = int (6 / zoom) }
+    if !flying () then legend n m
+    let left = int m.left
+    ui.box { offsetx = m.left, w = m.wide - left, h = ui.winh, clip = true } {
+      if space.full then {
+        ui.box { w = ui.winw, h = ui.winh, padx = GAP, clip = true, radius = int (4 / zoom) } {
+          tile (frame.index r) 0 1
+        }
+      } else if rails[r].last == frame.NONE then {
+        ui.rect { w = ui.winw, h = height, color = 0x32663C003C003C00, radius = int (4 / zoom) }
+      } else {
+        let shift = start r m - m.left + f32 GAP * (1 - m.fade)
+        let inset = f32 GAP * (1 - m.fade)
+        ui.box { offsetx = shift, offsety = inset - f32 GAP, w = ui.winw, h = ui.winh, gap = -ui.winh } {
+          var pos = 0
+          var rank = 0
+          for i in 0..frame.count {
+            if !onrail i r || i == lifted then continue
+            if lifted >= 0 && onrail lifted r && !slot.full && !slot.create && slot.rail == r && rank == slot.rank then pos = pos + width lifted + m.gap
+            tile i pos 0
+            pos = pos + width i + m.gap
+            rank = rank + 1
+          }
         }
       }
     }
   }
+}
+
+fn targets n int, m Map -> bool = {
+  use std.ui
+  let space = spaces[n]
+  let y = line m n
+  let r = if space.full then owner space.id else space.id
+  let id = if space.full then space.id else rails[r].choice
+  let height = preview space.full
+  destination id r n 0 y (int m.left) height
+  if space.full || id == frame.NONE then {
+    var closing = false
+    destination id r (-1) m.left y ui.winw height
+    if !space.full && r != 0 && empty r then {
+      ui.key (11000 + r)
+      let size = ui.min ui.winh (int (32 / zoom))
+      ui.box { overlay = true, offsetx = m.left + f32 (ui.winw - size), offsety = y } {
+        let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
+          ui.sizedicon ui.icons.Cross true (size / 2)
+        }
+        closing = close.clicked
+      }
+    }
+    return closing
+  }
+  var x = start r m
+  for i in 0..frame.count {
+    if !onrail i r then continue
+    let w = width i
+    let left = std.paint.high m.left x
+    let right = x + f32 w
+    if right > left && left < f32 m.wide || carried == frame.stack[i].id then destination frame.stack[i].id r (-1) left y (ui.max 1 (int (right - left))) height
+    x = right + f32 m.gap
+  }
+  false
+}
+
+fn contextitem k int, icon std.ui.icons.Icon, text str -> bool = {
+  use std.ui
+  let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.HOVER, pressed = look.PRESS } {
+    ui.sizedicon icon false (int (16 / zoom))
+    ui.label text look.BLACK (int (13 / zoom + 0.5)) false
+  }
+  hit.clicked
+}
+
+fn actions m Map = {
+  use std.ui
+  let id = context
+  let full = expanded id >= 0
+  let w = int (196 / zoom)
+  let h = int ((if canadd () then f32 112 else f32 86) / zoom)
+  let x = ui.clampf menux 0 (f32 (ui.max 0 (m.wide - w)))
+  let y = ui.clampf menuy 0 (f32 (ui.max 0 (m.tall - h)))
+  ui.key 60001
+  ui.box { overlay = true } {
+    let away = ui.press 1 { w = m.wide, h = m.tall } { }
+    if away.clicked then context = frame.NONE
+  }
+  ui.key 60002
+  ui.box { overlay = true, offsetx = x, offsety = y } {
+    ui.box { w = w, h = h, pady = int (4 / zoom), radius = int (5 / zoom), color = look.PAPER, shadow = 14 / zoom, shadowy = 4 / zoom, shadowcolor = look.PRESS } {
+      if contextitem 1 ui.icons.Window "Activate" then dive id true
+      if contextitem 2 ui.icons.Cross "Close" then {
+        context = frame.NONE
+        frame.close id
+      }
+      if contextitem 3 ui.icons.Square (if full then "Return to Rail" else "Move to New Space") then {
+        context = frame.NONE
+        carried = id
+        let r = owner id
+        var rank = 0
+        for i in 0..frame.index id { if onrail i r then rank = rank + 1 }
+        place { full = !full, rail = r, rank = (if full then rank else spaceof id + 1) }
+      }
+      if canadd () && contextitem 4 ui.icons.Plus "Move to New Rail" then {
+        context = frame.NONE
+        carried = id
+        place { create = true }
+      }
+    }
+  }
+  if context == frame.NONE then ui.again ()
+}
+
+-- Pan vertically between windows, leaving the previews themselves
+-- available for rearranging with the same primary pointer.
+fn atlas = {
+  use std.ui
+  let m = layout ()
+  let lifted = frame.index carried
+  let full = expanded carried >= 0
+  var slot = Gap { }
+  if lifted >= 0 || movingrow >= 0 then slot = gap m
+  ui.key 5000
+  ui.box { overlay = true } { ui.rect { w = m.wide + 1, h = m.tall + 1, color = SKY } }
+  var row = 0
+  for n in 0..nspaces + 1 {
+    let space = spaces[n]
+    if n == movingrow || space.full && space.id == carried then {
+      if !slot.full then row = row + 1
+      continue
+    }
+    if (movingrow >= 0 || full) && slot.full && row == slot.rank then row = row + 1
+    rowview n (line m row) m lifted slot
+    row = row + 1
+  }
+  if movingrow >= 0 then rowview movingrow (dragy - gripy) m lifted slot
   if lifted >= 0 then {
     let compact = full && !slot.full
-    let inset = if full && !compact then 0 else GAP
-    let tw = if inset == 0 then ui.winw else width lifted
-    let th = ui.winh - 2 * inset
-    let r = if inset == 0 then radius else 4
-    let px = dragx - (if compact then gripx * f32 tw / w else gripx)
-    let py = dragy - (if compact then gripy * f32 th / h else gripy)
+    let big = full && !compact
+    let tw = if big then ui.winw else width lifted
+    let th = preview big
+    let px = dragx - (if compact then gripx * f32 tw / f32 ui.winw else gripx)
+    let py = dragy - (if compact then gripy * f32 th / f32 ui.winh else gripy)
+    let radius = int (4 / zoom)
     ui.key 5004
     ui.box { overlay = true, offsetx = px, offsety = py, fade = 0.14 } {
-      ui.box { w = tw, h = th, clip = true, radius = r, shadow = 16 / zoom, shadowy = 6 / zoom, shadowcolor = ui.half 0.38 << 48 } {
-        ui.box { offsetx = f32 (GAP - inset), offsety = -f32 inset } {
-          tile lifted 0 (if inset == 0 then 1 else 0)
+      ui.box { w = tw, h = th, clip = true, radius = radius, shadow = 16 / zoom, shadowy = 6 / zoom, shadowcolor = ui.half 0.38 << 48 } {
+        ui.box { offsetx = (if big then f32 GAP else 0), offsety = (if big then f32 0 else -f32 GAP) } {
+          tile lifted 0 (if big then 1 else 0)
         }
       }
     }
     ui.key 5005
     ui.box { overlay = true, offsetx = px, offsety = py } {
-      ui.rect { w = tw, h = th, radius = r, border = 3 / zoom, bordercolor = HIGHLIGHT }
+      ui.rect { w = tw, h = th, radius = radius, border = 3 / zoom, bordercolor = HIGHLIGHT }
     }
-    let bar = ui.max 1 (int (3 / zoom + 0.5))
-    if slot.full && !full then {
-      let line = ui.clampf (y + f32 (slot.rank + 1) * step - (step - h + f32 bar) / 2) 0 (f32 tall - 2 * f32 bar)
-      ui.key 5006
-      ui.box { overlay = true, offsetx = column, offsety = line } {
-        ui.rect { w = ui.winw, h = bar, radius = bar / 2, color = HIGHLIGHT, spread = 1 / zoom, shadowcolor = look.WHITE }
-      }
-    } else if !slot.full && !slot.create && (full || slot.rail != frame.stack[lifted].rail) then {
-      let x = start slot.rail m
-      let line = y + f32 (railindex slot.rail) * step
-      ui.key 5007
-      ui.box { overlay = true, offsetx = x + f32 slot.x + f32 (GAP - bar) / 2, offsety = line + f32 GAP } {
-        ui.rect { w = bar, h = ui.winh - 2 * GAP, radius = bar / 2, color = HIGHLIGHT, spread = 1 / zoom, shadowcolor = look.WHITE }
-      }
+  }
+  let bar = ui.max 1 (int (3 / zoom))
+  if slot.full && !full && lifted >= 0 || movingrow >= 0 then {
+    let top = if movingrow >= 0 && slot.rank > movingrow then slot.rank + 1 else slot.rank
+    let y = ui.clampf (line m top - f32 (m.gap + bar) / 2) 0 (f32 (m.tall - bar))
+    ui.key 5006
+    ui.box { overlay = true, offsetx = m.left, offsety = y } {
+      ui.rect { w = ui.winw, h = bar, radius = bar / 2, color = HIGHLIGHT }
+    }
+  } else if lifted >= 0 && !slot.full && !slot.create && (full || slot.rail != frame.stack[lifted].rail) then {
+    let x = std.paint.high m.left (start slot.rail m + f32 slot.x - f32 m.gap / 2)
+    ui.key 5007
+    ui.box { overlay = true, offsetx = x, offsety = line m (railindex slot.rail) } {
+      ui.rect { w = bar, h = preview false, radius = bar / 2, color = HIGHLIGHT }
     }
   }
   ui.key 5002
   ui.box { overlay = true } {
-    let back = ui.press 1 { w = wide, h = tall } { }
-    if back.clicked then dive active false
-  }
-  var closing = -1
-  for n in 0..nspaces + 1 {
-    let space = spaces[n]
-    let r = space.id
-    let line = y + f32 n * step
-    if space.full then {
-      destination r (owner r) column line ui.winw ui.winh radius
-      continue
-    }
-    let x = start r m
-    let railw = rails[r].width
-    if rails[r].last == frame.NONE then {
-      destination frame.NONE r x line railw ui.winh radius
-      if r != 0 && empty r && !flying () then {
-        ui.key (11000 + r)
-        let size = ui.max 1 (ui.min ui.winh (int (32 / zoom)))
-        ui.box { overlay = true, offsetx = x + f32 (railw - size), offsety = line } {
-          let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
-            ui.sizedicon ui.icons.Cross false (size / 2)
-          }
-          if close.clicked then closing = r
+    ui.press 1 { w = m.wide, h = m.tall } { back =>
+      if ui.sunk != 0 || !mapping || flying () then return
+      let key = ui.els[ui.current].key
+      ui.els[ui.current].drags = true
+      if ui.pressin.owner == key then {
+        sweeping = false
+        gripy = ui.pressin.y
+        fromy = scrolltop
+      }
+      if ui.dragin.owner == key then {
+        let delta = gripy - ui.dragin.y
+        if sweeping || delta * zoom > std.scene.CLICKNEAR || delta * zoom < -std.scene.CLICKNEAR then {
+          sweeping = true
+          scrolltop = fromy + delta
+          ui.again ()
         }
       }
-    } else {
-      ui.key (12000 + r)
-      ui.box { overlay = true, offsetx = x, offsety = line } {
-        let rail = ui.press 1 { w = railw, h = ui.winh, radius = radius } { }
-        if rail.clicked then dive rails[r].last true
-      }
-      var pos = x + f32 GAP
-      for i in 0..frame.count {
-        if !onrail i r then continue
-        destination frame.stack[i].id r pos (line + f32 GAP) (width i) (ui.winh - 2 * GAP) 4
-        pos = pos + f32 (width i + GAP)
-      }
+      if back.clicked && !sweeping then dive active false
     }
   }
-  if closing >= 0 then discard closing
-  if mapping && !flying () && canadd () then {
-    let bw = int (132 / zoom)
-    let bh = int (36 / zoom)
-    ui.key 5008
-    ui.box { overlay = true, offsetx = f32 (wide - bw) / 2, offsety = m.button } {
-      let add = ui.press 1 { w = bw, h = bh, radius = bh / 2, row = true, along = ui.Center, across = ui.Center, gap = int (7 / zoom), color = (if slot.create then HIGHLIGHT else INK), pressed = look.PRESS } {
-        ui.sizedicon ui.icons.Plus true (int (14 / zoom))
-        ui.label "New rail" look.WHITE (int (14 / zoom + 0.5)) true
+  if !flying () && mapping then {
+    var closing = -1
+    for n in 0..nspaces + 1 { if targets n m then closing = spaces[n].id }
+    if closing >= 0 then discard closing
+    if canadd () then {
+      ui.key 5008
+      ui.box { overlay = true, offsetx = m.left, offsety = m.button } {
+        let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then HIGHLIGHT else 0x32663C003C003C00), pressed = look.PRESS } {
+          ui.sizedicon ui.icons.Plus true (int (16 / zoom))
+        }
+        if add.clicked then { let _ = addrail () }
       }
-      if add.clicked then { let _ = addrail () }
     }
+    if context != frame.NONE then actions m
   }
-  if carried != frame.NONE && ui.held == 0 then place (gap m)
+  if ui.held == 0 then {
+    holdkey = 0
+    if movingrow >= 0 then moveplace (gap m).rank else if carried != frame.NONE then place (gap m)
+  }
 }

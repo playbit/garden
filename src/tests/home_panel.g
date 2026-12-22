@@ -564,13 +564,13 @@ fn pixels = {
   rail.active = frame.HOME
   rail.rails[0].last = rail.active
   rail.carried = frame.HOME
-  rail.place { full = true }
+  rail.place { full = true, rank = 1 }
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.rails[0].last == frame.FILES
   rail.carried = frame.FILES
-  rail.place { full = true, rank = 1 }
+  rail.place { full = true, rank = 2 }
   assert rail.nspaces == 2 && rail.rails[0].last == frame.NONE
   rail.carried = frame.FILES
-  rail.place { full = true }
+  rail.place { full = true, rank = 1 }
   assert rail.spaceof frame.FILES == 1 && rail.spaceof frame.HOME == 2
   rail.carried = frame.HOME
   rail.place { }
@@ -583,9 +583,9 @@ fn pixels = {
   assert frame.stack[1].id == frame.HOME && rail.width 1 == 470 && rail.active == frame.HOME
   frame.stack[0].id = 0
   rail.carried = 0
-  rail.place { full = true }
+  rail.place { full = true, rank = 1 }
   rail.carried = frame.HOME
-  rail.place { full = true }
+  rail.place { full = true, rank = 1 }
   frame.activate { scene = 0, kind = desktop.Restore }
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.spaceof 0 == 0
   frame.activate { kind = desktop.RestoreActive }
@@ -601,11 +601,11 @@ fn pixels = {
   assert rail.mapchoice == 0
   rail.browse true 1
   assert rail.mapchoice == 0
-  let map = rail.Map { step = 864, button = 1800 }
+  let map = rail.Map { step = 864, button = 1800, gap = 32 }
   rail.dragx = 620
   rail.dragy = 832
   let between = rail.gap map
-  assert between.full && between.rank == 0
+  assert between.full && between.rank == 1
   rail.dragy = 1000
   let target = rail.gap map
   assert !target.full && target.rail == second && target.rank == 1
@@ -615,11 +615,17 @@ fn pixels = {
   rail.browse true (-1)
   assert rail.mapchoice == frame.HOME
   rail.carried = frame.HOME
-  rail.place { full = true, rank = 1 }
+  rail.place { full = true, rank = 2 }
   assert rail.spaceof frame.HOME == 2 && rail.rails[second].last == 0
+  rail.movingrow = 1
+  rail.moveplace 0
+  assert rail.spaceof 0 == 0 && rail.spaceof frame.HOME == 2
+  rail.movingrow = 2
+  rail.moveplace 0
+  assert rail.expanded frame.HOME == 0 && rail.spaceof 0 == 1
   rail.restore frame.HOME
   rail.transition = false
-  assert rail.spaceof frame.HOME == 1 && rail.width 0 == 470
+  assert rail.spaceof frame.HOME == 0 && rail.width 0 == 470
   rail.carried = 0
   rail.place { }
   rail.carried = frame.HOME

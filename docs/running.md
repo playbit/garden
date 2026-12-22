@@ -657,14 +657,18 @@ Option-Control-Up/Down. Each space holds a rail or a fullscreen
 window. Each rail remembers its active window and scroll position. A pull
 past either end stretches the space and springs back on release.
 
-Press Option-Space to zoom out to a live map of all spaces.
+Press Option-Space to zoom out to Skyview, a live map of all spaces.
 Left and Right select windows on a rail. Up and Down move between
-spaces and remember the last selection on each rail. Press
-Return or click a window to zoom into it, including one beyond the
-edge of the display. Escape or Option-Space restores the original
-window and scroll position.
+spaces and remember the last selection on each rail. Press Return
+to enter the selection, or click or tap a window. Right-click a
+window or hold it for half a second to open its menu. Escape dismisses the menu.
+With the menu closed, Escape or Option-Space restores the original
+view. Scroll vertically or drag the background to see more than
+four spaces. Scroll horizontally over a long rail to see its other windows.
 
-Click **+ New rail** to add an empty rail or drag a window onto the
+Drag a space's number or the names beside it up or down to move the
+whole space. Hold near the top or bottom to scroll while dragging.
+Click **+** to add an empty rail or drag a window onto the
 button to start a rail with that window. Drag a window along a rail
 to reorder it. Drag it onto another rail to place it at the blue
 insertion line. Drop between spaces or below the last space to create
@@ -675,8 +679,8 @@ returns the window to its original rail and slot.
 
 Release to keep arranging, then press Return to enter the selected
 window. Escape during a drag leaves the map without committing that
-move. The first rail stays in place. Remove another empty rail with
-its cross once no fullscreen window needs its return slot.
+move. The original rail can move but always exists. Remove an added
+empty rail with its cross once no fullscreen window needs its return slot.
 
 To try an app that can exit fullscreen, run this in another terminal
 from the checkout. Its row scrolls horizontally. In fullscreen, press

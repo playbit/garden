@@ -137,6 +137,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
     } else select {
+      until (rail.deadline None) => std.ui.again ()
       recv w.inbox m => std.ui.handle (try m)
       recv activations picked => if let event = picked then frame.activate event else activations = None
       recv services.copies event => selection h services event
@@ -234,8 +235,9 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       if frames == 1 then print "home: on screen\n"
     } else {
       select {
-        until (files.deadline ()) => {
+        until (rail.deadline (files.deadline ())) => {
           let now = monotime ()
+          if rail.holdkey != 0 then std.ui.again ()
           if let t = cell.deadline () then { if t <= now then cell.poll () }
           if let t = files.tick then { if t <= now then files.updateclock () }
         }
