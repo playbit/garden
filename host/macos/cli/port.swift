@@ -932,8 +932,8 @@ func halt(_ c: Connection) throws {
 // ---- Input (docs/m6.md 4) ---------------------------------------------------
 
 // One event in the words of an input= script (bedrock/input_script.c): "move X
-// Y", "down|up left|middle|right", "wheel DX DY" in pixels with one of
-// them nonzero, "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 240-byte sys_input
+// Y", "down|up left|middle|right", "wheel DX DY [PHASE]" in pixels,
+// "key CODE down|up|repeat [LOGICAL [TEXT_HEX]]"; a 240-byte sys_input
 // with time 0.
 func inputRecord(_ event: String) throws -> [UInt8] {
     let w = event.split(separator: " ").map(String.init)
@@ -943,6 +943,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
     }
     var kind: UInt32 = 0, code: UInt32 = 0, value: Int32 = 0, x: Int32 = 0, y: Int32 = 0
     var logical: UInt32 = 0, start: UInt32 = 0, end: UInt32 = 0, text = [UInt8]()
+    var wheelPhase: UInt32 = 0
     func utf8(_ hex: String, limit: Int) throws -> [UInt8] {
         let digits = Array(hex.utf8)
         guard digits.count <= 2 * limit, digits.count.isMultiple(of: 2),
@@ -971,10 +972,18 @@ func inputRecord(_ event: String) throws -> [UInt8] {
         default: throw Failure("\(event): a button is left, middle or right")
         }
     case "wheel":
-        if w.count != 3 { throw Failure("\(event): wheel DX DY") }
+        if !(3...4).contains(w.count) { throw Failure("\(event): wheel DX DY [PHASE]") }
+        if w.count == 4 {
+            let phases = ["begin", "change", "end", "cancel", "momentum"]
+            guard let i = phases.firstIndex(of: w[3]) else { throw Failure("\(event): unknown wheel phase") }
+            wheelPhase = UInt32(i + 1)
+        }
         kind = INPUT_WHEEL
         let dx = try number(w[1]), dy = try number(w[2])
-        if (dx != 0) == (dy != 0) { throw Failure("\(event): a wheel moves along one of DX and DY") }
+        let boundary = wheelPhase == 1 || wheelPhase == 3 || wheelPhase == 4
+        if dx != 0 && dy != 0 || dx == 0 && dy == 0 && !boundary {
+            throw Failure("\(event): a wheel moves along one of DX and DY")
+        }
         code = dx != 0 ? 1 : 0
         value = dx != 0 ? dx : dy
     case "key":
@@ -1018,7 +1027,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
     default: throw Failure("\(event): not move, down, up, wheel, key, mark, decide or cancel")
     }
     return le32(kind) + le32(code) + le32(UInt32(bitPattern: value)) + le32(UInt32(bitPattern: x))
-        + le32(UInt32(bitPattern: y)) + le32(0) + le64(0)
+        + le32(UInt32(bitPattern: y)) + le32(wheelPhase) + le64(0)
         + le32(logical) + le32(UInt32(text.count)) + text + [UInt8](repeating: 0, count: 192 - text.count) + le32(start) + le32(end)
 }
 

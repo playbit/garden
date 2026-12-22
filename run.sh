@@ -6,12 +6,14 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"
   echo "       $0 dev [background=1]    # Home with a persistent development profile (docs/running.md)"
+  echo "       $0 dev home2 [background=1|offscreen=1]    # Drawings workspace with its own profile"
   echo "       $0 dev installed [checkout] [background=1|offscreen=1]    # separate installed profile, or its checkout recovery boot"
   echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [select<cell>=<selection>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."
   exit 0
 elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
+  home=_build/apps/home.g.bin
   if [ "$#" -gt 0 ]; then
     shift
     . ./host/macos/dev.sh
@@ -20,7 +22,7 @@ elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   # Home's threads with it, and on a store without it init starts no llm
   # cell and the agent service answers (docs/llm_plan.md).
   exec _build/garden boot "$@" home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
-    _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin \
+    "$home" _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin \
     _build/apps/fs.g.bin _build/apps/llm.g.bin
 fi
 

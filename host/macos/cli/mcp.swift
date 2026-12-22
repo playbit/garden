@@ -172,7 +172,8 @@ let tools: [Tool] = [
     Tool(name: "garden_input",
          description: "Live input to the instance, in the words of an input= script: \"move X Y\" puts the pointer at X,Y in display "
              + "pixels (the display is 1280x800), \"down left|middle|right\" and \"up ...\" press and release a button, "
-             + "\"wheel DX DY\" with one of them nonzero scrolls what is under the pointer that many pixels, a negative DY toward what is below, "
+             + "\"wheel DX DY [PHASE]\" scrolls one axis in pixels, a negative DY toward what is below. "
+             + "Optional phase is begin, change, end, cancel or momentum. Begin, end and cancel allow zero distance. "
              + "\"key CODE down|up|repeat\" a key by its Linux code "
              + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
              + (graphOnly ? "" : "file instead replays a script, \"<ms> <event>\" per line, at its times. ")

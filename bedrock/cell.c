@@ -1818,7 +1818,7 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     memcpy(records, cell_ram_at(c, s->b), s->c * sizeof records[0]); /* a copy: untrusted */
     for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
         const struct sys_input* r = &records[i];
-        if (r->paste_ticket != 0 || r->time_ns != 0
+        if ((r->kind != SYS_INPUT_WHEEL && r->paste_ticket != 0) || r->time_ns != 0
             || (r->kind == SYS_INPUT_COMPOSITION ? !input_mark_valid(r) : !input_key_valid(r)))
         {
             return SYS_E_INVALID;
@@ -1839,7 +1839,10 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
                 }
                 break;
             case SYS_INPUT_WHEEL:
-                if (r->code > 1 || r->value == 0) {
+                if (r->code > 1 || r->wheel_phase > SYS_WHEEL_MOMENTUM
+                    || (r->value == 0 && r->wheel_phase != SYS_WHEEL_BEGIN
+                        && r->wheel_phase != SYS_WHEEL_END && r->wheel_phase != SYS_WHEEL_CANCEL))
+                {
                     return SYS_E_INVALID;
                 }
                 break;

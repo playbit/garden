@@ -16,7 +16,7 @@ import time
 import uuid
 
 from portbench import DONE, record, send
-from desktop.recovery import HOME, cell_records, show_home, wait
+from desktop.recovery import HOME, caption_menu, cell_records, select_window, show_home, wait, wait_fullscreen
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -106,11 +106,12 @@ def exercise(profile, shots, home):
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
 
     def edit_frame():
-        click("Source", column=(0, 280))
+        click("Source", column=(0, 256))
         click("sys")
-        # The sys.home row falls below the visible part of the top column.
+        # Use the namespace list below the columns. Both entries can
+        # fall below the clipped part of the top browser.
         click("home", column=(280, 630))
-        click("frame", column=(700, 920))
+        click("frame", column=(280, 630))
         click("Edit namespace...")
 
     def manager():
@@ -146,35 +147,46 @@ def exercise(profile, shots, home):
         start = time.monotonic()
         click("Run")
         # Allow the compiler's 120-second job limit plus the usual UI wait.
-        wait(lambda: locate("Anne's Garden"), "inner Home", timeout=150)
-        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
-        print(f"Confirmed {root}, preview in {time.monotonic() - start:.3f} s, compiler jobs {jobs}", flush=True)
-        assert jobs == 1
+        wait(lambda: cell_records(name).keys() - before.keys(), "inner Home", timeout=150)
         after = cell_records(name)
         added, = after.keys() - before.keys()
         assert added.startswith("preview-") and before.items() <= after.items()
         slot, incarnation = after[added]
+        # The preview gets its own caption and controls, inside a rail tile.
+        outer = before[HOME][0]
+
+        def preview():
+            return re.search(rf"cell/{slot}/node/\d+ box at (\d+),(\d+) 44x36 visible", garden("tree"))
+
+        wait(preview, "inner + button")
+        seconds = time.monotonic() - start
+        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
+        print(f"Confirmed {root}, preview in {seconds:.3f} s, compiler jobs {jobs}", flush=True)
+        assert jobs == 1
         caps = garden("caps", str(slot))
         assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
         assert caps.count(": Channel ") == 2, caps  # scene writer and reader
-        # The real menu bar stays at 24 while the preview draws its own at 36.
-        outer = before[HOME][0]
-        scene = garden("tree")
-        assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
-        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
-        click("Window", first=True)
+        # The first frame may arrive while the rail slides into view.
+        # Wait for the outer and inner caption heights (32 + 44).
+        def settled():
+            button = preview()
+            return button if button and int(button[2]) == 32 + 44 else None
+
+        button = wait(settled, "settled preview")
+        x, y = map(int, button.groups())
+        assert re.search(rf"cell/{outer}/node/\d+ box at \S+ 24x32 visible", button.string)
+        garden("input", f"move {x + 20} {y + 18}", "down left", "up left")
         click("Notes")
-        note = wait(lambda: locate("The picture of Notes"), "sample window")
-        x, y = locate("Notes", first=True)  # title in front of the menu bar in tree order
-        garden("input", f"move {x} {y}", "down left", f"move {x + 24} {y + 12}", "up left")
-        wait(lambda: locate("The picture of Notes") == (note[0] + 24, note[1] + 12), "drag inside preview")
+        wait(lambda: locate("The picture of Notes"), "sample window")
         garden("shot", "-f", home / "after.png")
-        click("Source", column=(0, 280))
+        select_window(garden, "Home")
+        wait_fullscreen(garden)
+        click("Source", column=(0, 256))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")
         assert cell_records(name) == after and garden("roots") == roots
         # Only the operator can retire a cell on this desktop.
         garden("stop", str(slot), str(incarnation))
-        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
+        wait(lambda: cell_records(name) == before and not preview(), "preview retirement")
         assert locate("Edit prelude...")
 
         # Commit the previewed draft through Home. The operator resolves
@@ -186,7 +198,7 @@ def exercise(profile, shots, home):
         wait(lambda: "Edit source in Home" in garden("src", "log", "main"), "Home commit")
         revision = garden("src", "log", "main").split()[0]
         assert garden("src", "diff", base, revision).strip() == "~ sys.home.frame.BAR"
-        click("Source", column=(0, 280))
+        click("Source", column=(0, 256))
         click("Use this system on…")
         wait(lambda: locate(revision), "reviewed commit")
         click("Cancel")
@@ -231,7 +243,7 @@ def exercise(profile, shots, home):
             assert f"{digest} in slot current" in log and "cc-service:" not in log, log
             assert garden("blob", "read", artwork).strip() == "irises"
             slot = cell_records(name)[HOME][0]
-            bar = rf"cell/{slot}/node/\d+ box at 0,0 1280x{height} visible 0,0 1280x{height} color 3c00000000000000"
+            bar = rf"cell/{slot}/node/\d+ box at \d+,0 {height}x{height + 8} visible"
             assert re.search(bar, garden("tree"))
             garden("shot", "-f", home / f"installed-{height}.png")
 
@@ -279,15 +291,14 @@ def exercise(profile, shots, home):
             garden("shot", "-f", shots / (label + ".png"))
 
         def front_home():
-            garden("input", "move 26 12", "down left", "up left")
-            click("Show Home")
+            select_window(garden, "Home")
 
         def select_banner():
             click("Source", first=True)
             # The instance list, window title and Running also say banner.
             # Pick its namespace in the 1280x800 offscreen Source browser.
             wait(lambda: locate("Edit prelude..."), "Source browser")
-            garden("input", "move 610 156", "down left", "up left")
+            click("banner", column=(540, 800))
 
         def edit():
             select_banner()
@@ -331,13 +342,8 @@ def exercise(profile, shots, home):
                 garden("tree")
             if jobs is not None:
                 wait(lambda: b"banner visits 1" in console.read_bytes()[offset:], "fresh client")
-                wait(lambda: locate(expect), expect)
             else:
                 wait(lambda: expect in garden("tree"), "Home diagnostic")
-            seconds = time.monotonic() - start
-            count = console.read_bytes()[offset:].count(b"cc-service: build")
-            print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
-            assert count == (jobs or 0)
             after = cell_records(name)
             assert before.items() <= after.items()
             if jobs is None:
@@ -345,12 +351,21 @@ def exercise(profile, shots, home):
             else:
                 added, = after.keys() - before.keys()
                 assert added.startswith("preview-")
+                # Match the new client even when its tile is offscreen
+                # or another preview shows the same text.
+                slot, _ = after[added]
+                pattern = rf'cell/{slot}/node/\d+ glyph-run [^\n]*"{re.escape(expect)}"'
+                wait(lambda: re.search(pattern, garden("tree")), expect)
+            seconds = time.monotonic() - start
+            count = console.read_bytes()[offset:].count(b"cc-service: build")
+            print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
+            assert count == (jobs or 0)
+            if jobs is not None:
                 assert "pin app/" + added not in garden("binaries")
                 return added
 
         print(garden("run", "banner.main", "main", "client"), flush=True)
         wait(lambda: locate("Morning sky"), "original")
-        garden("input", "move 850 55", "down left", "move 405 55", "up left")
         front_home()
         garden("src", "open", "main", "peer")
         garden("src", "put", "peer", "banner", stdin=APP.replace("Morning sky", "Other branch"))
@@ -363,12 +378,13 @@ def exercise(profile, shots, home):
         assert "Sunset" in garden("src", "show", "home-main", "banner.main")
         assert "pin app/banner.main@main:" in garden("binaries")
         # Raise the original, then the preview. Both are managed windows.
-        click("Window")
-        click("banner")
-        garden("input", "move 945 62", "down left", "up left")
+        label = wait(lambda: re.search(r'visible [^\n]*"(banner preview [^"]+)"', garden("tree")),
+                     "preview title")[1]
+        select_window(garden, "banner")
+        select_window(garden, label)
         wait(lambda: locate("Sunset") and locate("Morning sky"), "both windows")
         shot("alongside")
-        garden("input", "move 26 12", "down left", "up left")
+        caption_menu(garden)
         click("Inspect Cell")
         wait(lambda: locate("Show Source"), "preview inspector")
         edit()
@@ -377,9 +393,7 @@ def exercise(profile, shots, home):
         shot("diagnostic")
         # The running preview still refers to the tree before this edit.
         click("Close")
-        label = re.search(r'visible 148,\d+ [^\n]*"(banner preview [^"]+)"', garden("tree"))[1]
-        # Select the preview in the instance sidebar, behind the title bar.
-        garden("input", "move 175 380", "down left", "up left")
+        click(label, column=(0, 280))
         click("Show Source")
         wait(lambda: locate("Close"), "read-only namespace")
         source = garden("tree")
@@ -419,7 +433,7 @@ def exercise(profile, shots, home):
                    "params": {"name": "garden_run", "arguments": {"program": "banner.main", "client": True}}}
         result = json.loads(garden("mcp", "graph", stdin=json.dumps(request) + "\n"))
         assert result["result"]["structuredContent"]["label"] == "banner.main@main", result
-        wait(lambda: locate("Other branch"), "MCP run at the moved ref")
+        wait(lambda: '"Other branch"' in garden("tree"), "MCP run at the moved ref")
         wait(lambda: b"banner visits 2" in console.read_bytes(), "original data after restart")
         # The ordinary program-page Run still replaces that named client.
         previous = cell_records(name)["banner.main@main"]

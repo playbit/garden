@@ -58,7 +58,7 @@ _Static_assert(sizeof(struct port_mark) == sizeof(((struct device*)0)->partial),
 #define PORT_KEY     0x8001u
 #define PORT_POINTER 0x8003u
 struct port_pointer {
-    struct port_event event; /* button code and state, or both zero */
+    struct port_event event; /* button code and state, or code zero and wheel phase */
     int32_t           x, y, wheel_x, wheel_y;
     uint64_t          uptime_ns;
 };
@@ -523,17 +523,24 @@ static void port_pointer(struct device* d, const struct port_pointer* p) {
     d->x.value = p->x;
     d->y.value = p->y;
     d->moved_x = d->moved_y = 1;
-    if (p->wheel_x || p->wheel_y) {
-        if (p->wheel_y)
-            event(
-                d,
-                &(struct input_event){ .type = EV_REL, .code = REL_WHEEL, .value = p->wheel_y },
-                ns);
-        if (p->wheel_x)
-            event(
-                d,
-                &(struct input_event){ .type = EV_REL, .code = REL_HWHEEL, .value = p->wheel_x },
-                ns);
+    uint32_t phase = p->event.code == 0 ? (uint32_t)p->event.value : 0;
+    if (p->wheel_x || p->wheel_y || phase) {
+        /* Give a vertical gesture first refusal of a diagonal sample.
+         * Begin on its first axis and end on its last. */
+        struct sys_input r = { .kind = SYS_INPUT_WHEEL, .time_ns = ns, .wheel_phase = phase };
+        if (p->wheel_y || !p->wheel_x) {
+            r.code = 0;
+            r.value = p->wheel_y;
+            if (p->wheel_x && (phase == SYS_WHEEL_END || phase == SYS_WHEEL_CANCEL))
+                r.wheel_phase = SYS_WHEEL_CHANGE;
+            device_record(d, &r);
+        }
+        if (p->wheel_x) {
+            r.code = 1;
+            r.value = p->wheel_x;
+            r.wheel_phase = p->wheel_y && phase == SYS_WHEEL_BEGIN ? SYS_WHEEL_CHANGE : phase;
+            device_record(d, &r);
+        }
         d->moved_x = d->moved_y = 0;
         return;
     }

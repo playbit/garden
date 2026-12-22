@@ -311,7 +311,7 @@ removes its profile at the end.
 
 To follow along on your own program, use **Source** to select a namespace
 with a graphical `main`. Choose **Edit namespace...**, change the text
-and click **Save draft**, then **Run**. Use **Window** to raise either
+and click **Save draft**, then **Run**. Use **+** to activate either
 client. In the preview's app menu choose **Inspect Cell**, then **Show
 Source**. Change the type of a text argument, save and run again. Check
 the diagnostic in the editor. Fix it, save and run. Reopen the same
@@ -335,8 +335,8 @@ then uses the operator port to stop only the preview. In Home it commits
 the draft and chooses **Use this system on…** and **This instance**.
 The operator [approves preparation and selection](#boot-home-from-a-local-g-root)
 separately. Save a new draft at 37 while the original desktop runs.
-The next boot shows the 36-pixel bar and reopens the draft at 37.
-Returning offline to the 24-pixel bar keeps a new conversation, the
+The next boot shows the 36-unit caption buttons and reopens the draft at 37.
+Returning offline to the 24-unit buttons keeps a new conversation, the
 commit and an unfinished edit to 38. Both boots run with the compiler
 port disabled.
 [Window manager measurements](measurements/home-frame.md) · [Installed Run](measurements/installed-home-preview.md)
@@ -555,7 +555,7 @@ current boot.
 The first launch imports a copy of `src/`, starts `main` and `upstream`
 together, stages `sys.garden.main` and activates it. The shipped root selects
 Home with [Drawings](#drawings-in-home). My Garden opens first. Choose
-**Show Home** in the top-left menu for the source browser and conversations.
+**+ → Home** and expand the window for the source browser and conversations.
 Setup waits for the desktop to confirm and the temporary VM to stop
 before publishing `disk.img`. Keep its private `build-cache.key` with it.
 The temporary installation reuses an existing key.
@@ -619,6 +619,66 @@ after a clean build. To switch profiles, halt dev and remove just that
 link. Use `./run.sh dev background=1` for tests. Plain `./run.sh` still
 uses `_build/store.img`. The [packaged app](vzrun.md#9-gardenapp-by-itself)
 keeps its own profile and disk version.
+
+### Try the Home rail
+
+After `gmake`, run `./run.sh dev`. Home opens on the rail. For the Drawings
+workspace with its separate profile (`~/.garden-home2`), run
+`./run.sh dev home2`. This starts [Drawings Home](../src/sys/home/drawings.g)
+and seeds the source graph on first use. Allow time for the first build
+of the files service. Use `background=1` or `offscreen=1` for tests with
+that profile and `_build/garden halt -n home2` to quit.
+
+Press a tile to activate it. Option-Command-Left/Right activates the
+neighboring tile. If needed, the rail scrolls just enough to reveal
+it with a 100 ms ease-out. Command-Tab cycles forward through the
+rail and Shift-Command-Tab cycles back when the host passes those keys
+through. macOS usually keeps Command-Tab for its own app switcher.
+Pan horizontally, or scroll vertically over a
+caption, a gap or the space below the windows. Once the rail starts
+moving it keeps that axis through momentum, even over a scrolling view.
+
+Drag a caption to reorder. Hold the pointer near either edge to scroll
+the rail, faster as you get closer. Release to settle the tile into place.
+The rail has a quarter screen of extra room after the last tile. Drag the
+grip to resize or tap the caption for commands. Use **+** to insert a
+browser or show an existing window, even when the rail is empty.
+
+Only the active tile shows controls. The cross or Command-W closes it.
+The square or Shift-Command-F expands it into its own fullscreen space.
+Control-Escape or Shift-Command-F returns it to the rail. Use
+Control-Command-F for the Mac window's own fullscreen mode.
+
+Hold Option and swipe vertically with two fingers to switch spaces.
+Pause to hold both spaces in view. Lift past halfway or flick toward
+the next space to finish. Drag back before lifting to stay put.
+Control-Up/Down switches spaces. If macOS takes the shortcut, use
+Option-Control-Up/Down. The rail is at the top, with fullscreen
+windows below it in map order. A pull
+past either end stretches the space and springs back on release.
+
+Press Option-Space to zoom out to a live map of the rail and every
+fullscreen space. Left and Right select windows on the rail. Up and
+Down move between spaces and remember the last rail selection. Press
+Return or click a window to zoom into it, including one beyond the
+edge of the display. Escape or Option-Space restores the original
+window and scroll position.
+
+Drag a window in the map to reorder it on the rail. Drop it below
+the rail to create a fullscreen space. Drag a fullscreen space up
+or down to reorder the spaces, or drop it on the rail to restore
+its window width. The blue line shows where it will go when crossing
+between the rail and fullscreen. Release to keep arranging, then
+press Return to enter the selected window. Escape during a drag
+leaves the map without committing that move.
+
+To try an app that can exit fullscreen, run this in another terminal
+from the checkout. Its row scrolls horizontally. In fullscreen, press
+**Exit fullscreen** to return to the rail.
+
+```sh
+_build/garden load -n home2 _build/tests/fullscreen.g.bin client
+```
 
 ### Update development source
 
@@ -959,7 +1019,7 @@ else
 fi
 ```
 
-Choose **Show Home**, open Source and select `sys.garden.main`. Inspect `#gateway`
+Choose **+ → Home**, expand it, open Source and select `sys.garden.main`. Inspect `#gateway`
 under This instance to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
@@ -1838,8 +1898,8 @@ Open **Personal** in the sidebar. Home starts its private filesystem as
 the named child `files`. The installed selection includes that program
 and its assets.
 
-1. Choose **File → New Drawing...**, enter a name and press Return. Draw a line.
-2. Choose **Drawing → Show Source**. Open `sketch.client.radius`, click
+1. Choose **New Drawing...** in the active browser’s caption menu, enter a name and press Return. Draw a line.
+2. Choose **Show Source** from the drawing’s caption. Open `sketch.client.radius`, click
    **Customize...** and name the branch **Pen width**.
 3. Choose **Edit Definition**. Change `then 3 else drawing.THICK` to
    `then 5 else drawing.THICK` and choose **Save Draft**.
@@ -1858,7 +1918,7 @@ including the fonts.
 
 **Make the tested pen the default**
 
-From the private trial choose **Drawing → Programs and Defaults...**, or
+From the private trial’s caption choose **Programs and Defaults...**, or
 visit **Programs → Sketch** after closing the trial. Select **Pen width**
 and choose **Make Default for New Drawings...**. Check its hash and confirm.
 Create a drawing and check that the pen uses radius 5. The original still
@@ -1880,21 +1940,21 @@ Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.
 Open a second one to draw side by side.
 Opening the same drawing through its name or an alias raises its window.
-Each drawing keeps its own pen, position and zoom. Use **Drawing →
-Inspect** to select the original file in the browser.
+Each drawing keeps its own pen, slot and width. Choose **Inspect** from
+its caption to select the original file in the browser.
 
 Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
 window root. **Up** (⌘↑) widens the root by one level. Click the title
-to choose any ancestor. Both keep the same selection. **Go** offers
+to choose any ancestor. Both keep the same selection. The caption menu offers
 Back, Forward and shortcuts to My Garden, Drawings, Desktop and Devices.
-**View** can hide the sidebar or refresh the listing.
+The same menu can hide the sidebar or refresh the listing.
 
 Select a drawing and choose **Open in New Window** to inspect it in
-a second browser rooted at its folder. The File menu also offers this
+a second browser rooted at its folder. The caption menu also offers this
 command for folders. Up to three browsers can be open. Each has its
 own sidebar, selection and history (⌘[ and ⌘]). Browsers with the same
-root have numbered titles in the Window menu and on the desktop.
+root have numbered titles in the **+** menu and on the rail.
 **Reveal in Home** selects the same entry in the primary browser.
 During an unfinished edit there, **Return to Home** takes you back
 to the draft. Press ⌘O to open the selection or ⌘W to close the
@@ -1907,12 +1967,12 @@ when it is an alias. **Make Alias...** puts a shortcut in Desktop.
 navigates to the Sketch entry in the current source browser. The revision
 printed in the inspector is the one saved with the drawing.
 
-The square zooms the window. Click it again to restore its size.
-Drag the title to move or the lower right corner to resize. The cross
+The square moves the window to a fullscreen space. Control-Escape
+returns it to the rail. Drag the caption to move or the side grip to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **Window** to switch between Home, browsers and open drawings,
-including when one covers the others.
+Use **+** to switch between Home, browsers and open drawings,
+including windows offscreen.
 
 ### Sketch with two local views
 

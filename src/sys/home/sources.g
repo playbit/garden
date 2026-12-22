@@ -443,7 +443,7 @@ fn view pane ref files.Browser, w int = {
   }
 }
 
--- Use the frontmost preview of this entry. Its program stays pinned
+-- Use the rightmost preview of this entry. Its program stays pinned
 -- even if the branch changes again.
 fn running space int, w int = {
   for i in 0..frame.count {

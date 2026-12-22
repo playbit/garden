@@ -57,7 +57,6 @@ fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.B
 
 fn client h std.gateway.Home = {
   let w = std.ui.windowon (clone h.out) (clone h.inbox)
-  let _ = std.ui.sendasset (clone w.out) (art.asset ())
   run h w None
 }
 
@@ -77,9 +76,9 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let selected, copies = channel bool 1
   let assets, images = channel ui.Asset 1
   files.images = Some assets
-  let picked, picks = channel u32 16
+  let picked, picks = channel sys.desktop.Pick 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, art.asset (), images, selected, picked, link.issue }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox))
   var w = ui.Window { out = out, inbox = inbox }
@@ -93,7 +92,7 @@ fn run h std.gateway.Home, w std.ui.Window, copies opt rchan bool = {
   assert await app
 }
 
-global activations opt rchan u32
+global activations opt rchan sys.desktop.Pick
 
 type Services = rec
   copies opt rchan bool,
@@ -139,7 +138,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
       if frames == 1 then print "home: on screen\n"
     } else select {
       recv w.inbox m => std.ui.handle (try m)
-      recv activations picked => if let id = picked then frame.activate id else activations = None
+      recv activations picked => if let event = picked then frame.activate event else activations = None
       recv services.copies event => selection h services event
       recv services.clipboard packet => received h services packet
     }
@@ -253,7 +252,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         await launch.windows[4].child _ => launch.close 4
         await launch.windows[5].child _ => launch.close 5
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
-        recv activations picked => if let id = picked then frame.activate id else activations = None
+        recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
@@ -280,8 +279,10 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
 
 -- The display loop consumes this layout when it receives PRESENT.
 -- Only the frame after admission may refer to the new image.
+-- A description can repeat before layout. Step motion only once per frame.
 fn draw w ref std.ui.Window = {
   use std.ui
+  rail.advance ()
   if std.scene.host.home < 0 then ui.frame w {
     screen ()
   } else {
@@ -294,6 +295,7 @@ fn draw w ref std.ui.Window = {
     }
     ui.present w
   }
+  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
 }
 
 -- ---- The window ----

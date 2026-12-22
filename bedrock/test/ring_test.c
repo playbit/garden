@@ -4991,6 +4991,11 @@ static void caret_rights(void) {
         .op = SYS_OP_INPUT_WRITE, .a = (uint64_t)writer, .b = put(a, &r, sizeof r), .c = 1
     };
     CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r = (struct sys_input){
+        .kind = SYS_INPUT_WHEEL, .value = 1, .wheel_phase = SYS_WHEEL_MOMENTUM + 1
+    };
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)reader }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)writer }) == 0);
 }

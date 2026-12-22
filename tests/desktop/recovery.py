@@ -28,15 +28,50 @@ def wait(probe, what, timeout=30):
 HOME = "/garden/_build/apps/home.g.bin"
 
 
-def show_home(garden):
-    # Installed Home opens the file browser first. Raise the developer
-    # window through the system menu before driving its sidebar or composer.
-    garden("input", "move 22 12", "down left", "up left")
-    item = wait(lambda: re.search(r' visible ([\d.]+),([\d.]+) [^\n]*"Show Home"', garden("tree")),
-                "Show Home")
-    x, y = (round(float(v)) for v in item.groups())
+def select_window(garden, label):
+    # The + button after each window is as wide as the caption is tall.
+    pattern = r'box at [\d.]+,(\d+) \1x\d+ visible ([\d.]+),\1 \1x(\d+) color 0+ \[input\]'
+
+    def controls():
+        for width, x, height in re.findall(pattern, garden("tree")):
+            if int(width) == int(height) + 8:
+                return int(width), float(x), int(height)
+
+    width, x, height = wait(controls, "rail + button")
+    garden("input", f"move {round(x + width / 2)} {round(width + height / 2)}", "down left", "up left")
+
+    # Restrict hits to the menu surface. A caption can have the same name.
+    def entry():
+        tree = garden("tree").partition(" surface at ")[2]
+        matches = re.findall(r' visible ([\d.]+),([\d.]+) [^\n]*"' + re.escape(label) + '"', tree)
+        return matches[-1] if matches else None
+
+    x, y = (round(float(v)) for v in wait(entry, label))
     garden("input", f"move {x + 4} {y + 4}", "down left", "up left")
-    wait(lambda: '"Show Home"' not in garden("tree"), "Home window")
+    wait(lambda: " surface at " not in garden("tree"), "window menu dismissal")
+    time.sleep(.18)
+
+
+def caption_menu(garden):
+    # The active caption is the input between the two 24x32 controls.
+    pattern = r'box at (-?\d+),0 24x32 [^\n]+\[input\]'
+    x1, x2 = map(int, wait(lambda: re.findall(pattern, garden("tree")), "active controls"))
+    x = max(0, min(1279, (x1 + x2 + 24) // 2))
+    garden("input", f"move {x} 16", "down left", "up left")
+    wait(lambda: " surface at " in garden("tree"), "caption menu")
+
+
+def show_home(garden):
+    # Installed Home opens the file browser first. Give the developer
+    # window a full display so both the sidebar and composer fit.
+    select_window(garden, "Home")
+    garden("input", "key 125 down", "key 42 down", "key 33 down", "key 33 up", "key 42 up", "key 125 up")
+    wait_fullscreen(garden)
+
+
+def wait_fullscreen(garden):
+    wait(lambda: re.search(r'box at 0,0 (\d+x\d+) visible 0,0 \1 color 3c003c003c003c00 radius 4 \[input\]', garden("tree")),
+         "fullscreen Home")
 
 
 def cell_records(name, build=BUILD):

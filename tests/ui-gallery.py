@@ -18,7 +18,8 @@ since a frame has the cursor in it; between them the wheel shows the
 list's scrollbar, the scene's own, the pointer on its thumb widens it
 over a rail, a drag of the thumb by 200 units has the thumb where the
 pointer is and the list scrolled, and with the list wheeled back to its
-top and the pointer gone from it the bar has gone too, and a wheel
+top and the pointer gone from it the bar has gone too, a pull past
+the top holds the list stretched until release and returns it, and a wheel
 sideways on the row under the list shows that row's bar along its
 lower edge; and Memo, after two clicks on Rebuild window, where each
 block must still say it ran once, and after Change version, where that
@@ -1045,9 +1046,6 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
             if said == "list back":
                 if bars(name) or scrolled(name) != 0:
                     sys.exit(f"ui-gallery: FAILED: with the pointer gone and back the list still has a bar, {bars(name)}, or is scrolled {scrolled(name)}")
-                garden("input", "-n", name, "wheel 0 120")
-                if FRAME.findall(quiet(name, before, time.monotonic() + 5)) != FRAME.findall(text):
-                    sys.exit("ui-gallery: wheeling past the top of the list drew a frame")
             if said in COUNTS and counts(name) != COUNTS[said]:
                 sys.exit(f"ui-gallery: FAILED: at {said} the block run counts and rebuild clicks are {counts(name)}, not {COUNTS[said]}")
             if said in LOOKS and looks(name) != LOOKS[said]:
@@ -1082,6 +1080,15 @@ def boot(out, program, pixels=False, selection=False, font_fs=None):
                 shown.append((said, digest))
                 if out is not None:
                     shutil.copy(BUILD / "frames" / f"{number}.png", out / f"gallery-{said.replace(' ', '-')}.png")
+            if said == "list back":
+                garden("input", "-n", name, "wheel 0 120 begin")
+                text = rest(name, len(FRAME.findall(text)))
+                if scrolled(name) != -6:
+                    sys.exit(f"ui-gallery: a pull 120 past the top left the list at {scrolled(name)}, expected -6")
+                garden("input", "-n", name, "wheel 0 0 end", "wheel 0 80 momentum")
+                text = rest(name, len(FRAME.findall(text)))
+                if scrolled(name) != 0:
+                    sys.exit(f"ui-gallery: the list settled at {scrolled(name)}, expected 0")
         for key in STEPS:
             garden("input", "-n", name, f"key {META} down", f"key {key} down", f"key {key} up", f"key {META} up")
             before = len(SCALE.findall(text))

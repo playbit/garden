@@ -45,6 +45,7 @@ def home():
     click("sketch")
     click("Run")
     locate(r'cell/\d+/node/\d+ glyph-run at [^\n]*"Sketch"')
+    time.sleep(.2)
     assert "sketch.main@main," in garden("cells")
 
 
@@ -91,12 +92,13 @@ def main(out):
     assert r > g > b
     # Close the presentation, then reopen it from the inspector. Only
     # the window disappeared. The same client still owns the gold pen.
-    garden("input", "move 494 56", "down left", "up left")
+    garden("input", "key 125 down", "key 17 down", "key 17 up", "key 125 up")
     time.sleep(.25)
     assert "sketch.main@main," in garden("cells")
     assert "512x512 image" not in garden("tree")
     click("Show Window")
     locate(r'cell/\d+/node/\d+ glyph-run at [^\n]*"Sketch"')
+    time.sleep(.2)
     assert capture("reattached") == first
     garden("halt")
     home()

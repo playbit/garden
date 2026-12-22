@@ -16,6 +16,12 @@ final class PointerInput {
     private var focusedSince: UInt64 = 0
     private let left: UInt16 = 0x110, right: UInt16 = 0x111, middle: UInt16 = 0x112
     private var held: UInt16 = 0
+    private var scrolling = false
+    // SYS_WHEEL_* in cell/sys.h. The pointer report uses the button
+    // state word for the phase when there is no button.
+    private enum WheelPhase: Int32 {
+        case none, begin, change, end, cancel, momentum
+    }
     // A press and release can have the same timestamp. Count consecutive
     // events at that time separately on each copy of the Quartz stream.
     private typealias Position = (time: UInt64, ordinal: Int)
@@ -92,6 +98,10 @@ final class PointerInput {
                     send(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), button: left + index)
                 }
                 held = 0
+                if scrolling {
+                    send(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), phase: .cancel)
+                    scrolling = false
+                }
             }
         }
     }
@@ -118,8 +128,8 @@ final class PointerInput {
 
     // struct port_pointer in bedrock/input.c. All fields little endian on the Mac.
     private func send(_ ns: UInt64, button: UInt16 = 0, down: Bool = false,
-                      wheelX: Int32 = 0, wheelY: Int32 = 0) {
-        let report = (UInt16(0x8003), button, Int32(down ? 1 : 0), x, y, wheelX, wheelY, ns)
+                      wheelX: Int32 = 0, wheelY: Int32 = 0, phase: WheelPhase = .none) {
+        let report = (UInt16(0x8003), button, down ? 1 : phase.rawValue, x, y, wheelX, wheelY, ns)
         withUnsafeBytes(of: report) { bytes in
             precondition(bytes.count == 32)
             enqueue(Array(bytes))
@@ -205,7 +215,7 @@ final class PointerInput {
         }
         let down = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
         let drag = type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
-        if button == 0 || down {
+        if (button == 0 || down) && !(type == .scrollWheel && scrolling) {
             let target = event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent)
             guard bounds.contains(point), target == 0 || target == windowID else { return }
         }
@@ -233,7 +243,21 @@ final class PointerInput {
             }
             let dx = pixels(.scrollWheelEventPointDeltaAxis2)
             let dy = pixels(.scrollWheelEventPointDeltaAxis1)
-            if dx != 0 || dy != 0 { send(ns, wheelX: dx, wheelY: dy) }
+            let phase: WheelPhase
+            if event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0 {
+                phase = .momentum
+            } else {
+                switch CGScrollPhase(rawValue: UInt32(truncatingIfNeeded: event.getIntegerValueField(.scrollWheelEventScrollPhase))) {
+                case .began: phase = .begin
+                case .changed: phase = .change
+                case .ended: phase = .end
+                case .cancelled: phase = .cancel
+                default: phase = .none
+                }
+            }
+            guard dx != 0 || dy != 0 || phase == .begin || phase == .end || phase == .cancel else { return }
+            scrolling = phase == .begin || phase == .change
+            send(ns, wheelX: dx, wheelY: dy, phase: phase)
             return
         }
         send(ns, button: button, down: down)

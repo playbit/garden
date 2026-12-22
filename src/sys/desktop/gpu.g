@@ -146,7 +146,7 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
   use std.paint std.wgpu
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
-  let s = if tosurface then paint.Screen { f32 scene.width, f32 scene.height, f.frame.scale } else paint.Screen { f32 targets[t].w, f32 targets[t].h, (if onto == PictureTarget then 1 else f.frame.scale) }
+  let s = if tosurface then paint.Screen { f32 scene.width, f32 scene.height, f.frame.scale } else paint.Screen { f32 targets[t].w, f32 targets[t].h, (if onto == PictureTarget then f.zoom else f.frame.scale) }
   var texture = wgpu.Texture { }
   var view = if tosurface then wgpu.TextureView { } else targets[t].view
   if tosurface then {
@@ -163,7 +163,11 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
   let ink = if direct then view else scene.ink.view
   std.scene.store.draw g fonts f.frame s ink
   if f.cursor then {
-    if !paint.room cursor.QUADS then paint.part g ink
+    if f.zoom != 1 then {
+      paint.part g ink
+      paint.begin g paint.Screen { s.w, s.h, s.scale / f.zoom } f.frame.drawrounds[0..0]
+      paint.batch.cleared = true
+    } else if !paint.room cursor.QUADS then paint.part g ink
     cursor.draw scene.cursor paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } f.px f.py
   }
   paint.part g ink

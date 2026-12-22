@@ -83,6 +83,15 @@ import AppKit
         modifiers()
         extraPositions()
         var keys = GuestKeys()
+        let escapeText = "\u{1b}"
+        precondition(!keys.takesControlEscape(event(53, escapeText, [])))
+        precondition(!keys.takesControlEscape(event(53, escapeText, [.option, .command])))
+        precondition(keys.takesControlEscape(event(53, escapeText, [.control, .capsLock])))
+        precondition(keys.takesControlEscape(event(53, escapeText, [], repeated: true)))
+        precondition(keys.takesControlEscape(event(53, escapeText, [], up: true)))
+        precondition(keys.takesControlEscape(event(53, escapeText, .control)))
+        _ = keys.releaseAll()
+        precondition(!keys.takesControlEscape(event(53, escapeText, [], up: true)))
         // USB keyboard types 40, 41 and 42 are ANSI, ISO and JIS.
         for (keyboard, mac, evdev): (Int64, UInt16, UInt16) in [
             (40, 10, 86), (40, 50, 41), (41, 10, 41), (41, 50, 86),
