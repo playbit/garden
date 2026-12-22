@@ -505,6 +505,15 @@ def qualify(model_dir, scanners):
                     'fn main = { var r = R { }; r.a = make (); assert r.a[0] == 42 }'),
         ("arg_hold", 'type R = rec a str\n'
                      'fn make -> arr byte = copy "123"\nfn main = { let r = R { make () }; assert r.a[0] == 49 }'),
+        ("bound_index", 'global rows arr 2 buffer 4 int\n'
+                        'fn main = { let r = ref rows[1]; push r 42; assert r[0] == 42; trim r; assert r.len == 0 }'),
+        ("bound_arg", 'fn add r ref buffer 3 int = { push r 42 }\n'
+                      'fn main = { var rows = arr 2 buffer 3 int; add rows[0]; let r = ref rows[0]; assert r[0] == 42 }'),
+        ("arr_replace", 'fn make s str -> arr byte = copy s\n'
+                        'fn main = { var a = make "one"; a = make "two"; assert a[0] == 116 }'),
+        ("arr_try", 'fn first a arr byte -> byte = a[0]\n'
+                    'fn main = { let tx, rx = channel arr byte 1; try send tx (copy "a"); '
+                    'select { recv rx msg => assert first (try msg) == 97 } }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

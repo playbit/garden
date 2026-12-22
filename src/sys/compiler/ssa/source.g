@@ -390,7 +390,7 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
   }
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
-  if item.kind != types.Named && item.kind != types.Fixed then return 0
+  if item.kind != types.Named && item.kind != types.Fixed && !(item.kind == types.Bound && seq.kind == types.Fixed) then return 0
   let id = int item.plain
   if id >= t.layouts.len then return 0
   let field = t.layouts[id]
@@ -1155,7 +1155,8 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
     while tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
   }
   let actual = types.operand tree id
-  if actual.kind == parse.Name || actual.kind == parse.Field && instance.stack_sequence (instance.outer t inferred[int id]).kind || encoding tree actual || receive tree actual != 0 then {
+  let unwrapped = actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Try && optional_array t (instance.outer t inferred[int actual.a])
+  if actual.kind == parse.Name || unwrapped || actual.kind == parse.Field && instance.stack_sequence (instance.outer t inferred[int id]).kind || encoding tree actual || receive tree actual != 0 then {
     push writes Write { id, ADDRESS }
   } else if actual.kind == parse.Call && tree.refs[int tree.nodes[int actual.a].token] != 0 then {
     targets[int id] = targets[int id] | ADDRESS
@@ -1300,7 +1301,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   if counted value.kind || sequence_ref t value then {
     let actual = types.operand tree id
     if actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Ref then return ""
-    if actual.kind != parse.Name && actual.kind != parse.Field then return "expected buffer argument"
+    if actual.kind != parse.Name && actual.kind != parse.Field && !(actual.kind == parse.Index && value.kind == types.Bound) then return "expected buffer argument"
     push writes Write { id, ADDRESS }
     return ""
   }
@@ -1656,7 +1657,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if through_ref then push writes Write { n.b, slot }
           }
           if stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
-          if rhs == types.Buffer || rhs == types.Array && receive tree tree.nodes[int n.b] != 0 then initializer = n.b
+          if rhs == types.Buffer || rhs == types.Array && (receive tree tree.nodes[int n.b] != 0 || returned_sequence tree t inferred n.b) then initializer = n.b
           if optional_array t rhs_type && receive_port tree tree.nodes[int n.b] != 0 then initializer = n.b
           if !through_ref && compiler.fold.declaration tree place < 0 && rhs != types.Never then {
             let source = tree.refs[tree.input.tokens.len + int n.token]
@@ -3306,6 +3307,9 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
             let ty = int imports.descriptors[int part.plain]
             if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty ptr (take s) then return "element assignment capacity"
           } else put s ptr
+        } else if part.kind == types.Bound then {
+          if storing || writes[int step.node] & ADDRESS == 0 then return "expected bounded buffer reference"
+          put s ptr
         } else if part.kind == types.Named || part.kind == types.Fixed then {
           if storing then {
             if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "buffer element capacity"
@@ -5079,7 +5083,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     return ""
   }
   let sequence = (instance.through t inferred[int n.a]).kind
-  if sequence == types.Array && (lhs.kind == types.Ref || receive tree tree.nodes[int n.b] == 0) then return "unsupported array assignment"
+  if sequence == types.Array && (lhs.kind == types.Ref || receive tree tree.nodes[int n.b] == 0 && !returned_sequence tree t inferred n.b) then return "unsupported array assignment"
   if instance.stack_sequence sequence && (instance.outer t inferred[int n.b]).kind == sequence then {
     if phase == 0 then {
       let operand, error = sequence_operand tree t inferred targets n.b sequence
