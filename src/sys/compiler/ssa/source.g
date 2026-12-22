@@ -159,6 +159,8 @@ type TaskPlan = rec
 type Signature = rec ty u32, scrub bool
 
 type Imports = rec
+  programs slice hash.Identity,
+  spawnprog int,
   statements slice u32,
   roots int,
   rootread int,
@@ -217,6 +219,7 @@ fn inline_array kind types.Kind -> bool = kind == types.Fixed || kind == types.B
 -- Remember the erased types in expression order, then complete
 -- their fields once all reachable bodies have been discovered.
 type Catalog = rec
+  spawnprog bool,
   builtin arr input.BUILTINS int,
   count int,
   needed bool,
@@ -366,10 +369,11 @@ fn field_layout imports ref Imports, tree ref types.Source, t ref types.Table, i
   placement.aligned bytes alignment, offset, int alignment
 }
 
-fn inline_value t ref types.Table, item types.Type -> bool = inline_array item.kind || item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional && !nullable t item
+fn inline_value t ref types.Table, item types.Type -> bool = item.kind == types.Prog || inline_array item.kind || item.kind == types.Named || item.kind == types.Tuple || item.kind == types.Optional && !nullable t item
 
 fn inline_size imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type -> int = {
   if item.kind == types.Optional then return option_size t item
+  if item.kind == types.Prog then return 32
   if !inline_array item.kind then {
     if stack_record t item then return 0
     let bytes, _, _ = field_layout imports tree t item 0
@@ -1586,6 +1590,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     match n.kind {
       parse.Block | parse.Call | parse.Construct | parse.Multi | parse.Await => {
         if n.kind == parse.Call then {
+          if program_literal tree tree.nodes[int n.a] then continue
           if instance.split_port tree n != 0 then continue
           if tree.refs[int tree.nodes[int n.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "channel" then {
             let pair = t.items[int (instance.outer t inferred[id]).plain]
@@ -1818,6 +1823,14 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Prefix => {
         let op = tree.input.tokens[int n.token].kind
+        if op == lex.Spawn && n.flags == 3 then {
+          catalog.spawnprog = true
+          let call = resolve.invocation tree.nodes n
+          let head = instance.program_head tree call
+          if call.b != 0 then depth = instance.save stack depth (int call.b)
+          depth = instance.save stack depth (int head)
+          continue
+        }
         let port = receive tree n
         if port != 0 && u32 id == initializer && (array_message t (instance.outer t inferred[int port]) || stack_record t (instance.outer t inferred[id])) then {
           if !handle_place tree t inferred port then return "expected handle binding"
@@ -3050,6 +3063,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
   let ty = expression_type imports tree t n inferred[int step.node]
   let phase = step.phase
   let head = tree.nodes[int n.a]
+  if program_literal tree head then return program_digest f s imports pool tree n
   if instance.split_port tree n != 0 then return "expected mailbox binding"
   let service_id = intrinsic tree head
   if service_id != 0 then {
@@ -3612,6 +3626,114 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
   ""
 }
 
+fn program_literal tree ref types.Source, head parse.Node -> bool = {
+  if tree.refs[int head.token] != 0 then return false
+  let word = types.spelling tree head
+  lex.same word "prog" || lex.same word "binary"
+}
+
+fn program_digest f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, n parse.Node -> str = {
+  let member = compiler.fold.declaration tree (types.operand tree n.b)
+  for row in imports.programs {
+    if int row.member != member then continue
+    if pool.n > linker.PROGRAM_MAX - 32 then return "program digest capacity"
+    extend pool 32
+    std.blit pool.bytes[pool.n..pool.n + 32] row.digest
+    let src = emit f s { op = DATA, ty = PTR, imm = pool.n }
+    pool.n = pool.n + 32
+    let dst = aggregate.slot f s 32
+    if !aggregate.transfer_bytes f s dst src 32 imports.clear imports.move then return "program digest copy"
+    put s dst
+    return ""
+  }
+  "missing program identity"
+}
+
+-- Target, independently checked interface and one argument, in that
+-- order. The application runtime consumes the arguments on refusal too.
+-- sys_cell_spawn uses a 32-byte boot digest and a 64-byte
+-- cell name, followed by 65-byte namespace names, all padded.
+fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
+  let call = resolve.invocation tree.nodes n
+  let head = instance.program_head tree call
+  let target = instance.outer t inferred[int head]
+  if target.kind != types.Prog then return "unsupported program target"
+  if step.phase == 0 then {
+    depth = instance.save stack (copy depth) Step { step.node, 1 }
+    depth = instance.save stack (copy depth) Step { head, 0 }
+    return ""
+  }
+  let item = instance.outer t target.a
+  if step.phase == 1 then {
+    let original = tree.nodes[int n.a].b
+    var size = 96
+    var name = n.b
+    while name != 0 {
+      if size >= 96 + 65 * 32 then return "too many program bindings"
+      size = size + 65
+      name = tree.nodes[int name].next
+    }
+    var found = false
+    var digest = arr 32 byte
+    for row in imports.programs {
+      if row.member == code.NAMED + item.plain then {
+        digest = row.digest
+        found = true
+        break
+      }
+    }
+    if !found then return "missing program interface"
+    if pool.n > linker.PROGRAM_MAX - size then return "program metadata capacity"
+    extend pool size
+    std.blit pool.bytes[pool.n..pool.n + 32] digest
+    for i in 32..size { pool.bytes[pool.n + i] = 0 }
+    if original != call.b then {
+      let word = types.spelling tree tree.nodes[int original]
+      if word.len < 3 || word.len > 65 then return "invalid cell name"
+      std.blit pool.bytes[pool.n + 32..pool.n + 32 + word.len - 2] word[1..word.len - 1]
+    }
+    var offset = pool.n + 96
+    name = n.b
+    while name != 0 {
+      let word = types.spelling tree tree.nodes[int name]
+      if word.len == 0 || word.len >= 65 then return "invalid program binding"
+      std.blit pool.bytes[offset..offset + word.len] word
+      offset = offset + 65
+      name = tree.nodes[int name].next
+    }
+    putwide s (emit f s { op = DATA, ty = PTR, imm = pool.n }) (aggregate.literal f s size)
+    pool.n = pool.n + size
+    depth = instance.save stack (copy depth) Step { step.node, 2 }
+    if call.b != 0 then depth = instance.save stack (copy depth) Step { call.b, 0 }
+    return ""
+  }
+  var slots = arr input.MESSAGE_FIELDS int
+  var width = 0
+  var direction = 0
+  if endpoint item then direction = handle_role item else if item.kind == types.Named then {
+    let row = t.layouts[int item.plain]
+    if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || row.flags & (placement.REFERENCE | placement.SLICE | placement.LINK | placement.OBJECT) != 0 then return "unsupported program message"
+    width = int row.size
+    direction = 4
+    if owns_fields t item then {
+      var checked = false
+      direction = attachments imports tree t item.plain slots true checked
+      if direction == 0 then return "unsupported program attachments"
+    }
+  } else if item.kind != types.Unit then return "unsupported program argument"
+  let dst = aggregate.slot f s 16
+  if direction == 0 then put s (aggregate.literal f s 0)
+  if s.count < 3 then return "missing program argument"
+  s.extra[s.count - 3] = aggregate.literal f s 0
+  put s (aggregate.literal f s direction)
+  put s (aggregate.literal f s width)
+  tasks.attachments f s slots
+  put s (aggregate.literal f s 0)
+  put s (aggregate.literal f s 0)
+  if !invoke f s imports.spawnprog 9 input.STR || !tasks.finish_fork f s dst then return "program spawn capacity"
+  ""
+}
+
 -- SYS_ENTRY kinds occupy four bits per word after the count.
 -- Zero marks a plain integer. Add one to distinguish a child
 -- taking no arguments from an ordinary function.
@@ -3820,6 +3942,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n
+  if token.kind == lex.Spawn && n.flags == 3 then return start_program f s imports pool tree t inferred stack depth step n
   if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t targets stack depth step n
   if token.kind == lex.Spawn then return spawn_task f s imports tree t targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {

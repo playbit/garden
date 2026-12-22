@@ -255,8 +255,6 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
   }
 }
 
-type Root = rec member u32, digest arr 32 byte
-
 -- Stored program identities are leaves. Follow only fields written
 -- to the schema, independently of any boot interface for the same type.
 -- A named child contributes its code identity before its own
@@ -278,7 +276,7 @@ fn finish t ref types.Table = {
   }
 }
 
-fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
+fn collect t ref types.Table, s ref types.Source, roots ref buffer hash.Identity = {
   for member in s.program {
     let i = int member
     let d = s.definitions[i]
@@ -288,7 +286,7 @@ fn collect t ref types.Table, s ref types.Source, roots ref buffer Root = {
     t.member = member
     t.statement = 0
     var w = Writer { }
-    if let hash = digest w t s ty true then push roots Root { member, hash } else return
+    if let sum = digest w t s ty true then push roots hash.Identity { member, sum } else return
   }
   finish t
 }

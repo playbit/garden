@@ -163,6 +163,13 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
       }
       if tag != 0 then row.count = row.count + 1
       if info.shape < placement.SIZED || sized then row.size = int info.size
+    } else if item.kind == types.Prog then {
+      if p.table.used == p.table.fields.len then return false
+      row.kind = layout.ARRAY
+      row.count = 1
+      row.size = 32
+      p.table.fields[p.table.used] = layout.Field { input.BYTE, 32, 1 }
+      p.table.used = p.table.used + 1
     } else {
       if p.table.used == p.table.fields.len then return false
       row.count = 1

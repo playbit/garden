@@ -1753,7 +1753,8 @@ def qualify(model_dir, scanners):
                     "let child = try spawn prog probe.main probe.Input { 3, 42, b }; assert try await child == 0 }\n")
                 caller_path = tree / "caller.in"
                 subprocess.run([test.BUILD / "export", "--program", tree, "caller.main", caller_path], check=True)
-                caller_input = caller_path.read_bytes()
+                key, closure, _, _ = snapshot.freeze(tree, "caller.main")
+                cases["caller"] = struct.pack("<I", 0xfffffff8) + key + lex.unit(closure), caller_path.read_bytes()
             request = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
             assert name not in cases, name
             cases[name] = request, checked.read_bytes()
@@ -1775,6 +1776,8 @@ def qualify(model_dir, scanners):
     frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
     frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
+    frozen("job_caller", Path("src"), "tests.compiler.job.main")
+    frozen("funded_parent", Path("src"), "tests.funded_parent.main")
     frozen("guest", Path("src"), "tests.compiler.guest.main")
     frozen("worker", Path("src"), "tests.entry.worker")
 
@@ -1990,8 +1993,6 @@ def qualify(model_dir, scanners):
     expected = {}
 
     def control(peer):
-        target, sdk, page = profiles[0]
-        expected["caller", target] = linker.link(peer, target, caller_input, sdk, page)
         for target, sdk, page in profiles:
             for checked, why in rejected:
                 linker.link(peer, target, checked, sdk, page, error=why)
@@ -2066,14 +2067,14 @@ def qualify(model_dir, scanners):
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         home = Path(tmp).relative_to(Path.cwd())
         caller = home / "caller.bin"
-        caller.write_bytes(expected["caller", profiles[0][0]])
+        caller.write_bytes(images["caller", profiles[0][0]])
         child = home / "record.bin"
         child.write_bytes(images["record_entry", profiles[0][0]])
         choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller, "--fixture", child], text=True)
         log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
-        del cases["record_entry"], cases["nested_entry"]
+        del cases["caller"], cases["record_entry"], cases["nested_entry"]
         print("record entry passed")
         # Run the source-built driver and its per-request compiler cell.
         driver = home / "driver.bin"
@@ -2088,16 +2089,19 @@ def qualify(model_dir, scanners):
         del cases["driver"]
         print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
-        caller = Path("_build/tests/compiler/job.g.bin")
+        caller = home / "job_caller.bin"
+        caller.write_bytes(images["job_caller", profiles[0][0]])
         child = home / "job.bin"
         child.write_bytes(images["job", profiles[0][0]])
-        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller,
-                                          "--bind", f"tests.compiler.job.worker={child}", "--fixture", child], text=True)
-        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
-                                      text=True, stderr=subprocess.STDOUT, timeout=90)
-        assert "job: memory and reply passed" in log and ": fault:" not in log, log[-1800:]
-        assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
-        del cases["job"]
+        control_job = Path("_build/tests/compiler/job.g.bin")
+        bound = subprocess.check_output(["python3", "tools/selection.py", "0", control_job,
+                                         "--bind", f"tests.compiler.job.worker={child}", "--fixture", child], text=True)
+        for binary, choice in ((control_job, bound), (caller, catalog.selection(caller, child))):
+            log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), binary],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert "job: memory and reply passed" in log and ": fault:" not in log, log[-1800:]
+            assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
+        del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.

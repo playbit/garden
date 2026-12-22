@@ -729,7 +729,7 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
 -- The runtime table includes types used only by a signature.
 -- Every outlined callee depends only on earlier entries in the
 -- original postorder. Insert it immediately before its caller.
-fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
+fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
   if t.parents.len != 0 then routes.finish t tree fields
   for index in 0..q.functions.len {
     let item = q.functions[index]
@@ -761,9 +761,9 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     let bodies = types_start + nodes_data.len
     let sites_start = bodies + q.functions.len
     var expanded = types.Source { parse.Input { tree.input.source, tokens_data[0..tokens_data.len] }, nodes_data[0..nodes_data.len], tree.definitions, refs_data[0..start], tree.program }
-    return emit_entry obj pool t expanded root q sites ordered[0..used] refs_data[start..types_start] refs_data[types_start..bodies] identity fields assets refs_data[bodies..sites_start] refs_data[sites_start..refs_data.len]
+    return emit_entry obj pool t expanded root q programs sites ordered[0..used] refs_data[start..types_start] refs_data[types_start..bodies] identity fields assets refs_data[bodies..sites_start] refs_data[sites_start..refs_data.len]
   }
-  emit_entry obj pool t tree root q sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
+  emit_entry obj pool t tree root q programs sites postorder targets inferred identity fields assets targets[0..0] targets[0..0]
 }
 
 -- A child can receive one inline aggregate in addition to its words.
@@ -789,7 +789,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
 }
 
 -- A global owns its storage before the first expression runs.
-fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
+fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
   let decl = tree.nodes[int d.node]
@@ -888,6 +888,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
   imports.statements = statements
   imports.builtin = catalog.builtin
+  imports.programs = programs
+  if catalog.spawnprog then imports.spawnprog = object.symbol obj "app_program"
   device_symbols obj imports.builtin[0..imports.builtin.len]
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   if catalog.records then {
@@ -1011,8 +1013,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if children then {
     imports.start = object.symbol obj "app_child"
     imports.forkcell = object.symbol obj "app_cell_spawn"
-    imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   }
+  if children || catalog.spawnprog then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
@@ -1138,7 +1140,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
-  if obj.writer then store obj.catalog 72 (u16 1)
+  if obj.writer || catalog.spawnprog then store obj.catalog 72 (u16 1)
   store obj.catalog 74 (u16 (if message then 1 else 4 * direction))
   if end > 0 then {
     end = end - 1

@@ -1,3 +1,5 @@
+type Identity = rec member u32, digest arr 32 byte
+
 -- Hash checked bodies dependency first. A reference is a position
 -- between bytes, so no digest-sized hole is needed while writing.
 const UNIT int = 256

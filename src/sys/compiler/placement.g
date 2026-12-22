@@ -501,7 +501,7 @@ fn messages t ref types.Table, tree ref types.Source, fields ref buffer u32, val
 -- Subtract the KVT header and root header from KV_VALUE_MAX.
 const ROOT_BYTES int = 1048576 - 41 - 40
 
-fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer shape.Root = {
+fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, objects int, schemas ref buffer hash.Identity = {
   if item.flags & (REFERENCE | HANDLE) != 0 then {
     types.reject t 24 "persistent root holds a reference or handle"
     return
@@ -515,7 +515,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
     if item.shape >= SIZED then {
       if objects >= 32 then types.reject t 33 "more than 32 variable-size roots"
     } else if int item.size > ROOT_BYTES - aligned w.bytes.len 8 then types.reject t 33 "persistent root exceeds its entry"
-    push schemas shape.Root { t.member, digest }
+    push schemas hash.Identity { t.member, digest }
   }
 }
 
@@ -527,7 +527,7 @@ fn persistent t ref types.Table, tree ref types.Source, id u32, item Value, obje
 -- declaration, even if its callee receives the same type.
 -- Signatures and declarations have first claim. Substitution
 -- can also make a field concrete for the first time at a call.
-fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer shape.Root, values ref buffer Value, seen ref buffer 256 u32 = {
+fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, executable slice u32, demanded slice u32, schemas ref buffer hash.Identity, values ref buffer Value, seen ref buffer 256 u32 = {
   var objects = 0
   var queued = buffer byte
   var pending = buffer Concrete
@@ -613,7 +613,7 @@ fn key tree ref types.Source, prefix str, member u32 -> str, str = {
 
 -- The table is at most half full. Report the second declaration
 -- in executable order after all shapes and message types are known.
-fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice shape.Root = {
+fn keys t ref types.Table, tree ref types.Source, prefix str, roots slice hash.Identity = {
   var slots = buffer u16
   for _ in 0..roots.len {
     push slots 0

@@ -62,26 +62,22 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
 -- Resolution names programs even in uninstantiated printers.
 -- A pin needs a checked binary expression.
 -- Even a dead read can require initialization before main.
-fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, sites ref buffer sys.compiler.instance.Call, calls ref buffer u32, postorder ref buffer u16, inferred opt view u32 = {
+fn instances out ref buffer byte, programs ref buffer sys.compiler.hash.Identity, t ref sys.compiler.types.Table, tree ref sys.compiler.types.Source, root int, b ref sys.compiler.bind.Bindings, s ref sys.compiler.snapshot.Snapshot, fields ref buffer u32, op u32, executable slice u32, q ref sys.compiler.instance.Queue, sites ref buffer sys.compiler.instance.Call, calls ref buffer u32, postorder ref buffer u16, inferred opt view u32 = {
   use sys.compiler
   compiler.instance.seed q t tree root s
   let with_code = op != 0xfffffffc
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
-  var schemas = buffer compiler.shape.Root
+  var schemas = buffer compiler.hash.Identity
   compiler.instance.check q t tree b s sites calls pins executable fields schemas postorder inferred
   if t.error.len != 0 || t.excess_store then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement
   if with_code then {
-    let digest = compiler.code.digest digests deps q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields schemas[0..schemas.len]
+    let digest = compiler.code.digest digests deps programs (op == 0xfffffff8) q t tree b s sites[0..sites.len] calls[0..calls.len] pins[0..pins.len] fields schemas[0..schemas.len]
     for c in digest { push out c }
     if op == 0xfffffff8 then {
       if t.error.len != 0 then return
-      if deps.len != 0 || executable.len != 0 then {
-        compiler.types.fail t "unsupported application dependencies"
-        return
-      }
       let argument = compiler.boot.check t tree s.definitions[root].node
       if t.error.len != 0 then return
       let boot = compiler.boot.digest t tree fields argument
@@ -144,6 +140,8 @@ fn instances out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.c
 
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
+-- A snapshot lists storage schemas. An executable needs program
+-- identities instead. Only one set is live for each request.
 fn packed_source input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
@@ -229,7 +227,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   }
   var boot = arr 32 byte
   var manifest = reach.Manifest { }
-  var roots = buffer compiler.shape.Root
+  var identities = buffer compiler.hash.Identity
   var declared = buffer byte
   let calls = application || op == 0xfffffffc || op == 0xfffffffb || op == 0xfffffffa
   if op != 0xffffffff then {
@@ -256,13 +254,13 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     var inferred = buffer u32
     if application then { for _ in tree.nodes { push inferred 0 } }
     if types.error.len == 0 then {
-      if calls then instances declared types tree s.root bindings s fields op executable[0..executable.len] q edges targets postorder (if application then Some inferred[0..inferred.len] else None) else {
+      if calls then instances declared identities types tree s.root bindings s fields op executable[0..executable.len] q edges targets postorder (if application then Some inferred[0..inferred.len] else None) else {
         let argument = compiler.boot.check types tree s.definitions[s.root].node
         if types.error.len == 0 then boot = compiler.boot.digest types tree fields argument
         if types.error.len == 0 then signatures declared types tree
       }
     }
-    if types.error.len == 0 && !calls then compiler.shape.collect types tree roots
+    if types.error.len == 0 && !calls then compiler.shape.collect types tree identities
     compiler.types.validate types tree
     if types.error.len == 0 && scope.with_children then {
       for i in 0..s.definitions.len {
@@ -292,7 +290,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
         for slot in positions { scope.refs[int slot.token] = slot.position }
         tree.refs = scope.refs[0..slots]
       }
-      let failure = compiler.program.entry obj pool types tree s.root q edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
+      let failure = compiler.program.entry obj pool types tree s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
         sendbytes (clone tx) failure
         return
@@ -323,7 +321,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
   let assets = roles + s.definitions.len
   let pins = assets + manifest.assets.len * 32
   let schemas = pins + manifest.pins.len * 32
-  let start = schemas + roots.len * 36
+  let start = schemas + identities.len * 36
   let size = start + declared.len + 48
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
@@ -363,14 +361,14 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     for j in 0..32 { out[assets + i * 32 + j] = manifest.assets[i][j] }
   }
   for i in 0..manifest.pins.len { for j in 0..32 { out[pins + i * 32 + j] = manifest.pins[i][j] } }
-  for i in 0..roots.len {
+  for i in 0..identities.len {
     let p = schemas + 36 * i
-    store out p roots[i].member
-    for j in 0..32 { out[p + 4 + j] = roots[i].digest[j] }
+    store out p identities[i].member
+    for j in 0..32 { out[p + 4 + j] = identities[i].digest[j] }
   }
   for i in 0..declared.len { out[start + i] = declared[i] }
   store out (size - 48) (u32 declared.len)
-  store out (size - 44) (u32 roots.len)
+  store out (size - 44) (u32 identities.len)
   store out (size - 40) (u32 manifest.assets.len)
   store out (size - 36) (u32 manifest.pins.len)
   for i in 0..32 { out[size - 32 + i] = boot[i] }
