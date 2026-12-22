@@ -1820,7 +1820,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let op = tree.input.tokens[int n.token].kind
         let port = receive tree n
         if port != 0 && u32 id == initializer && (array_message t (instance.outer t inferred[int port]) || stack_record t (instance.outer t inferred[id])) then {
-          if tree.nodes[int port].kind != parse.Name && tree.nodes[int port].kind != parse.Field && tree.nodes[int port].kind != parse.Index then return "expected handle binding"
+          if !handle_place tree t inferred port then return "expected handle binding"
           push writes Write { port, BORROW_HANDLE }
           depth = instance.save stack depth (int port)
           continue
@@ -3816,7 +3816,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
-fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, header bool -> str = {
+fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, flags u32 -> str = {
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n
@@ -3884,14 +3884,14 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       }
       if optional_array t item then {
         let value = aggregate.address f s base 8
-        if header || copy depth > 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Let then put s value else {
+        if flags & ADDRESS != 0 || copy depth > 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Let then put s value else {
           let data, count = aggregate.counted f s value
           putwide s data count
         }
         return ""
       }
       let value = payload f s t item base
-      if handle_role part != 0 || owns_fields t part then consume_owner f s tree call
+      if flags != BORROW_HANDLE && (handle_role part != 0 || owns_fields t part) then consume_owner f s tree call
       if inline_array part.kind then return inline_result f s imports targets tree stack[0..copy depth] t part value false
       putwide s value length
     }
@@ -4542,7 +4542,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Prefix | parse.Await => {
         if entry != 0 then return "unsupported application prefix"
-        let why = lower_prefix f s imports pool tree t inferred targets stack depth step n ty (writes[int step.node] & ADDRESS != 0)
+        let why = lower_prefix f s imports pool tree t inferred targets stack depth step n ty writes[int step.node]
         if why.len != 0 then return why
       }
       parse.Name => {
@@ -5090,7 +5090,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
 -- Only the chosen arm reads a completion and introduces a binding.
 fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, readers view u32, stack ref buffer Step, depth ref int, step Step, choices ref buffer Choice, open ref int, locals ref int, lastset view int -> str = {
   let result = instance.outer t inferred[int step.node]
-  let record = result.kind == types.Named && !owns_fields t result && inline_size imports tree t result != 0
+  let record = result.kind == types.Named && inline_size imports tree t result != 0
   let ty = if record || sized_message t result then layout.FIRST else representation t inferred[int step.node]
   if ty < 0 || ty == input.CAP then return "unsupported select result"
   let first = tree.nodes[int step.node].a
@@ -5302,6 +5302,14 @@ fn raw_operand tree ref types.Source, gift u32 -> u32 = {
   gift
 }
 
+-- A try on a named optional owner may lend the unwrapped handle
+-- to one operation. The enclosing binding keeps cleanup responsibility.
+fn handle_place tree ref types.Source, t ref types.Table, inferred slice u32, id u32 -> bool = {
+  let n = tree.nodes[int id]
+  if n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then return tree.nodes[int n.a].kind == parse.Name && optional_handle t (instance.outer t inferred[int n.a])
+  n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index
+}
+
 -- These calls borrow their channel or mapping. A named Memory
 -- gift moves only once its optional payload has been constructed.
 fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, op int, n parse.Node -> str = {
@@ -5310,7 +5318,7 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
     if op == input.MEM_MAP then {
       while tree.nodes[int handle].next != 0 { handle = tree.nodes[int handle].next }
     }
-    if tree.nodes[int handle].kind != parse.Name && tree.nodes[int handle].kind != parse.Field && tree.nodes[int handle].kind != parse.Index then return "expected handle binding"
+    if !handle_place tree t inferred handle then return "expected handle binding"
     push writes Write { handle, BORROW_HANDLE }
     if op == input.SEND_RAW then {
       let gift = raw_operand tree tree.nodes[int tree.nodes[int handle].next].next

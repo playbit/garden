@@ -725,6 +725,15 @@ def qualify(model_dir, scanners):
                         'if let tx = copyx.tx then try send tx n }\n'
                         'fn main = { let tx, rx = channel int 1; let s = Session { Some tx, false }; '
                         'let c = try spawn cell work s 42; assert try recv rx == 42; assert try await c == 0 }'),
+        ("try_channel", 'fn main = { let tx, rx = channel int 1; let active = Some tx; try send (try active) 42; '
+                        'assert try recv rx == 42 }'),
+        ("try_gate", 'fn main = { let tx, rx = channel arr byte 1; let active = Some rx; try send tx (copy "hi"); '
+                     'let a = try recv (try active); assert a[1] == 105 }'),
+        ("select_owner", 'type M = rec tx opt wchan int\n'
+                         'fn main = { let tx, rx = channel M 1; let out, inbox = channel int 1; '
+                         'try send tx M { Some out }; var got = select { recv rx v => try v; default => panic "missing" }; '
+                         'if let ch = got.tx then try send ch 42; assert try recv inbox == 42; '
+                         'if let _ = recv inbox then panic "open" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
