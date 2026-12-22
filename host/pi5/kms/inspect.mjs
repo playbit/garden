@@ -12,7 +12,7 @@ export function inspect(panel) {
     panel.flipped = (gpu, image) => {
         device = gpu;
         texture = image;
-        if (!image) return;
+        if (!gpu) return; // Unconfigure clears capture without a flip.
         ++flips;
         const now = performance.now();
         if (flips === 1) firstMs = bootMs();

@@ -79,7 +79,7 @@ export class Panel {
             if (writeSync(socket, msg) !== 1 || readSync(socket, msg) !== 1 || msg[0] !== this.#next)
                 throw Error("panel flip failed");
             this.#next ^= 1;
-            if (texture === this.#texture) this.flipped?.(this.#device, texture);
+            this.flipped?.(this.#device, texture === this.#texture ? texture : null);
             this.#pending = null;
         });
     }
