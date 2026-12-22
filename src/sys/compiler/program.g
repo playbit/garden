@@ -715,7 +715,7 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
 -- An argument may return before its checked call emits a relocation.
 -- The runtime table includes types used only by a signature.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
-  if t.parents.len != 0 then routes.finish t tree
+  if t.parents.len != 0 then routes.finish t tree fields
   for item in q.functions {
     if !item.live || item.blocks[0] == 0 then continue
     var nodes_data = buffer parse.Node

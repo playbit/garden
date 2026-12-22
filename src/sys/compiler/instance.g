@@ -1475,6 +1475,8 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
   var args = buffer 2 u32
   var results = buffer 2 u32
   if lex.same word "channel" then {
+    let carries = t.parents.len != 0 && contains t tree ty Handles
+    if carries then push t.projections routes.Field { frame.node, ty, 0 }
     if rest != 0 then {
       let capacity = tree.nodes[int rest]
       if !(capacity.kind == parse.Integer && capacity.a == 0 || capacity.kind == parse.Name && tree.input.tokens[int capacity.token].kind == lex.Upper) then {
@@ -1484,9 +1486,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
       if capacity.kind == parse.Name then read_data t tree capacity true
       let count = fold.count t tree rest 0
       if count > 65535 then types.reject t 10 "channel capacity exceeds 65535"
-      if t.parents.len != 0 && count > 0 && contains t tree ty Handles then {
-        let _ = routes.join t frame.node 0
-      }
+      if carries && count > 0 then { let _ = routes.join t frame.node 0 }
       frame.arg = tree.nodes[int rest].next
     }
     if t.recording_body then push t.uses Use { t.statement, u16 ty, Message, false }
@@ -2736,8 +2736,7 @@ fn select_input q ref Queue, t ref types.Table, tree ref types.Source, frame ref
     if channel_type.kind == types.Optional then channel_type = outer t channel_type.a
     if channel_type.kind == types.Send || channel_type.kind == types.Receive then {
       used = save values (copy used) channel_type.a
-      let payload = (outer t channel_type.a).kind
-      if t.parents.len != 0 && (payload == types.Send || payload == types.Receive) then {
+      if t.parents.len != 0 && contains t tree channel_type.a Handles then {
         let other = if arm.b != 0 then arm.b else u32 tree.nodes.len + tree.nodes[int arm.d].token
         let _ = routes.join t arm.a other
       }

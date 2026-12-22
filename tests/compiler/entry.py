@@ -205,6 +205,26 @@ def qualify(model_dir, scanners):
         ("packed_result", 'type Reply = rec size int, output opt cap Memory, why str\n'
                           'fn main = { let tx, rx = channel Reply 1; try send tx Reply { 0, None, "test" }; '
                           'let reply = try recv rx; assert reply.why.len == 4 && reply.why[3] == 116 }'),
+        ("record_send", 'type Reply = rec data int, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'select { send tx Reply { 42, out } ok => assert ok }; let reply = try recv rx; '
+                        'try send reply.out reply.data; assert try recv input == 42 }'),
+        ("record_memory", 'type Reply = rec data cap Memory\n'
+                          'fn main = { let tx, rx = channel Reply 1; '
+                          'select { send tx Reply { try memcreate 4096 } ok => assert ok }; let reply = try recv rx; '
+                          'assert memsize reply.data == 4096 }'),
+        ("record_lost", 'type Reply = rec out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                        'select { send tx Reply { out } _ => panic "sent"; default => {} }; '
+                        'if let _ = recv input then panic "bad"; drop rx }'),
+        ("record_break", 'type Reply = rec out wchan int\n'
+                         'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                         'loop { select { send tx Reply { clone out } _ => panic "sent"; until { if true then break; '
+                         'monotime () } => {} } }; drop out; if let _ = recv input then panic "bad"; drop rx }'),
+        ("record_bound", 'type Reply = rec out wchan int\n'
+                         'fn main = { let tx, rx = channel Reply; let out, input = channel int 1; '
+                         'let reply = Reply { out }; select { send tx reply _ => panic "sent"; default => {} }; '
+                         'if let _ = recv input then panic "bad"; drop rx }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

@@ -3531,7 +3531,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, tree ref types.S
         return ""
       }
       let value = payload f s t item base
-      if handle_role part != 0 || owns_fields t part then consume_option f s tree call
+      if handle_role part != 0 || owns_fields t part then consume_owner f s tree call
       if inline_array part.kind then return inline_result f s imports targets tree stack[0..copy depth] t part value false
       putwide s value length
     }
@@ -3796,7 +3796,13 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
         op = input.WIRE_CHANNEL
       } else if byte_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
         op = input.PACKED_CHANNEL
-      } else if payload.kind == types.Int || handle_role payload != 0 then op = input.CHANNEL_PAIR else {
+      } else if payload.kind == types.Int || handle_role payload != 0 then op = input.CHANNEL_PAIR else if owns_fields t payload then {
+        let row = t.layouts[int payload.plain]
+        var slots = arr input.MESSAGE_FIELDS int
+        if row.shape != placement.FIXED || row.size > 4000 || attachments imports tree t payload.plain slots false == 0 then return "unsupported private message"
+        width = int row.size
+        op = input.FIXED_CHANNEL
+      } else {
         let bytes, _ = payload_layout t payload
         width = if optional_handle t payload && endpoint (instance.outer t payload.a) then 16 else bytes
         if width == 0 || width > 65536 - 8 then return "unsupported channel pair"
@@ -4246,7 +4252,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 2 }
           if entry == 0 && !logical then depth = instance.save stack depth (restore locals inferred[int step.node])
           if n.kind == parse.IfLet then {
-            if condition.kind == types.Optional && (handle_role (instance.outer t condition.a) != 0 || owns_fields t (instance.outer t condition.a)) then consume_option f s tree tree.nodes[int n.a]
+            if condition.kind == types.Optional && (handle_role (instance.outer t condition.a) != 0 || owns_fields t (instance.outer t condition.a)) then consume_owner f s tree tree.nodes[int n.a]
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
@@ -4288,7 +4294,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if frame.header == 0 then continue
           var keep = locals
           while keep > 0 && frame.saved.slots[keep] == 0 { keep = keep - 1 }
-          if !retire_offers f s imports tree stack[0..depth] writes true then return "offer cleanup capacity"
+          if !retire_offers f s imports tree t inferred stack[0..depth] writes true then return "offer cleanup capacity"
           if !release f s imports tree t locals keep 0 captures then return "drop capacity"
           break
         }
@@ -4400,10 +4406,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           depth = instance.save stack depth Step { step.node, 1 }
           depth = schedule_value t inferred stack depth n.a (if n.d == 0 then output_type else inferred[int n.d])
         } else if n.d != 0 && s.path.current != 0 then {
-          let why = leave_inline f s imports tree t stack[0..depth] writes n.d inferred[int n.d] locals captures
+          let why = leave_inline f s imports tree t stack[0..depth] writes n.d inferred locals captures
           if why.len != 0 then return why
         } else if s.path.current != 0 then {
-          if !retire_offers f s imports tree stack[0..depth] writes false then return "offer cleanup capacity"
+          if !retire_offers f s imports tree t inferred stack[0..depth] writes false then return "offer cleanup capacity"
           if !return_value f s imports tree t result_addr result_size locals (return_capture tree t n.a output_type) captures then return "return capacity"
           s.path.current = 0
         }
@@ -4509,7 +4515,10 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
               let operand = tree.nodes[int arm.b]
               if operand.kind != parse.Prefix && operand.kind != parse.Call || !sequence_source tree t inferred targets writes arm.b then return "expected select byte copy"
             }
-          } else if handle_role payload == 0 && (arm.b != 0 || !owns_fields t payload) then {
+          } else if owns_fields t payload then {
+            if t.layouts[int payload.plain].shape != placement.FIXED then return "unsupported select record"
+            if arm.b != 0 && tree.nodes[int arm.b].kind == parse.Name then push writes Write { arm.b, BORROW_HANDLE }
+          } else if handle_role payload == 0 then {
             let width, _ = payload_layout t payload
             if width == 0 || width > 4000 then return "unsupported select payload"
           }
@@ -4603,6 +4612,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
             if !invoke f s imports.builtin[input.SELECT_END] 3 input.UNIT then return 0, "select capacity"
             continue
           }
+          readers[int node] = 0
           let why = if byte_message t head then offer_bytes f s pool imports tree t head else record_message f s pool imports tree t (instance.outer t head.a) input.SELECT_RECORD
           if why.len != 0 then return 0, why
           continue
@@ -4724,6 +4734,7 @@ fn capture_offer f ref Func, s ref Builder, imports ref Imports, tree ref types.
   if n.b != 0 && tree.nodes[int n.b].kind != parse.Construct then {
     let held = aggregate.slot f s extent
     if !aggregate.transfer_bytes f s held (take s) extent imports.clear imports.move then return "select capacity"
+    if owns_fields t (instance.outer t head.a) then consume_owner f s tree tree.nodes[int n.b]
     put s held
   }
   let dst = aggregate.slot f s extent
@@ -4915,7 +4926,7 @@ fn handle_role item types.Type -> int = {
 
 -- An option owns its handle until the successful edge of try or
 -- if let. A tag test alone leaves the owner responsible for cleanup.
-fn consume_option f ref Func, s ref Builder, tree ref types.Source, n parse.Node = {
+fn consume_owner f ref Func, s ref Builder, tree ref types.Source, n parse.Node = {
   if n.kind != parse.Name then return
   let slot = tree.refs[int n.token]
   if slot <= 0x80000000 || slot >= 0x80000000 + u32 input.BINDINGS then return
@@ -4939,7 +4950,7 @@ fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Ta
 -- Registration takes ownership of the offers. Until then a return
 -- or loop escape from a later operand must retire the earlier ones.
 -- An escape inside a nested loop keeps the outer select alive.
-fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, stack slice Step, prepared slice u32, loop_exit bool -> bool = {
+fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack slice Step, prepared slice u32, loop_exit bool -> bool = {
   for i in 0..stack.len {
     let step = stack[stack.len - i - 1]
     if step.node == 0 || step.phase <= 0 then continue
@@ -4952,14 +4963,21 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
     while id != 0 {
       if prepared[int id] != 0 then {
         if count == pending.len then return false
-        pending[count] = int prepared[int id]
+        pending[count] = int id
         count = count + 1
       }
       id = tree.nodes[int id].next
     }
     for j in 0..count {
-      put s pending[count - j - 1]
-      if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+      let arm = pending[count - j - 1]
+      let payload = instance.outer t (select_port t inferred[int tree.nodes[arm].a]).a
+      let value = int prepared[arm]
+      if owns_fields t payload then {
+        if !release_record f s imports tree t payload value then return false
+      } else {
+        put s value
+        if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+      }
     }
   }
   true
@@ -4967,14 +4985,14 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
 
 -- A plain return leaves the innermost expansion. A named return
 -- can cross several expansions to reach the enclosing function.
-fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, stack slice Step, writes slice u32, id u32, result u32, locals int, captures ref arr SLOTS bool -> str = {
+fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, stack slice Step, writes slice u32, id u32, inferred slice u32, locals int, captures ref arr SLOTS bool -> str = {
   var limit = stack.len
   while limit > 0 && stack[limit - 1].node != id { limit = limit - 1 }
-  if limit == 0 || !retire_offers f s imports tree stack[limit..stack.len] writes false then return "inline offer cleanup"
+  if limit == 0 || !retire_offers f s imports tree t inferred stack[limit..stack.len] writes false then return "inline offer cleanup"
   for i in 0..s.top {
     let frame = ref s.frames[s.top - i - 1]
     if !frame.inlined || frame.index != int id then continue
-    if !release f s imports tree t locals frame.exit (capture_size t result) captures then return "inline cleanup"
+    if !release f s imports tree t locals frame.exit (capture_size t inferred[int id]) captures then return "inline cleanup"
     inlinepath f s frame
     finish f s JUMP 0 0 0
     frame.breaks = s.path
@@ -4988,9 +5006,13 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
   let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a
   if step.phase != 0 then {
     if !optional_head f s imports n step.phase (scalar payload.kind) then return "optional select capacity"
-  } else if n.b != 0 && handle_role payload != 0 then {
-    writes[int step.node] = u32 s.stack[s.count - 1]
-  } else return capture_offer f s imports tree t inferred n
+  } else {
+    if handle_role payload == 0 then {
+      let issue = capture_offer f s imports tree t inferred n
+      if issue.len != 0 then return issue
+    }
+    if handle_role payload != 0 || owns_fields t payload then writes[int step.node] = u32 s.stack[s.count - 1]
+  }
   ""
 }
 

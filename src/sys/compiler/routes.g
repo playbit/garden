@@ -2,6 +2,8 @@
 -- and function calls. Node zero denotes an endpoint visible to Bedrock.
 -- Keep binding tokens separate from expression nodes, since local slots
 -- are reused across scopes.
+-- A field links its base to its value by name. A channel pair has
+-- no field node (part zero) and carries its payload type instead.
 type Field = rec base u32, token u32, part u32
 
 fn begin g ref types.Table, tree ref types.Source, entry parse.Node = {
@@ -68,22 +70,14 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
     let word = types.spelling tree head
     if lex.same word "drop" then return
     if lex.same word "recv" then {
-      if ty.kind == types.Receive then {
-        let item = instance.outer g ty.a
-        let payload = if item.kind == types.Optional then instance.outer g item.a else item
-        if payload.kind == types.Send || payload.kind == types.Receive then {
-          let _ = join g call id
-        }
+      if ty.kind == types.Receive && instance.contains g tree ty.a instance.Handles then {
+        let _ = join g call id
       }
       return
     }
     if lex.same word "send" then {
-      if id == n.b then return
-      let item = if ty.kind == types.Optional then instance.outer g ty.a else ty
-      if item.kind == types.Send || item.kind == types.Receive then {
-        let _ = join g n.b id
-        return
-      }
+      if id != n.b then { let _ = join g n.b id }
+      return
     }
     if lex.same word "clone" || lex.same word "Some" then {
       let _ = join g call id
@@ -151,20 +145,41 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
 -- A projection sees the matching constructor field, including after
 -- assignment. Exposing a record exposes every field. Each successful
 -- union reduces the number of distinct places, including nested ones.
-fn finish g ref types.Table, tree ref types.Source = {
+-- A pair records its payload type in place of a field token.
+-- Unbuffered messages can keep endpoints private, but an opaque
+-- grant in the same record requires Bedrock for every attachment.
+fn finish g ref types.Table, tree ref types.Source, fields slice u32 = {
+  var message = buffer bool
+  for _ in 0..g.parents.len { push message false }
+  for f in g.projections {
+    if f.part != 0 then continue
+    let item = instance.outer g f.token
+    if item.kind == types.Named then {
+      for j in 0..int item.count {
+        let field = instance.outer g fields[int item.first + j]
+        let part = if field.kind == types.Optional then instance.outer g field.a else field
+        if part.kind == types.Cap || part.kind == types.Cell || part.kind == types.Program then {
+          let _ = join g f.base 0
+          break
+        }
+      }
+    }
+  }
   var changed = true
   while changed {
     changed = false
+    for f in g.projections { if f.part == 0 then message[int (root g f.base)] = true }
     for i in 0..g.projections.len {
       let f = g.projections[i]
+      if f.part == 0 then continue
       let base = root g f.base
-      if base == 0 then {
-        if join g f.part 0 then changed = true
+      if base == 0 || message[int base] then {
+        if join g f.part base then changed = true
         continue
       }
       for j in 0..i {
         let prior = g.projections[j]
-        if root g prior.base != base then continue
+        if prior.part == 0 || root g prior.base != base then continue
         if !lex.same (parse.spelling tree.input (int f.token)) (parse.spelling tree.input (int prior.token)) then continue
         if join g f.part prior.part then changed = true
         break
