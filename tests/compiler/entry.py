@@ -293,6 +293,12 @@ def qualify(model_dir, scanners):
                         'fn main = { let tx, rx = channel arr byte 1; push ports (clone tx); '
                         'select { send ports[0] (encode (u32 42)) ok => assert ok }; let data = try recv rx; '
                         'assert try decode u32 data == 42; trim ports }'),
+        ("packed_fixed", 'type Reply = rec key arr 2 int, data str\n'
+                         'fn main = { var a = arr 2 int; a[0] = 42; let reply = Reply { a, { a[0] = 9; "held" } }; '
+                         'assert reply.key[0] == 42 && a[0] == 9 }'),
+        ("packed_last", 'type Reply = rec data str, key arr 2 int\n'
+                        'fn main = { var a = arr 2 int; a[0] = 42; let reply = Reply { "held", a }; '
+                        'assert reply.key[0] == 42 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '

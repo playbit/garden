@@ -692,7 +692,8 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 fn lends_view t ref types.Table, stack slice Step -> bool = {
   if stack.len == 0 then return false
   let next = stack[stack.len - 1]
-  next.node == 0 && next.phase <= -3 && (instance.outer t (u32 (-3 - next.phase))).kind == types.View
+  let id = -3 - next.phase
+  next.node == 0 && id >= 0 && id < t.items.len && (instance.outer t (u32 id)).kind == types.View
 }
 
 -- Only a projection or an implicit view needs a length.
