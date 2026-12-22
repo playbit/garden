@@ -48,6 +48,16 @@ fn record_symbols obj ref arm64.object.File, builtin view int = {
   builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
 }
 
+fn device_symbols obj ref arm64.object.File, builtin view int = {
+  use arm64.object
+  if builtin[input.DISPLAY_INFO] != 0 then builtin[input.DISPLAY_INFO] = object.symbol obj "app_display_info"
+  if builtin[input.DISPLAY_MAP] != 0 then builtin[input.DISPLAY_MAP] = object.symbol obj "app_display_map"
+  if builtin[input.DISPLAY_PRESENT] != 0 then builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
+  if builtin[input.DISPLAY_FRAMES] != 0 then builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
+  if builtin[input.INPUT_CARET] != 0 then builtin[input.INPUT_CARET] = object.symbol obj "app_input_caret"
+  if builtin[input.INPUT_EVENTS] != 0 then builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
+}
+
 fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
@@ -67,10 +77,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
-  if p.builtin[input.DISPLAY_INFO] != 0 then p.builtin[input.DISPLAY_INFO] = object.symbol obj "app_display_info"
-  if p.builtin[input.DISPLAY_MAP] != 0 then p.builtin[input.DISPLAY_MAP] = object.symbol obj "app_display_map"
-  if p.builtin[input.DISPLAY_PRESENT] != 0 then p.builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
-  if p.builtin[input.DISPLAY_FRAMES] != 0 then p.builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
   if p.builtin[input.INPUT_WRITE] != 0 then p.builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
   if p.builtin[input.INSTANCE_INSPECT] != 0 then p.builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
   if p.builtin[input.SPACE_READ] != 0 then p.builtin[input.SPACE_READ] = object.symbol obj "cell_space_read"
@@ -83,8 +89,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.INSTANCE_STOP] != 0 then p.builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
   if p.builtin[input.INSTANCE_SPACES] != 0 then p.builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
   if p.builtin[input.INSTANCE_IDENTITY] != 0 then p.builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
-  if p.builtin[input.INPUT_CARET] != 0 then p.builtin[input.INPUT_CARET] = object.symbol obj "app_input_caret"
-  if p.builtin[input.INPUT_EVENTS] != 0 then p.builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
+  device_symbols obj p.builtin[0..p.builtin.len]
   inventory_symbols obj p.builtin[0..p.builtin.len]
   if p.builtin[input.REPLICA_ADAPT] != 0 then p.builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
   if p.builtin[input.REPLICA_IDENTIFY] != 0 then p.builtin[input.REPLICA_IDENTIFY] = object.symbol obj "cell_replica_identify"
@@ -861,6 +866,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   var imports = source.Imports { quit = object.symbol obj "app_exit", clear = object.symbol obj "memset", move = object.symbol obj "memmove" }
   imports.statements = statements
   imports.builtin = catalog.builtin
+  device_symbols obj imports.builtin[0..imports.builtin.len]
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   if catalog.records then {
     record_symbols obj imports.builtin[0..imports.builtin.len]

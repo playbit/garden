@@ -22,23 +22,34 @@ fn drop_handle f ref Func, s ref Builder, callee int -> bool = {
   true
 }
 
-fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let id = op.id
-  if id == input.INPUT_CARET then return invoke f s p.builtin[id] 7 BOOL
-  if id == input.DISPLAY_MAP then return invoke f s p.builtin[id] 2 input.STR
+fn device f ref Func, s ref Builder, symbol int, id int, count int, size int, offset int, clear int, move int -> bool = {
+  if id == input.INPUT_CARET then return invoke f s symbol 7 BOOL
+  if id == input.DISPLAY_MAP then return invoke f s symbol 2 input.STR
   if id == input.DISPLAY_FRAMES || id == input.INPUT_EVENTS then {
     put s (aggregate.literal f s 0)
-    return invoke f s p.builtin[id] 1 input.CAP
+    return invoke f s symbol 1 input.CAP
   }
-  if id == input.DISPLAY_INFO || id == input.DISPLAY_PRESENT then {
-    let opt = p.table.types[op.ty]
-    let dst = aggregate.slot f s opt.size
-    if !aggregate.transfer f s p op.ty dst 0 then return false
-    put s (aggregate.address f s dst p.table.fields[opt.first + 1].offset)
-    if !invoke f s p.builtin[id] (op.imm + 1) BOOL then return false
-    aggregate.store_value f s dst (take s)
-    put s dst
-    return true
+  if size == 0 || offset == 0 then return false
+  let dst = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s dst 0 size clear move then return false
+  put s (aggregate.address f s dst offset)
+  if !invoke f s symbol (count + 1) BOOL then return false
+  aggregate.store_value f s dst (take s)
+  put s dst
+  true
+}
+
+fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let id = op.id
+  if id >= input.DISPLAY_INFO && id <= input.INPUT_CARET then {
+    var size = 0
+    var offset = 0
+    if id == input.DISPLAY_INFO || id == input.DISPLAY_PRESENT then {
+      let opt = p.table.types[op.ty]
+      size = opt.size
+      offset = p.table.fields[opt.first + 1].offset
+    }
+    return device f s p.builtin[id] id op.imm size offset p.clear p.move
   }
   if id == input.TRY_CREATE || id == input.TRY_MAP then {
     let ok = take s
@@ -97,4 +108,20 @@ fn child f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if !invoke f s fnid 6 input.UNIT then return false
   if !fresh then put s value
   true
+}
+
+-- Create the receiving endpoints once before the application can
+-- ask for a stream. Subsequent calls with zero retrieve its handle.
+fn startup f ref Func, s ref Builder, builtin ref arr input.BUILTINS int -> str = {
+  for id in input.DISPLAY_FRAMES..input.INPUT_EVENTS + 1 {
+    if builtin[id] != 0 then {
+      put s (aggregate.literal f s 1)
+      if !invoke f s builtin[id] 1 input.UNIT then return "device startup"
+    }
+  }
+  if builtin[input.INSTANCE_CHANGES] != 0 then {
+    put s (aggregate.literal f s 1)
+    if !invoke f s builtin[input.INSTANCE_CHANGES] 1 input.UNIT then return "instance changes startup"
+  }
+  ""
 }

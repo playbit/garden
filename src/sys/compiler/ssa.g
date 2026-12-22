@@ -803,15 +803,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if layout.wide p.table sig.params[j] then s.path.slots[j + 1 + input.LOCALS] = aggregate.read f s (aggregate.address f s borrowed (16 * j + 8)) INT
     }
   }
-  if boot != 0 then for id in input.DISPLAY_FRAMES..input.INPUT_EVENTS + 1 {
-    if p.builtin[id] != 0 then {
-      put s (aggregate.literal f s 1)
-      if !invoke f s p.builtin[id] 1 input.UNIT then return "device startup"
-    }
-  }
-  if boot != 0 && p.builtin[input.INSTANCE_CHANGES] != 0 then {
-    put s (aggregate.literal f s 1)
-    if !invoke f s p.builtin[input.INSTANCE_CHANGES] 1 input.UNIT then return "instance changes startup"
+  if boot != 0 then {
+    let issue = memory.startup f s p.builtin
+    if issue.len != 0 then return issue
   }
   if boot != 0 && p.assets != 0 then {
     put s boot

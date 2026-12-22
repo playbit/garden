@@ -1258,6 +1258,12 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   let d = tree.definitions[types.member tree.definitions (refid - 1)]
   if tree.nodes[int d.node].c != 0 then return 0
   let name = tree.input.source[d.name..d.end]
+  if lex.same name "std.display.info" then return input.DISPLAY_INFO
+  if lex.same name "std.display.map" then return input.DISPLAY_MAP
+  if lex.same name "std.display.present" then return input.DISPLAY_PRESENT
+  if lex.same name "std.display.frames" then return input.DISPLAY_FRAMES
+  if lex.same name "std.input.events" then return input.INPUT_EVENTS
+  if lex.same name "std.input.caret" then return input.INPUT_CARET
   if lex.same name "std.crypto.aes" then return input.AES
   if lex.same name "std.crypto.ghashmul" then return input.GHASH
   if lex.same name "std.kvts.reset" then return input.KVTS_RESET
@@ -1286,11 +1292,16 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
 
 -- Discovery and emission visit the same expressions in the same
 -- order. The byte address is taken after the offset and values.
-fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 5 u32 = {
-  var args = arr 5 u32
-  if op == input.FENCE then return args
+fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 7 u32 = {
+  var args = arr 7 u32
+  if op == input.FENCE || op == input.DISPLAY_FRAMES || op == input.INPUT_EVENTS then return args
   var data = first
-  if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op == input.DISPLAY_INFO then {
+    while tree.nodes[int data].next != 0 { data = tree.nodes[int data].next }
+    args[0] = data
+    return args
+  }
+  if op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1372,7 +1383,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
-  if record.inventory_op op then catalog.builtin[op] = -1
+  if record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
     if bytes == 0 then return "missing byte view"
@@ -1387,8 +1398,8 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
-      if (op == input.MEM_READ || op == input.MEM_WRITE) && child == first then {
-        if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected memory binding"
+      if (op == input.MEM_READ || op == input.MEM_WRITE || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET) && child == args[0] then {
+        if arg.kind != parse.Name && arg.kind != parse.Field && arg.kind != parse.Index then return "expected capability binding"
         push writes Write { child, BORROW_HANDLE }
       }
       if input.mailbox_call op && (endpoint item || memory_handle item) || op == input.POST_RECORD && child == first then {
@@ -3013,6 +3024,25 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       }
       return ""
     }
+    if service_id >= input.DISPLAY_INFO && service_id <= input.INPUT_CARET then {
+      let result = instance.outer t inferred[int step.node]
+      var size = 0
+      var offset = 0
+      if service_id == input.DISPLAY_INFO || service_id == input.INPUT_EVENTS || service_id == input.DISPLAY_FRAMES then {
+        let elem = instance.outer t result.a
+        if elem.kind != types.Named || int elem.plain >= t.layouts.len then return "expected device record"
+        let row = t.layouts[int elem.plain]
+        let expected = if service_id == input.DISPLAY_INFO then u32 40 else if service_id == input.DISPLAY_FRAMES then u32 24 else u32 240
+        if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.size != expected || row.flags & placement.NONPLAIN - 1 != 0 || service_id == input.DISPLAY_INFO && row.flags != 0 then return "unsupported device layout"
+      }
+      if service_id == input.DISPLAY_INFO || service_id == input.DISPLAY_PRESENT then {
+        size = option_size t result
+        offset = payload_offset t result
+      }
+      let count = if service_id == input.DISPLAY_INFO then 1 else 2
+      if !memory.device f s imports.builtin[service_id] service_id count size offset imports.clear imports.move then return "device call capacity"
+      return ""
+    }
     if service_id >= input.RECORD_MOUNT && service_id <= input.RECORD_MAP then {
       var size = 0
       var field = 0
@@ -3682,7 +3712,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   var arg = n.a
   if step.phase != 0 then {
     let task = instance.outer t inferred[step.phase]
-    if memory_handle task then {
+    if memory_handle task || task.kind == types.Cap && task.a == types.capability "Display" then {
       if !invoke f s imports.builtin[input.WAIT_LOAN] 1 input.UNIT then return "loan wait capacity"
     } else if task.kind == types.Cell then {
       if !tasks.word_result f s imports.builtin[input.WAIT_CELL] input.WAIT_CELL 1 0 false then return "cell wait capacity"
@@ -4299,6 +4329,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   if ready != 0 then {
+    let startup = memory.startup f s imports.builtin
+    if startup.len != 0 then return startup
     if imports.assets != 0 then {
       put s boot_arg
       put s (emit f s { op = DATA, ty = PTR, imm = 0 })
