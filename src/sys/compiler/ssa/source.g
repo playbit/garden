@@ -1405,7 +1405,11 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
     push writes Write { id, ADDRESS }
     return ""
   }
-  if owns_fields t value && (types.operand tree id).kind == parse.Name then push writes Write { id, BORROW_HANDLE }
+  if owns_fields t value then {
+    let place = types.operand tree id
+    if place.kind == parse.Name then push writes Write { id, BORROW_HANDLE }
+    if place.kind == parse.Index then push writes Write { id, ADDRESS }
+  }
   if !input.scalar (representation t inferred[int id]) then return ""
   let n = types.operand tree id
   if n.kind == parse.Name then {
@@ -1760,6 +1764,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
         }
         if n.kind == parse.Assign && (tree.nodes[int n.a].kind == parse.Index || (types.operand tree n.a).kind == parse.Field) then {
+          let place = types.operand tree n.a
+          if place.kind == parse.Field && tree.nodes[int place.a].kind == parse.Index && owns_fields t (instance.outer t inferred[int place.a]) then push writes Write { place.a, ADDRESS }
           if (types.operand tree n.a).kind == parse.Field && instance.stack_sequence (instance.outer t inferred[int n.a]).kind && tree.nodes[int n.b].kind == parse.Name then push writes Write { n.b, ADDRESS }
           if (instance.outer t inferred[int n.b]).kind != types.Never then depth = instance.save stack depth (int n.a)
         } else if n.kind == parse.Assign then {
@@ -4448,6 +4454,8 @@ fn binding_type t ref types.Table, inferred slice u32, n parse.Node -> u32 = {
   inferred[int n.b]
 }
 
+-- A queue deeper than the Bedrock limit stays local even
+-- when a message can carry grants to other cells.
 fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, count ref int, homes view byte, lastset ref arr input.BINDINGS int -> str = {
   let limit = homes.len - 1
   let n = types.operand tree step.node
@@ -4476,8 +4484,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       } else if sized_message t payload then {
         if imports.channels[int n.b] == 0 || size > 64 then return "invalid sized channel"
         op = input.SIZED_CHANNEL
-      } else if imports.channels[int n.b] == 0 || handle_role payload == 3 then {
-        if size > 16 then return "exported channel exceeds Bedrock capacity"
+      } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) then {
         op = input.WIRE_CHANNEL
       } else if array_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
         op = input.PACKED_CHANNEL
@@ -5269,7 +5276,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
   while id != 0 {
     let arm = tree.nodes[int id]
     if arm.a == 0 then fallback = true else {
-      if count == input.PARAMETERS then return 0, "select capacity"
+      if count == input.tasks.SELECT_LIMIT then return 0, "select capacity"
       count = count + 1
       start = start - (if arm.b == 0 then 1 else 2)
     }
@@ -6212,6 +6219,8 @@ fn returned_sequence tree ref types.Source, t ref types.Table, inferred slice u3
 
 -- Preserve a borrow of the element itself. Moving its optional
 -- contents clears the exact slot whose address was just checked.
+-- A ref prefix or the base of a field store has already left
+-- the work list. Its element stays in the array.
 fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, part types.Type, stack slice Step, ptr int, stride int, storing bool, address bool -> str = {
   if owned_array t part then {
     if storing || !address then return "expected owner array reference"
@@ -6224,11 +6233,15 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
     if !aggregate.transfer_bytes f s ptr (take s) stride imports.clear imports.move then return "element store capacity"
     return ""
   }
+  if address then {
+    put s ptr
+    return ""
+  }
   var next = stack.len
   while next > 0 && stack[next - 1].node == 0 { next = next - 1 }
   if next == 0 then return "missing array consumer"
   let parent = tree.nodes[int stack[next - 1].node]
-  if parent.kind == parse.Field || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Ref then {
+  if parent.kind == parse.Field then {
     put s ptr
     return ""
   }

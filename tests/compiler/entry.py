@@ -808,6 +808,15 @@ def qualify(model_dir, scanners):
                            'pending = None; if let _ = recv rx then panic "open" }'),
         ("replace_array", 'fn main = { var a = copy "abc"; a = copy a[1..3]; assert a.len == 2 && a[0] == 98 && a[1] == 99; '
                           'a = copy "x"; assert a[0] == 120 }'),
+        ("select_limit", "fn main = { let tx, rx = channel int 1; try send tx 42; select {\n"
+                         + "recv rx msg => assert try msg == 42\n" * 32 + "} }"),
+        ("deep_grants", 'type Boot = rec id int, m opt cap Memory\n'
+                        'fn main = { let tx, rx = channel Boot 17; let m = try memcreate 4096; '
+                        'try send tx Boot { 42, Some m }; let b = try recv rx; assert b.id == 42; assert b.m }'),
+        ("owner_ref", 'type R = rec out opt wchan int\n'
+                      'fn clear r ref R, i int = { assert i == 1; r.out = None }\n'
+                      'fn main = { var a = arr 3 R; let tx, rx = channel int; a[1] = R { Some tx }; clear (ref a[1]) 1; '
+                      'if let _ = recv rx then panic "open" }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
