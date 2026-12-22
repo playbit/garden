@@ -849,8 +849,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if t.parents.len != 0 then { imports.channels = t.parents[0..t.parents.len] }
   imports.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   imports.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
+  imports.builtin[input.PACKED_CHANNEL] = object.symbol obj "app_packed_channel"
   imports.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   imports.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  imports.builtin[input.SEND_PACKED] = object.symbol obj "app_send_packed"
   imports.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   imports.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
   imports.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"

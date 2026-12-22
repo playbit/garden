@@ -556,6 +556,8 @@ fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, 
 -- A counted tail initializes in place after the fixed operands.
 -- The pending constructor carries its operand instead of an
 -- enum field offset. Only the last written field can be a tail.
+-- A later operand can change the source of a fixed field
+-- before we place the enclosing record on its stack.
 fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32 -> str = {
   var count = 0
   var arg = n.a
@@ -577,7 +579,11 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
     if instance.stack_sequence (instance.outer t want).kind then {
       if field.next != 0 || !stack_record t item then return "unsupported tail order"
       stack[copy depth - 1].phase = int operand + 1
-    } else depth = schedule_field tree t inferred stack (copy depth) operand want
+    } else {
+      let part = instance.outer t want
+      if stack_record t item && inline_value t part && !stack_record t part then depth = instance.save stack (copy depth) Step { 0, -3 - t.items.len - int want }
+      depth = schedule_field tree t inferred stack (copy depth) operand want
+    }
   }
   ""
 }
@@ -2097,7 +2103,7 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
   for i in 0..int item.count {
     let id = int imports.fields[int item.first + i]
     if t.layouts[id].flags & placement.HANDLE == 0 then {
-      if !boot && t.layouts[id].flags & placement.NONPLAIN - 1 != 0 then return 0
+      if !boot && t.layouts[id].flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return 0
       continue
     }
     let part = t.items[id]
@@ -2128,7 +2134,10 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   var offset = 8
   var schema = 0
   var length = 0
-  if !owning then {
+  if int item.plain >= t.layouts.len then return "missing payload layout"
+  let row = t.layouts[int item.plain]
+  let packed = op == input.SEND_RECORD && item.kind == types.Named && row.shape == placement.HELD && row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) == 0
+  if !owning && !packed then {
     let width, alignment = payload_layout t item
     if width == 0 then return "unsupported channel payload"
     offset = alignment
@@ -2139,9 +2148,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
       length = s.extra[s.count]
     }
   }
-  if int item.plain >= t.layouts.len then return "missing payload layout"
-  let row = t.layouts[int item.plain]
-  if row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
+  if !packed && row.shape != placement.FIXED || row.size == 0 || row.size > 4000 || owning && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false == 0 then return "unsupported record attachments"
   if !send_value && owns_fields t item then {
@@ -2164,7 +2171,14 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     }
     put s (aggregate.literal f s size)
     tasks.attachments f s slots
-    if op == input.SELECT_RECORD then {
+    if packed then {
+      if int item.plain >= imports.descriptors.len then return "missing packed descriptor"
+      let ty = int imports.descriptors[int item.plain]
+      if ty < layout.FIRST then return "missing packed descriptor"
+      put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
+      put s (aggregate.literal f s ty)
+      if !invoke f s imports.builtin[input.SEND_PACKED] 7 BOOL then return "packed send capacity"
+    } else if op == input.SELECT_RECORD then {
       put s (aggregate.literal f s 0)
       put s (aggregate.literal f s 0)
       put s (aggregate.slot f s 32)
@@ -3772,14 +3786,16 @@ fn lower_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.
       let capacity = tree.refs[tree.input.tokens.len + int tree.nodes[int init.a].token]
       let size = if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)
       if imports.channels.len == 0 then return "missing channel placement"
-      if size > 16 && memory_handle (instance.outer t tx.a) then {
+      let payload = instance.outer t tx.a
+      if size > 16 && memory_handle payload then {
         if size > 8192 then return "channel capacity"
         op = input.CHANNEL_PAIR
-      } else if imports.channels[int n.b] == 0 || handle_role (instance.outer t tx.a) == 3 then {
+      } else if imports.channels[int n.b] == 0 || handle_role payload == 3 then {
         if size > 16 then return "exported channel exceeds Bedrock capacity"
         op = input.WIRE_CHANNEL
-      } else if byte_message t tx then op = input.ARRAY_CHANNEL else if (instance.outer t tx.a).kind == types.Int || handle_role (instance.outer t tx.a) != 0 then op = input.CHANNEL_PAIR else {
-        let payload = instance.outer t tx.a
+      } else if byte_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
+        op = input.PACKED_CHANNEL
+      } else if payload.kind == types.Int || handle_role payload != 0 then op = input.CHANNEL_PAIR else {
         let bytes, _ = payload_layout t payload
         width = if optional_handle t payload && endpoint (instance.outer t payload.a) then 16 else bytes
         if width == 0 || width > 65536 - 8 then return "unsupported channel pair"
@@ -3948,18 +3964,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     if step.node == 0 then {
       if step.phase <= -2 then {
         if s.path.current == 0 then continue
-        if step.phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else {
-          let item = instance.outer t (u32 (-3 - step.phase))
-          if instance.stack_sequence item.kind || sequence_ref t item then {
-            let data, length = aggregate.counted f s (take s)
-            putwide s data length
-          } else if item.kind == types.Ref then {
-            let base = take s
-            putwide s base (aggregate.literal f s (int (instance.outer t item.a).b))
-          } else if item.kind == types.View then {
-            if s.count == 0 || s.extra[s.count - 1] == 0 then return "missing view length"
-          } else if !some f s imports t item then return "unsupported option"
-        }
+        let why = finish_argument f s imports t step.phase
+        if why.len != 0 then return why
         continue
       }
       if step.phase == -1 then {
@@ -5002,4 +5008,30 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, n parse.Node, p
     s.top = s.top - 1
   }
   true
+}
+
+-- Synthetic steps below -2 carry a type index. The second range
+-- captures fixed operands for a record with its own data stack.
+fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.Table, phase int -> str = {
+  let id = -3 - phase
+  if phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if id >= t.items.len then {
+    let field = instance.outer t (u32 (id - t.items.len))
+    let size = int t.layouts[int field.plain].size
+    if size <= 0 || size > 4080 then return "unsupported field capture"
+    let dst = aggregate.slot f s size
+    if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "field capture capacity"
+    put s dst
+  } else {
+    let item = instance.outer t (u32 id)
+    if instance.stack_sequence item.kind || sequence_ref t item then {
+      let data, length = aggregate.counted f s (take s)
+      putwide s data length
+    } else if item.kind == types.Ref then {
+      let base = take s
+      putwide s base (aggregate.literal f s (int (instance.outer t item.a).b))
+    } else if item.kind == types.View then {
+      if s.count == 0 || s.extra[s.count - 1] == 0 then return "missing view length"
+    } else if !some f s imports t item then return "unsupported option"
+  }
+  ""
 }

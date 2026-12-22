@@ -179,6 +179,18 @@ def qualify(model_dir, scanners):
         ("opt_never", 'type H = rec tx opt wchan int\n'
                       'fn main = { let h = H { }; select { send h.tx { panic "evaluated" } _ => panic "sent"; '
                       'default => { } } }'),
+        ("packed_closed", 'type Reply = rec data str\n'
+                          'fn main = { let tx, rx = channel Reply 1; drop rx; assert !(send tx Reply { "test" }) }'),
+        ("packed_queued", 'type Reply = rec data str\n'
+                          'fn main = { let tx, rx = channel Reply 1; try send tx Reply { "test" }; drop rx }'),
+        ("packed_owned", 'type Reply = rec data str, output opt cap Memory\n'
+                         'fn main = { let tx, rx = channel Reply 1; '
+                         'try send tx Reply { "test", Some (try memcreate 4096) }; drop rx }'),
+        ("packed_empty", 'type Reply = rec size int, output opt cap Memory, why str\n'
+                         'fn main = { let tx, rx = channel Reply 1; try send tx Reply { 0, None, "test" }; drop rx }'),
+        ("packed_lost", 'type Reply = rec data str, out wchan int\n'
+                        'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
+                        'try send tx Reply { "test", out }; drop rx; if let _ = recv input then panic "bad" }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
