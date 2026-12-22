@@ -3654,7 +3654,7 @@ fn function_result f ref Func, imports ref Imports, tree ref types.Source, t ref
   if nullable t output && (instance.outer t output.a).kind == types.Ref || stack_record t output then f.result = layout.FIRST else if instance.stack_sequence output.kind then {
     if stride_of t output == 0 then return "unsupported sequence result"
     f.result = layout.FIRST
-  } else if output.kind == types.Ref && (instance.outer t output.a).kind == types.Fixed && supported_ref imports tree t output then {
+  } else if output.kind == types.Ref && supported_ref imports tree t output then {
     f.result = layout.FIRST
   } else if inline_value t output then {
     result_size = inline_size imports tree t output
@@ -3676,7 +3676,7 @@ fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table
   if n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match then {
     if supported_ref imports tree t result then return PTR
   }
-  if n.kind == parse.Call && result.kind == types.Ref && (instance.outer t result.a).kind == types.Fixed then return layout.FIRST
+  if n.kind == parse.Call && supported_ref imports tree t result then return layout.FIRST
   representation t id
 }
 

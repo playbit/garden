@@ -778,6 +778,12 @@ def qualify(model_dir, scanners):
         ("array_option", 'global options arr 3 opt u32\n'
                          'fn main = { options[1] = Some (u32 42); assert try options[1] == u32 42; options[1] = None; '
                          'if options[1] then panic "present" }'),
+        ("ref_table", 'type Row = rec id int\n'
+                      'global rows arr 4 Row\n'
+                      'fn get i int -> ref Row = { let r = ref rows[i]; r }\n'
+                      'fn main = { let x = get 1; x.id = 42; assert rows[1].id == 42 && (get 1).id == 42 }'),
+        ("ref_word", 'global rows arr 4 int\n'
+                     'fn get i int -> ref int = ref rows[i]\nfn main = { let x = get 1; x = 42; assert rows[1] == 42 }'),
         ("inline_ref", "fn apply x ref int, f (fn -> int) = { x = f () }\n"
                        "fn main = { var a = 4; apply a { 7 }; assert a == 7 }"),
         ("inline_return", "fn apply f (fn int -> int) -> int = { let y = f 3; if y == 4 then return 42; y }\n"
