@@ -215,28 +215,39 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
 
 -- Count only statements of the outermost function block. The parser
 -- keeps use directives on a separate list, outside statement numbering.
-fn statement input ref parse.Input, d snapshot.Definition, token int -> int = {
+fn locate input ref parse.Input, d snapshot.Definition, token int, target int -> int, int, int = {
   var start = d.token
   while start < token && input.tokens[start].kind != lex.Equal { start = start + 1 }
-  if start == token then return 0
+  if start == token then return 0, start, token
   start = start + 1
   while start < token && input.tokens[start].kind == lex.Comment { start = start + 1 }
-  if input.tokens[start].kind != lex.Lbrace then return 1
+  if input.tokens[start].kind != lex.Lbrace then return 1, start, token
+  var first = start + 1
   var depth = 0
   var number = 1
   var directive = false
   for i in start..token {
     match input.tokens[i].kind {
       lex.Lbrace => depth = depth + 1
-      lex.Rbrace => depth = depth - 1
+      lex.Rbrace => {
+        depth = depth - 1
+        if depth == 0 then return number, first, i
+      }
       lex.Use => if depth == 1 then directive = true
       lex.Semi => if depth == 1 then {
+        if !directive && number == target then return number, first, i
         if !directive then number = number + 1
+        first = i + 1
         directive = false
       }
       _ => { }
     }
   }
+  number, first, token
+}
+
+fn statement input ref parse.Input, d snapshot.Definition, token int -> int = {
+  let number, _, _ = locate input d token 0
   number
 }
 

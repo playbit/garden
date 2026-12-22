@@ -5705,11 +5705,12 @@ fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame
     }
   }
   let d = tree.definitions[int t.member]
-  let end = if int t.member + 1 < tree.definitions.len then tree.definitions[int t.member + 1].token else tree.input.tokens.len
-  for token in d.token..end {
-    if tree.refs[token] <= 0x80000000 || unit.statement tree.input d token != int t.statement then continue
+  let _, first, end = unit.locate tree.input d tree.input.tokens.len (int t.statement)
+  for token in first..end {
+    if tree.refs[token] <= 0x80000000 then continue
     let slot = local_slot tree locals { token = u32 token }
-    if slot >= 0 then locals[slot].unused = 0
+    if slot < 0 || locals[slot].binding == Var && tree.input.tokens[parse.after tree.input token].kind == lex.Equal then continue
+    locals[slot].unused = 0
   }
   if n.next == 0 then {
     let _ = close_bindings t locals[stack[0].mark..stack[0].outer_locals] "unused binding" (-1) 0 0
