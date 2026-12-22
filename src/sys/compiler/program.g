@@ -782,7 +782,9 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let global_decl = tree.nodes[int tree.definitions[int member].node]
     if global_decl.kind != parse.Global || global_decl.b != 0 then continue
     let id = instance.field_type t tree global_decl 0
-    if source.stack_record t (instance.outer t id) then { let _ = source.remember catalog t id }
+    if source.stack_record t (instance.outer t id) || source.split_buffer t (instance.outer t id) then {
+      let _ = source.remember catalog t id
+    }
   }
   while index < original.len {
     let item = functions[original[index]]

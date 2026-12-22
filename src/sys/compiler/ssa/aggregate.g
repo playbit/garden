@@ -247,7 +247,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let value = take s
   let second = s.extra[s.count]
   let n = if item.kind == layout.BUFFER then checked_count f s header elem.offset else read f s header INT
-  if layout.held p.table op.imm && !holder.room f s p header n p.table.types[elem.ty].size then return false
+  if layout.held p.table op.imm && !holder.room f s p.split header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
   if p.claim != 0 && item.kind == layout.GROW && !layout.held p.table op.imm then {

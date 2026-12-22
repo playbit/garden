@@ -439,6 +439,42 @@ def qualify(model_dir, scanners):
                         'global rows view int\n'
                         'fn set pick bool = { rows = if pick then a[2..3] else b[1..3] }\n'
                         'fn main = { set false; rows[1] = 41; set true; rows[0] = 42; assert a[2] == 42 && b[2] == 41 }'),
+        ("splitbuf_copy", 'type Item = rec name str, id int\n'
+                          'fn main = { var a = buffer Item; let one = Item { "longer than sixteen bytes", 42 }; push a one; '
+                          'var b = buffer Item; push b a[0]; trim a; assert b[0].id == 42 && b[0].name[1] == 111 }'),
+        ("splitbuf_global", 'type Item = rec name str\n'
+                            'global items buffer Item\n'
+                            'fn main = { let one = Item { "word" }; push items one; assert items[0].name.len == 4; '
+                            'trim items; assert items.len == 0 }'),
+        ("splitbuf_ctor", 'type Item = rec name str, id int\n'
+                          'fn main = { var a = buffer Item; push a Item { "abc", 42 }; '
+                          'assert a[0].id == 42 && a[0].name.len == 3 }'),
+        ("splitbuf_assign", 'type Item = rec name str\n'
+                            'global items buffer Item\n'
+                            'fn main = { var a = buffer Item; let one = Item { "longer than sixteen bytes" }; push a one; '
+                            'items = a; trim a; assert items[0].name[1] == 111 }'),
+        ("splitbuf_nested", 'type Item = rec name str, id int\n'
+                            'global items buffer Item\n'
+                            'fn grow -> int = { push items Item { "other", 1 }; 2 }\n'
+                            'fn main = { push items Item { "one", grow () } }'),
+        ("splitbuf_param", 'type Item = rec name str\n'
+                           'fn add items ref buffer Item = { push items Item { "word" } }\n'
+                           'fn main = { var items = buffer Item; add items; assert items[0].name.len == 4 }'),
+        ("splitbuf_local", 'type Item = rec name str\n'
+                           'fn main = { var a = buffer Item; push a Item { "longer than sixteen bytes" }; let b = a; trim a; '
+                           'assert b[0].name[1] == 111 }'),
+        ("splitbuf_run", 'type Line = rec name str, score int\n'
+                         'type Item = rec line Line\n'
+                         'fn main = { var a = buffer Item; let one = Line { "longer than sixteen bytes", 42 }; '
+                         'push a Item { one }; assert a[0].line.name[1] == 111 && a[0].line.score == 42 }'),
+        ("splitbuf_growth", Path("tests/compiler/held_growth.g").read_text()),
+        ("splitbuf_value", 'type R = rec s str\n'
+                           'fn first a buffer R -> int = a[0].s.len\n'
+                           'fn main = { var a = buffer R; push a R { "abc" }; assert first a == 3 }'),
+        ("splitbuf_return", 'type R = rec s str\n'
+                            'fn make -> buffer R = { var a = buffer R; push a R { "text" }; a }\n'
+                            'fn first a buffer R -> int = a[0].s.len\nfn main = { assert first (make ()) == 4 }'),
+        ("splitbuf_empty", 'type R = rec s str\nfn size a buffer R -> int = a.len\nfn main = { assert size (buffer R) == 0 }'),
         ("pick_let", 'fn main = { let tx, rx = channel cap Memory 1; try send tx (try memcreate 4096); '
                      'select { recv rx v => if let m = v then assert memsize m == 4096 } }'),
         ("pick_closed", 'fn main = { let tx, rx = channel cap Memory 1; drop tx; '
@@ -1969,6 +2005,8 @@ def qualify(model_dir, scanners):
                           "mixedprint": b"int -17 byte 7 flag true float 1.25\n", "ordered": b"inner 1\nouter 2\n",
                           "fullprint": "".join(str(i) for i in range(32)).encode()}
                 faults = {"enum_init": b"global later used before initialization", "asset_fault": b"assert failed", "global_fault": b"assert failed", "global_panic": b"stopped",
+                          "splitbuf_growth": b"buffer grown while its element was built",
+                          "splitbuf_nested": b"buffer grown while its element was built",
                           "array_ref_panic": b"A", "panic": b"panic: about to panic\npanic: the message\n",
                           "panic_probe": b"before\nprobe panic\n", "nopsite": b"assert failed",
                           "callee": b"assert failed", "fault": b"assert failed",
@@ -1993,6 +2031,7 @@ def qualify(model_dir, scanners):
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
+                                  "splitbuf_nested": b"main:1 ",
                                   "closed": b"main:4 ", "channel_closed": b"main:3 ",
                                   "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",

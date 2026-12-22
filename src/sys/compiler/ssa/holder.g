@@ -134,11 +134,11 @@ fn copy_tail f ref Func, s ref Builder, unpack_symbol int, stackcopy int, addr i
   invoke f s stackcopy 5 input.UNIT
 }
 
-fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, stride int -> bool = {
+fn room f ref Func, s ref Builder, split int, header int, n int, stride int -> bool = {
   put s header
   put s n
   put s (aggregate.literal f s stride)
-  if !invoke f s p.split 3 BOOL then return false
+  if !invoke f s split 3 BOOL then return false
   let ok = take s
   guard f s ok true 48
   true
@@ -148,15 +148,7 @@ fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, strid
 -- nested call may grow the buffer, in which case the outer push fails.
 fn push_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if op.op == input.BEGIN_PUSH then {
-    let header = take s
-    let n = aggregate.read f s header INT
-    let stride = p.table.types[op.ty].size
-    if !room f s p header n stride then return false
-    let base = aggregate.address f s header 8
-    let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
-    if !clear f s p slot op.ty then return false
-    putwide s header n
-    put s slot
+    if !begin_push f s p.split p.clear p.table.types[op.ty].size (layout.zero_size p.table op.ty) then return false
     s.pending[s.count - 1] = op.ty
     return true
   }
@@ -165,10 +157,29 @@ fn push_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   let header = take s
   let old = s.extra[s.count]
   if src != 0 && !store_part f s p slot (layout.element p.table op.imm) src 0 then return false
+  end_push f s header slot old
+  true
+}
+
+fn begin_push f ref Func, s ref Builder, split int, clear_symbol int, stride int, size int -> bool = {
+  let header = take s
+  let n = aggregate.read f s header INT
+  if !room f s split header n stride then return false
+  let base = aggregate.address f s header 8
+  let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
+  put s slot
+  put s (aggregate.literal f s 0)
+  put s (aggregate.literal f s size)
+  if !invoke f s clear_symbol 3 input.UNIT then return false
+  putwide s header n
+  put s slot
+  true
+}
+
+fn end_push f ref Func, s ref Builder, header int, slot int, old int = {
   let n = aggregate.read f s header INT
   guard f s (emit f s { op = EQ, ty = BOOL, a = old, b = n }) true 47
   let next = sum f s n (aggregate.literal f s 1)
   aggregate.store_value f s header next
   put s slot
-  true
 }

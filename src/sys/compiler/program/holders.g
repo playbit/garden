@@ -202,6 +202,8 @@ fn from_source obj ref arm64.object.File, pool ref ssa.Pool, catalog ref ssa.sou
   if !prepare obj p pool then return false
   imports.desc = p.desc
   imports.place = p.place
+  imports.split = p.split
+  imports.reset = p.reset
   imports.assign = p.assign
   imports.keep = p.keep
   imports.borrow = p.borrow
