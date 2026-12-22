@@ -222,7 +222,10 @@ No trial includes an SD driver or an SSH server. The hello test is headless.
 The Pi kernel uses the board's temperature thresholds for the Active
 Cooler, with the first step at 50°C. A stationary fan on a cool Pi is
 normal. Connect a USB keyboard before boot so the Input scan can find
-it. Use touch or an absolute pointer. Bedrock does not translate
+it. On the Touch Display 2, tap or drag with one finger. Drag two
+fingers over a scroll view to scroll it. Drag three fingers sideways
+to pan the Home rail, including over a nested scroll view.
+You can also use an absolute pointer. Bedrock does not translate
 relative mouse motion. The display target is the DSI panel, even with an HDMI
 capture device attached.
 

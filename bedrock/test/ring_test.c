@@ -4996,6 +4996,13 @@ static void caret_rights(void) {
     };
     q.b = put(a, &r, sizeof r);
     CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r.code = SYS_WHEEL_PAN;
+    r.wheel_phase = SYS_WHEEL_MOMENTUM;
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r.wheel_phase = 0;
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)reader }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)writer }) == 0);
 }

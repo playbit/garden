@@ -47,7 +47,8 @@ struct input_event { /* 24 bytes */
 #define EV_ABS 0x03
 #define EV_MAX 0x1f
 
-#define SYN_REPORT 0
+#define SYN_REPORT  0
+#define SYN_DROPPED 3
 
 #define BTN_LEFT   0x110
 #define BTN_RIGHT  0x111
@@ -58,8 +59,12 @@ struct input_event { /* 24 bytes */
 #define REL_HWHEEL 0x06
 #define REL_WHEEL  0x08
 
-#define ABS_X 0x00
-#define ABS_Y 0x01
+#define ABS_X              0x00
+#define ABS_Y              0x01
+#define ABS_MT_SLOT        0x2f
+#define ABS_MT_POSITION_X  0x35
+#define ABS_MT_POSITION_Y  0x36
+#define ABS_MT_TRACKING_ID 0x39
 
 _Static_assert(sizeof(struct input_absinfo) == 24, "input_absinfo is 24 bytes");
 _Static_assert(sizeof(struct input_event) == 24, "input_event is 24 bytes on arm64");

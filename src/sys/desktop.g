@@ -1415,6 +1415,8 @@ fn oninput c ref Caps, r InputRecord = {
 -- Let the local shell follow presses inside embedded scenes.
 -- The local title bars follow Alt even while a client has the keys.
 -- Control-Escape always belongs to Home, even over a menu or dialog.
+-- A third finger addresses the rail even over a nested scroller.
+-- Normalize before indexing the two physical wheel axes.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene std.scene.selection home.rail
   lastinput = r.time
@@ -1512,6 +1514,14 @@ fn input c ref Caps, r InputRecord = {
     return
   }
   if r.kind == Wheel then {
+    if r.code == WHEEL_PAN then {
+      if host.own < 0 || rail.overview () || buttonsheld != 0 || r.value == 0 then return
+      var horizontal = r
+      horizontal.code = 1
+      let _ = pan horizontal { slot = -1 } (wheelunits r.value)
+      if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
+      return
+    }
     if r.code > 1 then host.fail "a wheel of no axis"
     let moved = wheelunits r.value
     if rail.overview () then {
