@@ -2697,9 +2697,20 @@ type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
 
+-- An optional replacement draw for the rows just before a retained
+-- layer. Its shader can read the stationary picture under those rows.
+type Overlay = rec
+  first int,
+  pipe wgpu.RenderPipeline,
+  clip paint.Clip,
+  box paint.Box,
+  params paint.Instance
+
 -- A fully clipped range that fits in one image. Draw it to a texture
 -- on the first pass and insert it at the same depth on the root pass.
--- Only the caller knows whether the pixels are still valid.
+-- When split is positive, keep rows [0, split) as a separate picture
+-- behind it. The caller validates the two images independently. seedx
+-- records where the foreground was painted, including any clipped edge.
 type Layer = rec
   id int,
   start int,
@@ -2708,14 +2719,26 @@ type Layer = rec
   y f32,
   w int,
   h int,
-  reuse bool
+  reuse bool,
+  split int,
+  sw int,
+  sh int,
+  base bool,
+  seedx f32,
+  overlay Overlay
 
+global stationary Target
 global retained Target
 global layer Layer
 global margin f32
 
 fn preparelayer g ref wgpu.Gpu, next Layer, pad f32 = {
   layer = next
+  if stationary.w != 0 && (stationary.w != layer.sw || stationary.h != layer.sh) then {
+    paint.release g stationary.t
+    stationary = Target { }
+  }
+  if layer.split > 0 && stationary.w == 0 then stationary = Target { paint.target g (u32 layer.sw) (u32 layer.sh), layer.sw, layer.sh }
   margin = pad
   let cached = layer.end > layer.start
   if cached && paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
@@ -2963,13 +2986,15 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- frames with backdrop sampling alone: a blur can read a hidden pixel
 -- for a visible neighbour. Pointwise blends need only the visible part.
 -- Stay clear of every corner shoulder and the antialiased edge.
-fn occlusion f ref Frame, s paint.Screen -> int, paint.Clip = {
+fn occlusion f ref Frame, s paint.Screen, atrow int -> int, paint.Clip = {
   var hidden = paint.Clip { }
   if f.backdrops != 0 || s.scale != f.scale then return 0, hidden
   var last = 0
   var t = 0
-  var j = 0
-  while j < f.drawn && j < 128 {
+  var j = atrow
+  while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
+  let limit = if atrow == 0 then 128 else atrow + 1
+  while j < f.drawn && j < limit {
     if t < f.scopen && f.scopes[t].first == j then {
       j = f.scopes[t].end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
@@ -3070,7 +3095,8 @@ fn drawbox r ref Placed, f ref Frame, n scene.Node, k paint.Clip, b paint.Box, d
 -- submits the final part and resolves to linear only at an output.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   let selected = selection.anchor != selection.head && selection.index f
-  let coverrow, hidden = occlusion f s
+  let split = if layer.id == f.id then layer.split else 0
+  let coverrow, hidden = occlusion f s (if split > 0 then layer.start else 0)
   let glass = reading f
   var ground = paint.Texture { view = view }
   if glass then ground.group = paint.viewgroup g view
@@ -3079,9 +3105,12 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
   var wet = wgpu.TextureView { }
   let cached = layer.id == f.id && layer.end > layer.start
   var pass = f.scopen + (if cached && !layer.reuse then 1 else 0)
+  var save = split > 0 && !layer.base
+  let overlay = split > 0 && layer.overlay.pipe.id != 0
   while pass >= 0 {
     pass = pass - 1
-    if pass >= 0 && pass < f.scopen && !f.scopes[pass].used then continue
+    if pass >= 0 && pass < f.scopen && f.scopes[pass].first < split && !save then continue
+    if pass >= 0 && pass < f.scopen && (!f.scopes[pass].used || overlay && f.scopes[pass].first >= layer.overlay.first && f.scopes[pass].first < layer.start) then continue
     var onto = view
     var i = 0
     var end = f.drawn
@@ -3090,7 +3119,11 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var py = 0
     var outer = 0
     var pictured = false
-    if pass == f.scopen then {
+    let prefix = pass < 0 && save
+    if prefix then {
+      onto = stationary.t.view
+      end = split
+    } else if pass < 0 then i = split else if pass == f.scopen then {
       onto = retained.t.view
       i = layer.start
       end = layer.end
@@ -3118,30 +3151,52 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var selectedline = 0
     var listrow = ListRow { }
     var inner = pass + 1
+    if pass < 0 && !prefix && split > 0 then {
+      while inner < f.scopen && f.scopes[inner].first < split { inner = inner + 1 }
+      let k = paint.Clip { 0, 0, s.w, s.h, 0 }
+      let _ = paint.blendpieces k { w = s.w, h = s.h } { } stationary.t.group hidden paint.renderer.copypatch
+    }
     var next = 0
     while i < end {
+      if pass < 0 && overlay && i == layer.overlay.first then {
+        if !paint.room 4 then paint.part g onto
+        let o = ref layer.overlay
+        paint.fade 0
+        let _ = paint.blendpieces o.clip o.box o.params stationary.t.group hidden o.pipe
+        i = layer.start
+        while inner < f.scopen && f.scopes[inner].first < i { inner = inner + 1 }
+        continue
+      }
       if inner < f.scopen && f.scopes[inner].first == i then {
         let sc = f.scopes[inner]
-        if sc.direct && sc.first + 1 < end then {
-          let r = ref f.rows[sc.first + 1]
-          let n = r.tree.node
-          var k = r.clip
-          k.round = roundsin k.round outer
-          let box = snapbox n r.x r.y f.scale screen.scale
-          let under = if pass < 0 then ground else targets[targetof f pass].t
-          paint.fade (fades r.fade sc.fade)
-          paint.blend g under k box { } { } (clampalpha n.color) (if r.dim then paint.FLAG_DIM else 0) (u32 sc.blend) f.drawrounds[0..f.roundn] (if pass < 0 && sc.end <= coverrow then hidden else paint.Clip { })
-        } else if sc.used then {
-          if !paint.room 1 then paint.part g onto
-          paint.fade sc.fade
+        let direct = sc.direct && sc.first + 1 < end
+        if direct || sc.used then {
           var k = sc.outer
+          var box = paint.Box { }
+          var source = paint.Source { }
+          var group = wgpu.BindGroup { }
+          var fill = u64 0
+          var flags = u32 0
+          var hole = paint.Clip { }
+          if direct then {
+            let r = ref f.rows[sc.first + 1]
+            k = r.clip
+            box = snapbox r.tree.node r.x r.y f.scale screen.scale
+            fill = clampalpha r.tree.node.color
+            if r.dim then flags = paint.FLAG_DIM
+            if pass < 0 && !prefix && sc.end <= coverrow then hole = hidden
+            paint.fade (fades r.fade sc.fade)
+          } else {
+            if !paint.room 1 then paint.part g onto
+            paint.fade sc.fade
+            box = paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale }
+            source = paint.Source { 0, 0, f32 sc.pw, f32 sc.ph }
+            group = targets[targetof f inner].t.group
+          }
           k.round = roundsin k.round outer
-          let box = paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale }
-          let source = paint.Source { 0, 0, f32 sc.pw, f32 sc.ph }
-          let group = targets[targetof f inner].t.group
-          if sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
-            let under = if pass < 0 then ground else targets[targetof f pass].t
-            paint.blend g under k box source group 0 0 (u32 sc.blend) f.drawrounds[0..f.roundn] { }
+          if !direct && sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
+            let under = if prefix then stationary.t else if pass < 0 then ground else targets[targetof f pass].t
+            paint.blend g under k box source group fill flags (u32 sc.blend) f.drawrounds[0..f.roundn] hole
           }
         }
         i = sc.end
@@ -3166,7 +3221,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       var listed = -1
       let command = next
       var picture = 0
-      let parts = boxparts (ref n) pass i coverrow
+      let parts = boxparts (ref n) pass i (if prefix then 0 else coverrow)
       let glassy = pass < 0 && glass && read < BACKDROPS && reads r f
       if n.kind == Canvas then {
         let c = ref nodes[node r.slot n.id]
@@ -3249,7 +3304,11 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if lit then paint.shade { } (arr 4 f32)
     }
     paint.fade 0
-    if pass >= 0 then paint.part g onto
+    if pass >= 0 || prefix then paint.part g onto
+    if prefix then {
+      save = false
+      pass = 0
+    }
   }
   if glass then wgpu.bind_group.release g ground.group
   for t in targetof f f.scopen..TARGETS {
