@@ -145,12 +145,12 @@ fn sidebar = {
   for i in 0..4 {
     use std.ui
     let name = if i == 0 then "Network" else if i == 1 then "Storage" else if i == 2 then "Date & Time" else "Account"
-    let hit = ui.press (10 + i) { w = ui.FILL, h = dp 32, padx = dp 12, along = ui.Center, color = (if page == i then INK else 0), pressed = look.PRESS, radius = dp 4 } {
+    ui.press (10 + i) { w = ui.FILL, h = dp 32, padx = dp 12, along = ui.Center, color = (if page == i then INK else 0), radius = dp 4 } { _ =>
+      if page != i && ui.pressin.owner == ui.els[ui.current].key then {
+        page = i
+        ui.again ()
+      }
       text name 13 (look.ink (page == i))
-    }
-    if hit.clicked then {
-      page = i
-      ui.again ()
     }
   }
 }

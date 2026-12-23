@@ -279,6 +279,7 @@ fn main = {
   filenames "a" 248 3200
   filenames "i⌚" 2 3200
   filenames "i⌚" 2 1200
+  systempress ()
   pixels ()
   defaults ()
   nestedtrial ()
@@ -541,6 +542,37 @@ fn separators = {
     if e.kind == ui.TextElement && ui.latin.identical ui.latin.lines[e.off].run.source "composer" then found = true
   }
   assert found && ui.lost == 0
+}
+
+-- A single down must update the highlight and the page in the same
+-- description, even if the pointer never moves or releases.
+fn systempress = {
+  use sys.home.system_view std.ui
+  var storage = u64 0
+  for pass in 0..2 {
+    ui.describe {
+      system_view.sidebar ()
+      system_view.content 0
+    }
+    var personal = false
+    var selected = false
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind != ui.TextElement then continue
+      let name = ui.latin.lines[e.off].run.source
+      if said name "Personal" then personal = true
+      if said name "Storage" then {
+        storage = ui.els[e.parent].key
+        selected = ui.els[e.parent].b.color == system_view.INK
+      }
+    }
+    assert storage != 0 && selected == (pass == 1) && personal == selected
+    if pass == 0 then ui.enqueue { kind = ui.PressInput, owner = storage } 2
+  }
+  ui.enqueue { kind = ui.ReleaseInput, owner = storage } 1
+  ui.describe { system_view.sidebar () }
+  assert system_view.page == 1
+  system_view.page = 0
 }
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
