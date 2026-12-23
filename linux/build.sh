@@ -306,8 +306,15 @@ if [ "${1-}" = pi5 ]; then
   # The Touch Display 2 powers the GT911 through the display MCU. If
   # its ID is not readable after the regulator delay, allow up to 25
   # attempts at the driver's 20 ms spacing. A first success never sleeps.
+  # No GT911 IRQ in the Touch Display 2 overlay. The driver's 17 ms
+  # delayed work rounds up to five ticks at HZ=250, plus I2C and dispatch.
+  # Request one tick so motion can arrive within a display refresh.
   driver=drivers/input/touchscreen/goodix.c
   awk '
+    /^#define GOODIX_POLL_INTERVAL_MS[[:space:]]+(17|4)([[:space:]]|$)/ {
+      $0 = "#define GOODIX_POLL_INTERVAL_MS 4"
+      interval++
+    }
     /^static int goodix_i2c_test\(/ { probe=1 }
     /^}/ { probe=0 }
     probe && /while \(retry\+\+ < (2|25)\)/ {
@@ -315,7 +322,7 @@ if [ "${1-}" = pi5 ]; then
       found++
     }
     { print }
-    END { if (found != 1) exit 1 }
+    END { if (found != 1 || interval != 1) exit 1 }
   ' "$driver" > "$OUT/goodix.c"
   cmp -s "$OUT/goodix.c" "$driver" || cp "$OUT/goodix.c" "$driver"
   $MAKE LOCALVERSION=-garden-pi5 Image

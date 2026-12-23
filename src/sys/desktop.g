@@ -5,7 +5,7 @@ fn run startup cap Mailbox = {
   drive boot out None None
 }
 
-type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7 | RestoreActive#8 | SkyVertical#9 | SkyHorizontal#10 | SkyMenu#11
+type PickKind = enum#u32 Press#0 | Typing#1 | Restore#2 | PreviousSpace#3 | NextSpace#4 | Swipe#5 | Lift#6 | AbortSwipe#7 | RestoreActive#8 | SkyVertical#9 | SkyHorizontal#10 | SkyMenu#11 | SkyOpen#12 | SkyDismiss#13
 
 type Pick = rec
   scene u32,
@@ -1396,10 +1396,43 @@ fn sendcomposition c ref Caps, generation u32, m std.scene.Composition = {
   composing = event.action == scene.Mark
 }
 
+-- A four-finger stroke belongs to Home even over a fullscreen
+-- client. Send at most one command until all contacts lift.
+global skytravel f32
+
+global skytracking bool
+
+fn skygesture c ref Caps, r InputRecord = {
+  if r.gesture == WHEEL_BEGIN then {
+    skytravel = 0
+    skytracking = std.scene.host.own >= 0 && buttonsheld == 0 && !home.dialog () && !std.scene.host.chain ()
+  }
+  if r.gesture == WHEEL_CANCEL || r.gesture == WHEEL_END then skytracking = false
+  if !skytracking then return
+  skytravel = skytravel + wheelunits r.value
+  if skytravel > -48 && skytravel < 48 then return
+  skytracking = false
+  if skytravel < 0 && !home.rail.overview () || skytravel > 0 && home.rail.mapping then {
+    if let pick = c.picked then {
+      try send pick Pick { kind = (if skytravel < 0 then SkyOpen else SkyDismiss) }
+      c.picked = Some pick
+    }
+  }
+}
+
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r InputRecord = {
+  if r.kind == Move || r.kind == Button || r.kind == Wheel then {
+    let show = r.logical != POINTER_TOUCH
+    if show != cursorshown then {
+      cursorshown = show
+      movedcursor = true
+      if inputdirtyns == 0 then inputdirtyns = r.time
+    }
+  }
+  if r.kind == Wheel && r.code == WHEEL_SKY then return skygesture c r
   if r.kind == Button || r.kind == Wheel && (r.gesture == WHEEL_BEGIN || r.gesture == 0) then {
     releasepulls r
     scrolls = arr 2 Scroll
@@ -1433,12 +1466,10 @@ fn input c ref Caps, r InputRecord = {
   let y = f32 r.y + f32 r.end / 65536
   let oldx = pointerx
   let oldy = pointery
-  let hidden = !cursorshown
-  cursorshown = true
   rawx = x
   rawy = y
   mapinput ()
-  if hidden || pointerx != oldx || pointery != oldy then {
+  if pointerx != oldx || pointery != oldy then {
     movedcursor = true
     if selection.dragging then host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
@@ -1709,7 +1740,7 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   hiddenroutes previous displayed
   updatecaret c
   mapinput ()
-  if cursorshown && !scene.selection.dragging then {
+  if (cursorshown || buttonsheld != 0) && !scene.selection.dragging then {
     let before = target
     if grab.slot >= 0 then grab = host.relocate displayed grab
     let h = pointerhit ()

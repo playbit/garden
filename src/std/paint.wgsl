@@ -376,6 +376,34 @@ fn fillVertex(@builtin(vertex_index) v: u32, @location(0) rect: vec4f,
 fn fillInterior(q: Fill) -> @location(0) vec4f {
     return q.color;
 }
+// At native resolution a pixel can cover exactly one whole texel.
+// Keep fractional crops and edge pixels on the area filter.
+fn sampleImage(q: Quad, at: vec2f, scale: f32) -> vec4f {
+    let lo = at - .5;
+    if all(q.source.zw == vec2f(scale)) && all(lo == floor(lo)) &&
+       all(lo >= q.limit.xy) && all(at + .5 <= q.limit.zw) {
+        let t = textureLoad(image, vec2i(lo), 0);
+        return select(premultiply(t), t, (q.kind.x & 8u) != 0u);
+    }
+    let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);
+    let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);
+    var sum = vec4f(0.0);
+    var wx = 0.0;
+    for (var i = 0u; i < ax.n; i++) {
+        wx += weight(ax, i);
+    }
+    var wy = 0.0;
+    for (var j = 0u; j < ay.n; j++) {
+        let y = weight(ay, j);
+        wy += y;
+        for (var i = 0u; i < ax.n; i++) {
+            let t = textureLoad(image, vec2i(texel(ax, i), texel(ay, j)), 0);
+            sum += select(premultiply(t), t, (q.kind.x & 8u) != 0u) * (weight(ax, i) * y);
+        }
+    }
+    if (wx * wy <= 0.0) { discard; }
+    return sum / (wx * wy);
+}
 // A stage that draws only boxes can leave the image filter and the
 // outline crossing loops out of its compiled fragment program.
 fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
@@ -392,24 +420,7 @@ fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
         var paint = fill;
         if (kind == 1u) {
             let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
-            let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);
-            let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);
-            var sum = vec4f(0.0);
-            var wx = 0.0;
-            for (var i = 0u; i < ax.n; i++) {
-                wx += weight(ax, i);
-            }
-            var wy = 0.0;
-            for (var j = 0u; j < ay.n; j++) {
-                let y = weight(ay, j);
-                wy += y;
-                for (var i = 0u; i < ax.n; i++) {
-                    let t = textureLoad(image, vec2i(texel(ax, i), texel(ay, j)), 0);
-                    sum += select(premultiply(t), t, (q.kind.x & 8u) != 0u) * (weight(ax, i) * y);
-                }
-            }
-            if (wx * wy <= 0.0) { discard; }
-            paint = sum / (wx * wy);
+            paint = sampleImage(q, at, scale);
             // Pictures made by this painter are already encoded.
             if ((q.kind.x & 16u) == 0u) { paint = encoded(paint); }
         }
@@ -446,6 +457,13 @@ fn unpackInk(words: vec2u) -> vec4f {
 }
 fn ink(q: Quad) -> vec4f {
     return unpackInk(q.colors.xy);
+}
+// A shared canvas drawn at native resolution, inside both the
+// box and its clips. The source is premultiplied linear P3.
+@fragment
+fn canvasPixel(q: Quad) -> @location(0) vec4f {
+    let at = q.position.xy + screen.origin - q.box.xy;
+    return encoded(textureLoad(image, vec2i(at), 0)) * (1.0 - q.params.z);
 }
 @fragment
 fn imageBox(q: Quad) -> @location(0) vec4f {

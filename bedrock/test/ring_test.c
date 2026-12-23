@@ -4996,6 +4996,14 @@ static void caret_rights(void) {
     };
     q.b = put(a, &r, sizeof r);
     CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r.code = SYS_WHEEL_SKY;
+    r.wheel_phase = SYS_WHEEL_MOMENTUM;
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r.wheel_phase = SYS_WHEEL_BEGIN;
+    r.code = SYS_WHEEL_SKY + 1;
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
     r.code = SYS_WHEEL_PAN;
     r.wheel_phase = SYS_WHEEL_MOMENTUM;
     q.b = put(a, &r, sizeof r);
@@ -7979,6 +7987,17 @@ static void stream(uint32_t seed, uint8_t* bytes, size_t size) {
 }
 
 static void key_records(void) {
+    struct sys_input touch = { .kind = SYS_INPUT_MOVE, .pointer_source = SYS_POINTER_TOUCH };
+    CHECK(input_key_valid(&touch));
+    touch.kind = SYS_INPUT_BUTTON;
+    CHECK(input_key_valid(&touch));
+    touch.kind = SYS_INPUT_WHEEL;
+    CHECK(input_key_valid(&touch));
+    touch.pointer_source = 2;
+    CHECK(!input_key_valid(&touch));
+    touch.pointer_source = SYS_POINTER_TOUCH;
+    touch.text_size = 1;
+    CHECK(!input_key_valid(&touch));
     struct sys_input k = {
         .kind = SYS_INPUT_KEY,
         .code = 18,

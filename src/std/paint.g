@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "BTMQCiVaLSJgC2ogbuxFybn7hrifVGvZr7sQ6KReQDhw"
+const SHADER str = blob "GdrR5XMp8Riu39XrNGfpWjwPdFu59cfM4YwaqH9ZzMfH"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -154,6 +154,7 @@ type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
+  canvaspixel wgpu.RenderPipeline,
   solidbox wgpu.RenderPipeline,
   contours wgpu.RenderPipeline,
   interior wgpu.RenderPipeline,
@@ -202,6 +203,7 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
   if outline.gpu.compact g then {
     renderer.pipeline = pipeline g "" "imageBox"
+    renderer.canvaspixel = pipeline g "" "canvasPixel"
     renderer.contours = pipeline g "" "outlineInk"
     renderer.solidbox = pipeline g "" "solidBox"
     renderer.interior = makepipeline g "" "fillVertex" "fillInterior" false

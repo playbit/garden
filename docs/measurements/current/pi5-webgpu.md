@@ -1,5 +1,42 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Fullscreen Balloons with all 26 letters and the cursor hidden
+completed 1,802 flips in 30.014 s without input or readbacks.
+
+- [Dec 22, A–Z and touch input](../pi5-alphabet.md)
+
+Fullscreen Balloons with depth-tested 3D meshes reached 60 flips/s
+at 1280 × 720 on GLES. A run with 69 injected taps produced 1,828
+flips and 1,828 shared picture updates in 30.448 s. Drawing the
+native-size canvas interior separately brought the median scene
+interval from 10.04 to 4.13 ms. Beside Home it still ran at 20 flips/s.
+
+- [Dec 22, 3D letter balloons and the canvas interior](../pi5-letter-balloons.md)
+
+In the original Balloons test beside Home, sampling a single aligned texel directly
+brought KMS presentation from 15 to 20 flips/s. Fullscreen held at
+30 flips/s with either shader. No readbacks during the timed runs.
+
+- [Dec 22, Balloons and image filtering on native GLES](../pi5-balloons.md)
+
+Source scrolling with Home alone reached about 30 flips/s. Outlines
+accounted for about 16 ms of the 29 ms forced redraw. Three shader
+trials matched the reference pixels but missed the next refresh.
+Mean movement age at acknowledgment was 36–39 ms with injected input.
+
+- [Dec 22, Source redraws and scroll latency](../pi5-scroll.md)
+
+Keeping the raised tile ready at rest moved the title 24 px in one
+flip on all 15 held-button trials. The median first acknowledgment
+was 24.02 ms, with four inside 16.67 ms. A simultaneous press and
+move took two flips and included a 119 ms stall. Sustained 12-second
+runs delivered 719–720 flips. These tests use injected input.
+On the glass, nine strokes averaged 14.69 ms between delivered
+pointer moves. They exposed a device discovery bug that bypassed
+the multitouch decoder. The raw scan rate remains unmeasured.
+
+- [Dec 22, drag startup and input cadence](../pi5-touch.md)
+
 With Home and tide_clock open on the physical Pi 5, caching the
 stationary scene and moving body separately and combining the edge
 shadows brought sustained clock drags from 15.0–15.7 to 59.9–60.0

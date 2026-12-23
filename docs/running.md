@@ -225,6 +225,9 @@ normal. Connect a USB keyboard before boot so the Input scan can find
 it. On the Touch Display 2, tap or drag with one finger. Drag two
 fingers over a scroll view to scroll it. Drag three fingers sideways
 to pan the Home rail, including over a nested scroll view.
+Swipe four fingers up for Skyview, including from fullscreen, and
+down to dismiss it. To restore a fullscreen window, drag its preview
+onto a rail in Skyview.
 You can also use an absolute pointer. Bedrock does not translate
 relative mouse motion. The display target is the DSI panel, even with an HDMI
 capture device attached.
@@ -357,7 +360,9 @@ python3 host/pi5/debug.py reboot
 ```
 
 Coordinates are landscape pixels from the top left. A tap sends a
-left-button click. Keys use Linux input codes (1 is Escape). Screenshots
+left-button click marked as direct touch, hiding the arrow. Move and
+drag use mouse input and show it again. The tree reports visibility
+in `cursor`. Keys use Linux input codes (1 is Escape). Screenshots
 require a new filename. Stats count completed presentations, requested
 surface copies and up to 256 recent intervals under 500 ms. Check
 `p99Ms` and `maxMs` alongside the median during continuous motion.
@@ -604,6 +609,20 @@ A standalone compositor takes the same scene binaries:
 ```sh
 ./run.sh compositor=0 gpu=2 frames=250 input=tests/clicker.input \
   _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin
+```
+
+For a continuous WebGPU workload, run [Balloons](../src/balloons.g).
+Three letters float at a time. When one pops or floats away, the next
+letter in A–Z takes its place. The sequence wraps and skips letters
+still in the other lanes. The app builds the alphabet's meshes at
+startup and draws the visible letters with a depth buffer
+and [reflective foil shader](../src/balloons.wgsl). Each frame
+acknowledgment lets it present another picture on the shared texture.
+In Home, open `balloons.main` in Source and choose Run.
+
+```sh
+./run.sh incognito=1 background=1 display=1280x720 compositor=0 gpu=2 \
+  _build/apps/compositor.g.bin _build/programs/balloons.g.bin _build/apps/gpu.g.bin
 ```
 
 For a running desktop that accepts new clients, use the CLI. The inspector's

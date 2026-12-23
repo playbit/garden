@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
+One headless VM pair measured 1,020 → 1,015 ns synchronous and
+5 → 5 ns batched.
+
 M5 Max, [Dec 22, native Dawn transport](../pi5-native-dawn.md#host-controls).
 One headless VM pair measured 1,144 → 1,229 ns synchronous and 6 → 7 ns
 batched. The after run overlapped the cross-build. A final control
