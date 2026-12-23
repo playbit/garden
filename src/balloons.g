@@ -385,6 +385,8 @@ fn inflate glyph ref Glyph -> u32 = {
   u32 count
 }
 
+-- Keep coordinates in window units even when zooming out makes
+-- a full-resolution RGBA16F canvas larger than the scene allows.
 fn play g ref std.wgpu.Gpu, frames rchan Sky, ready wchan std.wgpu.shared.Shared = {
   use std.wgpu std.wgpu.device
   let adapter = try wgpu.requestadapter g
@@ -422,7 +424,7 @@ fn play g ref std.wgpu.Gpu, frames rchan Sky, ready wchan std.wgpu.shared.Shared
   var image = wgpu.shared.Shared { }
   var target = wgpu.TextureView { }
   for sky in frames {
-    use std.wgpu.render_pass
+    use std.wgpu.render_pass std.scene
     select {
       recv g.rx note => wgpu.heard g (try note)
       default => { }
@@ -434,14 +436,20 @@ fn play g ref std.wgpu.Gpu, frames rchan Sky, ready wchan std.wgpu.shared.Shared
       }
       default => { }
     }
-    if int image.width != int sky.w || int image.height != int sky.h then {
+    var width = int sky.w
+    var height = int sky.h
+    while width > int scene.TEXTURE_SIDE_MAX || height > int scene.TEXTURE_SIDE_MAX || width * height > scene.TEXTURE_SIZE_MAX / 8 {
+      width = (width + 1) / 2
+      height = (height + 1) / 2
+    }
+    if int image.width != width || int image.height != height then {
       if image.width != 0 then {
         wgpu.texture_view.release g z
         wgpu.texture.release g depth
         wgpu.texture_view.release g target
         wgpu.texture.release g image.texture
       }
-      image = wgpu.shared.make g dev (u32 sky.w) (u32 sky.h)
+      image = wgpu.shared.make g dev (u32 width) (u32 height)
       target = wgpu.texture.createview g image.texture
       depth = device.createtexture g dev wgpu.TextureDescriptor { wgpu.Extent3D { image.width, image.height, 1 }, wgpu.FORMAT_DEPTH24PLUS, wgpu.TEXTURE_RENDER_ATTACHMENT }
       z = wgpu.texture.createview g depth

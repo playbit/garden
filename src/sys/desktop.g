@@ -475,6 +475,7 @@ global inputrecords int = 0
 global inputsent int = 0
 global inputlost int = 0
 global cursorshown bool = false
+global pointertime u64
 
 -- Keep pointer motion separate from changes to the underlying scene.
 -- Hover, selection, scrolling and client updates still dirty that scene.
@@ -1407,9 +1408,10 @@ fn skygesture c ref Caps, r InputRecord = {
     skytravel = 0
     skytracking = std.scene.host.own >= 0 && buttonsheld == 0 && !home.dialog () && !std.scene.host.chain ()
   }
-  if r.gesture == WHEEL_CANCEL || r.gesture == WHEEL_END then skytracking = false
+  if r.gesture == WHEEL_CANCEL then skytracking = false
   if !skytracking then return
   skytravel = skytravel + wheelunits r.value
+  if r.gesture == WHEEL_END then skytracking = false
   if skytravel > -48 && skytravel < 48 then return
   skytracking = false
   if skytravel < 0 && !home.rail.overview () || skytravel > 0 && home.rail.mapping then {
@@ -1423,8 +1425,10 @@ fn skygesture c ref Caps, r InputRecord = {
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
+-- A coalesced move may arrive after a newer queued button or wheel.
 fn oninput c ref Caps, r InputRecord = {
-  if r.kind == Move || r.kind == Button || r.kind == Wheel then {
+  if (r.kind == Move || r.kind == Button || r.kind == Wheel) && r.time >= pointertime then {
+    pointertime = r.time
     let show = r.logical != POINTER_TOUCH
     if show != cursorshown then {
       cursorshown = show
@@ -1740,7 +1744,7 @@ fn onframe c ref Caps, f std.scene.host.Shown = {
   hiddenroutes previous displayed
   updatecaret c
   mapinput ()
-  if (cursorshown || buttonsheld != 0) && !scene.selection.dragging then {
+  if pointertime != 0 && !scene.selection.dragging then {
     let before = target
     if grab.slot >= 0 then grab = host.relocate displayed grab
     let h = pointerhit ()
