@@ -1242,26 +1242,31 @@ fn name id int -> buffer 64 byte = {
   frame.label id
 }
 
+-- Figma trims Inter to its caps. The 24dp numeral and a list start
+-- at the tile top. A single title starts 8dp lower.
 fn legend n int, m Map = {
   use std.ui
   let space = spaces[n]
-  let height = int (16 / zoom)
-  let label = int (57 / zoom)
+  let size = int (33 / zoom + 0.5)
   let number = look.num "" (n + 1)
-  ui.box { offsetx = 12 / zoom, offsety = -6 / zoom, w = int (34 / zoom), h = ui.winh, across = ui.Center } {
-    ui.label number look.WHITE (int (33 / zoom)) false
+  ui.box { offsety = 12 / zoom - f32 (size / 2), w = int (58 / zoom + 0.5), h = ui.winh, across = ui.Center } {
+    ui.label number look.WHITE size false
   }
-  ui.box { offsetx = f32 label, w = ui.max 1 (int m.left - label - int (10 / zoom)), h = ui.winh, clip = true } {
-    if space.full || rails[space.id].last == frame.NONE then {
+  let first = if space.full then -1 else neighbor space.id (-1) 1
+  let single = first < 0 || neighbor space.id first 1 < 0
+  let height = int (16 / zoom + 0.5)
+  let label = 57 / zoom
+  let top = (if single then f32 13 else f32 5) / zoom - f32 (height / 2)
+  ui.box { offsetx = label, offsety = top, w = ui.max 1 (int (m.left - label - 10 / zoom)), h = ui.winh, clip = true } {
+    var i = first
+    loop {
+      let title = if space.full then name space.id else if i < 0 then look.words "Empty rail" else name frame.stack[i].id
       ui.box { w = ui.FILL, h = height, along = ui.Center } {
-        let title = if space.full then name space.id else look.words "Empty rail"
-        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
+        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom + 0.5))
       }
-    } else for i in 0..frame.count {
-      if !onrail i space.id then continue
-      ui.box { w = ui.FILL, h = height, along = ui.Center } {
-        ui.cutat (name frame.stack[i].id) look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
-      }
+      if single then break
+      i = neighbor space.id i 1
+      if i < 0 then break
     }
   }
 }
