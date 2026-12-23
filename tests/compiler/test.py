@@ -55,7 +55,7 @@ def fixtures():
 
 
 class Peer(socket.socket):
-    diagnostics: list[bytes] | None = None
+    diagnostics = None
 
 
 def receive(peer, n):

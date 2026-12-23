@@ -179,7 +179,8 @@ def language(initial, changed):
                     assert replies
                     refusals.extend(replies)
                 else:
-                    for i, (expected, got) in enumerate(zip(refusals, replies, strict=True)):
+                    assert len(replies) == len(refusals), (stage, len(refusals), len(replies))
+                    for i, (expected, got) in enumerate(zip(refusals, replies)):
                         assert expected == got, (stage, i, expected, got)
                 print(len(replies), "complete refusal replies")
 
