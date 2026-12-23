@@ -322,14 +322,13 @@ fn submit = {
 
 fn title -> str = if needsupdate then "Update Garden" else name[0..name.len]
 fn label -> str = if error == Unconfirmed then "Account" else "Sign in"
+fn control = { if frame.command 740 (if name.len == 0 then label () else title ()) then show () }
 
-fn control = {
-  if frame.command 740 (if name.len == 0 then label () else title ()) then {
-    dialog = true
-    wish = 1
-    std.ui.letgo ()
-    std.ui.again ()
-  }
+fn show = {
+  dialog = true
+  wish = 1
+  std.ui.letgo ()
+  std.ui.again ()
 }
 
 -- An entry of the dialog: field f, whose text is t, in a frame a unit

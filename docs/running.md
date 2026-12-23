@@ -761,6 +761,14 @@ With the menu closed, Escape or Option-Space restores the original
 view. Scroll vertically or drag the background to see more than
 four spaces. Scroll horizontally over a long rail to see its other windows.
 
+Click the clock in Skyview or press **Option-Command-Space** from a
+window to open System view. Up and Down move between pages. Click
+the clock again, click outside or press Escape to return to Skyview.
+Date & Time adjusts the clock's UTC offset for this Home session.
+Storage shows the local drawing catalog. Account opens Home's sign-in
+dialog. Network demonstrates interface switches with sample data.
+Changing a switch has no effect on the computer's connections.
+
 Drag a space's number or the names beside it up or down to move the
 whole space. Hold near the top or bottom to scroll while dragging.
 Click **+** to add an empty rail or drag a window onto the

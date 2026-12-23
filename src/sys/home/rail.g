@@ -366,10 +366,11 @@ fn outside x f32, y f32 -> bool = {
 
 -- Match the same logical keys at the display and in the rail, including
 -- when an embedded client or a text field owns the rest of the keyboard.
-type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7
+type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7 | ToggleSystem#8
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
+  if logical == 32 && mods == scene.MOD_ALT | scene.MOD_META && scene.host.own >= 0 then return ToggleSystem
   if logical == 32 && mods == scene.MOD_ALT && scene.host.own >= 0 || logical == ui.KEY_ESC && mapping then return ToggleMap
   if overview () then {
     if !mapping || mods != 0 && mods != scene.MOD_ALT then return Unbound
@@ -406,6 +407,7 @@ fn advance = {
   panning = false
   scroll = None
   let now = monotime ()
+  system_view.advance now
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
@@ -427,6 +429,7 @@ fn advance = {
 }
 
 fn leave = {
+  system_view.reset ()
   carried = frame.NONE
   movingrow = -1
   context = frame.NONE
@@ -496,8 +499,16 @@ fn navigation = {
       context = frame.NONE
       if action == ToggleMap && k.logical == ui.KEY_ESC then continue
     }
+    if system_view.open && action != ToggleSystem then {
+      if action == ToggleMap then system_view.toggle () else if action == Browse && (k.logical == ui.KEY_UP || k.logical == ui.KEY_DOWN) then system_view.selectpage step
+      continue
+    }
     if overview () && action == Unbound then continue
     match action {
+      ToggleSystem => {
+        if !mapping then climb ()
+        if mapping then system_view.toggle ()
+      }
       ToggleMap => if mapping then dive active false else climb ()
       Browse => browse (k.logical == ui.KEY_LEFT || k.logical == ui.KEY_RIGHT) step
       Dive => dive mapchoice true
@@ -818,8 +829,9 @@ global holdstart MonoTime
 const HOLD Duration = 500ms
 
 fn deadline other opt MonoTime -> opt MonoTime = {
-  if holdkey == 0 || std.ui.inflight then return other
-  let end = holdstart + HOLD
+  if !mapping || std.ui.inflight then return other
+  var end = system_view.tick
+  if holdkey != 0 && holdstart + HOLD < end then end = holdstart + HOLD
   if let t = other then { if t < end then return other }
   Some end
 }
@@ -880,6 +892,7 @@ fn showtile r int, id int = {
 
 fn dive id int, confirm bool = {
   if !mapping || id != frame.NONE && frame.index id < 0 then return
+  system_view.reset ()
   carried = frame.NONE
   movingrow = -1
   context = frame.NONE
@@ -1000,7 +1013,7 @@ fn layout -> Map = {
 -- Pointer and wheel coordinates come from the frame that was hit,
 -- including its zoom. Never scroll a client underneath Skyview.
 fn mapinput event sys.desktop.Pick = {
-  if !mapping || flying () || movingrow >= 0 || carried != frame.NONE then return
+  if !mapping || flying () || system_view.visible () || movingrow >= 0 || carried != frame.NONE then return
   let m = layout ()
   std.ui.again ()
   context = frame.NONE
@@ -1470,8 +1483,9 @@ fn atlas = {
         if add.clicked then { let _ = addrail () }
       }
     }
-    if context != frame.NONE then actions m
   }
+  if mapping then system_view.view m
+  if context != frame.NONE then actions m
   if ui.held == 0 then {
     holdkey = 0
     if movingrow >= 0 then moveplace (gap m).rank else if carried != frame.NONE then place (gap m)

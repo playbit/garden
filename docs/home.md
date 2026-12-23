@@ -82,6 +82,11 @@ arrows to select a window and Return to enter it. Escape cancels an
 unfinished drag and returns to the previous view. See
 [rail controls](running.md#try-the-home-rail).
 
+The clock in the lower left of Skyview opens
+[System view](../src/sys/home/system_view.g). **Option-Command-Space**
+opens it directly. The panel stays anchored to the display as Skyview
+zooms. Escape closes the panel and preserves the selected window.
+
 Closing an ordinary client hides its presentation. **Show Window** in
 the inspector or the **+** menu brings it back. Terminate is a separate
 inspector action. A named drawing follows its program's save and close

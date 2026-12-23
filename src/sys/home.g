@@ -237,7 +237,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       select {
         until (rail.deadline (files.deadline ())) => {
           let now = monotime ()
-          if rail.holdkey != 0 then std.ui.again ()
+          if rail.holdkey != 0 || rail.mapping && system_view.tick <= now then std.ui.again ()
           if let t = cell.deadline () then { if t <= now then cell.poll () }
           if let t = files.tick then { if t <= now then files.updateclock () }
         }
@@ -297,7 +297,7 @@ fn draw w ref std.ui.Window = {
     }
     ui.present w
   }
-  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
+  if rail.flying () || system_view.animating () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
 }
 
 -- ---- The window ----

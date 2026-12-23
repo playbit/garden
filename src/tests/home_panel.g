@@ -549,7 +549,7 @@ fn separators = {
 -- The same horizontal position targets a tile on a rail, or a
 -- fullscreen insertion in the gap immediately above it.
 fn pixels = {
-  use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial sys.desktop
+  use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial std.scene.host sys.desktop
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
@@ -599,6 +599,13 @@ fn pixels = {
   let chord = std.scene.MOD_ALT | std.scene.MOD_META
   assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
   assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
+  assert said (home.system_view.clock 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.system_view.clock 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.system_view.clock (-1) false) "Wed Dec 31, 23:59"
+  let owner = host.own
+  host.own = 0
+  assert rail.shortcut 32 chord == rail.ToggleSystem
+  host.own = owner
   rail.climb ()
   assert rail.shortcut ui.KEY_UP chord == rail.Unbound
   assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound

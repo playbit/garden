@@ -19,7 +19,8 @@ IDs and rebuild the public catalog. The build runs neither generator.
   component set "icon 16x16" of the Figma file, as a PNG at scale 4:
   1472 by 960 pixels), so that an icon is 64 by 64 pixels and whole at
   every scale of the display up to 4. `icons.txt` names each and gives
-  the top-left corner of its cell in units; its order is the atlas's. A
+  the top-left corner of its cell in units. The final entry uses the mark
+  from `host/macos/Garden.icon/Assets/garden.svg` with its padding removed. A
   pixel's alpha is `(245 - luminance) / 245`, clamped and kept in 16
   levels. Each byte holds alpha in the high nibble and run length
   minus one in the low nibble. Runs cross rows and stop at cell edges.

@@ -72,3 +72,5 @@ display-filled 48 208
 power-off 80 208
 branch 112 208
 reload 144 208
+# Garden comes from the app SVG, so the sheet coordinates are unused.
+garden 0 0

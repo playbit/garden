@@ -12,7 +12,7 @@
 // black, in 16 levels. Nothing in the build runs this; what make reads is
 // what it wrote.
 
-import CoreGraphics
+import AppKit
 import Foundation
 import ImageIO
 
@@ -76,6 +76,18 @@ func level(_ x: Int, _ y: Int) -> Int {
     return Int((a * 15).rounded())
 }
 
+// The Garden mark in Skyview is also the app icon. Remove the 56-unit
+// safe area on each side so its ink fills the atlas cell.
+let markPath = "host/macos/Garden.icon/Assets/garden.svg"
+guard let mark = NSImage(contentsOfFile: markPath),
+      let mask = CGContext(data: nil, width: PX, height: PX, bitsPerComponent: 8,
+                          bytesPerRow: PX * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+else { fail("cannot load Garden mark") }
+NSGraphicsContext.current = NSGraphicsContext(cgContext: mask, flipped: false)
+mark.draw(in: CGRect(x: 0, y: 0, width: PX, height: PX),
+          from: CGRect(x: 56, y: 56, width: 400, height: 400), operation: .sourceOver, fraction: 1)
+let coverage = mask.data!.assumingMemoryBound(to: UInt8.self)
+
 // One byte per run. Runs may cross a row, never a cell.
 var strays = [String]()
 var runs = Data()
@@ -86,7 +98,8 @@ for ic in icons {
     let first = runs.count
     for y in 0..<PX {
         for x in 0..<PX {
-            let alpha = UInt8(level(x0 + x, y0 + y)) << 4
+            let value = ic.name == "garden" ? (Int(coverage[(y * PX + x) * 4 + 3]) + 8) / 17 : level(x0 + x, y0 + y)
+            let alpha = UInt8(value) << 4
             if runs.count > first, let last = runs.last, last & 0xf0 == alpha, last & 15 < 15 {
                 runs[runs.count - 1] += 1
             } else {
@@ -94,6 +107,7 @@ for ic in icons {
             }
         }
     }
+    if ic.name == "garden" { continue }
     // Ink in the 8 units around the cell is a part of the icon left out.
     var stray = false
     let m = 8 * SCALE
@@ -135,8 +149,8 @@ var icons_g = """
 -- i / \(COLS), in black, and the same in white \(ROWS) rows down. An IMAGE node
 -- draws one by its place, srcx and srcy, and its side in pixels, PX, into
 -- SIZE units. tools/ui-assets/gen.swift wrote this file from
--- tools/ui-assets/icons.png and the names and places in
--- tools/ui-assets/icons.txt; run it again rather than editing it.
+-- tools/ui-assets/icons.png, tools/ui-assets/icons.txt and the Garden
+-- app mark. Run it again rather than editing it.
 
 const SIZE int = \(ICON)
 const PX int = \(PX)
