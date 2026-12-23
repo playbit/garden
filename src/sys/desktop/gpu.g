@@ -251,23 +251,27 @@ fn pointerframe g ref std.wgpu.Gpu, s std.paint.Screen, view std.wgpu.TextureVie
 -- glyph packet and the rounded clips, before reusing the GPU texture.
 -- Compare clip groups before intersecting them with the display.
 -- A partially visible tile can still use the original complete image.
+-- A group leaving the viewport can free a rounded clip for a
+-- later sibling. Check its effective clip even on a cropped move.
 fn translated a ref std.scene.store.Frame, b ref std.scene.store.Frame, first int, end int, dx f32, width f32, cropped bool -> bool = {
   if b.id + 1 != a.id || b.scale != 1 || b.drawn < end then return false
   for j in first..end {
+    use std.scene std.ui
     let p = ref a.rows[j]
     let q = ref b.rows[j]
     if p.slot != q.slot || p.lifetime != q.lifetime || p.first != q.first || p.resource != q.resource || p.dim != q.dim || p.fade != q.fade then return false
-    if p.tree.node.kind == std.scene.Group && q.tree.node.kind == std.scene.Group then {
+    if cropped && (a.grouprounds == scene.store.GROUP_ROUNDS || b.grouprounds == scene.store.GROUP_ROUNDS) && p.clip.round != q.clip.round then return false
+    if p.tree.node.kind == scene.Group && q.tree.node.kind == scene.Group then {
       if (p.tree.node.w == 0 || p.tree.node.h == 0) && (q.tree.node.w == 0 || q.tree.node.h == 0) then continue
-      if !std.ui.same p.tree.node q.tree.node || p.y != q.y then return false
+      if !ui.same p.tree.node q.tree.node || p.y != q.y then return false
       if width > 0 && p.tree.node.w == width && p.x == 0 && q.x == 0 then continue
       if p.x != q.x + float dx then return false
       continue
     }
     if emptybox p.tree.node && emptybox q.tree.node then continue
-    if p.x != q.x + float dx || p.y != q.y || !std.ui.same p.tree.node q.tree.node then return false
+    if p.x != q.x + float dx || p.y != q.y || !ui.same p.tree.node q.tree.node then return false
     if !cropped && (first == 0 || j > first + 1) && (p.clip.x0 != q.clip.x0 + dx || p.clip.x1 != q.clip.x1 + dx || p.clip.y0 != q.clip.y0 || p.clip.y1 != q.clip.y1 || p.clip.round != q.clip.round) then return false
-    if p.tree.node.kind == std.scene.GlyphRun then for i in 0..int p.tree.node.textsize {
+    if p.tree.node.kind == scene.GlyphRun then for i in 0..int p.tree.node.textsize {
       if p.tree.text[i] != q.tree.text[i] then return false
     }
   }
