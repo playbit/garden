@@ -242,9 +242,18 @@ and the final frame count.
 For the **Home desktop** on the same panel use `gmake pi5-home`. The
 first build needs SSH to the trusted Pi OS installation at `rpi5.local`
 (override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
-libraries and downloads pinned Node and Dawn packages into `_build/pi-gpu`.
-After a Pi OS graphics upgrade, rebuild `_build/pi-gpu/runtime.gz` with
-`gmake -W host/pi5/runtime.sh pi5-home`. Keep this development image local.
+libraries into `_build/pi-gpu`. After a Pi OS graphics upgrade use
+`gmake -W host/pi5/runtime.sh pi5-home` or the same command with
+`pi5-kms`. Keep these development images local.
+
+Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
+and its wire server. Install CMake, Ninja and Go, and put a Debian
+trixie arm64 sysroot at `_build/kms/sysroot` with libc6-dev, linux-libc-dev,
+libstdc++-14-dev, libdrm-dev, libegl-dev, libgles-dev and dependencies.
+Preserve the sysroot's `lib -> usr/lib` symlink. The first build fetches
+Dawn and its pinned dependencies. The renderer uses OpenGL ES on V3D.
+The cross-build uses Clang's `-mcpu=cortex-a76 -O3` for the service,
+Dawn, the wire and Tint. This target is specific to the Pi 5.
 The graphics libraries run in a [separate process](m7.md#3-the-gpu-ring).
 
 The build also needs the musl cross tools above. During image preparation
@@ -259,7 +268,7 @@ run without an operator port. In that case it receives no input writer.
 The Pi image includes a compiler service for the ephemeral store.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
-Look for `gpu: Dawn OpenGL ES on v3d-`, `home: on screen` and
+Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
 `bedrock: display: first frame written to fb0`. Home stays up. On exit
 Bedrock requests a restart into the normal system.
 
@@ -267,15 +276,9 @@ Bedrock requests a restart into the normal system.
 
 `gmake pi5-kms` builds a separate Home trial with the same four boot
 filenames. Keep a copy of the previous files before building. Use the
-same one-shot installation below. The KMS target needs CMake, Ninja,
-Go, Zstandard (`brew install zstd`) and an arm64 Linux sysroot under
-`_build/kms/sysroot`. The KMS kernel unpacks Zstandard archives for
-the root, seed store and GPU runtime. The development
-build uses Debian trixie with libc6-dev, linux-libc-dev, libstdc++-14-dev,
-libdrm-dev, libegl-dev and their dependencies. Preserve the sysroot's
-`lib -> usr/lib` symlink. The [build script](../host/pi5/kms/dawn.sh)
-builds a private Dawn 7895 Node module with EGL image import. The
-standard `pi5-home` target keeps using the npm module.
+same one-shot installation below. The KMS target also needs
+Zstandard (`brew install zstd`) to compress the root, seed store
+and graphics libraries.
 
 With `panel=2`, the DSI presenter imports no cell memory. It exports
 two scanout buffers to the renderer, which converts the linear scene
@@ -293,17 +296,36 @@ it checks the GT911 at `11-005d` and asks Linux to probe once more
 if it has no driver. A USB pointer can register independently. Check
 for the Goodix input device when diagnosing missing touch.
 
+### Pi 5 serial console
+
+With the Pi powered off and the Raspberry Pi Debug Probe unplugged,
+connect the cable with a white three-pin plug at each end from **U**
+on the probe to **UART** between the Pi's two micro-HDMI ports.
+Leave **D** empty. Connect the probe to the Mac with a USB data
+cable, then power the Pi through its own USB-C supply. Keep the probe
+on a USB port that stays powered when the Pi restarts.
+
+Garden already sends the early console and ttyAMA10 to this header.
+Find the new device with `ls /dev/cu.usbmodem*` on the Mac. Open it
+before boot at 115200 baud, 8 data bits, no parity, one stop bit and
+no flow control. For example, substitute the device path in
+`screen /dev/cu.usbmodemXXXX 115200`. The console shows boot and
+shutdown messages. Use paired Ethernet for control and reboot.
+
 ### Paired Pi 5 development image
 
 Use a direct Ethernet cable. On the Mac, find the adapter's link-local
 IPv4 address with `ifconfig` and choose a different unused address in
 169.254/16 for the Pi. With the KMS prerequisites installed, run from
 the repository root, substituting your two addresses in Pi, Mac order.
-Use Node 25 on the Mac for the screenshot converter.
+Use Python 3.13 or later with `ssl.HAS_PSK` on the Mac. Install
+libssl-dev, zlib1g-dev, libzstd-dev and libbrotli-dev in the arm64
+sysroot for the paired build. Only this build links the TLS bridge.
+Existing pairing files work unchanged.
 
 ```sh
 mkdir -p _build/kms
-node host/pi5/debug.mjs pair 169.254.199.55 169.254.134.177
+python3 host/pi5/debug.py pair 169.254.199.55 169.254.134.177
 gmake pi5-kms PI5_DEBUG=1
 ```
 
@@ -321,28 +343,30 @@ startup. Retry while Ethernet comes back up. The optional kernel
 netconsole is a separate, unencrypted diagnostic and is unnecessary here.
 
 ```sh
-node host/pi5/debug.mjs ping
-node host/pi5/debug.mjs stats
-node host/pi5/debug.mjs cells
-node host/pi5/debug.mjs log 0
-node host/pi5/debug.mjs tree
-node host/pi5/debug.mjs shot _build/home.png
-node host/pi5/debug.mjs tap 120 163
-node host/pi5/debug.mjs drag 630 56 658 70
-node host/pi5/debug.mjs move 600 300
-node host/pi5/debug.mjs key 1
-node host/pi5/debug.mjs reboot
+python3 host/pi5/debug.py ping
+python3 host/pi5/debug.py stats
+python3 host/pi5/debug.py cells
+python3 host/pi5/debug.py log 0
+python3 host/pi5/debug.py tree
+python3 host/pi5/debug.py shot _build/home.png
+python3 host/pi5/debug.py tap 120 163
+python3 host/pi5/debug.py drag 630 56 658 70
+python3 host/pi5/debug.py move 600 300
+python3 host/pi5/debug.py key 1
+python3 host/pi5/debug.py reboot
 ```
 
 Coordinates are landscape pixels from the top left. A tap sends a
 left-button click. Keys use Linux input codes (1 is Escape). Screenshots
 require a new filename. Stats count completed presentations, requested
-surface copies and up to 256 recent intervals under 500 ms. The logo
-check compares the centered fbdev pixels before KMS takes over.
+surface copies and up to 256 recent intervals under 500 ms. Check
+`p99Ms` and `maxMs` alongside the median during continuous motion.
+These intervals include pauses for input shorter than the cutoff.
+The logo check compares the centered fbdev pixels before KMS takes over.
 The paired renderer samples Linux uptime when its inspector starts
 (`readyMs`) and when the first two KMS presentations complete
-(`firstMs`, `secondMs`). These millisecond readings have 10 ms
-resolution and exclude firmware and time spent loading the kernel
+(`firstMs`, `secondMs`). These millisecond readings use the
+Linux monotonic clock and exclude firmware and time spent loading the kernel
 and initramfs before Linux starts. They don't time Ethernet setup.
 
 Reboot ends the temporary session and returns to Pi OS. The helper exits
@@ -356,10 +380,9 @@ A failure before it starts can still require a power cycle.
 
 Start with a Pi 5 that boots Raspberry Pi OS from an SD card, with the
 usual single boot partition mounted at `/boot/firmware`. Keep its firmware
-and board device tree. For a serial console, disconnect power and connect
-the Debug Probe's U port to the Pi's UART header between the HDMI ports
-using the three-pin cable. [Open the probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html)
-on the Mac at 115200 8N1 before rebooting the Pi.
+and board device tree. For a [serial console](#pi-5-serial-console), connect
+the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html)
+before powering the Pi.
 
 For the first installation, check that the four names below are unused
 and there is no `autoboot.txt` selecting alternate partitions. From the Mac

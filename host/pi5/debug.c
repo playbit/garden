@@ -14,6 +14,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "cell/agent.h"
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <sys/un.h>
+
 static _Noreturn void fail(const char* what) {
     perror(what);
     exit(1);
@@ -61,10 +69,173 @@ static int logo_matches(void) {
     return ok;
 }
 
+enum { STATS = 0, AGENT = 3, MAX_REPLY = 12 << 20 };
+static unsigned char secret[32], reply[MAX_REPLY];
+static int           watchdog, logo;
+static atomic_bool   connected;
+// Only the serving thread advances this counter. Odd during an exchange.
+static atomic_uint gateway_epoch;
+
+static unsigned int paired(SSL* ssl, const char* id, unsigned char* out, unsigned int capacity) {
+    (void)ssl;
+    if (!id || strcmp(id, "garden-mac") || capacity < sizeof secret)
+        return 0;
+    memcpy(out, secret, sizeof secret);
+    return sizeof secret;
+}
+
+// Continue feeding during a large transfer. Stop a stranded one-shot
+// boot after three minutes, or a stalled gateway after thirty seconds.
+static void* keep_alive(void* unused) {
+    (void)unused;
+    unsigned startup = 0, busy = 0, previous = 0;
+    for (;;) {
+        if (watchdog >= 0 && write(watchdog, "K", 1) != 1)
+            fail("debug: watchdog");
+        if (!connected && startup++ >= 90)
+            _Exit(1);
+        unsigned epoch = atomic_load(&gateway_epoch);
+        if (!(epoch & 1) || epoch != previous)
+            busy = 0;
+        else if (++busy >= 15)
+            _Exit(1);
+        previous = epoch;
+        sleep(2);
+    }
+}
+
+static int allowed(struct agent_header h) {
+    switch (h.type) {
+        case STATS:
+        case AGENT_CELLS:
+        case AGENT_TREE:
+        case AGENT_SHOT:
+        case AGENT_HALT:  return h.size == 0;
+        case AGENT_PING:  return h.size == 8;
+        case AGENT_LOG:   return h.size == sizeof(struct agent_target);
+        case AGENT_INPUT:
+            return h.size && h.size <= SYS_INPUT_WRITE_MAX * sizeof(struct sys_input)
+                && h.size % sizeof(struct sys_input) == 0;
+        default: return 0;
+    }
+}
+
+static int receive(SSL* ssl, void* data, size_t n) {
+    unsigned char* p = data;
+    while (n) {
+        size_t got;
+        if (!SSL_read_ex(ssl, p, n, &got) || !got)
+            return 0;
+        p += got;
+        n -= got;
+    }
+    return 1;
+}
+
+static size_t panel(uint32_t type) {
+    struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = "/metrics/panel" };
+    int                fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return 0;
+    struct timeval      timeout = { 10, 0 };
+    unsigned char       op = type == AGENT_SHOT;
+    size_t              n = 0, max = op ? 1280 * 720 * 8 : 1024;
+    struct agent_header h = { type, 0 };
+    unsigned char*      data = reply + sizeof h;
+    if (!setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)
+        && !connect(fd, (struct sockaddr*)&a, sizeof a) && write(fd, &op, 1) == 1)
+    {
+        while (n <= max) {
+            ssize_t count = read(fd, data + n, max + 1 - n);
+            if (count < 0) {
+                n = 0;
+                break;
+            }
+            if (!count)
+                break;
+            n += count;
+        }
+    }
+    if (close(fd) || !n || n > max || (op && n != max))
+        return 0;
+    if (!op) {
+        if (data[n - 1] != '}')
+            return 0;
+        int len = snprintf(
+            (char*)data + n - 1,
+            128,
+            ",\"watchdog\":%s,\"bootLogoMatched\":%s}",
+            watchdog >= 0 ? "true" : "false",
+            logo ? "true" : "false");
+        if (len <= 0 || len >= 128)
+            return 0;
+        n += len - 1;
+    }
+    h.size = n;
+    memcpy(reply, &h, sizeof h);
+    return sizeof h + n;
+}
+
+// One gateway exchange at a time. Drain it before writing any reply to
+// TLS, even if the client has disconnected. Broken framing ends the trial.
+static void read_agent(unsigned char* data, size_t size) {
+    while (size) {
+        ssize_t n = read(AGENT, data, size);
+        if (n <= 0)
+            fail("debug: gateway read");
+        data += n;
+        size -= n;
+    }
+}
+
+static size_t exchange(uint32_t type, unsigned char* request, size_t size) {
+    atomic_fetch_add(&gateway_epoch, 1);
+    while (size) {
+        ssize_t n = write(AGENT, request, size);
+        if (n <= 0)
+            fail("debug: gateway write");
+        request += n;
+        size -= n;
+    }
+    size_t used = 0;
+    for (;;) {
+        struct agent_header h;
+        if (sizeof reply - used < sizeof h)
+            _Exit(1);
+        read_agent(reply + used, sizeof h);
+        memcpy(&h, reply + used, sizeof h);
+        used += sizeof h;
+        if (h.size > AGENT_RECORD_MAX || h.size > sizeof reply - used)
+            _Exit(1);
+        read_agent(reply + used, h.size);
+        used += h.size;
+        if (h.type == AGENT_PONG && type == AGENT_PING && h.size == 8)
+            connected = 1;
+        else if (h.type != AGENT_DONE && h.type != AGENT_ERROR)
+            continue;
+        atomic_fetch_add(&gateway_epoch, 1);
+        return used;
+    }
+}
+
+static void serve(SSL* ssl) {
+    struct agent_header h;
+    unsigned char       request[sizeof h + SYS_INPUT_WRITE_MAX * sizeof(struct sys_input)];
+    if (SSL_accept(ssl) != 1 || !receive(ssl, &h, sizeof h) || !allowed(h)
+        || h.size > sizeof request - sizeof h || !receive(ssl, request + sizeof h, h.size))
+        return;
+    memcpy(request, &h, sizeof h);
+    size_t n = h.type == STATS || h.type == AGENT_SHOT
+                 ? panel(h.type)
+                 : exchange(h.type, request, sizeof h + h.size);
+    if (n && SSL_write(ssl, reply, (int)n) == (int)n)
+        (void)SSL_shutdown(ssl);
+}
+
 int main(void) {
-    int logo = logo_matches();
+    logo = logo_matches();
     link_up();
-    int watchdog = open("/dev/watchdog0", O_WRONLY);
+    watchdog = open("/dev/watchdog0", O_WRONLY);
     int seconds = 15;
     if (watchdog < 0 && errno != ENOENT)
         fail("debug: watchdog");
@@ -73,13 +244,53 @@ int main(void) {
         fail("debug: watchdog timeout");
     if (setgroups(0, NULL) || setgid(65533) || setuid(65533))
         fail("debug: drop privilege");
-    execl(
-        "/gpu/node",
-        "/gpu/node",
-        "/debug.mjs",
-        "serve",
-        watchdog < 0 ? "none" : "watchdog",
-        logo ? "matched" : "unknown",
-        NULL);
-    fail("debug: node");
+    char               pi[16], mac[16], hex[65];
+    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(47155) };
+    struct in_addr     peer;
+    FILE*              config = fopen("/debug.key", "r");
+    if (!config || fscanf(config, "%15s %15s %64[0-9a-f]", pi, mac, hex) != 3 || fclose(config)
+        || strlen(hex) != 64 || inet_pton(AF_INET, pi, &local.sin_addr) != 1
+        || inet_pton(AF_INET, mac, &peer) != 1 || (ntohl(peer.s_addr) >> 16) != 0xa9fe
+        || (ntohl(local.sin_addr.s_addr) >> 16) != 0xa9fe || peer.s_addr == local.sin_addr.s_addr)
+        fail("debug: pairing");
+    for (size_t i = 0; i < sizeof secret; i++)
+        if (sscanf(hex + 2 * i, "%2hhx", &secret[i]) != 1)
+            fail("debug: key");
+    SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx || !SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION)
+        || !SSL_CTX_set_max_proto_version(ctx, TLS1_2_VERSION)
+        || !SSL_CTX_set_cipher_list(ctx, "PSK-AES256-GCM-SHA384"))
+        fail("debug: TLS");
+    SSL_CTX_set_psk_server_callback(ctx, paired);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
+    int       fd = socket(AF_INET, SOCK_STREAM, 0);
+    pthread_t worker;
+    if (fd < 0 || bind(fd, (struct sockaddr*)&local, sizeof local) || listen(fd, 4)
+        || signal(SIGPIPE, SIG_IGN) == SIG_ERR || pthread_create(&worker, NULL, keep_alive, NULL))
+        fail("debug: start");
+    fprintf(stderr, "debug: paired link ready\n");
+    for (;;) {
+        struct sockaddr_in remote;
+        socklen_t          len = sizeof remote;
+        int                client = accept(fd, (struct sockaddr*)&remote, &len);
+        if (client < 0) {
+            if (errno == EINTR || errno == ECONNABORTED)
+                continue;
+            fail("debug: accept");
+        }
+        struct timeval timeout = { 4, 0 };
+        if (remote.sin_addr.s_addr == peer.s_addr
+            && !setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)
+            && !setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout))
+        {
+            ERR_clear_error();
+            SSL* ssl = SSL_new(ctx);
+            if (ssl && SSL_set_fd(ssl, client))
+                serve(ssl);
+            SSL_free(ssl);
+        }
+        if (close(client))
+            fail("debug: close");
+    }
 }

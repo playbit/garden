@@ -27,6 +27,11 @@
 #include "../../cell/gpu.h"
 #include "dawn.h"
 
+#ifdef __linux__
+extern void panel_poll(uint64_t now, int wants_tick);
+extern int  panel_wait(struct pollfd*, int, int);
+#endif
+
 _Static_assert(GPURING_PIECES == GPU_PIECES, "the bridging header's count is cell/gpu.h's");
 _Static_assert(GPURING_PIECE_BYTES == GPU_PIECE, "the bridging header's size is cell/gpu.h's");
 _Static_assert(
@@ -34,7 +39,14 @@ _Static_assert(
     "the bridging header's kinds are cell/gpu.h's");
 
 static uint64_t now_ns(void) {
+#ifdef __APPLE__
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) < 0)
+        __builtin_trap();
+    return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec;
+#endif
 }
 
 // n bytes from fd: 0, or -1 when the pipe closed or failed.
@@ -292,6 +304,12 @@ static int take_frame(
     uint32_t            max) {
     struct gpu_ring* ring = s->ring;
     uint64_t         start = now_ns();
+#ifdef __linux__
+    // A continuously nonempty ring never reaches the sleep path.
+    panel_poll(start, s->vsyncs != 0);
+    if (s->vsyncs && tick_due(s))
+        return TICK;
+#endif
     for (;;) {
         if (__atomic_load_n(&releasing, __ATOMIC_SEQ_CST) != 0) {
             return ENDED;
@@ -332,7 +350,12 @@ static int take_frame(
         struct pollfd on[2] = {
             { .fd = in_fd, .events = POLLIN }, { .fd = wake_pipe[0], .events = POLLIN }
         };
+#ifdef __linux__
+        // The Pi services the panel and inspector on the ring thread.
+        int ready = panel_wait(on, s->vsyncs != 0, s->more);
+#else
         int ready = poll(on, 2, s->more ? LOOK_MS : -1);
+#endif
         (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
         gpu_wake(&ring->to_host); // a knock may be an old one, with the flag still ours
         if (ready < 0 && errno == EINTR) {

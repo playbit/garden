@@ -1,5 +1,14 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With native Dawn on V3D GLES, the first KMS flip took 3.845 s from
+Linux startup. One cached Home window sustained 60 flips/s across
+four five-second and two twelve-second drags. Moving the clock beside
+Home reached 15.1–15.8 flips/s. Under synthetic CPU contention the
+pinned pair reached 60 only when the workers stayed off its core.
+Ordinary priority and round-robin both reached that rate there.
+
+- [Dec 22, native Dawn, code generation and scheduler trials](../pi5-native-dawn.md)
+
 On Pi OS, compact GLES took 3,447 ms and experimental compact Vulkan
 3,568 ms, with identical pixels. The following frame took 200 and 203 ms
 respectively. Full Vulkan took 102.4 s to visible Home. Full GLES timed
@@ -41,3 +50,10 @@ three runs averaged 49.8 frames/s. Three longer drags crossing the
 edge averaged 51.7. No display copies during the timed intervals.
 
 - [Dec 22, Home rail drags on GLES](../pi5-rail.md)
+
+On the same rail, local replay without Ethernet moves reached 55.1
+and 53.7 presentations/s over two ten-second drags. In a repeat,
+GPU service garbage collection overlapped 26 of 37 intervals over
+25 ms. Neither V8 heap trial removed the long pauses.
+
+- [Dec 22, cached drag intervals and GPU service collection](../pi5-pace.md)
