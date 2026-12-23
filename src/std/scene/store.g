@@ -2739,7 +2739,7 @@ fn preparelayer g ref wgpu.Gpu, next Layer = {
   }
   if layer.split > 0 && stationary.w == 0 then stationary = Target { paint.target g (u32 layer.sw) (u32 layer.sh), layer.sw, layer.sh }
   let cached = layer.end > layer.start
-  if cached && paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
+  if (cached || layer.split > 0) && paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
   if retained.w != 0 && (!cached || retained.w != layer.w || retained.h != layer.h) then {
     paint.release g retained.t
     retained = Target { }

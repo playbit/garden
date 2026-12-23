@@ -387,6 +387,8 @@ fn edges g ref std.wgpu.Gpu, f ref std.scene.store.Frame, s std.paint.Screen, sp
 -- on top of the actual neighboring pixels between them.
 -- The original picture may have been clipped by either edge.
 -- Repaint when today's viewport reveals previously unseen pixels.
+-- A shared canvas can change without a new tree. Draw the whole
+-- raised tile live, keeping only the independent rail behind it.
 fn railcache g ref std.wgpu.Gpu, f ref std.scene.store.Frame, s std.paint.Screen -> std.scene.store.Layer = {
   use std.scene std.scene.store home.rail std.ui
   let none = store.Layer { }
@@ -395,10 +397,15 @@ fn railcache g ref std.wgpu.Gpu, f ref std.scene.store.Frame, s std.paint.Screen
   let body = ui.els[rail.bodyindex].node
   var split = 0
   var start = 0
+  var live = false
   for j in 0..f.drawn {
     let r = ref f.rows[j]
     let n = ref r.tree.node
-    if n.kind == scene.Canvas || n.kind == scene.Surface || n.paint == scene.EffectPaint || n.paint == scene.BackdropPaint then return none
+    if n.kind == scene.Surface || n.paint == scene.EffectPaint || n.paint == scene.BackdropPaint then return none
+    if n.kind == scene.Canvas then {
+      if split == 0 then return none
+      live = true
+    }
     if r.slot != scene.host.own || n.kind != scene.Group then continue
     if n.id == shell then split = j
     if n.id == body then start = j - 1
@@ -424,8 +431,9 @@ fn railcache g ref std.wgpu.Gpu, f ref std.scene.store.Frame, s std.paint.Screen
   let prior = prev.id == old.id && prev.split == split && prev.sw == int s.w && prev.sh == int s.h && old.drawn >= end
   let dx = if prior then x - prev.x else 0
   if x + n.w <= 0 || x >= s.w || y < 0 || y + n.h > s.h then return none
+  if live then end = start
   let covered = (prev.seedx >= 0 || x <= prev.seedx) && (prev.seedx + n.w <= s.w || x >= prev.seedx)
-  let reuse = prior && covered && prev.start == start && prev.end == end && prev.w == int n.w && prev.h == int n.h && translated f old start end dx true
+  let reuse = !live && prior && covered && prev.start == start && prev.end == end && prev.w == int n.w && prev.h == int n.h && translated f old start end dx true
   let base = prior && stationary f old split
   store.Layer { id = f.id, split = split, sw = int s.w, sh = int s.h, base = base, overlay = edges g f s split start, seedx = (if reuse then prev.seedx else x), start = start, end = end, x = x, y = y, w = int n.w, h = int n.h, reuse = reuse }
 }

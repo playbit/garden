@@ -1,5 +1,12 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With Balloons raised beside Home, drawing its live canvas over the
+stationary rail delivered 60.00 flips/s, up from 19.97. The active
+body is drawn every frame. A canvas behind the raised tile still
+requires a full repaint.
+
+- [Dec 22, windowed Balloons](../pi5-windowed-balloons.md)
+
 Fullscreen Balloons with all 26 letters and the cursor hidden
 completed 1,802 flips in 30.014 s without input or readbacks.
 
