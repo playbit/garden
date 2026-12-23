@@ -213,8 +213,9 @@ the compositor draws no other face.
     After a natural exit or a fault it keeps the output and shows the outcome.
     The trash button clears the current view.
   - The first cell list opens each existing client. New clients also
-    open when started from Run, an agent or `garden load`. Run selects
-    the inspector behind the new window.
+    open when started from Run, an agent or `garden load`. In the
+    Drawings workspace an arriving client leaves browser selections
+    alone. Standalone Home selects its inspector.
 - **The thread panel** stays at the window's right. The
   thread slot of the top bar opens the menu, a list under the slot and
   over the panel (`std.ui.menu`): the open threads, the current one
@@ -1514,7 +1515,7 @@ shows what the system answers and leaves the rest out:
 | an application's presentation | a separate window for a scene client, with a stand-in for sample clients |
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
-| when a cell started, its CPU and memory | neither, without a gateway too |
+| when a cell started, its CPU and memory | the program's memory usage and limit, including the cell that owns the share. Start time and CPU usage are unavailable. |
 | a cell's persistent roots and its log | a gateway serves recent console output, including after exit until the slot is reused. Persistent roots are unavailable. |
 | Reload and Fork | neither: nothing answers them |
 | Terminate in Pause's place while ALT is held | Terminate on a paused cell alone: the kit gives a program no key's release, so it cannot tell that ALT is held |
@@ -1567,8 +1568,34 @@ root leaves the selected file in the inspector. The window that issued
 a file operation receives its result even if focus changes in the
 meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
-the original session. Sessions lists the originals once. Running Cells
-leads to the existing cell inspector.
+the original session. Sessions lists the originals once.
+
+**Instances → This instance → Running Cells** lists the local cells.
+Select one to inspect it in the right pane, or open Running Cells in
+another browser to compare two runs. Each inspector keeps its own log
+and clear position. Back and Forward follow the original cell number
+and incarnation. If another run takes that number, the old visit shows
+that it ended. Home verifies the slot again after reading capabilities
+because the gateway addresses that request by number alone.
+Refresh from the title or inspector reads the cell again. When the
+gateway returns more than 64 capabilities, the inspector shows the
+first 64 and the total count. If the reply exceeds the gateway's
+buffer, the inspector shows **Unavailable**.
+
+**Inspect Cell** in a scene client's caption selects that run in a
+browser. **Show Window** returns to its rail or fullscreen space, or
+reopens a hidden client. **Show Source** opens the revision for a
+client launched by source hash or a recorded namespace preview.
+Private window programs use local scene IDs. Home cannot yet match
+those IDs to cell incarnations. Their caption menu still opens the
+exact source.
+
+The installed desktop can inspect cells. The packaged Drawings browser
+also offers **Pause** and **Resume** for cells the gateway allows it
+to manage. Children sharing Home's memory budget, including the Personal
+file service, stay view-only. Pause first, then choose **Stop...** and
+confirm to end the cell and its children. Closing an inspector leaves
+the cell running.
 
 **Caption → Sources** opens the source graph in the same two-pane browser.
 Choose **Garden → Refs → main → tide_clock → next_high**. Open the

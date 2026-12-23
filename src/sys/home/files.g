@@ -439,7 +439,7 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
 -- rows per viewport, plus overscan on both sides of each. Use the window
 -- height as an upper bound even before the first layout or after resize.
 -- Short catalogs fit at the standard spacing even on a tall display.
-fn rowheight height int -> int = if rows.len + sources.nodes.len <= 32 then 26 else look.max 26 ((height + 47) / 48)
+fn rowheight height int -> int = if rows.len + sources.nodes.len + data.ncells <= 32 then 26 else look.max 26 ((height + 47) / 48)
 
 -- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
@@ -448,8 +448,8 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
-  look.min (rows.len + BUILTINS + sources.nodes.len) n * (look.max 2 most + 5) + extra
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
+  look.min (rows.len + BUILTINS + sources.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
 -- Alternating fonts can take one scene node per character. Leave room
@@ -543,7 +543,7 @@ fn feedback pane ref Browser = {
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
   }
   if opening then {
-    if sources.here pane.place.id then return
+    if sources.here pane.place.id || depth pane.place.id INSTANCES >= 0 then return
     ui.box { w = ui.FILL, row = true, padx = 14, h = 42, gap = 8, across = ui.Center, color = look.PAPER } {
       ui.icon icons.DiskDrive false
       if busy then {
@@ -649,7 +649,7 @@ const SETTINGS int = -21
 const BUILTINS int = -SETTINGS
 const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
-type Place = rec root int, id int
+type Place = rec root int, id int, target running.Target
 
 -- The directory listing and open drawings are shared. Each window owns
 -- its visits, outline and name field. UI scroll keys include the frame ID.
@@ -680,7 +680,7 @@ fn bywindow window int -> ref Browser = {
   let pane = ref windows[frame.FILES - window]
   if pane.window == 0 then {
     pane.window = window
-    pane.place = Place { GARDEN, GARDEN }
+    pane.place = Place { root = GARDEN, id = GARDEN }
   }
   pane
 }
@@ -702,7 +702,7 @@ fn separate pane ref Browser = {
   let window = frame.FILES - i
   windows[i] = Browser { window = window }
   let other = ref windows[i]
-  showplace other Place { root, id }
+  showplace other Place { root, id, pane.place.target }
   expand other root
   frame.open window
 }
@@ -715,11 +715,11 @@ fn home id int = {
   frame.open frame.FILES
 }
 
-const NODES int = LIMIT + BUILTINS + sources.LIMIT
+const NODES int = LIMIT + BUILTINS + sources.LIMIT + 64
 
 global outline buffer NODES int
 
-fn itemkey id int -> int = if sources.dynamic id then 5000 - id else if id < 0 then -id else 100 + findfile id
+fn itemkey id int -> int = if id < -BUILTINS then 5000 - id else if id < 0 then -id else 100 + findfile id
 
 fn findfile id int -> int = {
   for i in 0..rows.len { if rows[i].id == id then return i }
@@ -727,6 +727,7 @@ fn findfile id int -> int = {
 }
 
 fn parent id int -> int = {
+  if running.item id then return CELLS
   if sources.dynamic id then return (sources.node id).parent
   if id == NEW_CHAT then return AGENT
   if id == AGENT || id == PROJECT || id == DRAFTS then return SOURCES
@@ -778,7 +779,8 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == PERSONAL then return icons.Volume
   if id == DRAWINGS then return if expanded pane id then icons.FolderOpen else icons.Folder
   if id == DESKTOP then return icons.Display
-  if id == INSTANCES || id == CELLS then return icons.Window
+  if id == CELLS || running.item id then return icons.Volume
+  if id == INSTANCES then return icons.Window
   if id == DEVICES then return icons.Display
   if id == OFFLINE then return icons.DiskDrive
   if id == LOCAL then return icons.Window
@@ -810,7 +812,7 @@ fn folder id int -> bool = {
     return kind == sources.Code || kind == sources.Work || kind == sources.Namespace || kind == sources.Branch
   }
   if sources.here id then return id != NEW_CHAT
-  id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == PROGRAMS
+  id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == CELLS || id == PROGRAMS
 }
 
 fn expanded pane ref Browser, id int -> bool = folder id && pane.toggled[-id] != (id >= DRAWINGS)
@@ -834,6 +836,8 @@ fn showplace pane ref Browser, target Place = {
   }
   work.leave pane
   pane.place = target
+  if running.item target.id then running.selectcell pane
+  if target.id == CELLS then expand pane CELLS
   (work.page pane).focus = target.id == NEW_CHAT
   if target.id == AGENT || sources.dynamic target.id && (sources.node target.id).kind == sources.Work then expand pane target.id
   if target.id == SKETCH || target.id == SOURCES || target.id == PROGRAMS then programs.refresh ()
@@ -870,7 +874,9 @@ fn visit pane ref Browser, root int, id int = {
     for i in 1..pane.history.len { pane.history[i - 1] = pane.history[i] }
   } else pane.cursor = pane.cursor + 1
   pane.last = pane.cursor
-  showplace pane Place { root, id }
+  var dest = Place { root = root, id = id }
+  if pane.place.id == id then dest.target = pane.place.target
+  showplace pane dest
 }
 
 fn travel pane ref Browser, step int = {
@@ -905,7 +911,7 @@ fn activate pane ref Browser = {
     }
     choice = rows[i]
     ask pane Open
-  } else if sources.dynamic id then {
+  } else if running.item id then separate pane else if sources.dynamic id then {
     let n = sources.node id
     if n.kind == sources.Draft then revision.reopen n.tag else separate pane
   } else if id == SKETCH then revision.show (programs.selected pane).hash 0
@@ -931,6 +937,14 @@ fn makeoutline pane ref Browser -> int = {
     if p != pane.place.root then continue
     if id == pane.place.id then selected = outline.len
     push outline id
+    if id == CELLS && expanded pane id then {
+      data.wantcells ()
+      for i in 0..data.ncells {
+        let key = data.cells[i].key
+        if key == pane.place.id then selected = outline.len
+        push outline key
+      }
+    }
     if id == REFS && expanded pane id then selected = sources.outline pane selected
     if id == NEW_CHAT && pane.place.root != NEW_CHAT then selected = work.outline pane selected
     if id == DRAFTS && expanded pane id then selected = sources.drafts pane selected
@@ -957,6 +971,9 @@ fn keyboard pane ref Browser = {
       if key.logical == 91 then travel pane (-1)
       if key.logical == 93 then travel pane 1
       if key.logical == ui.KEY_UP then up pane
+    } else if key.logical == ui.KEY_ESC && running.item id then {
+      (running.page pane).confirm = false
+      ui.again ()
     } else if key.logical == ui.KEY_ENTER then activate pane else if key.logical == ui.KEY_LEFT then {
       if expanded pane id then disclose pane id else if id == pane.place.root then up pane else reveal pane (parent id)
     } else if key.logical == ui.KEY_RIGHT then {
@@ -1040,7 +1057,12 @@ fn sidebar pane ref Browser, width int = {
           if view >= 0 && sheets[view].scene != 0 then {
             ui.rect { w = 6, h = 6, radius = 3, color = (if active then 0x3C0039D83C0034AB else 0x3C00305733A1201C) }
           }
+        } else if running.item id then {
+          let c = running.row id
+          caption (running.name c) ink
+          ui.label (look.num "#" data.cells[c].id) (if active then look.WHITE else look.GREY) 11 false
         } else caption (title id) ink
+        if id == CELLS && data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) (if active then look.WHITE else look.GREY) 11 false
         if sources.dynamic id && (sources.node id).kind == sources.Changes then {
           let t = (sources.node id).thread
           if data.diffs[t] == data.Filled then ui.label (look.num "" (data.changecount t)) (if active then look.WHITE else look.GREY) 11 false
@@ -1268,24 +1290,6 @@ fn directory pane ref Browser, id int = {
   }
 }
 
-fn livecells = {
-  use std.ui
-  data.wantcells ()
-  ui.list 31 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } data.ncells 42 { i =>
-    let c = data.cells[i]
-    let p = ui.press c.id { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
-      ui.icon ui.icons.Window false
-      ui.cut c.label look.BLACK ui.Start
-      ui.label (cell.state c.state false) look.GREY 11 false
-      ui.icon ui.icons.ChevronRight false
-    }
-    if p.clicked then {
-      opencell c.id c.incarnation
-      frame.open frame.HOME
-    }
-  }
-}
-
 fn category pane ref Browser, id int = {
   use std.ui
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
@@ -1294,7 +1298,7 @@ fn category pane ref Browser, id int = {
       link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - split ()))
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
       data.wantcells ()
-      link pane CELLS "Inspect a cell" (look.num "" data.ncells)
+      link pane CELLS "Inspect a cell" (if data.cellsstate == data.Filled then look.num "" data.ncells else look.words "")
     } else if id == PROGRAMS then finder.programslist pane else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
       if id == SETTINGS then {
         heading "Browser"
@@ -1349,6 +1353,7 @@ fn footer pane ref Browser, id int, i int, w int = {
 fn detail pane ref Browser, w int = {
   use std.ui
   let id = pane.place.id
+  if running.item id then return running.view pane w
   let i = findfile id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     ui.icon (if id == FIND then ui.icons.Things else symbol pane id) false
@@ -1377,7 +1382,7 @@ fn detail pane ref Browser, w int = {
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
-    if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+    if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
@@ -1385,6 +1390,7 @@ fn detail pane ref Browser, w int = {
     }
   }
   if requester == pane.window then if offer then return
+  if id == CELLS || id == LOCAL || id == INSTANCES then return
   if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 

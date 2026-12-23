@@ -1,8 +1,8 @@
 -- The inspector belongs to Home. A client's picture belongs in its own window.
 fn view id int = {
-  data.wantcells ()
-  data.wantcell id
+  let p = ref pages[0]
   let c = selectedrow ()
+  watch p c
   if c < 0 && data.ended == id && data.endedinc == selinc then {
     data.ended = -1
     if placeat > 0 then {
@@ -14,10 +14,10 @@ fn view id int = {
     if c >= 0 && data.cells[c].client && !data.cells[c].home then look.pane 0 {
       if look.button 815 "Show Window" false then frame.open id
     }
-    if c < 0 then gone id else card c
+    if c < 0 then gone p id else card c
     if data.live then {
       divider ()
-      logview ()
+      logview p
     }
   }
 }
@@ -44,11 +44,11 @@ const STANDINPAUSED u64 = 0x3C00341134113411
 
 -- A missing row in a partial list says nothing about whether it ended.
 -- An exact log result or a replacement at that index still settles it.
-fn gone id int = {
+fn gone p ref Page, id int = {
   use std.ui
-  if status != LIVE && loaded then {
+  if p.status != LIVE && p.loaded then {
     ui.box { w = ui.FILL, h = 40, padx = 16, along = ui.Center } {
-      if status == -2 then ui.title "Faulted" look.BLACK else if status == -1 then ui.title "Stopped" look.BLACK else ui.title (look.num "Exited with code " status) look.BLACK
+      if p.status == -2 then ui.title "Faulted" look.BLACK else if p.status == -1 then ui.title "Stopped" look.BLACK else ui.title (look.num "Exited with code " p.status) look.BLACK
     }
     return
   }
@@ -81,7 +81,7 @@ fn card c int = {
     }
   }
   divider ()
-  capabilities ()
+  capabilities (ref pages[0]) false
 }
 
 -- The memory cell c's program holds and the most it may, in MiB, and a
@@ -230,14 +230,30 @@ fn showsource c int = {
 }
 
 -- The capabilities, a row each: the handle, the kind and the rights.
-fn capabilities = {
-  std.ui.box { w = std.ui.FILL, padx = 16, pady = 12 } {
+fn capabilities p ref Page, compact bool = {
+  use std.ui
+  ui.box { w = ui.FILL, padx = 16, pady = 12 } {
     look.title "Capabilities" (-1)
-    std.ui.rect { h = 4 }
-    tablerow "Handle" "Kind" "Rights" look.GREY
-    for k in 0..data.ncaps {
-      let cap = data.caps[k]
-      tablerow (look.num "" cap.handle) cap.kind cap.rights look.BLACK
+    ui.rect { h = 4 }
+    if p.state != data.Filled || p.ncaps == 0 then {
+      ui.text (if p.state == data.Filled then "None" else if p.state == data.Refused then "Unavailable" else "Reading capabilities…") look.GREY
+    } else {
+      if p.total > p.ncaps then {
+        var count = look.num "Showing the first " p.ncaps
+        data.add (ref count) (look.num " of " p.total)
+        ui.text count look.GREY
+      }
+      if !compact then tablerow "Handle" "Kind" "Rights" look.GREY
+      for k in 0..p.ncaps {
+        let cap = p.caps[k]
+        if compact then ui.box { w = ui.FILL, pady = 4, gap = 2 } {
+          ui.box { row = true, w = ui.FILL, gap = 8 } {
+            ui.text (look.num "" cap.handle) look.GREY
+            ui.cut cap.kind look.BLACK ui.Start
+          }
+          ui.para cap.rights look.GREY
+        } else tablerow (look.num "" cap.handle) cap.kind cap.rights look.BLACK
+      }
     }
   }
 }
@@ -253,83 +269,166 @@ fn tablerow a str, b str, r str, color u64 = {
 
 -- A page and every outstanding inspection belong to an exact start.
 fn selectedrow -> int = {
-  if loaded && status != LIVE then return -1
+  let p = ref pages[0]
+  if p.loaded && p.status != LIVE then return -1
   let i = data.cellindex selcell
   if i >= 0 && data.cells[i].incarnation == selinc then i else -1
 }
 
 const LIVE int = 256
 
-global status int = LIVE
-global loaded bool
-global unavailable bool
-global nextread opt MonoTime
-global past u64
-global cleared u64
-global nrows int
-global logbytes buffer 8192 byte
-
 type Line = rec stamp u64, start int, end int
 
-global lines arr 32 Line
+const CAPS int = 64
 
-fn openlog id int, inc u64 = {
-  if id != selcell || inc != selinc then {
-    loaded = false
-    unavailable = false
-    status = LIVE
-    past = 0
-    cleared = 0
-    nrows = 0
-  }
-  if data.live && (!loaded || status == LIVE) then nextread = Some (monotime ()) else nextread = None
+-- Page zero belongs to the original Home inspector. Each browser
+-- keeps its own log cursor, clear boundary and pending confirmation.
+type Page = rec
+  id int,
+  inc u64,
+  visible bool,
+  confirm bool,
+  asked bool,
+  state data.LoadState,
+  checking bool,
+  ncaps int,
+  total int,
+  caps arr CAPS data.Capability,
+  status int,
+  loaded bool,
+  unavailable bool,
+  nextread opt MonoTime,
+  past u64,
+  cleared u64,
+  nrows int,
+  logbytes buffer 8192 byte,
+  lines arr 32 Line
+
+const PAGES int = files.BROWSERS + 1
+
+global pages arr PAGES Page
+
+fn selectpage p ref Page, id int, inc u64 = {
+  if id != p.id || inc != p.inc then p = Page { id = id, inc = inc, status = LIVE }
+  p.confirm = false
+  p.asked = false
+  p.state = data.Unasked
+  p.checking = false
+  p.ncaps = 0
+  p.total = 0
+  if data.live && (!p.loaded || p.status == LIVE) then p.nextread = Some (monotime ())
 }
 
-fn deadline -> opt MonoTime = if selected == PageCell then nextread else None
+fn watch p ref Page, c int = {
+  data.wantcells ()
+  p.visible = true
+  if c < 0 || p.state != data.Unasked then return
+  if !data.live then {
+    sample.cellpage p
+    p.state = data.Filled
+  } else if real.nasks < 32 && real.queuecell real.AskCaps p.id p.inc then p.state = data.Asked
+}
+
+-- CAPS is addressed by slot. Keep the reply private until a subsequent
+-- ordered CELLS reply confirms the same start still owns the slot.
+fn capabilitiesread id int, inc u64, result int = {
+  for i in 0..pages.len {
+    let p = ref pages[i]
+    if p.id != id || p.inc != inc || p.state != data.Asked then continue
+    if result < 0 then {
+      p.state = data.Refused
+      continue
+    }
+    p.total = result
+    p.ncaps = real.nfreshcaps
+    for k in 0..p.ncaps { p.caps[k] = real.freshcaps[k] }
+    p.checking = true
+    data.cellsagain ()
+  }
+}
+
+fn verify result int = {
+  for i in 0..pages.len {
+    let p = ref pages[i]
+    if !p.checking then continue
+    p.checking = false
+    let c = data.cellindex p.id
+    p.state = if result >= 0 && c >= 0 && data.cells[c].incarnation == p.inc then data.Filled else data.Refused
+  }
+}
+
+fn deadline -> opt MonoTime = {
+  var next = pages[0].nextread
+  if !pages[0].visible then next = None
+  for i in 1..pages.len {
+    if !pages[i].visible then continue
+    if let t = pages[i].nextread then {
+      if let old = next then { if old <= t then continue }
+      next = Some t
+    }
+  }
+  next
+}
 
 fn poll = {
-  nextread = Some (monotime () + 1sec)
-  if real.nasks < 32 && real.queuecell real.AskLog selcell selinc then nextread = None
+  let now = monotime ()
+  for i in 0..pages.len {
+    let p = ref pages[i]
+    if !p.visible then continue
+    if let t = p.nextread then {
+      if t > now then continue
+      p.nextread = Some (now + 1sec)
+      if real.nasks < 32 && real.queuecell real.AskLog p.id p.inc then p.nextread = None
+    }
+  }
+}
+
+fn readlog id int, inc u64, result int, s str -> bool = {
+  var changed = false
+  for i in 0..pages.len {
+    let p = ref pages[i]
+    if p.id == id && p.inc == inc && read p result s then changed = true
+  }
+  changed
 }
 
 -- A sys_log_header followed by its stdout chunks in order. Join a line
 -- split at the console's 256-byte boundary before shaping its UTF-8.
-fn readlog id int, inc u64, result int, s str -> bool = {
-  if id != selcell || inc != selinc then return false
+fn read p ref Page, result int, s str -> bool = {
   if result < 16 || result != s.len || (s.len - 16) % 272 != 0 then {
-    unavailable = true
+    p.unavailable = true
     return true
   }
   let end = load u64 s 0
   let code = load int s 8
   let count = (s.len - 16) / 272
   if count > 32 || u64 count > end then return false
-  if code == LIVE then nextread = Some (monotime () + 1sec)
-  if loaded && !unavailable && end == past && code == status then return false
-  nrows = 0
-  trim logbytes
+  if code == LIVE then p.nextread = Some (monotime () + 1sec)
+  if p.loaded && !p.unavailable && end == p.past && code == p.status then return false
+  p.nrows = 0
+  trim p.logbytes
   var continued = false
   for i in 0..count {
     let off = 16 + i * 272
     let n = int (load u32 s (off + 8))
     let seq = end - u64 count + u64 i + 1
-    if n <= 0 || n > 256 || seq <= cleared then continue
+    if n <= 0 || n > 256 || seq <= p.cleared then continue
     let diagnostic = load u32 s (off + 268) != 0
     if !continued || diagnostic then {
-      lines[nrows] = Line { stamp = load u64 s off, start = logbytes.len }
-      nrows = nrows + 1
+      p.lines[p.nrows] = Line { stamp = load u64 s off, start = p.logbytes.len }
+      p.nrows = p.nrows + 1
     }
     var length = n
     if s[off + 12 + n - 1] == 10 then length = n - 1
     continued = !diagnostic && length == 256
     if length < n && length > 0 && s[off + 11 + length] == 13 then length = length - 1
-    for b in s[off + 12..off + 12 + length] { push logbytes b }
-    lines[nrows - 1].end = logbytes.len
+    for b in s[off + 12..off + 12 + length] { push p.logbytes b }
+    p.lines[p.nrows - 1].end = p.logbytes.len
   }
-  loaded = true
-  unavailable = false
-  past = end
-  status = code
+  p.loaded = true
+  p.unavailable = false
+  p.past = end
+  p.status = code
   true
 }
 
@@ -353,30 +452,30 @@ fn stamp ns u64 -> buffer 64 byte = {
   t
 }
 
-fn logview = {
+fn logview p ref Page = {
   use std.ui
   ui.box { w = ui.FILL, padx = 16, pady = 12, gap = 4 } {
     ui.box { row = true, w = ui.FILL, across = ui.Center } {
       look.title "Log" (-1)
       ui.rect { w = ui.FILL }
-      if nrows > 0 then {
+      if p.nrows > 0 then {
         let clear = ui.press 10 { w = 24, h = 24, along = ui.Center, across = ui.Center, hover = look.PATH } {
           ui.icon ui.icons.Trash false
         }
         if clear.clicked then {
-          cleared = past
-          nrows = 0
+          p.cleared = p.past
+          p.nrows = 0
           ui.again ()
         }
       }
     }
-    if unavailable then ui.text "Log no longer available" look.GREY
-    if !unavailable && nrows == 0 then ui.text (if loaded then "No output" else "Loading…") look.GREY
-    if past > cleared + 32 then ui.text "Earlier output omitted" look.GREY
-    for i in 0..nrows {
+    if p.unavailable then ui.text "Log no longer available" look.GREY
+    if !p.unavailable && p.nrows == 0 then ui.text (if p.loaded then "No output" else "Loading…") look.GREY
+    if p.past > p.cleared + 32 then ui.text "Earlier output omitted" look.GREY
+    for i in 0..p.nrows {
       ui.box { row = true, w = ui.FILL, gap = 8 } {
-        ui.text (stamp lines[i].stamp) look.GREY
-        ui.box { w = ui.FILL } { ui.para logbytes[lines[i].start..lines[i].end] look.BLACK }
+        ui.text (stamp p.lines[i].stamp) look.GREY
+        ui.box { w = ui.FILL } { ui.para p.logbytes[p.lines[i].start..p.lines[i].end] look.BLACK }
       }
     }
   }

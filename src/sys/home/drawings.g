@@ -61,7 +61,10 @@ global service opt cell
 -- The caller supplies the same boot as Home. Only this entry starts
 -- with a private filesystem and a drawing workspace.
 -- As in the G desktop launcher, keep non-transferable grants local.
+-- Init connects this packaged entry to the management gateway. The
+-- installed entry below only inspects. Leave other tools unchanged.
 fn main boot rchan std.gateway.Boot = {
+  running.manage = true
   var first = try recv boot
   preparer.tx = first.gpusend
   let input = first.control

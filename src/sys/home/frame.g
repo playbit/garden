@@ -38,6 +38,7 @@ global stack arr WINDOWS Window
 global count int
 global started bool
 global opening int = NONE
+global openinginc u64
 global closing int = NONE
 
 -- Activation never reorders the rail.
@@ -57,7 +58,14 @@ fn remove i int = {
   rail.removed id i r
 }
 
+-- Show Window is applied on the next frame, possibly after a new
+-- cell snapshot. Only reveal the client whose row was pressed.
 fn open id int = {
+  if id >= 0 then {
+    let c = data.cellindex id
+    if c < 0 then return
+    openinginc = data.cells[c].incarnation
+  }
   rail.after = rail.origin
   opening = id
   std.ui.again ()
@@ -189,7 +197,10 @@ fn sync = {
     }
   }
   if closing != NONE then remove (index closing)
-  if opening != NONE then bring opening
+  if opening >= 0 then {
+    let c = data.cellindex opening
+    if c >= 0 && data.cells[c].incarnation == openinginc then bring opening
+  } else if opening != NONE then bring opening
   rail.sync ()
   closing = NONE
   opening = NONE
@@ -256,10 +267,7 @@ fn commands which int, id int = {
       programs.load ()
       if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash
     }
-    if id >= 0 && command 3 "Inspect Cell" then {
-      selectcell id
-      open HOME
-    }
+    if id >= 0 && command 3 "Inspect Cell" then { running.inspect id }
     if id != NONE && command 4 "Close Window" then close id
   } else if which == 3 && id <= SHEET then {
     if files.ready () && pane.editing == files.Browse then {
@@ -279,7 +287,7 @@ fn commands which int, id int = {
   } else if which == 3 then {
     if files.ready () && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
     if (files.ready () || sources.here pane.place.id) && pane.editing == files.Browse then {
-      if (files.folder pane.place.id || sources.dynamic pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
+      if (files.folder pane.place.id || running.item pane.place.id || sources.dynamic pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
       if command 7 "Open in New Window" then files.separate pane
       if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
     }
@@ -307,7 +315,7 @@ fn commands which int, id int = {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
       if pane.editing == files.Browse && command 2 "Refresh" then {
-        if sources.here pane.place.id then sources.refresh pane else files.ask pane files.Browse
+        if sources.here pane.place.id then sources.refresh pane else if files.depth pane.place.id files.INSTANCES >= 0 then running.refresh pane else files.ask pane files.Browse
       }
     }
     if id == HOME then {
